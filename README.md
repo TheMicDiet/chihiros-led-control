@@ -154,11 +154,12 @@ the switch to run the stored schedule.
 The `Auto Mode` switch is `unknown` after Home Assistant starts or the
 integration reloads, even when the Schedule sensor shows stored points. The
 integration cannot read the lamp's active mode. The switch reflects the last
-successful Home Assistant command that selected auto or manual mode since setup.
+successful Home Assistant command that selected auto or manual mode since setup,
+and is marked as assumed.
 
 The VIVID III **Temperature Protection** and **Indicator LED** switches restore
-Home Assistant's last known values without sending commands. With nothing to
-restore, they stay `unknown` until set from Home Assistant.
+Home Assistant's last known values as assumptions, without sending commands.
+With nothing to restore, they stay `unknown` until set from Home Assistant.
 
 Home Assistant light brightness and schedule/curve levels retain their existing
 percentage units. Percentages are converted to each channel's raw maximum:
@@ -348,10 +349,14 @@ Heaters expose the controls of the vendor app as ordinary entities:
 - **Reset runtime** (button) — zeroes the runtime counter after cleaning the
   heating tube (the app warns to clean past ~1944 h).
 
-The heater does not report **Mode**, **Automatic power increase**, **Backlight**,
-or **Temperature unit**. Home Assistant restores the last known values without
-sending commands. With nothing to restore, these controls stay `unknown` until
-set from Home Assistant.
+The heater does not report its active **Mode**. Like LED Auto Mode, it starts
+`unknown` after Home Assistant starts or reloads the integration. It reflects the
+last successful command that selected a mode since setup and is marked as assumed.
+
+**Automatic power increase**, **Backlight**, and **Temperature unit** are
+write-only settings. Home Assistant restores their last known values as
+assumptions, without sending commands. With nothing to restore, these controls
+stay `unknown` until set from Home Assistant.
 
 The firmware-backed correction for [issue #57](https://github.com/TheMicDiet/chihiros-led-control/issues/57)
 removes the separate **Auto temperature** and **Auto power** numbers: both

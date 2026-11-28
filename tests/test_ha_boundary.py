@@ -155,6 +155,7 @@ async def test_auto_mode_unknown_on_setup_and_reload(ha: HomeAssistant, proxy: P
 
     await _call(ha, DOMAIN, "set_auto_curve", entry_id=entry.entry_id, curve={"0": [[480, 50]]})
     assert ha.states.is_state(auto, "on")
+    assert ha.states.get(auto).attributes["assumed_state"] is True
 
     ble.writes.clear()
     assert await ha.config_entries.async_reload(entry.entry_id)
@@ -300,12 +301,13 @@ async def test_vivid_switches_restore_only_known_states(ha: HomeAssistant, proxy
     assert await ha.config_entries.async_reload(entry.entry_id)
     await ha.async_block_till_done()
     assert ha.states.is_state(protection, "on")
+    assert ha.states.get(protection).attributes["assumed_state"] is True
     assert ha.states.is_state(indicator, "unknown")
     assert _payloads(ble, 5) == []  # Fan threshold restoration uses a separate command.
 
 
-async def test_heater_write_only_settings_restore_without_writes(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """Unknown settings stay unknown; actual selections are restored without reapplying them."""
+async def test_heater_restores_settings_but_not_active_mode(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """A reload restores assumed configuration but never claims the active mode."""
     ble = ScriptedResponder()
     proxy.advertise(HEATER, "DYHET-test", ble)
     entry = await _add_device(ha, HEATER)
@@ -321,13 +323,14 @@ async def test_heater_write_only_settings_restore_without_writes(ha: HomeAssista
     await _call(ha, "switch", "turn_off", entity_id=backlight)
     assert _payloads(ble, 5) == ["12 ff ff", "2d ff ff"]
     assert _payloads(ble, 56) == ["64 64 64 64 7f"]
-    expected = ["auto", "°F", "unknown", "off"]
-    assert [ha.states.get(entity).state for entity in entities] == expected
+    assert [ha.states.get(entity).state for entity in entities] == ["auto", "°F", "unknown", "off"]
+    assert ha.states.get(mode).attributes["assumed_state"] is True
 
     ble.writes.clear()
     assert await ha.config_entries.async_reload(entry.entry_id)
     await ha.async_block_till_done()
-    assert [ha.states.get(entity).state for entity in entities] == expected
+    assert [ha.states.get(entity).state for entity in entities] == ["unknown", "°F", "unknown", "off"]
+    assert all(ha.states.get(entity).attributes["assumed_state"] for entity in (unit, automatic_power, backlight))
     assert [frame[5] for frame in ble.writes] == [4, 9, 4]
 
 

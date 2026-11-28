@@ -103,6 +103,37 @@ connecting. This preserves replay for unrelated operations and lets the driver
 distinguish an untouched schedule from an ambiguous write. The built-in BLE and
 scripted transports implement this contract.
 
+## Home Assistant state policy
+
+Choose how to initialize an entity from what it represents, not its device family:
+
+| State | Initialization and updates |
+| --- | --- |
+| Device reports (fan RPM, heater alarms, pump counters) | Start `unknown`; publish device data when it arrives. A stored schedule is not a report of the active mode, and zero RPM does not identify the fan preset. |
+| Active operation without readback (LED Auto Mode, heater Mode) | Start `unknown` on setup or reload. Show the mode selected by a successful Home Assistant command as assumed, not confirmed. Keep any saved command preferences separate from current operation. |
+| Write-only configuration (display unit, protection switches) | Restore only a valid saved value and mark it assumed; otherwise start `unknown`. Driver defaults used to construct a command do not establish device state. |
+| Home Assistant-owned values (quick-dose amount, local dose totals) | Persist and restore normally. No device confirmation is expected. |
+
+`unknown` means there is no state value to publish; availability separately
+tracks whether a device is reachable. Restore entity state without re-sending
+settings. Reapplying settings to hardware is a separate policy, not state
+restoration. A command rejected before submission should leave the previous
+state alone. Where the driver can tell that a failed or cancelled write may have
+changed the device, do not treat either the old or requested value as confirmed.
+
+The active-mode rule is in place for LED Auto Mode and heater Mode. Other
+entities still have legacy behavior:
+
+- **Lights** restore their previous on/off state along with brightness and color.
+  Separate the remembered manual settings from active output before changing
+  restoration; a running schedule can change output without notifying HA.
+- **Stirrers** restore the last manual start/stop command, not actual motion.
+  That flag also controls whether a speed edit reissues a manual run. Separate
+  the displayed state from this write decision before changing restoration.
+- **VIVID III fans** restore the last preset and speed, reapply saved Auto, and
+  re-send the saved thresholds. Verify hardware retention before changing that
+  replay policy. The RPM sensor already reports actual speed independently.
+
 ## State ownership and recovery
 
 - LED mode changes, incremental schedule edits, and full replacements share a

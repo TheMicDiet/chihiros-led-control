@@ -1,8 +1,8 @@
 """Heater controls and telemetry for Home Assistant.
 
 Measured temperature/power, configured power and runtime are reported by the
-device. The shared target temperature, mode and write-only settings are
-optimistic and restored without re-sending commands.
+device. The shared target temperature and write-only settings are restored
+without re-sending commands. Active mode is only tracked for the current runtime.
 """
 
 from __future__ import annotations
@@ -270,6 +270,7 @@ class ChihirosHeaterOptimisticSwitch(ChihirosHeaterEntity, SwitchEntity, Restore
     being re-sent; otherwise the switch stays unknown until a successful write.
     """
 
+    _attr_assumed_state = True
     _unique_id_suffix = ""
     _name_suffix = ""
 
@@ -341,29 +342,23 @@ class ChihirosHeaterBacklightSwitch(ChihirosHeaterOptimisticSwitch):
         await self._client.set_backlight(enabled)
 
 
-class ChihirosHeaterModeSelect(ChihirosHeaterEntity, SelectEntity, RestoreEntity):
+class ChihirosHeaterModeSelect(ChihirosHeaterEntity, SelectEntity):
     """Select manual control or the stored schedule without rewriting setpoints.
 
-    The mode is not reported, so it is optimistic and restored across restarts.
-    Writing the shared temperature or power selects manual mode.
+    The mode is not reported and starts unknown. Writing the shared temperature
+    or power selects manual mode.
     """
 
+    _attr_assumed_state = True
     _attr_options = list(HEATER_MODES)
 
     def __init__(self, coordinator: ChihirosDataUpdateCoordinator, device: HeaterChihirosClient) -> None:
         """Initialize the mode select."""
         super().__init__(coordinator, device, "heater_mode", "Mode")
 
-    async def async_added_to_hass(self) -> None:
-        """Restore the last mode, which the device never reports back."""
-        await super().async_added_to_hass()
-        if last_state := await self.async_get_last_state():
-            if last_state.state in HEATER_MODES:
-                self.coordinator.async_set_heater_mode(last_state.state)
-
     @property
     def current_option(self) -> str | None:
-        """Return the last written or restored mode, or None if unknown."""
+        """Return the last commanded mode, or None if unknown."""
         return self.coordinator.heater_mode
 
     async def async_select_option(self, option: str) -> None:
@@ -385,6 +380,7 @@ class ChihirosHeaterTemperatureUnitSelect(ChihirosHeaterEntity, SelectEntity, Re
     instance, so this setting only changes what the device itself displays.
     """
 
+    _attr_assumed_state = True
     _attr_options = [UnitOfTemperature.CELSIUS, UnitOfTemperature.FAHRENHEIT]
     _attr_entity_category = EntityCategory.CONFIG
 

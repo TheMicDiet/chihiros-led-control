@@ -89,6 +89,8 @@ class ChihirosAutoManualSwitch(
 ):
     """Switch to toggle between auto and manual mode."""
 
+    _attr_assumed_state = True
+
     def __init__(
         self,
         coordinator: ChihirosDataUpdateCoordinator,
@@ -135,6 +137,7 @@ class ChihirosVivid3Switch(SwitchEntity, RestoreEntity):
     without being re-sent; otherwise the switch stays unknown until a successful write.
     """
 
+    _attr_assumed_state = True
     _attr_should_poll = False
 
     def __init__(

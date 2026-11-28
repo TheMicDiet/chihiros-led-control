@@ -50,8 +50,8 @@ ATTR_HEATER_ALARM_BITS = "heater_alarm_bits"
 
 DOSING_STATUS_INTERVAL = timedelta(minutes=5)
 
-# The heater never reports its mode, so the integration tracks writes and
-# restores the selection across restarts. Both modes share one setpoint pair.
+# The heater does not report its active mode. Track mode writes only for the
+# current runtime. Both modes share one setpoint pair.
 HEATER_MODE_MANUAL = "manual"
 HEATER_MODE_AUTO = "auto"
 HEATER_MODES: tuple[str, ...] = (HEATER_MODE_MANUAL, HEATER_MODE_AUTO)
@@ -100,7 +100,7 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
 
     @property
     def heater_mode(self) -> str | None:
-        """Return the last written or restored heater mode, or None if unknown."""
+        """Return the last successfully commanded heater mode, or None if unknown."""
         return self._heater_mode
 
     @callback
