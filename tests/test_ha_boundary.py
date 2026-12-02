@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import socket
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
@@ -39,12 +40,16 @@ pytestmark = [pytest.mark.homeassistant, pytest.mark.integration]
 DOMAIN = "chihiros"
 
 
-@pytest.fixture
-async def ha(tmp_path: Path) -> AsyncIterator[HomeAssistant]:
+@asynccontextmanager
+async def _running_ha(
+    config_dir: Path, peripheral: tuple[str, str, ScriptedResponder] | None = None
+) -> AsyncIterator[HomeAssistant]:
     """Run real HA with its loader, services, config entries and disk storage."""
-    repo = Path(__file__).resolve().parents[1]
-    (tmp_path / "custom_components").symlink_to(repo / "custom_components", target_is_directory=True)
-    hass = HomeAssistant(str(tmp_path))
+    components = config_dir / "custom_components"
+    if not components.exists():
+        repo = Path(__file__).resolve().parents[1]
+        components.symlink_to(repo / "custom_components", target_is_directory=True)
+    hass = HomeAssistant(str(config_dir))
     hass.config.skip_pip = True
     setup_loader(hass)
     try:
@@ -55,6 +60,11 @@ async def ha(tmp_path: Path) -> AsyncIterator[HomeAssistant]:
         hass.config_entries = ConfigEntries(hass, config)
         await async_load_base_functionality(hass)
         await async_process_ha_core_config(hass, {})
+        if peripheral is not None:
+            assert await async_setup_component(hass, "bluetooth", config)
+            adapter = PeripheralProxy()
+            async_register_scanner(hass, adapter)
+            adapter.advertise(*peripheral)
         assert await async_setup_component(hass, DOMAIN, config)
         await hass.async_start()
         await hass.async_block_till_done()
@@ -64,6 +74,13 @@ async def ha(tmp_path: Path) -> AsyncIterator[HomeAssistant]:
             if entry.state is ConfigEntryState.LOADED:
                 await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_stop(force=True)
+
+
+@pytest.fixture
+async def ha(tmp_path: Path) -> AsyncIterator[HomeAssistant]:
+    """Run a fresh Home Assistant instance for an integration journey."""
+    async with _running_ha(tmp_path) as hass:
+        yield hass
 
 
 async def _add_device(hass: HomeAssistant, address: str, **options: int) -> ConfigEntry:
@@ -137,8 +154,8 @@ async def test_light_curve_manual_override_and_unload(ha: HomeAssistant, proxy: 
     assert not ha.services.has_service(DOMAIN, "set_auto_curve")
 
 
-async def test_auto_mode_unknown_on_setup_and_reload(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """A stored schedule doesn't confirm which mode is active after setup or reload."""
+async def test_auto_mode_restores_command_but_not_schedule_inference(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Stored points don't establish the mode; the last command survives reload without replay."""
     ble = ScriptedResponder()
     snapshot = bytes.fromhex(
         "5b 15 30 00 01 fe 01 0c 0b 02 04 04 16 09 00 01 3b 02 04 02 16 00 01 0c 0b "
@@ -161,12 +178,39 @@ async def test_auto_mode_unknown_on_setup_and_reload(ha: HomeAssistant, proxy: P
     assert await ha.config_entries.async_reload(entry.entry_id)
     await ha.async_block_till_done()
     assert ha.states.get(schedule).attributes["points"][0]["time"] == "09:00"
-    assert ha.states.is_state(auto, "unknown")
+    assert ha.states.is_state(auto, "on")
+    assert ha.states.get(auto).attributes["assumed_state"] is True
     assert [frame[5] for frame in ble.writes] == [4, 9, 4]
 
     await _call(ha, "switch", "turn_off", entity_id=auto)
     assert _payloads(ble, 5) == ["0b ff ff"]
     assert ha.states.is_state(auto, "off")
+
+    # The clock write fails before the mode frame can be sent.
+    ble.expect(90, 9, fail=True)
+    with pytest.raises(BleakError, match="scripted write failure"):
+        await _call(ha, "switch", "turn_on", entity_id=auto)
+    assert _payloads(ble, 5) == ["0b ff ff"]
+    assert ha.states.is_state(auto, "off")
+
+
+async def test_auto_mode_restores_after_home_assistant_restart(tmp_path: Path) -> None:
+    """A new HA instance reads the mode command from disk without replaying it."""
+    ble = ScriptedResponder()
+    peripheral = (LIGHT, "DYNW60-test", ble)
+    async with _running_ha(tmp_path, peripheral) as ha:
+        entry = await _add_device(ha, LIGHT)
+        auto = _entity(ha, entry, "switch", "auto_mode")
+        await _call(ha, "switch", "turn_on", entity_id=auto)
+        assert ha.states.is_state(auto, "on")
+        entry_id = entry.entry_id
+
+    ble.writes.clear()
+    async with _running_ha(tmp_path, peripheral) as ha:
+        assert ha.config_entries.async_get_entry(entry_id).state is ConfigEntryState.LOADED
+        assert ha.states.is_state(auto, "on")
+        assert ha.states.get(auto).attributes["assumed_state"] is True
+        assert [frame[5] for frame in ble.writes] == [4, 9, 4]
 
 
 async def test_white_light_scene_service_rejects_duplicate_weekdays_before_replacing(
@@ -201,16 +245,22 @@ async def test_partial_curve_failure_is_reported_and_cleaned_up(ha: HomeAssistan
     proxy.advertise(LIGHT, "DYRGBV-test", ble)
     entry = await _add_device(ha, LIGHT)
     auto = _entity(ha, entry, "switch", "auto_mode")
+    await _call(ha, "switch", "turn_off", entity_id=auto)
     original = list(ble.writes)
     with pytest.raises(HomeAssistantError, match="level must be between 0 and 100"):
         await _call(ha, DOMAIN, "set_auto_curve", entry_id=entry.entry_id, curve={"2": [[480, 101]]})
     assert ble.writes == original
+    assert ha.states.is_state(auto, "off")
 
     ble.expect(90, 6, [2, 17], fail=True)
     with pytest.raises(HomeAssistantError, match="previous curve may be lost"):
         await _call(ha, DOMAIN, "set_auto_curve", entry_id=entry.entry_id, curve={"2": [[480, 50], [510, 100]]})
     assert _payloads(ble, 6) == ["02 10 64", "02 11 c8"] * 3
     assert _payloads(ble, 5)[-1] == "05 ff ff"  # custom curve reset, not an auto-mode switch
+    assert ha.states.is_state(auto, "unknown")
+
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
     assert ha.states.is_state(auto, "unknown")
 
 
@@ -306,8 +356,8 @@ async def test_vivid_switches_restore_only_known_states(ha: HomeAssistant, proxy
     assert _payloads(ble, 5) == []  # Fan threshold restoration uses a separate command.
 
 
-async def test_heater_restores_settings_but_not_active_mode(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """A reload restores assumed configuration but never claims the active mode."""
+async def test_heater_restores_assumed_settings_and_commanded_mode(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Restore the last commanded mode and write-only settings without BLE writes."""
     ble = ScriptedResponder()
     proxy.advertise(HEATER, "DYHET-test", ble)
     entry = await _add_device(ha, HEATER)
@@ -329,9 +379,16 @@ async def test_heater_restores_settings_but_not_active_mode(ha: HomeAssistant, p
     ble.writes.clear()
     assert await ha.config_entries.async_reload(entry.entry_id)
     await ha.async_block_till_done()
-    assert [ha.states.get(entity).state for entity in entities] == ["unknown", "°F", "unknown", "off"]
-    assert all(ha.states.get(entity).attributes["assumed_state"] for entity in (unit, automatic_power, backlight))
+    assert [ha.states.get(entity).state for entity in entities] == ["auto", "°F", "unknown", "off"]
+    assert all(ha.states.get(entity).attributes["assumed_state"] for entity in entities)
     assert [frame[5] for frame in ble.writes] == [4, 9, 4]
+
+    power = _entity(ha, entry, "number", "heater_power")
+    ble.expect(90, 43, fail=True)
+    with pytest.raises(HomeAssistantError, match="Failed to set"):
+        await _call(ha, "number", "set_value", entity_id=power, value=400)
+    assert _payloads(ble, 5) == ["0b ff ff"] * 3
+    assert ha.states.is_state(mode, "unknown")
 
 
 async def test_heater_measurement_and_configured_power_are_independent(

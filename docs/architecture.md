@@ -92,15 +92,16 @@ to clear partial programming. Even a rejected GATT write may have reached the
 device; if cleanup also fails, the hardware contents remain uncertain.
 
 **Custom Python transports:** Ordinary commands still call `send(frames, *,
-attempts, notification_wait)`. To support LED schedule edits, controller changes
-and Lite replay batches, implement `ScheduleTransport.send` (see
-`chihiros_led_control.transport`): accept the optional `boundary=None` keyword.
+attempts, notification_wait)`. To support LED schedule edits, controller changes,
+Lite replay batches, and clients subscribed to mode uncertainty, implement
+`ScheduleTransport.send` (see `chihiros_led_control.transport`): accept the
+optional `boundary=None` keyword.
 When provided, use `boundary.prelude` instead of the usual prelude on every new
 connection for this batch. After local checks, call `boundary.before_write()`
 synchronously just before submitting `frames[boundary.index]` on each attempt.
 The zero-based index excludes prelude frames. Do not notify while queued or
 connecting. This preserves replay for unrelated operations and lets the driver
-distinguish an untouched schedule from an ambiguous write. The built-in BLE and
+distinguish a pre-submission error from an ambiguous write. The built-in BLE and
 scripted transports implement this contract.
 
 ## Home Assistant state policy
@@ -110,19 +111,21 @@ Choose how to initialize an entity from what it represents, not its device famil
 | State | Initialization and updates |
 | --- | --- |
 | Device reports (fan RPM, heater alarms, pump counters) | Start `unknown`; publish device data when it arrives. A stored schedule is not a report of the active mode, and zero RPM does not identify the fan preset. |
-| Active operation without readback (LED Auto Mode, heater Mode) | Start `unknown` on setup or reload. Show the mode selected by a successful Home Assistant command as assumed, not confirmed. Keep any saved command preferences separate from current operation. |
+| Active operation without readback (LED Auto Mode, heater Mode) | Restore the last successfully commanded mode as assumed; start `unknown` without one. Never infer mode from settings, schedule points, or a driver default. |
 | Write-only configuration (display unit, protection switches) | Restore only a valid saved value and mark it assumed; otherwise start `unknown`. Driver defaults used to construct a command do not establish device state. |
 | Home Assistant-owned values (quick-dose amount, local dose totals) | Persist and restore normally. No device confirmation is expected. |
 
 `unknown` means there is no state value to publish; availability separately
 tracks whether a device is reachable. Restore entity state without re-sending
 settings. Reapplying settings to hardware is a separate policy, not state
-restoration. A command rejected before submission should leave the previous
-state alone. Where the driver can tell that a failed or cancelled write may have
-changed the device, do not treat either the old or requested value as confirmed.
+restoration. Home Assistant keeps mode history per config entry, independent of
+entity state and the driver's schedule replay state. This avoids treating a
+legacy displayed default as a successful command. A failure before a possibly
+mode-changing frame leaves that history intact. A failure or cancellation after
+one may have been submitted clears the history and shows `unknown` until the
+next successful mode command.
 
-The active-mode rule is in place for LED Auto Mode and heater Mode. Other
-entities still have legacy behavior:
+Other entities still have legacy behavior:
 
 - **Lights** restore their previous on/off state along with brightness and color.
   Separate the remembered manual settings from active output before changing

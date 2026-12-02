@@ -77,6 +77,9 @@ class BaseChihirosClient(Protocol):
     def add_notification_callback(self, callback: NotificationCallback) -> Callable[[], None]:
         """Register a parsed notification callback."""
 
+    def add_mode_uncertainty_callback(self, callback: Callable[[], None]) -> Callable[[], None]:
+        """Subscribe to failed commands that may have changed LED or heater mode."""
+
     async def query_status(self) -> None:
         """Request the latest status snapshot."""
 

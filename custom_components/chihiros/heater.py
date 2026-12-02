@@ -1,8 +1,8 @@
 """Heater controls and telemetry for Home Assistant.
 
 Measured temperature/power, configured power and runtime are reported by the
-device. The shared target temperature and write-only settings are restored
-without re-sending commands. Active mode is only tracked for the current runtime.
+device. The last commanded mode, shared target temperature and write-only
+settings are restored as assumptions without re-sending commands.
 """
 
 from __future__ import annotations
@@ -27,9 +27,9 @@ from homeassistant.util.unit_conversion import TemperatureConverter
 from .coordinator import (
     ATTR_HEATER_ALARM_BITS,
     ATTR_HEATER_ALARMS,
-    HEATER_MODE_AUTO,
-    HEATER_MODE_MANUAL,
-    HEATER_MODES,
+    MODE_AUTO,
+    MODE_MANUAL,
+    MODES,
     ChihirosDataUpdateCoordinator,
 )
 from .entity import chihiros_device_info, chihiros_entity_name, chihiros_unique_id
@@ -188,8 +188,8 @@ class ChihirosHeaterTemperatureNumber(ChihirosHeaterNumber):
 
     async def _async_write_value(self, value: float) -> None:
         """Set the target temperature (the client switches to manual mode)."""
-        await self._client.set_temperature(value)
-        self.coordinator.async_set_heater_mode(HEATER_MODE_MANUAL)
+        async with self.coordinator.async_mode_command(MODE_MANUAL):
+            await self._client.set_temperature(value)
 
 
 class ChihirosHeaterPowerNumber(ChihirosHeaterNumber):
@@ -215,8 +215,8 @@ class ChihirosHeaterPowerNumber(ChihirosHeaterNumber):
 
     async def _async_write_value(self, value: float) -> None:
         """Set the manual power (the client switches to manual mode)."""
-        await self._client.set_power(int(value))
-        self.coordinator.async_set_heater_mode(HEATER_MODE_MANUAL)
+        async with self.coordinator.async_mode_command(MODE_MANUAL):
+            await self._client.set_power(int(value))
 
 
 class ChihirosHeaterProtectorNumber(ChihirosHeaterNumber):
@@ -345,12 +345,12 @@ class ChihirosHeaterBacklightSwitch(ChihirosHeaterOptimisticSwitch):
 class ChihirosHeaterModeSelect(ChihirosHeaterEntity, SelectEntity):
     """Select manual control or the stored schedule without rewriting setpoints.
 
-    The mode is not reported and starts unknown. Writing the shared temperature
-    or power selects manual mode.
+    The device does not report its active mode, so show the last commanded mode.
+    Writing the shared temperature or power selects manual mode.
     """
 
     _attr_assumed_state = True
-    _attr_options = list(HEATER_MODES)
+    _attr_options = list(MODES)
 
     def __init__(self, coordinator: ChihirosDataUpdateCoordinator, device: HeaterChihirosClient) -> None:
         """Initialize the mode select."""
@@ -359,18 +359,18 @@ class ChihirosHeaterModeSelect(ChihirosHeaterEntity, SelectEntity):
     @property
     def current_option(self) -> str | None:
         """Return the last commanded mode, or None if unknown."""
-        return self.coordinator.heater_mode
+        return self.coordinator.commanded_mode
 
     async def async_select_option(self, option: str) -> None:
         """Switch the heater to manual mode or apply its stored auto schedule."""
         try:
-            if option == HEATER_MODE_AUTO:
-                await self._client.set_auto_mode()
-            else:
-                await self._client.set_manual_mode()
+            async with self.coordinator.async_mode_command(option):
+                if option == MODE_AUTO:
+                    await self._client.set_auto_mode()
+                else:
+                    await self._client.set_manual_mode()
         except Exception as ex:
             raise HomeAssistantError(f"Failed to set {self._attr_name}") from ex
-        self.coordinator.async_set_heater_mode(option)
 
 
 class ChihirosHeaterTemperatureUnitSelect(ChihirosHeaterEntity, SelectEntity, RestoreEntity):

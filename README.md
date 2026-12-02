@@ -151,11 +151,12 @@ and curve replacements select their respective auto controller and update the
 `Auto Mode` switch after a successful write. After incremental edits, enable
 the switch to run the stored schedule.
 
-The `Auto Mode` switch is `unknown` after Home Assistant starts or the
-integration reloads, even when the Schedule sensor shows stored points. The
-integration cannot read the lamp's active mode. The switch reflects the last
-successful Home Assistant command that selected auto or manual mode since setup,
-and is marked as assumed.
+The `Auto Mode` switch shows the last mode successfully commanded from Home
+Assistant and restores it as **assumed** after a restart or reload. Restoring
+it doesn't send a mode command to the lamp. The switch is `unknown` if no
+successful command is saved or if a later command failed after it may have
+changed the mode. Stored schedule points don't indicate the active mode, and
+changes made outside Home Assistant aren't reflected in this switch.
 
 The VIVID III **Temperature Protection** and **Indicator LED** switches restore
 Home Assistant's last known values as assumptions, without sending commands.
@@ -349,9 +350,10 @@ Heaters expose the controls of the vendor app as ordinary entities:
 - **Reset runtime** (button) — zeroes the runtime counter after cleaning the
   heating tube (the app warns to clean past ~1944 h).
 
-The heater does not report its active **Mode**. Like LED Auto Mode, it starts
-`unknown` after Home Assistant starts or reloads the integration. It reflects the
-last successful command that selected a mode since setup and is marked as assumed.
+The heater does not report its active **Mode**. Like LED Auto Mode, it restores
+the last successfully commanded mode as **assumed**, without sending it to the
+heater. Until there's a saved successful command, or if a later failed write may
+have changed the mode, it shows `unknown`.
 
 **Automatic power increase**, **Backlight**, and **Temperature unit** are
 write-only settings. Home Assistant restores their last known values as

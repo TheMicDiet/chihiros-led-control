@@ -168,18 +168,21 @@ class ChihirosDevice(BaseChihirosDevice):
         """Only a possibly submitted reset can justify clearing the previous schedule."""
         started = False
 
-        def before_reset() -> None:
-            nonlocal started
-            started = True
-            self._start_schedule_edit(controller_mode)
+        with self._observe_mode_write() as mark_submitted:
 
-        try:
-            await self._send_command(frames, 3, boundary=self._schedule_boundary(reset_index, before_reset))
-        except (Exception, asyncio.CancelledError) as ex:
-            if not started:
+            def before_reset() -> None:
+                nonlocal started
+                started = True
+                mark_submitted()
+                self._start_schedule_edit(controller_mode)
+
+            try:
+                await self._send_command(frames, 3, boundary=self._schedule_boundary(reset_index, before_reset))
+            except (Exception, asyncio.CancelledError) as ex:
+                if not started:
+                    raise
+                await self._finish_schedule_cleanup(ex)
                 raise
-            await self._finish_schedule_cleanup(ex)
-            raise
 
     def _replay_schedule(self) -> list[bytes]:
         """Rebuild fresh message IDs for authoritative wire payloads."""
@@ -317,7 +320,8 @@ class ChihirosDevice(BaseChihirosDevice):
             ),
         ]
         async with self._schedule_lock:
-            await self._send_command(commands_to_send, 3)
+            with self._observe_mode_write() as mark_submitted:
+                await self._send_command(commands_to_send, 3, boundary=self._mode_write_boundary(mark_submitted))
             self._auto_mode = False
 
     def _primary_schedule_color(self) -> str:
@@ -570,10 +574,13 @@ class ChihirosDevice(BaseChihirosDevice):
     ) -> None:
         """Sync time and enable scenes or explicitly selected custom curves."""
         async with self._schedule_lock:
-            await self._enable_auto_mode_locked(timestamp, controller_mode or self._controller_mode)
+            with self._observe_mode_write() as mark_submitted:
+                await self._enable_auto_mode_locked(timestamp, controller_mode or self._controller_mode, mark_submitted)
             self._auto_mode = True
 
-    async def _enable_auto_mode_locked(self, timestamp: datetime | None, mode: LedControllerMode) -> None:
+    async def _enable_auto_mode_locked(
+        self, timestamp: datetime | None, mode: LedControllerMode, mark_submitted: Callable[[], None]
+    ) -> None:
         """Enable the requested controller without changing replay state during setup."""
         if mode is LedControllerMode.SCENE:
             self._validate_scene_support()
@@ -582,15 +589,21 @@ class ChihirosDevice(BaseChihirosDevice):
             switch = commands.create_switch_to_auto_mode_command
         time_cmd = commands.create_set_time_command(self.get_next_msg_id(), timestamp or self._device_time())
         if mode is not self._controller_mode:
-            boundary = self._schedule_boundary(1, lambda: self._start_schedule_edit(mode))
+
+            def before_switch() -> None:
+                mark_submitted()
+                self._start_schedule_edit(mode)
+
+            boundary = self._schedule_boundary(1, before_switch)
             await self._send_command([time_cmd, switch(self.get_next_msg_id())], 3, boundary=boundary)
         elif self._should_replay_owned_schedule():
             # Replaying our own schedule never invalidates it, even on a failed write.
             frames = [time_cmd, *self._schedule_setup(), *self._replay_schedule()]
-            await self._send_command(frames, 3, boundary=self._schedule_boundary(1, lambda: None))
+            await self._send_command(frames, 3, boundary=self._schedule_boundary(1, mark_submitted))
         else:
             await self._send_command(time_cmd, 3)
-            await self._send_command(switch(self.get_next_msg_id()), 3)
+            mode_cmd = switch(self.get_next_msg_id())
+            await self._send_command(mode_cmd, 3, boundary=self._mode_write_boundary(mark_submitted))
 
     def _should_replay_owned_schedule(self) -> bool:
         """Return whether Lite initialization can replay an authoritative schedule."""
@@ -602,7 +615,8 @@ class ChihirosDevice(BaseChihirosDevice):
         """Switch to manual mode without changing brightness."""
         async with self._schedule_lock:
             cmd = commands.create_switch_to_manual_mode_command(self.get_next_msg_id())
-            await self._send_command(cmd, 3)
+            with self._observe_mode_write() as mark_submitted:
+                await self._send_command(cmd, 3, boundary=self._mode_write_boundary(mark_submitted))
             self._auto_mode = False
 
 
