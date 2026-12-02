@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth.passive_update_coordinator import PassiveBluetoothDataUpdateCoordinator
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.storage import Store
 
+from .const import DOMAIN
 from .runtime import BaseChihirosClient
+from .vendor.chihiros_led_control.models import DeviceKind
 from .vendor.chihiros_led_control.protocol.heater import heater_alarm_names
 from .vendor.chihiros_led_control.protocol.notifications import (
     DosingDailyNotification,
@@ -50,11 +56,14 @@ ATTR_HEATER_ALARM_BITS = "heater_alarm_bits"
 
 DOSING_STATUS_INTERVAL = timedelta(minutes=5)
 
-# The heater never reports its mode, so the integration tracks writes and
-# restores the selection across restarts. Both modes share one setpoint pair.
-HEATER_MODE_MANUAL = "manual"
-HEATER_MODE_AUTO = "auto"
-HEATER_MODES: tuple[str, ...] = (HEATER_MODE_MANUAL, HEATER_MODE_AUTO)
+MODE_MANUAL = "manual"
+MODE_AUTO = "auto"
+MODES = (MODE_MANUAL, MODE_AUTO)
+
+
+def commanded_mode_store(hass: HomeAssistant, entry_id: str) -> Store[str | None]:
+    """Store mode commands separately from legacy entity state and driver defaults."""
+    return Store(hass, 1, f"{DOMAIN}.commanded_mode.{entry_id}", atomic_writes=True)
 
 
 class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
@@ -70,8 +79,11 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
         """Initialize."""
         self.api: BaseChihirosClient = client
         self.data: dict[str, Any] = {}
-        self._auto_mode = False
-        self._heater_mode = HEATER_MODE_MANUAL
+        self.commanded_mode: str | None = None
+        self._mode_store: Store[str | None] | None = None
+        self._mode_dirty = False
+        self._mode_lock = asyncio.Lock()
+        self._remove_mode_callback: Callable[[], None] | None = None
         self._closed = False
         self.always_available = always_available
         self._remove_notification_callback = client.add_notification_callback(self._queue_notification)
@@ -84,32 +96,45 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
             bluetooth.BluetoothScanningMode.ACTIVE,
         )
 
-    @property
-    def auto_mode(self) -> bool:
-        """Return whether the device is currently assumed to be in auto mode."""
-        return self._auto_mode
+    async def async_load_commanded_mode(self, entry_id: str) -> None:
+        """Load only a mode recorded from a successful command, without replaying it."""
+        if self.api.device_kind not in (DeviceKind.LED, DeviceKind.HEATER):
+            return
+        self._mode_store = commanded_mode_store(self.hass, entry_id)
+        self._remove_mode_callback = self.api.add_mode_uncertainty_callback(self._async_invalidate_commanded_mode)
+        try:
+            saved = await self._mode_store.async_load()
+        except HomeAssistantError:
+            _LOGGER.warning("%s: Could not restore the last commanded mode", self.address, exc_info=True)
+            return
+        if saved in MODES:
+            self.commanded_mode = saved
+
+    @asynccontextmanager
+    async def async_mode_command(self, mode: str) -> AsyncIterator[None]:
+        """Record a successful command in write order and let the driver flag uncertainty."""
+        if mode not in MODES:
+            raise ValueError(f"Unknown Chihiros mode: {mode}")
+        async with self._mode_lock:
+            if self._closed:
+                raise HomeAssistantError("Chihiros device is unloading")
+            yield
+            self._async_set_commanded_mode(mode)
 
     @callback
-    def async_set_auto_mode(self, enabled: bool) -> None:
-        """Update the assumed auto/manual mode and notify entities."""
-        if self._auto_mode == enabled:
-            return
-        self._auto_mode = enabled
-        self.async_update_listeners()
-
-    @property
-    def heater_mode(self) -> str:
-        """Return the heater mode the integration last wrote or restored."""
-        return self._heater_mode
+    def _async_invalidate_commanded_mode(self) -> None:
+        """Forget the assumed mode if a failed command may have changed it."""
+        self._async_set_commanded_mode(None)
 
     @callback
-    def async_set_heater_mode(self, heater_mode: str) -> None:
-        """Update the tracked heater mode and notify entities."""
-        if heater_mode not in HEATER_MODES:
-            raise ValueError(f"Unknown heater mode: {heater_mode}")
-        if self._heater_mode == heater_mode:
+    def _async_set_commanded_mode(self, mode: str | None) -> None:
+        """Update and persist the assumed mode without writing to the device."""
+        if self.commanded_mode == mode:
             return
-        self._heater_mode = heater_mode
+        self.commanded_mode = mode
+        if self._mode_store is not None:
+            self._mode_dirty = True
+            self._mode_store.async_delay_save(lambda: self.commanded_mode)
         self.async_update_listeners()
 
     async def async_request_status(self) -> None:
@@ -140,8 +165,8 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
         except Exception:
             _LOGGER.debug("%s: Failed to refresh dosing counters", self.address, exc_info=True)
 
-    def async_close(self) -> None:
-        """Remove callbacks held by this coordinator."""
+    async def async_close(self) -> None:
+        """Remove callbacks and flush the last mode before the entry can reload."""
         self._closed = True
         if self._remove_dosing_refresh is not None:
             self._remove_dosing_refresh()
@@ -150,6 +175,11 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
             self._remove_bluetooth_callback()
             self._remove_bluetooth_callback = None
         self._remove_notification_callback()
+        async with self._mode_lock:
+            if self._remove_mode_callback is not None:
+                self._remove_mode_callback()
+            if self._mode_store is not None and self._mode_dirty:
+                await self._mode_store.async_save(self.commanded_mode)
 
     def _queue_notification(self, notification: ParsedNotification) -> None:
         """Queue notification handling on the Home Assistant event loop."""

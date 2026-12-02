@@ -47,6 +47,10 @@ class FakeBaseDevice:
 
         return remove_callback
 
+    def add_mode_uncertainty_callback(self, callback: Callable[[], None]) -> Callable[[], None]:
+        """Fake mode changes never partially fail, so there is nothing to report."""
+        return lambda: None
+
     async def disconnect(self) -> None:
         await asyncio.sleep(0)
 

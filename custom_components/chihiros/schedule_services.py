@@ -11,6 +11,7 @@ from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import DOMAIN
+from .coordinator import MODE_AUTO
 from .models import ChihirosData
 from .runtime import is_device_kind
 from .service_utils import DEVICE_SELECTOR_SCHEMA, resolve_service_device
@@ -113,8 +114,8 @@ async def _async_set_schedule_service(call: ServiceCall) -> None:
     data = resolve_service_device(call.hass, call.data)
     ensure_light_device(data)
     validate_schedule_periods(data, call.data[ATTR_PERIODS])
-    await async_replace_schedule(data, call.data[ATTR_PERIODS])
-    data.coordinator.async_set_auto_mode(True)
+    async with data.coordinator.async_mode_command(MODE_AUTO):
+        await async_replace_schedule(data, call.data[ATTR_PERIODS])
     await async_refresh_status(data)
 
 
@@ -142,8 +143,8 @@ async def _async_set_auto_curve_service(call: ServiceCall) -> None:
         for channel, channel_points in curve.items()
         for minutes, level in channel_points
     ]
-    await _async_write_auto_curve(data, points)
-    data.coordinator.async_set_auto_mode(True)
+    async with data.coordinator.async_mode_command(MODE_AUTO):
+        await _async_write_auto_curve(data, points)
     await async_refresh_status(data)
 
 

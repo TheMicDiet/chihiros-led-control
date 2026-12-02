@@ -9,7 +9,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
 from .const import CONF_MASTER_ADDRESS, DOMAIN
-from .coordinator import ChihirosDataUpdateCoordinator
+from .coordinator import ChihirosDataUpdateCoordinator, commanded_mode_store
 from .dosing import (
     DosingCalibrationTracker,
     DosingDailyTotals,
@@ -53,7 +53,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             runtime.address,
             always_available=runtime.always_available,
         )
-        cleanup.callback(coordinator.async_close)
+        cleanup.push_async_callback(coordinator.async_close)
+        await coordinator.async_load_commanded_mode(entry.entry_id)
         coordinator.async_start_bluetooth()
         data = await _async_create_entry_data(hass, entry, coordinator, cleanup)
         hass.data.setdefault(DOMAIN, {})[entry.entry_id] = data
@@ -107,12 +108,17 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         chihiros_data: ChihirosData = hass.data[DOMAIN].pop(entry.entry_id)
-        chihiros_data.coordinator.async_close()
+        await chihiros_data.coordinator.async_close()
         if isinstance(chihiros_data, DosingChihirosData):
             chihiros_data.dosing_totals.async_close()
         _async_update_services(hass)
         await chihiros_data.device.disconnect()
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Discard mode history when the device is removed, not on reload."""
+    await commanded_mode_store(hass, entry.entry_id).async_remove()
 
 
 def _async_update_services(hass: HomeAssistant) -> None:

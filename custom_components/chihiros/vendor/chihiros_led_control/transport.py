@@ -75,7 +75,7 @@ class ChihirosTransport(Protocol):
 
 
 class ScheduleTransport(ChihirosTransport, Protocol):
-    """Transport extension for LED commands that need to observe a schedule-changing write."""
+    """Transport extension for observing a schedule- or mode-changing write."""
 
     async def send(
         self, frames: Sequence[bytes], *, attempts: int, notification_wait: float, boundary: WriteBoundary | None = None

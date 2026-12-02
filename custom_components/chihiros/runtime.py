@@ -77,6 +77,9 @@ class BaseChihirosClient(Protocol):
     def add_notification_callback(self, callback: NotificationCallback) -> Callable[[], None]:
         """Register a parsed notification callback."""
 
+    def add_mode_uncertainty_callback(self, callback: Callable[[], None]) -> Callable[[], None]:
+        """Subscribe to failed commands that may have changed LED or heater mode."""
+
     async def query_status(self) -> None:
         """Request the latest status snapshot."""
 
@@ -114,14 +117,6 @@ class LedChihirosClient(BaseChihirosClient, Protocol):
     @property
     def fan_stop_temp(self) -> int:
         """Return the fan stop temperature."""
-
-    @property
-    def temp_protect(self) -> bool:
-        """Return whether temperature protection is enabled."""
-
-    @property
-    def bluetooth_led(self) -> bool:
-        """Return whether the indicator LED is enabled."""
 
     async def set_brightness(self, brightness: int | Sequence[int] | Mapping[str | int, int]) -> None: ...
 
@@ -270,12 +265,6 @@ class HeaterChihirosClient(BaseChihirosClient, Protocol):
 
     @property
     def heating_time_seconds(self) -> int | None: ...
-
-    @property
-    def automatic_power(self) -> bool: ...
-
-    @property
-    def is_celsius(self) -> bool: ...
 
     @property
     def backlight(self) -> bool | None: ...

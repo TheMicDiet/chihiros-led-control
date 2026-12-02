@@ -24,7 +24,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import DOMAIN
-from .coordinator import ChihirosDataUpdateCoordinator
+from .coordinator import MODE_MANUAL, ChihirosDataUpdateCoordinator
 from .entity import chihiros_device_info, chihiros_entity_name, chihiros_unique_id
 from .models import ChihirosData
 from .runtime import LedChihirosClient, is_device_kind
@@ -167,10 +167,10 @@ class ChihirosLightEntity(
     async def _set_entity_brightness(self, brightness: int) -> None:
         """Set brightness and raise on BLE failure."""
         try:
-            await self._device.set_brightness({self._color: brightness})
+            async with self.coordinator.async_mode_command(MODE_MANUAL):
+                await self._device.set_brightness({self._color: brightness})
         except Exception as ex:
             raise HomeAssistantError(f"Failed to set brightness for {self.name}") from ex
-        self.coordinator.async_set_auto_mode(False)
 
 
 class ChihirosRGBLightEntity(
@@ -285,12 +285,12 @@ class ChihirosRGBLightEntity(
         _LOGGER.debug("Turning off: %s", self.name)
         channels = dict.fromkeys(self._device.colors, 0)
         try:
-            await self._device.set_brightness(channels)
+            async with self.coordinator.async_mode_command(MODE_MANUAL):
+                await self._device.set_brightness(channels)
         except Exception as ex:
             raise HomeAssistantError(f"Failed to turn off {self.name}") from ex
         self._attr_is_on = False
         # Keep _attr_brightness at its last level so toggling back on restores it.
-        self.coordinator.async_set_auto_mode(False)
         self.schedule_update_ha_state()
         _LOGGER.debug("Turned off: %s", self.name)
 
@@ -323,7 +323,7 @@ class ChihirosRGBLightEntity(
 
         _LOGGER.debug("Setting RGB brightness on %s: %s", self.name, channels)
         try:
-            await self._device.set_brightness(channels)
+            async with self.coordinator.async_mode_command(MODE_MANUAL):
+                await self._device.set_brightness(channels)
         except Exception as ex:
             raise HomeAssistantError(f"Failed to set brightness for {self.name}") from ex
-        self.coordinator.async_set_auto_mode(False)

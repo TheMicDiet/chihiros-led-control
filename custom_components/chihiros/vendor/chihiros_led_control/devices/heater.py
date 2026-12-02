@@ -16,7 +16,7 @@ from ..protocol.notifications import (
     ParsedNotification,
 )
 from ..registry import HEATER
-from ..transport import BATCH_WRITE_DELAY, ChihirosTransport
+from ..transport import BATCH_WRITE_DELAY, ChihirosTransport, WriteBoundary
 from .base import COMMAND_NOTIFICATION_WAIT, STATUS_NOTIFICATION_WAIT, BaseChihirosDevice, DeviceClock
 
 
@@ -146,16 +146,23 @@ class ChihirosHeater(BaseChihirosDevice):
             start = _temperature_tenths(self._setting_temperature)
             await self.query_status()
             direction = 1 if target >= start else -1
-            for step in range(start + direction, target, direction):
-                await self._set_manual_state_locked(step / 10, self._power_watts, notification_wait=BATCH_WRITE_DELAY)
-            await self._set_manual_state_locked(temperature_c, self._power_watts)
+            with self._observe_mode_write() as mark_submitted:
+                boundary = self._mode_write_boundary(mark_submitted)
+                for step in range(start + direction, target, direction):
+                    await self._set_manual_state_locked(
+                        step / 10, self._power_watts, notification_wait=BATCH_WRITE_DELAY, boundary=boundary
+                    )
+                await self._set_manual_state_locked(temperature_c, self._power_watts, boundary=boundary)
 
     async def set_power(self, power_watts: int) -> None:
         """Switch to manual mode and set the power in watts."""
         async with self._state_lock:
             commands.encode_heater_power_watts(power_watts)
             await self.query_status()
-            await self._set_manual_state_locked(self._setting_temperature, power_watts)
+            with self._observe_mode_write() as mark_submitted:
+                await self._set_manual_state_locked(
+                    self._setting_temperature, power_watts, boundary=self._mode_write_boundary(mark_submitted)
+                )
 
     async def set_state(self, temperature_c: float, power_watts: int) -> None:
         """Set the shared target and power while preserving the active mode."""
@@ -189,7 +196,8 @@ class ChihirosHeater(BaseChihirosDevice):
         """Select the stored auto schedule without changing setpoints or deleting scenes."""
         async with self._state_lock:
             cmd = commands.create_heater_auto_mode_command(self.get_next_msg_id())
-            await self._send_command(cmd, 3)
+            with self._observe_mode_write() as mark_submitted:
+                await self._send_command(cmd, 3, boundary=self._mode_write_boundary(mark_submitted))
 
     async def set_automatic_power(self, enabled: bool) -> None:
         """Enable or disable automatic power escalation without switching mode."""
@@ -269,10 +277,18 @@ class ChihirosHeater(BaseChihirosDevice):
             commands.split_heater_temperature(temperature_c)
             commands.encode_heater_power_watts(power_watts)
             await self.query_status()
-            await self._set_manual_state_locked(temperature_c, power_watts)
+            with self._observe_mode_write() as mark_submitted:
+                await self._set_manual_state_locked(
+                    temperature_c, power_watts, boundary=self._mode_write_boundary(mark_submitted)
+                )
 
     async def _set_manual_state_locked(
-        self, temperature_c: float, power_watts: int, *, notification_wait: float = COMMAND_NOTIFICATION_WAIT
+        self,
+        temperature_c: float,
+        power_watts: int,
+        *,
+        notification_wait: float = COMMAND_NOTIFICATION_WAIT,
+        boundary: WriteBoundary | None,
     ) -> None:
         """Set and track both manual values while holding the state lock."""
         commands_to_send = [
@@ -285,7 +301,7 @@ class ChihirosHeater(BaseChihirosDevice):
             ),
         ]
         power_sequence = self._power_notification_sequence
-        await self._send_command(commands_to_send, 3, notification_wait)
+        await self._send_command(commands_to_send, 3, notification_wait, boundary=boundary)
         self._setting_temperature = temperature_c
         if self._power_notification_sequence == power_sequence:
             self._power_watts = power_watts
@@ -294,7 +310,8 @@ class ChihirosHeater(BaseChihirosDevice):
         """Switch the heater to manual mode without changing its state."""
         async with self._state_lock:
             cmd = commands.create_switch_to_manual_mode_command(self.get_next_msg_id())
-            await self._send_command(cmd, 3)
+            with self._observe_mode_write() as mark_submitted:
+                await self._send_command(cmd, 3, boundary=self._mode_write_boundary(mark_submitted))
 
     async def query_status(self) -> None:
         """Request runtime, alarms and configured power; measurements arrive periodically."""

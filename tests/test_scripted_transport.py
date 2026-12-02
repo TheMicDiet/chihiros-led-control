@@ -190,6 +190,27 @@ async def test_auto_mode_syncs_supplied_local_clock_before_switch() -> None:
     assert _trace(ble)[2:] == ["5a: 09 1a 06 02 14 1e 2d", "5a: 05 12 ff ff"]
 
 
+@pytest.mark.parametrize("mode_frame", [False, True], ids=["during-clock-sync", "during-mode-write"])
+async def test_cancelled_auto_command_reports_uncertainty_only_after_mode_submission(mode_frame: bool) -> None:
+    """Cancelling clock sync cannot change mode, but cancelling a submitted mode write can."""
+    ble = ScriptedTransport(name="DYNW60-test", realtime=False)
+    light = _light(ble)
+    await light.query_status()
+    notified = asyncio.Event()
+    unsubscribe = light.add_mode_uncertainty_callback(notified.set)
+    hold = ble.pause("write", mode=5 if mode_frame else 9)
+    task = asyncio.create_task(light.enable_auto_mode())
+    try:
+        await hold.wait()
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 5)
+        unsubscribe()
+        await light.disconnect()
+    assert notified.is_set() is mode_frame
+
+
 async def test_pump_doses_then_queries_counters_in_order() -> None:
     """Pump auth, dosing, and counter refresh traverse one session."""
     ble = ScriptedTransport(name="DYDOSE-test", realtime=False)

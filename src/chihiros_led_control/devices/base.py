@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from typing import cast
 
 from bleak.backends.device import BLEDevice
@@ -43,6 +45,7 @@ class BaseChihirosDevice:
         self._advertisement_data = advertisement_data
         self._msg_id = next_message_id()
         self._notification_callbacks: set[NotificationCallback] = set()
+        self._mode_uncertainty_callbacks: set[Callable[[], None]] = set()
         self.transport: ChihirosTransport = transport or BleTransport(
             ble_device,
             advertisement_data,
@@ -124,6 +127,45 @@ class BaseChihirosDevice:
 
         return remove_callback
 
+    def add_mode_uncertainty_callback(self, callback: Callable[[], None]) -> Callable[[], None]:
+        """Subscribe to failed LED or heater commands that may have changed the mode."""
+        self._mode_uncertainty_callbacks.add(callback)
+
+        def remove_callback() -> None:
+            self._mode_uncertainty_callbacks.discard(callback)
+
+        return remove_callback
+
+    @contextmanager
+    def _observe_mode_write(self) -> Iterator[Callable[[], None]]:
+        """Track possible submission across an entire mode-changing operation."""
+        submitted = False
+
+        def before_write() -> None:
+            nonlocal submitted
+            submitted = True
+
+        try:
+            yield before_write
+        except (Exception, asyncio.CancelledError):
+            if submitted:
+                self._notify_mode_uncertainty()
+            raise
+
+    def _notify_mode_uncertainty(self) -> None:
+        """Report an ambiguous mode command without interfering with error handling."""
+        for callback in tuple(self._mode_uncertainty_callbacks):
+            try:
+                callback()
+            except Exception:
+                self._logger.exception("Mode uncertainty callback failed for %s", self.name)
+
+    def _mode_write_boundary(self, before_write: Callable[[], None]) -> WriteBoundary | None:
+        """Observe an ordinary mode frame without requiring the extension for legacy clients."""
+        if self._mode_uncertainty_callbacks:
+            return WriteBoundary(0, before_write, self._connection_prelude)
+        return None
+
     async def _send_command(
         self,
         command: list[bytes | bytearray] | bytes | bytearray,
@@ -149,7 +191,7 @@ class BaseChihirosDevice:
                 commands_to_send, attempts=attempts, notification_wait=notification_wait, boundary=boundary
             )
         except TypeError as ex:
-            raise TypeError("Custom transports must implement send(..., boundary=...) for LED schedule changes") from ex
+            raise TypeError("Custom transports must implement send(..., boundary=...) for this operation") from ex
         await send
 
     def _parse_notification(self, data: bytes | bytearray) -> ParsedNotification | None:
