@@ -709,3 +709,10 @@ async def test_lowering_pump_count_removes_excess_pump_entities(ha: HomeAssistan
         for uid in unique_ids
         if uid.startswith((f"{entry.unique_id}_dosing_pump_3_", f"{entry.unique_id}_dosing_pump_4_"))
     ]
+
+
+async def test_heater_has_no_led_schedule_sensor(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """The LED-only schedule sensor is not created for heaters."""
+    proxy.advertise(HEATER, "DYHET-test", ScriptedResponder())
+    entry = await _add_device(ha, HEATER)
+    assert er.async_get(ha).async_get_entity_id("sensor", DOMAIN, f"{entry.unique_id}_schedule_points") is None
