@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import socket
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -35,6 +36,7 @@ PUMP = "AA:BB:CC:00:00:04"
 FAN = "AA:BB:CC:00:00:05"
 STIRRER = "AA:BB:CC:00:00:0F"
 HEATER = "AA:BB:CC:00:00:10"
+CO2 = "AA:BB:CC:00:00:11"
 
 pytestmark = [pytest.mark.homeassistant, pytest.mark.integration]
 DOMAIN = "chihiros"
@@ -716,3 +718,48 @@ async def test_heater_has_no_led_schedule_sensor(ha: HomeAssistant, proxy: Perip
     proxy.advertise(HEATER, "DYHET-test", ScriptedResponder())
     entry = await _add_device(ha, HEATER)
     assert er.async_get(ha).async_get_entity_id("sensor", DOMAIN, f"{entry.unique_id}_schedule_points") is None
+
+
+async def test_co2_schedule_switch_writes_restores_and_resyncs(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Writing the CO2 schedule, then rewriting it when the controller comes back after a reload."""
+    ble = ScriptedResponder()
+    proxy.advertise(CO2, "DYPCO2-test", ble)
+    entry = await _add_device(ha, CO2)
+    switch = _entity(ha, entry, "switch", "co2_schedule")
+    start = _entity(ha, entry, "time", "co2_start")
+    end = _entity(ha, entry, "time", "co2_end")
+    assert ha.states.is_state(switch, "unknown")
+    assert ble.writes == []
+
+    await _call(ha, "time", "set_value", entity_id=start, time="12:30:00")
+    await _call(ha, "time", "set_value", entity_id=end, time="19:00:00")
+    assert ble.writes == []
+    await _call(ha, "switch", "turn_on", entity_id=switch)
+    assert _payloads(ble, 5) == ["07 ff ff"]
+    assert _payloads(ble, 22) == ["0c 1e 64", "13 00 00"]
+    assert ha.states.is_state(switch, "on")
+
+    ble.writes.clear()
+    await _call(ha, "time", "set_value", entity_id=end, time="18:45:00")
+    assert _payloads(ble, 22) == ["0c 1e 64", "12 2d 00"]
+
+    ble.writes.clear()
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.is_state(switch, "on")
+    assert ha.states.is_state(end, "18:45:00")
+    assert ha.states.get(switch).attributes["off_time"] == "18:45"
+    # The re-sync runs in the background so an unreachable controller never delays startup.
+    for _ in range(50):
+        if len(_payloads(ble, 22)) == 2:
+            break
+        await asyncio.sleep(0.1)
+    assert _payloads(ble, 9), "the clock is synced again"
+    assert _payloads(ble, 22) == ["0c 1e 64", "12 2d 00"]
+
+    ble.writes.clear()
+    await _call(ha, "switch", "turn_off", entity_id=switch)
+    assert _payloads(ble, 22) == ["0c 1e 6f", "12 2d 6f"]
+    assert ha.states.is_state(switch, "off")
+    with pytest.raises(HomeAssistantError, match="must differ"):
+        await _call(ha, "time", "set_value", entity_id=start, time="18:45:00")

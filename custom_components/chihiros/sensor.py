@@ -47,8 +47,8 @@ from .dosing import DosingCalibrationTracker, DosingDailyTotals, is_legacy_dosin
 from .entity import chihiros_device_info, chihiros_entity_name, chihiros_unique_id
 from .heater import ChihirosHeaterAlarmSensor, heater_client, is_heater_capable
 from .models import ChihirosData, DosingChihirosData
-from .runtime import BaseChihirosClient, DosingChihirosClient, has_led_feature
-from .vendor.chihiros_led_control.models import LedFeature
+from .runtime import BaseChihirosClient, DosingChihirosClient, has_led_feature, is_device_kind
+from .vendor.chihiros_led_control.models import DeviceKind, LedFeature
 from .vendor.chihiros_led_control.protocol.dosing import DYDOSE_REPORTED_MODES
 
 _LOGGER = logging.getLogger(__name__)
@@ -164,32 +164,10 @@ async def async_setup_entry(
 ) -> None:
     """Set up notification sensors for Chihiros LED Control."""
     chihiros_data: ChihirosData = hass.data[DOMAIN][entry.entry_id]
+    if is_device_kind(chihiros_data.device, DeviceKind.CO2_CONTROLLER):
+        return
     if isinstance(chihiros_data, DosingChihirosData):
-        totals = chihiros_data.dosing_totals
-        _migrate_local_dosing_categories(hass, chihiros_data.coordinator.address, totals.pump_count)
-        entities: list[SensorEntity] = []
-        descriptions = _pump_sensor_descriptions(chihiros_data.device)
-        for pump_idx in range(totals.pump_count):
-            entities.append(
-                ChihirosDosingDailyTotalSensor(chihiros_data.coordinator, chihiros_data.device, totals, pump_idx)
-            )
-            entities.append(
-                ChihirosDosingLifetimeTotalSensor(chihiros_data.coordinator, chihiros_data.device, totals, pump_idx)
-            )
-            entities.extend(
-                ChihirosDosingDeviceSensor(chihiros_data.coordinator, chihiros_data.device, pump_idx, description)
-                for description in descriptions
-            )
-            entities.append(
-                ChihirosDosingLifetimeCyclesSensor(chihiros_data.coordinator, chihiros_data.device, totals, pump_idx)
-            )
-            entities.append(
-                ChihirosDosingLastCalibrationSensor(
-                    chihiros_data.coordinator, chihiros_data.device, totals, chihiros_data.dosing_calibration, pump_idx
-                )
-            )
-        async_add_entities(entities)
-        hass.async_create_task(_async_request_initial_status(chihiros_data.coordinator))
+        _async_setup_dosing_sensors(hass, chihiros_data, async_add_entities)
         return
 
     skipped_keys = HEATER_SKIPPED_SENSOR_KEYS if is_heater_capable(chihiros_data.device) else ()
@@ -218,6 +196,39 @@ def _remove_skipped_sensors(hass: HomeAssistant, entry: ConfigEntry, address: st
         entity_id = registry.async_get_entity_id(SENSOR_DOMAIN, DOMAIN, chihiros_unique_id(address, key))
         if entity_id is not None and registry.async_get(entity_id).config_entry_id == entry.entry_id:
             registry.async_remove(entity_id)
+
+
+def _async_setup_dosing_sensors(
+    hass: HomeAssistant,
+    chihiros_data: DosingChihirosData,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Add the per-pump sensors of a dosing pump and request its counters."""
+    totals = chihiros_data.dosing_totals
+    _migrate_local_dosing_categories(hass, chihiros_data.coordinator.address, totals.pump_count)
+    entities: list[SensorEntity] = []
+    descriptions = _pump_sensor_descriptions(chihiros_data.device)
+    for pump_idx in range(totals.pump_count):
+        entities.append(
+            ChihirosDosingDailyTotalSensor(chihiros_data.coordinator, chihiros_data.device, totals, pump_idx)
+        )
+        entities.append(
+            ChihirosDosingLifetimeTotalSensor(chihiros_data.coordinator, chihiros_data.device, totals, pump_idx)
+        )
+        entities.extend(
+            ChihirosDosingDeviceSensor(chihiros_data.coordinator, chihiros_data.device, pump_idx, description)
+            for description in descriptions
+        )
+        entities.append(
+            ChihirosDosingLifetimeCyclesSensor(chihiros_data.coordinator, chihiros_data.device, totals, pump_idx)
+        )
+        entities.append(
+            ChihirosDosingLastCalibrationSensor(
+                chihiros_data.coordinator, chihiros_data.device, totals, chihiros_data.dosing_calibration, pump_idx
+            )
+        )
+    async_add_entities(entities)
+    hass.async_create_task(_async_request_initial_status(chihiros_data.coordinator))
 
 
 def _migrate_local_dosing_categories(hass: HomeAssistant, address: str, pump_count: int) -> None:

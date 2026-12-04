@@ -25,7 +25,7 @@ from .master_slave_services import (
     async_remove_pump_services,
     async_remove_stirrer_link_services,
 )
-from .models import ChihirosData, DosingChihirosData, StirrerChannelState, StirrerChihirosData
+from .models import ChihirosData, Co2ChihirosData, DosingChihirosData, StirrerChannelState, StirrerChihirosData
 from .runtime import is_device_kind, resolve_chihiros_runtime
 from .schedule_services import async_register_schedule_services, async_remove_schedule_services
 from .stirrer import set_stirrer_pre_run_entities_enabled
@@ -40,6 +40,7 @@ PLATFORMS: list[Platform] = [
     Platform.BUTTON,
     Platform.FAN,
     Platform.SELECT,
+    Platform.TIME,
 ]
 
 
@@ -97,6 +98,8 @@ async def _async_create_entry_data(
         return DosingChihirosData(
             entry.title, client, coordinator, totals, [1.0] * totals.pump_count, programming, calibration
         )
+    if is_device_kind(client, DeviceKind.CO2_CONTROLLER):
+        return Co2ChihirosData(entry.title, client, coordinator)
     return ChihirosData(entry.title, client, coordinator)
 
 
