@@ -2,7 +2,7 @@
 
 This repository contains a Python **CLI** and a **Home Assistant integration**
 for controlling Chihiros aquarium LEDs over Bluetooth without the vendor app.
-It also supports dosing pumps, magnetic stirrers, and heaters. Protocol work
+It also supports dosing pumps, magnetic stirrers, heaters, and CO2 controllers. Protocol work
 combines old Magic App sources, the My Chihiros Flutter binary, and Bluetooth
 captures. APK-verified command construction is distinct from hardware-verified
 compatibility; see [protocol evidence and limits](docs/protocol.md).
@@ -31,6 +31,7 @@ compatibility; see [protocol evidence and limits](docs/protocol.md).
   and generic profile (`DYTDOS` / `DYNDOS`), with manual dosing, scheduling,
   calibration, and volume counters. See [legacy firmware evidence and limits](docs/protocol.md#legacy-dydose--dydosed-firmware).
 - Chihiros heater (`DYHET*`, `DYH1T*`) with target temperature, configured power, overheat-protection and calibration numbers, automatic power adjustment, display-unit and mode selects, and measured-power/temperature/runtime/alarm sensors
+- Chihiros CO2 controller (`DYPCO2*`, sold as CO2 Controller PRO) with a daily on/off schedule: a switch plus on and off time entities
 - Chihiros magnetic stirrer (`DYMIXR*`) with per-channel stir switches, speed and pre-run numbers, timer schedule programming, and master/slave mirroring of a linked dosing pump
 - [Chihiros LED A2](https://www.chihirosaquaticstudio.com/products/chihiros-a-ii-built-in-bluetooth)
 - Chihiros New C
@@ -406,6 +407,51 @@ state is `ok` while no alarm is active, and otherwise lists the triggered
 alarms (`insufficient_water`, `power_too_low`, `water_overheat`,
 `needs_cleaning`, `exceeds_protection_temperature`, `heating_failure`,
 `sensor_failure`).
+
+### CO2 controller (DYPCO2)
+
+The CO2 controller opens its solenoid from a daily schedule stored on the
+device. Home Assistant drives it by rewriting that schedule:
+
+- **CO2** (switch) — on writes the schedule below; off marks both schedule
+  slots unused, so the valve stays closed.
+- **CO2 on time** / **CO2 off time** (time) — when the valve opens and closes
+  each day. While the switch is on, changing a time rewrites the schedule at
+  once; while it is off, the times are only stored.
+
+The controller has no readback, so all three entities are assumed state: the
+last schedule successfully written through Home Assistant, restored without
+re-sending it. Every write also syncs the controller's clock. A power cut
+resets that clock, so while the schedule is enabled Home Assistant rewrites it
+whenever the controller becomes reachable again and once a day (03:17),
+retrying after a minute and then every 15 minutes if the controller cannot be
+reached. Changing the schedule in the vendor app is not seen by Home Assistant,
+and the app keeps the Bluetooth connection while it is open.
+
+The frames (`evaluate schedule` mode `0x05 07 ff ff`, then two `0x16` slots of
+`hour minute value`, where `0x64` opens, `0x00` closes and `0x6f` marks an
+unused slot) follow the
+[chihiros-esphome](https://github.com/BartdeJonge/chihiros-esphome) bridge and
+were verified on a CO2 Controller PRO (`DYPCO2`).
+
+```yaml
+# open the valve at 12:30 and close it at 19:00 every day
+service: time.set_value
+target:
+  entity_id: time.chihiros_co2_co2_on_time
+data:
+  time: "12:30:00"
+---
+service: time.set_value
+target:
+  entity_id: time.chihiros_co2_co2_off_time
+data:
+  time: "19:00:00"
+---
+service: switch.turn_on
+target:
+  entity_id: switch.chihiros_co2_co2
+```
 
 ### Master/slave mirroring (pump → stirrer)
 

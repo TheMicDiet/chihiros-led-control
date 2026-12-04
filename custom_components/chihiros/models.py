@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 from dataclasses import dataclass, field
 
 from .coordinator import ChihirosDataUpdateCoordinator
@@ -48,3 +49,20 @@ class StirrerChihirosData(ChihirosData):
     device: StirrerChihirosClient
     stirrer_states: list[StirrerChannelState]
     dosing_programming: DosingProgrammingTracker
+
+
+@dataclass
+class Co2ScheduleState:
+    """Schedule written to a CO2 controller through Home Assistant."""
+
+    enabled: bool | None = None
+    start: datetime.time = datetime.time(9, 0)
+    end: datetime.time = datetime.time(17, 0)
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
+@dataclass
+class Co2ChihirosData(ChihirosData):
+    """Data held for a CO2 controller entry."""
+
+    co2_schedule: Co2ScheduleState = field(default_factory=Co2ScheduleState)
