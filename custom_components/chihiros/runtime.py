@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, time
 from typing import Any, Protocol
 
 from bleak.backends.device import BLEDevice
@@ -242,6 +242,14 @@ class StirrerChihirosClient(BaseChihirosClient, Protocol):
     async def send_frame(self, frame: bytes | bytearray) -> None: ...
 
     async def set_dose_delay(self, enabled: bool) -> None: ...
+
+
+class Co2ChihirosClient(BaseChihirosClient, Protocol):
+    """Home Assistant-facing CO2 controller surface."""
+
+    async def set_schedule(self, start: time, end: time) -> None: ...
+
+    async def clear_schedule(self, start: time, end: time) -> None: ...
 
 
 class HeaterChihirosClient(BaseChihirosClient, Protocol):

@@ -18,8 +18,9 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import DOMAIN
 from .coordinator import ATTR_FAN_RPM, ChihirosDataUpdateCoordinator
-from .entity import chihiros_device_info, chihiros_entity_name, chihiros_unique_id
+from .entity import chihiros_device_info, chihiros_unique_id
 from .models import ChihirosData
+from .names import set_entity_name
 from .runtime import LedChihirosClient, has_led_feature
 from .vendor.chihiros_led_control.models import LedFeature
 
@@ -54,7 +55,7 @@ class ChihirosFanEntity(
 ):
     """Representation of a Chihiros device fan with manual speed and a temperature auto preset."""
 
-    _attr_assumed_state = True
+    _attr_assumed_state = False  # one on/off toggle in the UI instead of two buttons
     _attr_should_poll = False
     _attr_supported_features = (
         FanEntityFeature.SET_SPEED | FanEntityFeature.PRESET_MODE | FanEntityFeature.TURN_ON | FanEntityFeature.TURN_OFF
@@ -70,7 +71,7 @@ class ChihirosFanEntity(
         super().__init__(coordinator)
         self._device = chihiros_device
         self._address = coordinator.address
-        self._attr_name = chihiros_entity_name(self._device, "Fan")
+        set_entity_name(self, "Fan")
         self._attr_unique_id = chihiros_unique_id(self._address, "fan")
         self._attr_device_info = chihiros_device_info(self._device, self._address)
         self._attr_percentage = 0

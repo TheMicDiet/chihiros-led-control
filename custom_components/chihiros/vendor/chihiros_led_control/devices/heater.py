@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 
 from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
@@ -18,6 +19,9 @@ from ..protocol.notifications import (
 from ..registry import HEATER
 from ..transport import BATCH_WRITE_DELAY, ChihirosTransport, WriteBoundary
 from .base import COMMAND_NOTIFICATION_WAIT, STATUS_NOTIFICATION_WAIT, BaseChihirosDevice, DeviceClock
+
+# The app waits 300 ms after deleting the scenes before writing new ones.
+HEATER_SCENE_RESET_DELAY = 0.3
 
 
 def _temperature_tenths(temperature_c: float) -> int:
@@ -198,6 +202,35 @@ class ChihirosHeater(BaseChihirosDevice):
             cmd = commands.create_heater_auto_mode_command(self.get_next_msg_id())
             with self._observe_mode_write() as mark_submitted:
                 await self._send_command(cmd, 3, boundary=self._mode_write_boundary(mark_submitted))
+
+    async def replace_scenes(self, scenes: Sequence[commands.HeaterScene]) -> None:
+        """Replace the stored scenes and select automatic mode, like the app's ``initAllSceneCode``.
+
+        The app deletes the stored scenes, waits, selects automatic mode, writes
+        the shared target and power (flag ``1``, keeping the mode) and then each
+        scene. The tracked target and power are written unchanged.
+        """
+        if len(scenes) > commands.HEATER_MAX_SCENES:
+            raise ValueError(f"The heater stores at most {commands.HEATER_MAX_SCENES} scenes")
+        async with self._state_lock:
+            await self._send_command(commands.create_heater_reset_scenes_command(self.get_next_msg_id()), 3)
+            await asyncio.sleep(HEATER_SCENE_RESET_DELAY)
+            with self._observe_mode_write() as mark_submitted:
+                await self._send_command(
+                    commands.create_heater_auto_mode_command(self.get_next_msg_id()),
+                    3,
+                    boundary=self._mode_write_boundary(mark_submitted),
+                )
+            frames = [
+                commands.create_heater_set_command(
+                    self.get_next_msg_id(),
+                    manual=False,
+                    temperature_c=self._setting_temperature,
+                    power_watts=self._power_watts,
+                ),
+                *(commands.create_heater_scene_command(self.get_next_msg_id(), scene) for scene in scenes),
+            ]
+            await self._send_command([bytes(frame) for frame in frames], 3)
 
     async def set_automatic_power(self, enabled: bool) -> None:
         """Enable or disable automatic power escalation without switching mode."""
