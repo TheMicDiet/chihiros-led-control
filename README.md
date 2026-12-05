@@ -356,6 +356,34 @@ Supply `first_setting` in YAML (or `--first-setting` / `--not-first-setting` in
 `dosing program`) to bypass the query. If a write may have reached the pump
 before failing, check its schedule before retrying.
 
+#### Device card
+
+The integration brings its own dashboard card, loaded on every dashboard with
+no separate install. Add it from the card picker (**Chihiros**) or in YAML:
+
+```yaml
+type: custom:chihiros-card # custom:chihiros-pump-card works too
+device: <device id of a pump, lamp, heater, CO2 controller, or stirrer>
+title: Aquarium dosing # optional, default: the device name
+colors: ["#0d9488", "#7c3aed"] # optional, a pump's channel colors
+```
+
+The card follows the device it shows; each view has a settings view behind
+its settings button, with only the settings that apply:
+
+- **Dosing pump**: container level, days left, liquid name, saved schedule
+  type, and controls for dosing, refilling, and saving a schedule draft.
+- **Lamp**: power and brightness per colour channel, Auto Mode, a schedule
+  draft preview, temporary light, and acclimatization where supported.
+- **Heater**: water temperature, target with − / +, heating power, alarms,
+  mode selection, and a scene draft preview with an explicit save action.
+- **CO2 controller**: scheduled on/off status and the next change, with
+  switches and times for the configured windows. Add or remove windows
+  through the integration's **Configure** dialog.
+- **Magnetic stirrer**: per-channel switch, speed, and pre-run time.
+
+Texts are Hungarian or English, following the user's language.
+
 #### Scheduling a legacy dosing pump
 
 **Upgrading a DYDOSE-8 previously programmed by HA or the CLI? Disable its
