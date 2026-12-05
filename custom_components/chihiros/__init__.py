@@ -7,6 +7,8 @@ from contextlib import AsyncExitStack
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
 
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .container import DosingContainerTracker
@@ -21,6 +23,7 @@ from .dosing import (
     entry_stirrer_channel_count,
 )
 from .dosing_services import async_register_dosing_service, async_remove_dosing_service
+from .frontend import async_register_card
 from .heater_schedule import async_create_heater_schedule
 from .led_controls import LightControls, supports_light_controls
 from .led_schedule import async_remove_replaced_mode_entities
@@ -56,6 +59,15 @@ PLATFORMS: list[Platform] = [
     Platform.TEXT,
     Platform.TIME,
 ]
+
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Serve the dosing pump card on every dashboard."""
+    await async_register_card(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

@@ -27,6 +27,7 @@ from homeassistant.data_entry_flow import FlowResultType, InvalidData  # noqa: E
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError  # noqa: E402
 from homeassistant.helpers import entity_registry as er  # noqa: E402
 from homeassistant.helpers import issue_registry as ir  # noqa: E402
+from homeassistant.helpers.aiohttp_client import async_get_clientsession  # noqa: E402
 from homeassistant.helpers.entity import EntityCategory  # noqa: E402
 from homeassistant.helpers.storage import Store  # noqa: E402
 from homeassistant.helpers.sun import get_astral_event_date  # noqa: E402
@@ -985,6 +986,47 @@ async def test_pump_counts_scheduled_and_manual_doses(ha: HomeAssistant, proxy: 
     assert ha.states.is_state(today, "3.5")
     assert ha.states.is_state(_entity(ha, entry, "number", "dosing_pump_1_container_remaining"), "99.0")
     assert ha.states.is_state(_entity(ha, entry, "sensor", "dosing_pump_1_container_days_left"), "39.6")
+
+
+async def test_card_is_served_and_finds_each_devices_entities(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """The integration serves the card and tells it the kind of device and which entity plays which part."""
+    proxy.advertise(PUMP, "DYTDOS-test", ScriptedResponder())
+    proxy.advertise(HEATER, "DYHET-test", ScriptedResponder())
+    pump = await _add_device(ha, PUMP, pump_count=2)
+    heater = await _add_device(ha, HEATER)
+    card = importlib.import_module(f"custom_components.{DOMAIN}.frontend")
+    registry = er.async_get(ha)
+    schedule = _entity(ha, pump, "switch", "dosing_pump_1_schedule")
+
+    layout = card.device_entities(ha, registry.async_get(schedule).device_id)
+    assert layout["kind"] == "pump"
+    assert [channel["channel"] for channel in layout["channels"]] == [1, 2]
+    assert layout["channels"][0]["entities"]["schedule"] == schedule
+    assert layout["channels"][1]["entities"]["dosed_today"] == _entity(
+        ha, pump, "sensor", "dosing_pump_2_dosing_daily_ul"
+    )
+    # Disabled settings of other schedule types are still listed, for when they are enabled.
+    assert layout["channels"][1]["entities"]["timer_4_ml"] == _entity(ha, pump, "number", "dosing_pump_2_timer_4_ml")
+
+    heater_schedule = _entity(ha, heater, "switch", "heater_schedule")
+    layout = card.device_entities(ha, registry.async_get(heater_schedule).device_id)
+    assert layout["kind"] == "heater"
+    assert layout["parts"]["heater_schedule"] == heater_schedule
+    assert layout["parts"]["heater_scene_5_temperature"] == _entity(ha, heater, "number", "heater_scene_5_temperature")
+    assert card.device_entities(ha, "not-a-device") is None
+
+    proxy.advertise(STIRRER, "DYMIXR-test", ScriptedResponder())
+    stirrer = await _add_device(ha, STIRRER, stirrer_channel_count=2)
+    stir_switch = _entity(ha, stirrer, "switch", "stir_channel_2")
+    layout = card.device_entities(ha, registry.async_get(stir_switch).device_id)
+    assert layout["kind"] == "stirrer"
+    assert [channel["entities"]["switch"] for channel in layout["channels"]][1] == stir_switch
+    assert layout["channels"][0]["entities"]["speed"] == _entity(ha, stirrer, "number", "stir_channel_1_speed")
+
+    url = f"http://127.0.0.1:{ha.http.server_port}/{DOMAIN}_static/chihiros-card.js"
+    async with async_get_clientsession(ha).get(url) as response:
+        assert response.status == 200
+        assert 'customElements.define("chihiros-card"' in await response.text()
 
 
 def _schedule_payloads(ble: ScriptedResponder) -> list[str]:
