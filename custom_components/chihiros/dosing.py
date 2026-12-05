@@ -335,19 +335,27 @@ class DosingProgrammingTracker:
         )
 
 
-def derive_first_setting(tracker: DosingProgrammingTracker | None, channel: int, explicit: bool | None) -> bool:
+def derive_first_setting(
+    tracker: DosingProgrammingTracker | None,
+    channel: int,
+    explicit: bool | None,
+    dosed_today: bool | None = None,
+) -> bool:
     """Return the device's ``first_setting`` flag for a channel write.
 
-    The flag is True unless this channel was already programmed through Home
-    Assistant today. An explicit service value wins; without a programming
-    record the flag defaults to True. Legacy DYDOSE pumps clear the same-day
-    inhibit latch on every daily-settings write, independent of this flag.
+    ``False`` sets the pump's same-day inhibit latch: no more scheduled doses
+    today. That only guards against a second dose, so it is set only when the
+    channel was programmed through Home Assistant today *and* has dosed today.
+    Reprogramming before today's dose (e.g. moving it to later today) leaves
+    the dose to run, as the vendor app does. An explicit service value wins;
+    with ``dosed_today`` unknown, a same-day rewrite keeps the latch. Legacy
+    DYDOSE pumps clear the latch on every daily-settings write regardless.
     """
     if explicit is not None:
         return explicit
-    if tracker is None:
+    if tracker is None or not tracker.channel_programmed_today(channel):
         return True
-    return not tracker.channel_programmed_today(channel)
+    return dosed_today is False
 
 
 def serialize_points(points: list[DosingWorkPoint]) -> list[dict[str, Any]]:

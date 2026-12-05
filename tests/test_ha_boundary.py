@@ -516,6 +516,34 @@ async def test_legacy_pump_stages_and_resumes_schedule(ha: HomeAssistant, proxy:
     assert _payloads(pump, 23) == _payloads(stirrer, 23) == ["01 0a 00 0c 00 02"]
 
 
+async def test_same_day_rewrite_inhibits_only_after_todays_dose(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Moving a dose to later today lets it run; only a channel that already dosed today is held back."""
+    dosed = [0, 0]  # tenths of a mL per channel, as the pump reports them
+    ble = ScriptedResponder()
+    ble.expect(165, 4, [5], respond=lambda _frame: [bytes([0x5B, 0x10, 0x0A, 0, 1, 0x22, 0, dosed[0], 0, dosed[1]])])
+    proxy.advertise(PUMP, "DYTDOS-test", ble)
+    entry = await _add_device(ha, PUMP, pump_count=2)
+
+    async def program(at: str) -> int:
+        await _call(
+            ha,
+            DOMAIN,
+            "set_dosing_schedule",
+            entry_id=entry.entry_id,
+            channel=2,
+            mode="single",
+            points=[{"start": at, "ml": 10}],
+            daily_ml=10,
+            active=True,
+        )
+        return [frame for frame in ble.writes if frame[5] == 27][-1][9]  # first?0:1, the inhibit latch
+
+    assert await program("09:00") == 0  # first write today
+    assert await program("12:35") == 0  # moved before it dosed: the dose still runs today
+    dosed[1] = 100
+    assert await program("18:00") == 1  # already dosed today: no second dose
+
+
 async def test_legacy_pump_resumes_old_iso_record_without_changing_stirrer_days(
     ha: HomeAssistant, proxy: PeripheralProxy
 ) -> None:
