@@ -30,6 +30,7 @@ from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import CONF_MASTER_ADDRESS, DOMAIN
+from .coordinator import ATTR_DOSING_DAILY_UL
 from .dosing import derive_first_setting, deserialize_points, is_legacy_dosing_pump, serialize_points
 from .models import DosingChihirosData, StirrerChihirosData
 from .service_utils import (
@@ -492,7 +493,7 @@ async def _resume_legacy_channel(
         raise HomeAssistantError(f"No stored schedule for pump channel {channel + 1}; use set_dosing_schedule first")
     daily_ml = setup.get("dose_per_day_ml")
     frequency = _recorded_frequency(setup, sunday_first=True) if daily_ml is not None else None
-    first_setting = derive_first_setting(tracker, channel, None)
+    first_setting = derive_first_setting(tracker, channel, None, await _async_dosed_today(data, channel))
     await data.device.program_channel(
         channel,
         active=True,
@@ -507,6 +508,23 @@ async def _resume_legacy_channel(
     if daily_ml is not None:
         setup.update({"frequency": frequency, FREQUENCY_SUNDAY_FIRST: True})
     await _record_and_mirror(hass, data, channel, setup, stamp_programmed=daily_ml is not None)
+
+
+async def _async_dosed_today(data: DosingChihirosData, channel: int) -> bool | None:
+    """Return whether the channel dosed today, asking the pump first; ``None`` when unknown.
+
+    Only needed for a same-day rewrite, so the pump is asked only then.
+    """
+    if not data.dosing_programming.channel_programmed_today(channel):
+        return None
+    try:
+        await data.coordinator.async_request_status()
+    except Exception:  # noqa: BLE001 - fall back to Home Assistant's own count
+        _LOGGER.debug("Could not read today's dose from %s", data.device.name, exc_info=True)
+    reported = data.coordinator.data.get(ATTR_DOSING_DAILY_UL)
+    if reported is not None and channel < len(reported):
+        return reported[channel] > 0
+    return data.dosing_totals.total_ml(channel) > 0
 
 
 def async_register_pump_services(hass: HomeAssistant) -> None:
@@ -524,7 +542,12 @@ def async_register_pump_services(hass: HomeAssistant) -> None:
         sunday_first = is_legacy_dosing_pump(data.device)
         frequency = _pump_schedule_frequency(call.data, daily_ml, sunday_first=sunday_first)
         async with data.dosing_programming.channel_lock(channel):
-            first_setting = derive_first_setting(data.dosing_programming, channel, call.data.get(ATTR_FIRST_SETTING))
+            first_setting = derive_first_setting(
+                data.dosing_programming,
+                channel,
+                call.data.get(ATTR_FIRST_SETTING),
+                await _async_dosed_today(data, channel),
+            )
             # Structured programming retains its existing idempotent batch retry policy.
             # Failed or cancelled batches may leave partial hardware state, so only
             # successful writes are committed locally and propagated.
