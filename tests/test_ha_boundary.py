@@ -688,3 +688,31 @@ async def test_calibration_requires_decision_after_ambiguous_timed_run(
     assert ir.async_get(ha).async_get_issue(DOMAIN, issue_id) is None
     total = _entity(ha, entry, "sensor", "dosing_pump_2_dosed_today")
     assert ha.states.is_state(total, "0.0" if test_dose_fails else "4.0")
+
+
+async def test_lowering_pump_count_removes_excess_pump_entities(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Entities of pumps beyond a lowered channel count leave the registry instead of staying unavailable."""
+    proxy.advertise(PUMP, "DYTDOS-test", ScriptedResponder())
+    entry = await _add_device(ha, PUMP, pump_count=4)
+    assert _entity(ha, entry, "button", "dosing_pump_4_dose")
+
+    ha.config_entries.async_update_entry(entry, options={"pump_count": 2})
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+
+    registry = er.async_get(ha)
+    unique_ids = {item.unique_id for item in er.async_entries_for_config_entry(registry, entry.entry_id)}
+    assert f"{entry.unique_id}_dosing_pump_2_dose" in unique_ids
+    assert f"{entry.unique_id}_dosing_pump_calibrate" in unique_ids
+    assert not [
+        uid
+        for uid in unique_ids
+        if uid.startswith((f"{entry.unique_id}_dosing_pump_3_", f"{entry.unique_id}_dosing_pump_4_"))
+    ]
+
+
+async def test_heater_has_no_led_schedule_sensor(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """The LED-only schedule sensor is not created for heaters."""
+    proxy.advertise(HEATER, "DYHET-test", ScriptedResponder())
+    entry = await _add_device(ha, HEATER)
+    assert er.async_get(ha).async_get_entity_id("sensor", DOMAIN, f"{entry.unique_id}_schedule_points") is None
