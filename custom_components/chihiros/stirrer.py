@@ -26,8 +26,9 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import DOMAIN
 from .coordinator import ChihirosDataUpdateCoordinator
-from .entity import chihiros_device_info, chihiros_entity_name, chihiros_unique_id
+from .entity import chihiros_device_info, chihiros_unique_id
 from .models import StirrerChannelState, StirrerChihirosData
+from .names import set_entity_name
 from .runtime import StirrerChihirosClient
 from .vendor.chihiros_led_control.models import DeviceKind
 from .vendor.chihiros_led_control.protocol.stirrer import STIRRER_MAX_SPEED
@@ -109,7 +110,7 @@ class ChihirosStirSwitch(
         self._state = _channel_states(chihiros_data)[channel]
         self._channel = channel
         channel_number = channel + 1
-        self._attr_name = chihiros_entity_name(device, f"Stir channel {channel_number}")
+        set_entity_name(self, f"Stir channel {channel_number}")
         self._attr_unique_id = chihiros_unique_id(device.address, f"stir_channel_{channel_number}")
         self._attr_device_info = chihiros_device_info(device, device.address)
 
@@ -146,7 +147,7 @@ class ChihirosStirSwitch(
             try:
                 await client.stir(self._channel, on)
             except Exception as ex:
-                raise HomeAssistantError(f"Failed to {'start' if on else 'stop'} {self._attr_name}") from ex
+                raise HomeAssistantError(f"Failed to {'start' if on else 'stop'} {self.chihiros_label}") from ex
             self._state.running = on
             self.async_write_ha_state()
 
@@ -179,7 +180,7 @@ class ChihirosStirNumberBase(
         self._state = _channel_states(chihiros_data)[channel]
         self._channel = channel
         channel_number = channel + 1
-        self._attr_name = chihiros_entity_name(device, f"Stir channel {channel_number} {self._label}")
+        set_entity_name(self, f"Stir channel {channel_number} {self._label}")
         self._attr_unique_id = chihiros_unique_id(
             device.address, f"stir_channel_{channel_number}_{self._unique_id_suffix}"
         )
@@ -239,7 +240,7 @@ class ChihirosStirNumberBase(
                 else:
                     await client.set_pre_second(self._channel, seconds, speed)
             except Exception as ex:
-                raise HomeAssistantError(f"Failed to set {self._attr_name}") from ex
+                raise HomeAssistantError(f"Failed to set {self.chihiros_label}") from ex
             # A failed/cancelled call may have sent a prefix; it is not a local commit.
             self._write_state(clamped)
         self.async_write_ha_state()

@@ -76,7 +76,7 @@ The implementation is split by responsibility:
   data classes and passive notification dispatch.
 - `chihiros_led_control.protocol.led` contains LED commands and LED-family
   notification parsing.
-- `chihiros_led_control.protocol.dosing`, `.stirrer`, and `.heater` contain
+- `chihiros_led_control.protocol.dosing`, `.stirrer`, `.heater`, and `.co2` contain
   their family commands and notification codecs.
 
 Family drivers in `chihiros_led_control.devices` select the appropriate codec
@@ -239,6 +239,7 @@ Other observed `0x5a / 0x05` first parameters:
 | `3` | `switchToAuto` (the 2.8.59 app's own auto-mode switch) |
 | `4` | Stop/exit demo in the old app |
 | `5` | Reset auto settings |
+| `7` | CO2 controller: evaluate the schedule before new slots are written |
 | `6` | Temporary/new-firmware demo in the old app |
 | `11` / `0x0b` | `switchToManual`; sent by the vendor app before manual slider control on the WRGB VIVID III |
 | `17` | `autoFan` (the 2.8.59 app's fan-auto-mode switch, `[0x11, 0xFF, 0xFF]`) |
@@ -881,6 +882,25 @@ The app also warns once `runtime_hours / 2160 > 0.9` (~1944 h). Resetting
 cleaning runtime does not reset the separate accumulated heating-seconds
 counter reported in `0x0b`. Target temperature, mode, automatic-power flag,
 display unit and protection limit remain locally tracked settings.
+
+### CO2 Controller (DYPCO2)
+
+The CO2 controller (sold as CO2 Controller PRO) uses standard `0x5a` framing
+and the common authentication and clock-sync prelude. It switches its solenoid
+from a schedule of two slots and reports nothing back. The frames follow the
+btsnoop-derived [chihiros-esphome](https://github.com/BartdeJonge/chihiros-esphome)
+bridge and were verified on a physical `DYPCO2` unit: the valve closed and
+reopened at the written slot times.
+
+| Command ID | Mode | Parameters | Meaning |
+| ---: | ---: | --- | --- |
+| `90` | `5` | `[7, 255, 255]` | Evaluate the schedule; sent before the slots |
+| `90` | `22` / `0x16` | `[hour, minute, value]` | One schedule slot: `0x64` opens the valve, `0x00` closes it, `0x6f` marks the slot unused |
+
+A full write is the evaluate frame, the opening slot and the closing slot, paced
+200 ms apart as in the reference bridge. Disabling the schedule rewrites both
+slots with `0x6f`. The controller's clock is lost on a power cut, so the
+schedule only runs at the right time after the next connection prelude.
 
 ## Decompiler Notes
 

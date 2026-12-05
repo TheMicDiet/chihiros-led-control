@@ -8,7 +8,8 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.helpers.storage import Store
@@ -423,6 +424,28 @@ def entry_pump_count(entry: ConfigEntry, device: object = None) -> int:
     """Return a supported pump count, preferring entry options over data."""
     value = entry.options.get(CONF_PUMP_COUNT, entry.data.get(CONF_PUMP_COUNT))
     return normalize_pump_count(value, pump_count_options(device))
+
+
+@callback
+def async_remove_excess_pump_entities(hass: HomeAssistant, entry: ConfigEntry, address: str, pump_count: int) -> None:
+    """Remove entities of pumps beyond the configured count, e.g. after lowering it from 4 to 2.
+
+    Also drops replaced channel entities: the read-only remaining-content sensors (now
+    settable numbers) and the channel mode selects (now the schedule switches).
+    """
+    registry = er.async_get(hass)
+    prefix = f"{address}_dosing_pump_"
+    for registry_entry in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if not registry_entry.unique_id.startswith(prefix):
+            continue
+        if (registry_entry.domain == "select" and registry_entry.unique_id.endswith("_mode")) or (
+            registry_entry.domain == "sensor" and registry_entry.unique_id.endswith("_container_remaining")
+        ):
+            registry.async_remove(registry_entry.entity_id)
+            continue
+        pump_number, _, _ = registry_entry.unique_id.removeprefix(prefix).partition("_")
+        if pump_number.isdigit() and int(pump_number) > pump_count:
+            registry.async_remove(registry_entry.entity_id)
 
 
 def entry_stirrer_channel_count(entry: ConfigEntry) -> int:
