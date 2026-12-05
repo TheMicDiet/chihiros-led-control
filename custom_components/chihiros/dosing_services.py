@@ -9,6 +9,8 @@ from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import DOMAIN
+from .container import CONTAINER_MAX_ML
+from .coordinator import ATTR_DOSING_LIFETIME_UL
 from .models import DosingChihirosData
 from .service_utils import DEVICE_SELECTOR_SCHEMA, resolve_service_device
 from .vendor.chihiros_led_control.protocol.dosing import MANUAL_DOSE_VOLUME_MAX_ML, MANUAL_DOSE_VOLUME_MIN_ML
@@ -16,6 +18,7 @@ from .vendor.chihiros_led_control.protocol.dosing import MANUAL_DOSE_VOLUME_MAX_
 _LOGGER = logging.getLogger(__name__)
 
 SERVICE_DOSE_ML = "dose_ml"
+SERVICE_SET_CONTAINER_REMAINING = "set_container_remaining"
 ATTR_ML = "ml"
 ATTR_PUMP = "pump"
 
@@ -30,27 +33,57 @@ DOSE_ML_SCHEMA = vol.Schema(
 )
 
 
+SET_CONTAINER_REMAINING_SCHEMA = vol.Schema(
+    {
+        **DEVICE_SELECTOR_SCHEMA,
+        vol.Required(ATTR_PUMP): vol.All(vol.Coerce(int), vol.Range(min=1, max=8)),
+        vol.Required(ATTR_ML): vol.All(vol.Coerce(float), vol.Range(min=0, max=CONTAINER_MAX_ML)),
+    }
+)
+
+
+def _dosing_target(hass: HomeAssistant, call: ServiceCall) -> tuple[DosingChihirosData, int]:
+    """Resolve the target pump entry and validate the one-based pump number."""
+    data = resolve_service_device(hass, call.data)
+    if not isinstance(data, DosingChihirosData):
+        raise HomeAssistantError(f"{data.device.name} is not a dosing pump")
+    pump_idx = int(call.data[ATTR_PUMP]) - 1
+    if pump_idx >= data.dosing_totals.pump_count:
+        raise HomeAssistantError(f"{data.device.name} has {data.dosing_totals.pump_count} pumps")
+    return data, pump_idx
+
+
 def async_register_dosing_service(hass: HomeAssistant) -> None:
     """Register the manual dosing service for configured pumps."""
     if hass.services.has_service(DOMAIN, SERVICE_DOSE_ML):
         return
 
     async def async_dose_ml(call: ServiceCall) -> None:
-        data = resolve_service_device(hass, call.data)
-        if not isinstance(data, DosingChihirosData):
-            raise HomeAssistantError(f"{data.device.name} is not a dosing pump")
-        pump_idx = int(call.data[ATTR_PUMP]) - 1
-        if pump_idx >= data.dosing_totals.pump_count:
-            raise HomeAssistantError(f"{data.device.name} has {data.dosing_totals.pump_count} pumps")
+        data, pump_idx = _dosing_target(hass, call)
         await async_trigger_dose_ml(hass, data, pump_idx, float(call.data[ATTR_ML]))
 
+    async def async_set_container_remaining(call: ServiceCall) -> None:
+        data, pump_idx = _dosing_target(hass, call)
+        if data.containers is None:
+            raise HomeAssistantError(f"{data.device.name} does not track container levels")
+        data.containers.async_observe(data.coordinator.data.get(ATTR_DOSING_LIFETIME_UL))
+        data.containers.async_set_remaining(pump_idx, float(call.data[ATTR_ML]))
+        data.coordinator.async_update_listeners()
+
     hass.services.async_register(DOMAIN, SERVICE_DOSE_ML, async_dose_ml, schema=DOSE_ML_SCHEMA)
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_CONTAINER_REMAINING,
+        async_set_container_remaining,
+        schema=SET_CONTAINER_REMAINING_SCHEMA,
+    )
 
 
 def async_remove_dosing_service(hass: HomeAssistant) -> None:
     """Remove the dosing service if registered."""
-    if hass.services.has_service(DOMAIN, SERVICE_DOSE_ML):
-        hass.services.async_remove(DOMAIN, SERVICE_DOSE_ML)
+    for service in (SERVICE_DOSE_ML, SERVICE_SET_CONTAINER_REMAINING):
+        if hass.services.has_service(DOMAIN, service):
+            hass.services.async_remove(DOMAIN, service)
 
 
 async def async_trigger_dose_ml(
@@ -64,6 +97,8 @@ async def async_trigger_dose_ml(
     """Trigger a manual dose, then update local totals and broadcast to slaves."""
     manual_dose_frame = await chihiros_data.device.dose_ml(pump_idx, volume_ml, extra=extra)
     try:
+        chihiros_data.containers.async_add_estimated(pump_idx, volume_ml)
+        chihiros_data.coordinator.async_update_listeners()
         await chihiros_data.dosing_totals.async_add_dose(pump_idx, volume_ml)
     except Exception as ex:  # noqa: BLE001 — the physical dose already succeeded
         _LOGGER.error(
