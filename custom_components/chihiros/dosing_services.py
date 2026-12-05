@@ -97,6 +97,8 @@ async def async_trigger_dose_ml(
     """Trigger a manual dose, then update local totals and broadcast to slaves."""
     manual_dose_frame = await chihiros_data.device.dose_ml(pump_idx, volume_ml, extra=extra)
     try:
+        chihiros_data.containers.async_add_estimated(pump_idx, volume_ml)
+        chihiros_data.coordinator.async_update_listeners()
         await chihiros_data.dosing_totals.async_add_dose(pump_idx, volume_ml)
     except Exception as ex:  # noqa: BLE001 — the physical dose already succeeded
         _LOGGER.error(

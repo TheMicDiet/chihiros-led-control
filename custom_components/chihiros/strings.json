@@ -200,19 +200,19 @@
         "name": "Pump {pump} dose volume"
       },
       "pump_hourly_minute": {
-        "name": "Pump {pump} 24-hour minute"
+        "name": "Pump {pump} d) 24-hour minute"
       },
       "pump_timer_volume": {
-        "name": "Pump {pump} time {slot} dose"
+        "name": "Pump {pump} d) time {slot} dose"
       },
       "pump_window_count": {
-        "name": "Pump {pump} window {window} doses"
+        "name": "Pump {pump} d) window {window} doses"
       },
       "pump_daily_dose": {
-        "name": "Pump {pump} daily dose"
+        "name": "Pump {pump} c) daily dose"
       },
       "pump_container_size": {
-        "name": "Pump {pump} container size"
+        "name": "Pump {pump} e) container size"
       },
       "pump_container_remaining": {
         "name": "Pump {pump} container remaining"
@@ -244,16 +244,16 @@
         "name": "Schedule {scene}: off"
       },
       "pump_timer_time": {
-        "name": "Pump {pump} time {slot}"
+        "name": "Pump {pump} d) time {slot}"
       },
       "pump_window_start": {
-        "name": "Pump {pump} window {window} start"
+        "name": "Pump {pump} d) window {window} start"
       },
       "pump_window_end": {
-        "name": "Pump {pump} window {window} end"
+        "name": "Pump {pump} d) window {window} end"
       },
       "pump_dose_time": {
-        "name": "Pump {pump} dose time"
+        "name": "Pump {pump} d) dose time"
       }
     },
     "sensor": {
@@ -329,7 +329,7 @@
         "name": "Temperature unit"
       },
       "pump_schedule_type": {
-        "name": "Pump {pump} schedule type",
+        "name": "Pump {pump} a) schedule type",
         "state": {
           "single": "Single",
           "auto": "24 hours",
@@ -338,7 +338,7 @@
         }
       },
       "pump_schedule_days": {
-        "name": "Pump {pump} days",
+        "name": "Pump {pump} b) days",
         "state": {
           "everyday": "Every day",
           "weekdays": "Weekdays",
