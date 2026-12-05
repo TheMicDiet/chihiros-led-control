@@ -26,8 +26,10 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
+from .container import container_entities
 from .coordinator import (
     ATTR_DOSING_DAILY_UL,
     ATTR_DOSING_LIFETIME_UL,
@@ -44,9 +46,11 @@ from .coordinator import (
     ChihirosDataUpdateCoordinator,
 )
 from .dosing import DosingCalibrationTracker, DosingDailyTotals, is_legacy_dosing_pump
-from .entity import chihiros_device_info, chihiros_entity_name, chihiros_unique_id
+from .entity import chihiros_device_info, chihiros_unique_id
 from .heater import ChihirosHeaterAlarmSensor, heater_client, is_heater_capable
+from .led_controls import LightControls, daily_schedule
 from .models import ChihirosData, DosingChihirosData
+from .names import set_entity_name
 from .runtime import BaseChihirosClient, DosingChihirosClient, has_led_feature, is_device_kind
 from .vendor.chihiros_led_control.models import DeviceKind, LedFeature
 from .vendor.chihiros_led_control.protocol.dosing import DYDOSE_REPORTED_MODES
@@ -172,11 +176,13 @@ async def async_setup_entry(
 
     skipped_keys = HEATER_SKIPPED_SENSOR_KEYS if is_heater_capable(chihiros_data.device) else ()
     _remove_skipped_sensors(hass, entry, chihiros_data.coordinator.address, skipped_keys)
+    controls = getattr(chihiros_data, "light_controls", None)
     async_add_entities(
         ChihirosNotificationSensor(
             chihiros_data.coordinator,
             chihiros_data.device,
             description,
+            light_controls=controls if description.key == ATTR_SCHEDULE_POINTS else None,
         )
         for description in SENSOR_DESCRIPTIONS
         if description.key not in skipped_keys
@@ -227,6 +233,7 @@ def _async_setup_dosing_sensors(
                 chihiros_data.coordinator, chihiros_data.device, totals, chihiros_data.dosing_calibration, pump_idx
             )
         )
+    entities.extend(container_entities(chihiros_data, "sensor"))
     async_add_entities(entities)
     hass.async_create_task(_async_request_initial_status(chihiros_data.coordinator))
 
@@ -284,12 +291,14 @@ class ChihirosNotificationSensor(
         device: BaseChihirosClient,
         description: SensorEntityDescription,
         entity_category: EntityCategory | None = EntityCategory.DIAGNOSTIC,
+        light_controls: LightControls | None = None,
     ) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator)
         self.entity_description = description
+        self._light_controls = light_controls
         self._device = device
-        self._attr_name = chihiros_entity_name(device, description.name)
+        set_entity_name(self, description.name)
         self._attr_unique_id = chihiros_unique_id(coordinator.address, description.key)
         self._attr_device_info = chihiros_device_info(device, coordinator.address)
         self._attr_device_class = description.device_class
@@ -313,10 +322,18 @@ class ChihirosNotificationSensor(
                 return None
             return value.get("mode") or value.get("parsed_type")
         if self.entity_description.key == ATTR_SCHEDULE_POINTS:
-            if value is None:
-                return None
-            return _format_schedule_state(value)
+            return self._schedule_state(value)
         return value
+
+    def _schedule_state(self, value: object) -> str | None:
+        controls = self._light_controls
+        if controls is not None and controls.settings.schedule:
+            # The lamp does not report scene schedules; show the one Home Assistant writes.
+            plan = daily_schedule(self.hass, controls.settings, dt_util.now().date())
+            return f"{plan.on:%H:%M}–{plan.off:%H:%M}, {plan.brightness}%"
+        if value is None:
+            return None
+        return _format_schedule_state(value)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
@@ -365,7 +382,7 @@ class ChihirosDosingSensorBase(
         self._coordinator = coordinator
         self._totals = totals
         self._pump_idx = pump_idx
-        self._attr_name = chihiros_entity_name(device, name_suffix)
+        set_entity_name(self, name_suffix)
         self._attr_unique_id = chihiros_unique_id(coordinator.address, unique_id_suffix)
         self._attr_device_info = chihiros_device_info(device, coordinator.address)
 
@@ -483,7 +500,7 @@ class ChihirosDosingDeviceSensor(
         self.entity_description = description
         self._pump_idx = pump_idx
         pump_number = pump_idx + 1
-        self._attr_name = chihiros_entity_name(device, f"Pump {pump_number} {description.name.lower()}")
+        set_entity_name(self, f"Pump {pump_number} {description.name.lower()}")
         self._attr_unique_id = chihiros_unique_id(coordinator.address, f"dosing_pump_{pump_number}_{description.key}")
         self._attr_device_info = chihiros_device_info(device, coordinator.address)
         self._attr_state_class = description.state_class

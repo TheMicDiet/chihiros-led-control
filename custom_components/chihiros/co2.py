@@ -24,13 +24,16 @@ from homeassistant.components.time import TimeEntity
 from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import State, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.event import async_call_later, async_track_time_change
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .coordinator import ChihirosDataUpdateCoordinator
-from .entity import chihiros_device_info, chihiros_entity_name, chihiros_unique_id
+from .entity import chihiros_device_info, chihiros_unique_id
 from .models import Co2ChihirosData, Co2ScheduleState
+from .names import set_entity_name
 from .runtime import Co2ChihirosClient, is_device_kind
+from .vendor.chihiros_led_control.devices.co2 import co2_period_slots
 from .vendor.chihiros_led_control.models import DeviceKind
 
 _LOGGER = logging.getLogger(__name__)
@@ -43,6 +46,8 @@ CO2_RESYNC_FIRST_RETRY = datetime.timedelta(minutes=1)
 CO2_RESYNC_RETRY = datetime.timedelta(minutes=15)
 ATTR_ON_TIME = "on_time"
 ATTR_OFF_TIME = "off_time"
+ATTR_PERIODS = "periods"
+ATTR_WRITTEN = "written_slots"
 
 
 def _parse_time(value: object) -> datetime.time | None:
@@ -55,6 +60,20 @@ def _parse_time(value: object) -> datetime.time | None:
         return None
 
 
+def _restored_periods(attributes: Any) -> list[tuple[datetime.time, datetime.time] | None]:
+    """Return the periods stored in the switch attributes, also from the single-period version."""
+    periods = attributes.get(ATTR_PERIODS)
+    if not isinstance(periods, list):
+        # Written by a version with one period.
+        periods = [f"{attributes.get(ATTR_ON_TIME)}-{attributes.get(ATTR_OFF_TIME)}"]
+    restored: list[tuple[datetime.time, datetime.time] | None] = []
+    for text in periods:
+        start, _, end = str(text).partition("-")
+        begin, finish = _parse_time(start), _parse_time(end)
+        restored.append((begin, finish) if begin is not None and finish is not None else None)
+    return restored
+
+
 def is_co2_controller(device: object) -> bool:
     """Return whether a runtime client is a Chihiros CO2 controller."""
     return is_device_kind(device, DeviceKind.CO2_CONTROLLER)
@@ -65,23 +84,29 @@ async def async_write_co2_schedule(
     schedule: Co2ScheduleState,
     *,
     enabled: bool,
-    start: datetime.time,
-    end: datetime.time,
+    periods: list[tuple[datetime.time, datetime.time]] | None = None,
 ) -> None:
-    """Write the schedule, then commit it locally only after the device accepted it."""
+    """Write the schedule, then commit it locally only after the device accepted it.
+
+    Slots that are no longer used are marked empty; disabling empties them all.
+    """
+    periods = list(schedule.periods if periods is None else periods)
+    active = [(start, end) for start, end in periods if start != end]
     try:
-        if enabled:
-            await client.set_schedule(start, end)
-        else:
-            await client.clear_schedule(start, end)
+        slots = set(co2_period_slots(active)) if enabled else set()
+        if enabled and not active:
+            raise ValueError("Set at least one CO2 period")
+        own = {at for pair in active for at in pair}
+        clear = sorted((schedule.written | own) - slots)
+        await client.set_periods(active if enabled else [], clear=clear)
     except ValueError as ex:
         raise HomeAssistantError(str(ex)) from ex
     except Exception as ex:
         schedule.enabled = None
         raise HomeAssistantError(f"Could not update the CO2 schedule of {client.name}: {ex}") from ex
     schedule.enabled = enabled
-    schedule.start = start
-    schedule.end = end
+    schedule.periods = periods
+    schedule.written = frozenset(slots)
 
 
 class ChihirosCo2Entity(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator]):
@@ -95,7 +120,7 @@ class ChihirosCo2Entity(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoor
         super().__init__(data.coordinator)
         self._client = cast(Co2ChihirosClient, data.device)
         self._schedule = data.co2_schedule
-        self._attr_name = chihiros_entity_name(data.device, name_suffix)
+        set_entity_name(self, name_suffix)
         self._attr_unique_id = chihiros_unique_id(data.coordinator.address, unique_id_suffix)
         self._attr_device_info = chihiros_device_info(data.device, data.coordinator.address)
 
@@ -106,10 +131,12 @@ class ChihirosCo2Entity(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoor
             return True
         return super().available
 
-    async def _async_write(self, *, enabled: bool, start: datetime.time, end: datetime.time) -> None:
+    async def _async_write(
+        self, *, enabled: bool, periods: list[tuple[datetime.time, datetime.time]] | None = None
+    ) -> None:
         async with self._schedule.lock:
             try:
-                await async_write_co2_schedule(self._client, self._schedule, enabled=enabled, start=start, end=end)
+                await async_write_co2_schedule(self._client, self._schedule, enabled=enabled, periods=periods)
             finally:
                 self.coordinator.async_update_listeners()
 
@@ -117,11 +144,13 @@ class ChihirosCo2Entity(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoor
 class ChihirosCo2ScheduleSwitch(ChihirosCo2Entity, SwitchEntity, RestoreEntity):
     """Enable or disable the daily CO2 schedule."""
 
-    _attr_icon = "mdi:molecule-co2"
+    # A plain on/off toggle in the UI instead of separate on and off buttons.
+    _attr_assumed_state = False
+    _attr_icon = "mdi:calendar-clock"
 
     def __init__(self, data: Co2ChihirosData) -> None:
         """Initialize the schedule switch."""
-        super().__init__(data, "co2_schedule", "CO2")
+        super().__init__(data, "co2_schedule", "Schedule")
         self._was_available = False
         self._cancel_retry: Any = None
         self._failed_resyncs = 0
@@ -148,11 +177,18 @@ class ChihirosCo2ScheduleSwitch(ChihirosCo2Entity, SwitchEntity, RestoreEntity):
 
     def _restore(self, state: State) -> None:
         """Restore the schedule; the switch also restores the times, so a re-sync never races the time entities."""
+        schedule = self._schedule
         if state.state in (STATE_ON, STATE_OFF):
-            self._schedule.enabled = state.state == STATE_ON
-        for attribute, field in ((ATTR_ON_TIME, "start"), (ATTR_OFF_TIME, "end")):
-            if (restored := _parse_time(state.attributes.get(attribute))) is not None:
-                setattr(self._schedule, field, restored)
+            schedule.enabled = state.state == STATE_ON
+        restored = _restored_periods(state.attributes)[: len(schedule.periods)]
+        schedule.periods[: len(restored)] = [
+            period or current for period, current in zip(restored, schedule.periods, strict=False)
+        ]
+        written = state.attributes.get(ATTR_WRITTEN)
+        if isinstance(written, list):
+            schedule.written = frozenset(at for text in written if (at := _parse_time(text)) is not None)
+        elif schedule.enabled:
+            schedule.written = frozenset(at for pair in schedule.active_periods() for at in pair)
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -187,9 +223,7 @@ class ChihirosCo2ScheduleSwitch(ChihirosCo2Entity, SwitchEntity, RestoreEntity):
             if schedule.enabled is not True:
                 return
             try:
-                await async_write_co2_schedule(
-                    self._client, schedule, enabled=True, start=schedule.start, end=schedule.end
-                )
+                await async_write_co2_schedule(self._client, schedule, enabled=True)
             except HomeAssistantError as ex:
                 schedule.enabled = True
                 delay = CO2_RESYNC_RETRY if self._failed_resyncs else CO2_RESYNC_FIRST_RETRY
@@ -224,65 +258,60 @@ class ChihirosCo2ScheduleSwitch(ChihirosCo2Entity, SwitchEntity, RestoreEntity):
         return self._schedule.enabled
 
     @property
-    def extra_state_attributes(self) -> dict[str, str]:
-        """Expose the times this switch writes, for restoration and automations."""
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose the periods this switch writes, for restoration and automations."""
         return {
-            ATTR_ON_TIME: self._schedule.start.isoformat(timespec="minutes"),
-            ATTR_OFF_TIME: self._schedule.end.isoformat(timespec="minutes"),
+            ATTR_PERIODS: [
+                f"{start.isoformat(timespec='minutes')}-{end.isoformat(timespec='minutes')}"
+                for start, end in self._schedule.periods
+            ],
+            ATTR_WRITTEN: sorted(at.isoformat(timespec="minutes") for at in self._schedule.written),
         }
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        """Write the daily on/off slots."""
-        await self._async_write(enabled=True, start=self._schedule.start, end=self._schedule.end)
+        """Write the daily on/off slots of every used period."""
+        await self._async_write(enabled=True)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        """Clear both slots so the valve stays closed."""
+        """Clear the slots so the valve stays closed."""
         self._async_cancel_retry()
-        await self._async_write(enabled=False, start=self._schedule.start, end=self._schedule.end)
+        await self._async_write(enabled=False)
 
 
 class ChihirosCo2Time(ChihirosCo2Entity, TimeEntity, RestoreEntity):
-    """Daily valve opening or closing time."""
+    """Opening or closing time of one daily valve period; equal times leave the period unused."""
 
-    def __init__(self, data: Co2ChihirosData, *, is_start: bool) -> None:
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, data: Co2ChihirosData, period: int, *, is_start: bool) -> None:
         """Initialize the schedule time."""
+        # Period 1 keeps the unique ids of the single-period version.
+        suffix = "" if period == 0 else f"_{period + 1}"
         if is_start:
-            super().__init__(data, "co2_start", "CO2 on time")
+            super().__init__(data, f"co2_start{suffix}", f"CO2 period {period + 1} on time")
             self._attr_icon = "mdi:clock-start"
         else:
-            super().__init__(data, "co2_end", "CO2 off time")
+            super().__init__(data, f"co2_end{suffix}", f"CO2 period {period + 1} off time")
             self._attr_icon = "mdi:clock-end"
+        self._period = period
         self._is_start = is_start
-
-    async def async_added_to_hass(self) -> None:
-        """Restore the last written time without re-sending it."""
-        await super().async_added_to_hass()
-        if (state := await self.async_get_last_state()) is None:
-            return
-        if (restored := _parse_time(state.state)) is None:
-            return
-        if self._is_start:
-            self._schedule.start = restored
-        else:
-            self._schedule.end = restored
 
     @property
     def native_value(self) -> datetime.time:
         """Return the scheduled time."""
-        return self._schedule.start if self._is_start else self._schedule.end
+        start, end = self._schedule.periods[self._period]
+        return start if self._is_start else end
 
     async def async_set_value(self, value: datetime.time) -> None:
         """Store the time and rewrite the schedule while it is enabled."""
         value = value.replace(second=0, microsecond=0)
-        start = value if self._is_start else self._schedule.start
-        end = self._schedule.end if self._is_start else value
+        start, end = self._schedule.periods[self._period]
+        periods = list(self._schedule.periods)
+        periods[self._period] = (value, end) if self._is_start else (start, value)
         if self._schedule.enabled:
-            await self._async_write(enabled=True, start=start, end=end)
+            await self._async_write(enabled=True, periods=periods)
             return
-        if start == end:
-            raise HomeAssistantError("CO2 on and off time must differ")
-        self._schedule.start = start
-        self._schedule.end = end
+        self._schedule.periods = periods
         self.coordinator.async_update_listeners()
 
 
@@ -296,5 +325,9 @@ def co2_switches(data: object) -> list[SwitchEntity]:
 def co2_times(data: object) -> list[TimeEntity]:
     """Return the CO2 schedule times for a CO2 controller entry."""
     if isinstance(data, Co2ChihirosData):
-        return [ChihirosCo2Time(data, is_start=True), ChihirosCo2Time(data, is_start=False)]
+        return [
+            ChihirosCo2Time(data, period, is_start=is_start)
+            for period in range(len(data.co2_schedule.periods))
+            for is_start in (True, False)
+        ]
     return []
