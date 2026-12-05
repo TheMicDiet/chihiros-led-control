@@ -1,6 +1,10 @@
 {
   "domain": "chihiros",
   "name": "chihiros",
+  "after_dependencies": [
+    "frontend",
+    "http"
+  ],
   "bluetooth": [
     {
       "local_name": "DYSSD*",
@@ -156,7 +160,8 @@
   ],
   "config_flow": true,
   "dependencies": [
-    "bluetooth_adapters"
+    "bluetooth_adapters",
+    "websocket_api"
   ],
   "documentation": "https://github.com/TheMicDiet/chihiros-led-control",
   "iot_class": "assumed_state",
