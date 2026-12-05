@@ -13,6 +13,7 @@ from .co2 import Co2Schedule, co2_schedule_store
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .container import DosingContainerTracker
 from .coordinator import ChihirosDataUpdateCoordinator, commanded_mode_store
+from .dose_estimate import async_start_dose_counting
 from .dosing import (
     DosingCalibrationTracker,
     DosingDailyTotals,
@@ -91,6 +92,7 @@ def _async_start_family_data(hass: HomeAssistant, entry: ConfigEntry, data: Chih
         data.light_schedule.acclimation.start(data)
     elif isinstance(data, DosingChihirosData):
         data.coordinator.async_start_dosing_refresh()
+        entry.async_on_unload(async_start_dose_counting(hass, data))
     elif isinstance(data, StirrerChihirosData) and entry.data.get(CONF_MASTER_ADDRESS):
         set_stirrer_pre_run_entities_enabled(hass, data.coordinator.address, len(data.stirrer_states), enabled=True)
     elif isinstance(data, Co2ChihirosData):

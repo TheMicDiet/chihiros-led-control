@@ -282,6 +282,15 @@ class DosingContainerTracker:
         self._async_save()
 
     @callback
+    def async_add_estimated(self, pump_idx: int, volume_ml: float) -> None:
+        """Count a dose Home Assistant knows of, for channels whose pump never reported a counter."""
+        container = self._containers[pump_idx]
+        if container.last_counter_ul is not None or container.filled_ml is None:
+            return
+        container.consumed_ul += round(volume_ml * 1000)
+        self._async_save()
+
+    @callback
     def async_set_remaining(self, pump_idx: int, remaining_ml: float) -> None:
         """Set the current content directly, e.g. after a partial refill."""
         container = self._containers[pump_idx]
@@ -328,10 +337,12 @@ class DosingContainerTracker:
         refilled = self._containers[pump_idx].refilled
         return dt_util.parse_datetime(refilled) if refilled else None
 
-    def days_left(self, pump_idx: int) -> float | None:
-        """Estimate the days left from the average use since the last refill."""
+    def days_left(self, pump_idx: int, planned_daily_ml: float | None = None) -> float | None:
+        """Estimate the days left from the planned daily use, else the average use since the last refill."""
         container = self._containers[pump_idx]
         remaining = self.remaining_ml(pump_idx)
+        if remaining is not None and planned_daily_ml:
+            return round(remaining / planned_daily_ml, 1)
         refilled = self.refilled(pump_idx)
         if remaining is None or refilled is None or container.consumed_ul <= 0:
             return None
@@ -449,7 +460,7 @@ class ChihirosContainerRemainingNumber(ChihirosContainerEntity, NumberEntity):
 
 
 class ChihirosContainerDaysLeftSensor(ChihirosContainerEntity, SensorEntity):
-    """How many days the container lasts at the average use since the last refill."""
+    """How many days the container lasts at the planned or observed rate."""
 
     _attr_native_unit_of_measurement = UnitOfTime.DAYS
     _attr_device_class = SensorDeviceClass.DURATION
@@ -461,8 +472,11 @@ class ChihirosContainerDaysLeftSensor(ChihirosContainerEntity, SensorEntity):
 
     @property
     def native_value(self) -> float | None:
-        """Return the estimate, or unknown during the first day after a refill."""
-        return self._tracker.days_left(self._pump_idx)
+        """Return the estimate once a planned or observed rate is known."""
+        from .dose_estimate import planned_daily_ml
+
+        record = self._data.dosing_programming.channels.get(self._pump_idx, {})
+        return self._tracker.days_left(self._pump_idx, planned_daily_ml(record))
 
 
 def container_entities(data: object, platform: str) -> list[Any]:

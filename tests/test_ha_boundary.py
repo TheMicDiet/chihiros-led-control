@@ -9,7 +9,7 @@ import socket
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from threading import Event as ThreadEvent
 from zoneinfo import ZoneInfo
@@ -1802,6 +1802,70 @@ async def test_container_level_counts_down_without_resetting_the_pump(
     assert not [frame for frame in ble.writes if frame[5] == 5], "the pump's counters are never reset"
 
 
+async def test_pump_counts_scheduled_and_manual_doses(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Without pump counters, Home Assistant counts its saved schedule's and its manual doses."""
+    from custom_components.chihiros.dose_estimate import due_doses
+
+    ble = ScriptedResponder()
+    proxy.advertise(PUMP, "DYTDOS-test", ble)
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    data = ha.data[DOMAIN][entry.entry_id]
+    dose_time = _entity(ha, entry, "time", "dosing_pump_1_dose_time")
+    await _call(ha, "time", "set_value", entity_id=dose_time, time="08:30:00")
+    await _call(
+        ha, "number", "set_value", entity_id=_entity(ha, entry, "number", "dosing_pump_1_daily_dose"), value=2.5
+    )
+    save = _entity(ha, entry, "button", "dosing_pump_1_schedule_save")
+    await _call(ha, "button", "press", entity_id=save)
+    await _call(ha, "switch", "turn_on", entity_id=_entity(ha, entry, "switch", "dosing_pump_1_schedule"))
+
+    monday = dt_util.start_of_local_day(date(2026, 12, 7))
+
+    def at(hour: int):
+        return monday + timedelta(hours=hour)
+
+    assert due_doses(data, at(8), at(9)) == {0: 2.5}
+    assert due_doses(data, at(9), at(10)) == {}
+    assert due_doses(data, at(8), at(24 * 7 + 9)) == {0: 2.5 * 8}
+    await _call(
+        ha,
+        "select",
+        "select_option",
+        entity_id=_entity(ha, entry, "select", "dosing_pump_1_schedule_days"),
+        option="weekend",
+    )
+    assert due_doses(data, at(8), at(24 * 7 + 9)) == {0: 2.5 * 8}  # still the saved program
+    await _call(ha, "button", "press", entity_id=save)
+    assert due_doses(data, at(8), at(24 * 7 + 9)) == {0: 5.0}  # one Saturday and one Sunday
+    await _call(
+        ha,
+        "select",
+        "select_option",
+        entity_id=_entity(ha, entry, "select", "dosing_pump_1_schedule_days"),
+        option="everyday",
+    )
+    await _call(ha, "button", "press", entity_id=save)
+
+    # The pump reports nothing, so the sensors show Home Assistant's count.
+    today = _entity(ha, entry, "sensor", "dosing_pump_1_dosing_daily_ul")
+    total = _entity(ha, entry, "sensor", "dosing_pump_1_dosing_lifetime_ul")
+    assert ha.states.is_state(today, "0.0")
+    assert ha.states.get(today).attributes["source"] == "home_assistant"
+    await data.dosing_totals.async_add_scheduled({0: 2.5}, dt_util.now())
+    await ha.async_block_till_done()
+    assert ha.states.is_state(today, "2.5")
+    assert ha.states.is_state(total, "2.5")
+
+    # A manual dose counts too, and so does the container level; the days left follow the plan.
+    await _call(
+        ha, "number", "set_value", entity_id=_entity(ha, entry, "number", "dosing_pump_1_container_size"), value=100
+    )
+    await _call(ha, DOMAIN, "dose_ml", entry_id=entry.entry_id, pump=1, ml=1)
+    assert ha.states.is_state(today, "3.5")
+    assert ha.states.is_state(_entity(ha, entry, "number", "dosing_pump_1_container_remaining"), "99.0")
+    assert ha.states.is_state(_entity(ha, entry, "sensor", "dosing_pump_1_container_days_left"), "39.6")
+
+
 def _schedule_payloads(ble: ScriptedResponder) -> list[str]:
     """Return the scene schedule entries: on, off, ramp, weekdays and the first channel level."""
     return [frame[6:13].hex(" ") for frame in ble.writes if frame[0] == 165 and frame[5] == 25]
@@ -2269,6 +2333,7 @@ async def test_pump_channel_liquid_name_and_daily_schedule(ha: HomeAssistant, pr
     days = _entity(ha, entry, "select", "dosing_pump_1_schedule_days")
     dose_time = _entity(ha, entry, "time", "dosing_pump_1_dose_time")
     daily = _entity(ha, entry, "number", "dosing_pump_1_daily_dose")
+
     programming = ha.data[DOMAIN][entry.entry_id].dosing_programming
 
     await _call(ha, "text", "set_value", entity_id=liquid, value="P. Carbo")
@@ -2277,6 +2342,8 @@ async def test_pump_channel_liquid_name_and_daily_schedule(ha: HomeAssistant, pr
     assert ha.states.get(remaining).attributes["friendly_name"].endswith("Pump 1 container remaining")
     assert ha.states.is_state(schedule, "off")
     assert "assumed_state" not in ha.states.get(schedule).attributes
+
+    assert ha.states.get(_entity(ha, entry, "time", "dosing_pump_1_timer_1_time")) is not None
 
     # Enabling an unsaved draft must not overwrite an unknown pump program.
     await _call(ha, "time", "set_value", entity_id=dose_time, time="08:30:00")

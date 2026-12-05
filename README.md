@@ -318,9 +318,11 @@ types:
 | Timer | **time 1–4** and **time 1–4 dose**; zero volume leaves a slot unused |
 | Custom | **window 1–2 start / end / doses**; zero doses leaves a window unused, and the pump divides **daily dose** among the doses |
 
-**Days** supports any combination of weekdays. Enable the Timer and Custom
-row entities in Home Assistant if you use those modes. Use
-`chihiros.set_dosing_schedule` for programs larger than the editor supports.
+**Days** supports any combination of weekdays. Timer and Custom settings
+are enabled by default for new entities and retain their values when you change
+types. The device page lists settings with letter prefixes: `a) schedule type`,
+`b) days`, `c) daily dose`, `d)` for times and windows, and `e) container size`.
+Use `chihiros.set_dosing_schedule` for programs larger than the editor supports.
 
 Edit the draft, then press **Save schedule** to send it to the pump and any
 linked stirrers. Saving does not enable a paused channel. The **Schedule**
@@ -328,6 +330,13 @@ switch resumes the saved program; switching it off deactivates dosing
 regardless of the draft. Save the first draft before enabling the channel.
 Validation requires at least 0.2 mL per dose, at most 24 doses a day, and
 windows of at least 30 minutes.
+
+Home Assistant counts the doses of saved schedules as they fall due (and doses
+missed while it was stopped, up to two days back), together with its manual
+doses. **Dosed today** and **Dosed in total** show this count while the pump
+reports no counters (attribute `source`: `home_assistant` or `pump`); the
+container level counts down from it for such pumps, and **Container lasts**
+divides the remaining volume by the schedule's average daily volume.
 
 #### Reprogramming a dosing pump
 

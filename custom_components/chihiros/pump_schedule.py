@@ -264,7 +264,7 @@ class _PumpSelect(_PumpScheduleEntity, SelectEntity):
 
 
 class ChihirosPumpScheduleType(_PumpSelect):
-    """Schedule type of the channel."""
+    """Schedule type of the channel; every type's settings stay enabled and keep their values."""
 
     _attr_icon = "mdi:format-list-bulleted-type"
     _attr_options = list(PUMP_SCHEDULE_TYPES)
@@ -348,7 +348,6 @@ class ChihirosPumpHourlyMinute(_PumpScheduleEntity, NumberEntity):
 
 def _slot_time(index: int) -> type[_PumpScheduleEntity]:
     class _SlotTime(_PumpScheduleEntity, TimeEntity):
-        _attr_entity_registry_enabled_default = False
         _attr_icon = "mdi:clock-outline"
         _key = f"timer_{index + 1}_time"
         _attr_translation_key = "pump_timer_time"
@@ -368,7 +367,6 @@ def _slot_time(index: int) -> type[_PumpScheduleEntity]:
 
 def _slot_volume(index: int) -> type[_PumpScheduleEntity]:
     class _SlotVolume(_PumpScheduleEntity, NumberEntity):
-        _attr_entity_registry_enabled_default = False
         _attr_mode = NumberMode.BOX
         _attr_native_min_value = 0
         _attr_native_max_value = MANUAL_DOSE_VOLUME_MAX_ML
@@ -395,7 +393,6 @@ def _window_time(index: int, position: int) -> type[_PumpScheduleEntity]:
     which = ("start", "end")[position]
 
     class _WindowTime(_PumpScheduleEntity, TimeEntity):
-        _attr_entity_registry_enabled_default = False
         _attr_icon = "mdi:clock-start" if position == 0 else "mdi:clock-end"
         _key = f"window_{index + 1}_{which}"
         _attr_translation_key = "pump_window_start" if position == 0 else "pump_window_end"
@@ -415,7 +412,6 @@ def _window_time(index: int, position: int) -> type[_PumpScheduleEntity]:
 
 def _window_count(index: int) -> type[_PumpScheduleEntity]:
     class _WindowCount(_PumpScheduleEntity, NumberEntity):
-        _attr_entity_registry_enabled_default = False
         _attr_mode = NumberMode.BOX
         _attr_native_min_value = 0
         _attr_native_max_value = MAX_DOSES_PER_DAY
