@@ -7,6 +7,7 @@ import datetime
 import pytest
 
 from chihiros_led_control.devices import ChihirosCo2Controller
+from chihiros_led_control.devices.co2 import co2_period_slots
 from chihiros_led_control.factory import create_device, detect_model
 from chihiros_led_control.models import DeviceKind
 from chihiros_led_control.protocol.co2 import (
@@ -14,6 +15,7 @@ from chihiros_led_control.protocol.co2 import (
     create_evaluate_schedule_command,
     create_schedule_slot_command,
 )
+from chihiros_led_control.protocol.heater import HeaterScene, create_heater_scene_command
 from chihiros_led_control.registry import CO2_CONTROLLER
 from chihiros_led_control.testing import ScriptedBLEDevice, ScriptedTransport
 
@@ -96,3 +98,32 @@ async def test_co2_schedule_requires_distinct_times() -> None:
     with pytest.raises(ValueError):
         await controller.set_schedule(datetime.time(9, 0), datetime.time(9, 0))
     assert transport.writes == []
+
+
+@pytest.mark.unit
+def test_co2_period_slots_reject_overlapping_and_empty_periods() -> None:
+    """Several daily periods become on/off slots; overlapping or touching ones are refused."""
+    t = datetime.time
+    slots = co2_period_slots([(t(12, 30), t(18, 45)), (t(20), t(21))])
+    assert slots == {t(12, 30): 0x64, t(18, 45): 0x00, t(20): 0x64, t(21): 0x00}
+    assert co2_period_slots([(t(22), t(2))]) == {t(22): 0x64, t(2): 0x00}
+    for periods in (
+        [(t(8), t(8))],
+        [(t(8), t(12)), (t(11), t(13))],
+        [(t(8), t(12)), (t(12), t(13))],
+        [(t(22), t(9)), (t(8), t(10))],
+    ):
+        with pytest.raises(ValueError, match="must"):
+            co2_period_slots(periods)
+
+
+@pytest.mark.unit
+def test_heater_scene_uses_the_app_scene_frame() -> None:
+    """A heater scene is the LED scene frame with the target temperature as the first two levels."""
+    scene = HeaterScene(datetime.time(8), datetime.time(20, 30), 26.5)
+    frame = create_heater_scene_command((0, 1), scene)
+    assert frame[0] == 0xA5
+    assert frame[5] == 25
+    assert list(frame[6:-1]) == [8, 0, 20, 30, 0, 127, 26, 50] + [255] * 6
+    with pytest.raises(ValueError, match="must differ"):
+        HeaterScene(datetime.time(8), datetime.time(8), 25)
