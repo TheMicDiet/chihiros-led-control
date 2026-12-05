@@ -96,19 +96,19 @@
                 "name": "{pump}. pumpa: kézi adag"
             },
             "pump_hourly_minute": {
-                "name": "{pump}. pumpa: 24 órás perc"
+                "name": "{pump}. pumpa: d) 24 órás perc"
             },
             "pump_timer_volume": {
-                "name": "{pump}. pumpa: időpont {slot} mennyiség"
+                "name": "{pump}. pumpa: d) időpont {slot} mennyiség"
             },
             "pump_window_count": {
-                "name": "{pump}. pumpa: ablak {window} adagszám"
+                "name": "{pump}. pumpa: d) ablak {window} adagszám"
             },
             "pump_daily_dose": {
-                "name": "{pump}. pumpa: napi mennyiség"
+                "name": "{pump}. pumpa: c) napi mennyiség"
             },
             "pump_container_size": {
-                "name": "{pump}. pumpa: tartály mérete"
+                "name": "{pump}. pumpa: e) tartály mérete"
             },
             "pump_container_remaining": {
                 "name": "{pump}. pumpa: tartály maradék"
@@ -140,16 +140,16 @@
                 "name": "Ütemezés {scene}: kikapcsolás"
             },
             "pump_timer_time": {
-                "name": "{pump}. pumpa: időpont {slot}"
+                "name": "{pump}. pumpa: d) időpont {slot}"
             },
             "pump_window_start": {
-                "name": "{pump}. pumpa: ablak {window} kezdete"
+                "name": "{pump}. pumpa: d) ablak {window} kezdete"
             },
             "pump_window_end": {
-                "name": "{pump}. pumpa: ablak {window} vége"
+                "name": "{pump}. pumpa: d) ablak {window} vége"
             },
             "pump_dose_time": {
-                "name": "{pump}. pumpa: adagolás ideje"
+                "name": "{pump}. pumpa: d) adagolás ideje"
             }
         },
         "sensor": {
@@ -225,7 +225,7 @@
                 "name": "Mértékegység"
             },
             "pump_schedule_type": {
-                "name": "{pump}. pumpa: ütemezés típusa",
+                "name": "{pump}. pumpa: a) ütemezés típusa",
                 "state": {
                     "single": "Egyszeri",
                     "auto": "24 órás",
@@ -234,7 +234,7 @@
                 }
             },
             "pump_schedule_days": {
-                "name": "{pump}. pumpa: napok",
+                "name": "{pump}. pumpa: b) napok",
                 "state": {
                     "everyday": "Minden nap",
                     "weekdays": "Hétköznap",

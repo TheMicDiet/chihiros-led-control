@@ -95,6 +95,46 @@ def _free(config: PumpScheduleConfig, dose_time: str, daily_ml: float) -> tuple[
 _BUILDERS = {"single": _single, "auto": _hourly, "timer": _timer, "free": _free}
 
 
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+def runs_on(config: PumpScheduleConfig, day: datetime.date) -> bool:
+    """Return whether the schedule doses on ``day``."""
+    days = PUMP_DAY_PRESETS[config.days]
+    return "everyday" in days or _WEEKDAYS[day.weekday()] in days
+
+
+def dose_events(config: PumpScheduleConfig, dose_time: str, daily_ml: float) -> list[tuple[int, float]]:
+    """Return a day's doses as (minute of day, mL), or none when the settings are invalid.
+
+    Custom windows are taken as evenly spaced doses from the window start, as the pump spreads them.
+    """
+    try:
+        points, total = _BUILDERS[config.type](config, dose_time, daily_ml)
+    except HomeAssistantError:
+        return []
+    if config.type == "auto":
+        hourly = total / 24
+        return [(hour * 60 + config.minute, hourly) for hour in range(24)]
+    if config.type == "free":
+        count = sum(point["count"] for point in points)
+        events = []
+        for point in points:
+            start, end = _minutes(point["start"]), _minutes(point["end"])
+            step = (end - start) / point["count"]
+            events.extend((int(start + step * index), total / count) for index in range(point["count"]))
+        return events
+    return [(_minutes(point["start"]), point["ml"]) for point in points]
+
+
+def planned_daily_ml(config: PumpScheduleConfig, dose_time: str, daily_ml: float) -> float:
+    """Return the average volume a day over a week of this schedule."""
+    per_dosing_day = sum(volume for _minute, volume in dose_events(config, dose_time, daily_ml))
+    monday = datetime.date(2024, 1, 1)
+    days = sum(runs_on(config, monday + datetime.timedelta(days=offset)) for offset in range(7))
+    return per_dosing_day * days / 7
+
+
 def schedule_service_data(config: PumpScheduleConfig, dose_time: str, daily_ml: float) -> dict[str, Any]:
     """Return ``set_dosing_schedule`` data for a channel's settings, or raise when they are invalid."""
     points, total = _BUILDERS[config.type](config, dose_time, daily_ml)
@@ -177,7 +217,7 @@ class _PumpSelect(_PumpScheduleEntity, SelectEntity):
 
 
 class ChihirosPumpScheduleType(_PumpSelect):
-    """Schedule type of the channel."""
+    """Schedule type of the channel; every type's settings stay enabled and keep their values."""
 
     _attr_icon = "mdi:format-list-bulleted-type"
     _attr_options = list(PUMP_SCHEDULE_TYPES)
