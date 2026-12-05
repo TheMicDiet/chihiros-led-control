@@ -15,6 +15,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util import dt as dt_util
 
+from .co2 import co2_switches
 from .const import DOMAIN
 from .coordinator import MODE_AUTO, MODE_MANUAL, ChihirosDataUpdateCoordinator
 from .entity import chihiros_device_info, chihiros_entity_name, chihiros_unique_id
@@ -58,7 +59,7 @@ async def async_setup_entry(
 
 def _accessory_switches(chihiros_data: ChihirosData) -> list[SwitchEntity]:
     """Build the switches of the stirrer and heater accessories."""
-    entities: list[SwitchEntity] = []
+    entities: list[SwitchEntity] = co2_switches(chihiros_data)
     if isinstance(chihiros_data, StirrerChihirosData):
         entities.extend(
             ChihirosStirSwitch(chihiros_data.device, chihiros_data, channel)
