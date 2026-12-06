@@ -139,3 +139,12 @@ async def test_legacy_transport_rejects_authoritative_edit_before_writing() -> N
         await light.set_auto_curve([(0, 480, 0)])
     await light.disconnect()
     assert [frame[5] for frame in ble.writes] == [4, 9, 4]
+
+    pump_ble = LegacyTransport(name="DYDOSE-test", realtime=False)
+    pump = ChihirosDosingPump(ScriptedBLEDevice(pump_ble.name, pump_ble.address), transport=pump_ble)
+    with pytest.raises(ValueError, match="Transport cannot guard automatic programming; specify first_setting"):
+        await pump.program_channel(0, active=True, dose_per_day_ml=1.0)
+    assert [frame[5] for frame in pump_ble.writes] == [4, 9, 4]  # Setup and counter query only.
+    assert await pump.program_channel(0, active=True, dose_per_day_ml=1.0, is_first_setting=False) is False
+    assert [frame[5] for frame in pump_ble.writes] == [4, 9, 4, 27]
+    await pump.disconnect()

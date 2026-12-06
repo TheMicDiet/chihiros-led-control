@@ -694,10 +694,13 @@ and that capture do not establish compatibility across hardware revisions.
 - **Daily settings:** Subtype `0x01` stores the weekday mask and daily/base
   volume. The following byte (`first?0:1`) sets a same-day scheduled-dose
   inhibit latch only when it equals `1`; any other value clears it. The vendor
-  app derives `first` from `dose_use_in_day == 0`, not from a prior save. Bulk
-  programming reads the pump's current `0x22` daily counter unless an explicit
-  flag is supplied. Slot-only writes do not change this latch. The firmware
-  clears it at rollover, *after* checking the `00:00` dose.
+  app derives `first` from its channel model's `dose_use_in_day == 0`, not from
+  a prior save. The DYDOSE-8 driver uses verified `0x22` replies to update its
+  programming cache: 15 bytes with length byte `0x0A`, four big-endian counters
+  at offsets 6–13 (0.1 mL units), and `frame[14] == XOR(frame[1:11])`. This
+  short uplink checksum is not the downlink checksum. Slot-only writes neither
+  query the counter nor change this latch. The firmware clears it at rollover,
+  *after* checking the `00:00` dose.
 - **Clearing and resuming:** `0x20` writes the compensation flag and clears the
   mode, slots, and free-mode count, preserving the weekday mask, daily volume,
   counters, and inhibit latch. It ignores the active flag and does not stop
@@ -705,6 +708,8 @@ and that capture do not establish compatibility across hardware revisions.
   and enables by replaying its saved schedule; without one, reprogram the pump.
   CLI `schedule` clears before writing replacement slots without rewriting the
   daily settings; standalone `active --enable` cannot restore the slots.
+  HA resume uses the same counter policy when replaying saved daily settings;
+  its optional `first_setting` bypasses the query on that operation only.
 - **Calibration:** A `0x16` time byte other than `0xFF` starts a fixed 100-tick
   run (about five seconds), not a user-selected duration. A `0xFF` time byte
   stores the measured result. The separate `0x1B` subtype `0x00` verification
@@ -714,6 +719,19 @@ and that capture do not establish compatibility across hardware revisions.
   the same-day inhibit latch), and `29`–`32` clear today's total. Do not use
   the generic reset formulas beyond channel index `3`: the
   selector ranges overlap, so a reset can affect a different channel or counter.
+
+Both pump programming APIs follow the app's query-and-cache behavior
+(`0xa5fdec` and `0xa6ae94`): send `0xA5/0x04/[5]`, wait 700 ms, then test the
+selected channel's cached counter for zero. The latest accepted value wins;
+no reply means keep the old value, initially zero. Replies are not matched to
+requests. For generic pumps, complete counter pairs from `0x22` update their
+respective channels without checking byte 2 or the trailer (`0x92aac4–0x92acf0`).
+The library does not reproduce the app's local dose estimates.
+
+Local mutations wait for the query/write pair, but the firmware and other
+clients do not. Automatic programming refuses a reconnect between query and
+write and does not replay a possibly partial batch. In `apply_dosing_settings`,
+`dose_per_day_ml=None` sends the null-volume sentinel, not a slot-only edit.
 
 Each channel has **24 stored slots** for timer or expanded free-mode points.
 The firmware drops writes beyond that capacity. The modes use the daily

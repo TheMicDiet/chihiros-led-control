@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from datetime import datetime
 
 import pytest
 from bleak_retry_connector import BleakError
+from dosing_frames import DYDOSE_CAPTURED_DAILY, dydose_daily_frame
 
 from chihiros_led_control.const import DFU_CHAR_UUID, HM10_RX_CHAR_UUID, UART_RX_CHAR_UUID, UART_TX_CHAR_UUID
 from chihiros_led_control.devices import ChihirosDevice, ChihirosDosingPump, ChihirosMagStirrer
@@ -27,6 +29,15 @@ def _light(ble: ScriptedTransport) -> ChihirosDevice:
 
 def _pump(ble: ScriptedTransport) -> ChihirosDosingPump:
     return ChihirosDosingPump(ScriptedBLEDevice(ble.name, ble.address), DOSING_PUMP, transport=ble)
+
+
+@pytest.fixture
+async def legacy_pump() -> AsyncIterator[tuple[ScriptedTransport, ChihirosDosingPump]]:
+    """Use a DYDOSE peripheral and disconnect it after each test."""
+    ble = ScriptedTransport(name="DYDOSE-test", realtime=False)
+    pump = _pump(ble)
+    yield ble, pump
+    await pump.disconnect()
 
 
 def _trace(ble: ScriptedTransport) -> list[str]:
@@ -266,38 +277,240 @@ async def test_recording_calibration_volume_can_retry() -> None:
     assert _trace(ble).count("a5: 16 00 ff 04 05") == 2
 
 
-async def test_pump_program_weekdays_require_daily_volume() -> None:
+async def test_pump_program_weekdays_require_daily_volume(legacy_pump) -> None:
     """No weekday mask is silently dropped; a valid mask reaches the wire."""
-    ble = ScriptedTransport(name="DYDOSE-test", realtime=False)
-    pump = _pump(ble)
+    ble, pump = legacy_pump
     points = [DosingWorkPoint(8, 0, volume_ml=1.0)]
     with pytest.raises(ValueError, match="daily volume"):
         await pump.program_channel(0, active=True, frequency=64, mode=DosingMode.TIMER, points=points)
     assert not ble.writes
     assert ble.connections == 0
-    ble.expect(165, 4, [5], respond=[bytes.fromhex("5b 10 0a 00 01 22 00 00")])
+    ble.expect(165, 4, [5], respond=[dydose_daily_frame()])
     first_setting = await pump.program_channel(
         0, active=True, frequency=64, dose_per_day_ml=1.0, mode=DosingMode.TIMER, points=points
     )
-    await pump.disconnect()
     assert first_setting is True
     assert _trace(ble)[2:] == ["a5: 04 05", "a5: 20 00 00 01", "a5: 1b 00 40 01 00 00 0a", "a5: 15 00 03 08 00 00 0a"]
 
 
-@pytest.mark.parametrize("reply", [[], [bytes.fromhex("5b 10 0a 00 01 22 00 00")]])
-async def test_pump_program_requires_fresh_counter_for_channel(reply: list[bytes]) -> None:
-    """Do not use a stale or partial reply; an explicit choice needs no read."""
-    ble = ScriptedTransport(name="DYDOSE-test", realtime=False)
-    pump = _pump(ble)
-    replies = iter([[bytes.fromhex("5b 10 0a 00 01 22 00 00 00 00")], reply])
+@pytest.mark.parametrize(
+    "reply",
+    [[], [dydose_daily_frame()[:8]], [dydose_daily_frame()[:-1] + b"\x00"]],
+    ids=["no-reply", "truncated-zero", "bad-checksum"],
+)
+async def test_legacy_programming_keeps_cached_counter_without_a_valid_update(legacy_pump, reply: list[bytes]) -> None:
+    """Missing or malformed readback leaves the last valid nonzero counter in the model."""
+    ble, pump = legacy_pump
+    replies = iter([[DYDOSE_CAPTURED_DAILY], reply])
     ble.expect(165, 4, [5], respond=lambda _frame: next(replies))
     await pump.query_dosed_today()
-    with pytest.raises(ValueError, match="No fresh dosed-today counter for channel 2"):
-        await pump.program_channel(1, active=True, dose_per_day_ml=1.0)
-    assert _trace(ble)[2:] == ["a5: 04 05"] * 2
-    assert await pump.program_channel(1, active=True, dose_per_day_ml=1.0, is_first_setting=False) is False
-    assert _trace(ble)[2:] == ["a5: 04 05", "a5: 04 05", "a5: 1b 01 7f 01 01 00 0a"]
+    assert await pump.program_channel(0, active=True, dose_per_day_ml=1.0) is False
+    assert _trace(ble)[2:] == ["a5: 04 05", "a5: 04 05", "a5: 1b 00 7f 01 01 00 0a"]
+
+
+@pytest.mark.parametrize("latest", [0, 5])
+async def test_legacy_programming_uses_latest_valid_counter(legacy_pump, latest: int) -> None:
+    """The app uses the current model, not consensus across replies."""
+    ble, pump = legacy_pump
+    ble.expect(165, 4, [5], respond=[dydose_daily_frame(5 - latest), dydose_daily_frame(latest)])
+    assert await pump.program_channel(0, active=True, dose_per_day_ml=1.0) is (latest == 0)
+    assert ble.writes[-1][9] == int(latest != 0)
+
+
+async def test_programming_can_use_the_latest_poll_when_its_own_query_has_no_reply(legacy_pump) -> None:
+    """Use a concurrent poll's counter, then assign IDs in programming wire order."""
+    ble, pump = legacy_pump
+    await pump.query_dosed_totals()
+    replies = iter([[DYDOSE_CAPTURED_DAILY], []])
+    ble.expect(165, 4, [5], respond=lambda _frame: next(replies))
+    hold = ble.pause("write", mode=4)
+    poll = asyncio.create_task(pump.query_dosed_today())
+    await hold.wait()
+    settings = {"mode": DosingMode.TIMER, "points": [DosingWorkPoint(8, 0, volume_ml=1)]}
+    program = asyncio.create_task(pump.program_channel(0, active=True, dose_per_day_ml=1.0, **settings))
+    await asyncio.sleep(0)
+    hold.release.set()
+    await poll
+    assert await program is False
+    assert _trace(ble)[2:5] == ["a5: 04 04", "a5: 04 05", "a5: 04 05"]
+    assert _trace(ble)[-3:] == ["a5: 20 00 00 01", "a5: 1b 00 7f 01 01 00 0a", "a5: 15 00 03 08 00 00 0a"]
+    ids = [int.from_bytes(frame[3:5]) for frame in ble.writes[-4:]]
+    assert ids == list(range(ids[0], ids[0] + 4))  # Query, then state, daily settings and slots.
+
+
+async def test_generic_programming_refreshes_the_channel_cache_like_the_app() -> None:
+    """Accept counter pairs without an envelope check, retaining unreported channels."""
+    ble = ScriptedTransport(name="DYTDOS-test", realtime=False)
+    pump = _pump(ble)
+    header = bytes.fromhex("5b 10 16 00 01 22")
+    # No reply; two populated counters; only channel 1 refreshed; then no reply again.
+    replies = iter([[], [header + b"\x00\x05\x00\x06"], [header + b"\x00\x00"], []])
+    ble.expect(165, 4, [5], respond=lambda _frame: next(replies))
+    for channel, expected in [(0, True), (1, False), (1, False), (0, True)]:
+        assert await pump.program_channel(channel, active=True, dose_per_day_ml=1.0) is expected
+    assert _trace(ble)[2::3] == ["a5: 04 05"] * 4
+    assert [frame[9] for frame in ble.writes[4::3]] == [0, 1, 1, 0]
     await pump.disconnect()
+
+
+async def test_daily_only_setter_uses_readback_and_preserves_the_null_volume_sentinel(legacy_pump) -> None:
+    """The low-level setter follows the same flag policy without touching the schedule."""
+    ble, pump = legacy_pump
+    replies = iter([[], [DYDOSE_CAPTURED_DAILY]])
+    ble.expect(165, 4, [5], respond=lambda _frame: next(replies))
+    await pump.apply_dosing_settings(0, 1.0)
+    await pump.apply_dosing_settings(0, 1.0)
+    await pump.apply_dosing_settings(0, None, is_first_setting=True)
+    assert _trace(ble)[2:] == [
+        "a5: 04 05",
+        "a5: 1b 00 7f 01 00 00 0a",  # Default zero before any reply.
+        "a5: 04 05",
+        "a5: 1b 00 7f 01 01 00 0a",  # A valid report replaces the default.
+        "a5: 1b 00 7f 01 00 ff ff",  # Explicit flag skips the query.
+    ]
+
+
+async def test_notifications_from_a_retired_connection_are_ignored(legacy_pump) -> None:
+    """Queued callbacks cannot publish telemetry after the transport retires the client."""
+    ble, pump = legacy_pump
+    await pump.query_dosed_totals()
+    hold = ble.pause("unsubscribe")
+    disconnect = asyncio.create_task(pump.disconnect())
+    await hold.wait()
+    try:
+        ble.notify(DYDOSE_CAPTURED_DAILY)
+        assert pump.last_dosing_daily_notification is None
+    finally:
+        hold.release.set()
+        await disconnect
+    ble.expect(165, 4, [5], respond=[DYDOSE_CAPTURED_DAILY])
+    await pump.query_dosed_today()
+    assert pump.last_dosing_daily_notification is not None
+    assert pump.last_dosing_daily_notification.raw == DYDOSE_CAPTURED_DAILY
+
+
+async def test_programming_can_use_a_daily_frame_received_at_connection_setup(legacy_pump) -> None:
+    """Valid telemetry updates the cache even before the programming query is sent."""
+    ble, pump = legacy_pump
+    ble.expect(90, 4, [1], respond=[DYDOSE_CAPTURED_DAILY])
+    assert await pump.program_channel(0, active=True, dose_per_day_ml=1.0) is False
+    assert [frame[5] for frame in ble.writes] == [4, 9, 4, 27]
+    assert pump.last_dosing_daily_notification is not None
+    assert pump.last_dosing_daily_notification.raw == DYDOSE_CAPTURED_DAILY
+
+
+async def test_extra_dose_waits_until_counter_based_programming_finishes(legacy_pump) -> None:
+    """A queued extra dose cannot change today's count between readback and the write."""
+    ble, pump = legacy_pump
+    await pump.query_dosed_totals()
+    ble.expect(165, 4, [5], respond=[dydose_daily_frame()])
+    hold = ble.pause("write", mode=4)
+    program = asyncio.create_task(pump.program_channel(0, active=True, dose_per_day_ml=1.0))
+    await hold.wait()
+    dose = asyncio.create_task(pump.dose_ml(0, 0.2))
+    await asyncio.sleep(0)
+    hold.release.set()
+    assert await program is True
+    await dose
+    assert [frame[5] for frame in ble.writes[3:]] == [4, 27, 4, 4, 27]
+    assert ble.writes[4][8:10] == b"\x01\x00"  # Daily settings clear the inhibit before the extra dose.
+    assert ble.writes[-1][8] == 2
+
+
+async def test_programming_stops_when_the_query_cannot_be_sent(legacy_pump) -> None:
+    """No telemetry reply is fine, but a failed BLE query must not start programming."""
+    ble, pump = legacy_pump
+    ble.expect(165, 4, [5], fail=True)
+    with pytest.raises(BleakError, match="scripted write failure"):
+        await pump.program_channel(0, active=True, dose_per_day_ml=1.0)
+    assert [frame[5] for frame in ble.writes if frame[0] == 165] == [4, 4, 4]
+
+
+async def test_cancelled_programming_query_releases_the_mutation_lock(legacy_pump) -> None:
+    """Cancellation prevents the write but does not stop a later programming operation."""
+    ble, pump = legacy_pump
+    await pump.query_dosed_totals()
+    hold = ble.pause("write", mode=4)
+    task = asyncio.create_task(pump.program_channel(0, active=True, dose_per_day_ml=1.0))
+    await hold.wait()
+    ble.notify(DYDOSE_CAPTURED_DAILY)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 5)
+    assert await asyncio.wait_for(pump.program_channel(0, active=True, dose_per_day_ml=1.0), 5) is False
+    assert [frame[5] for frame in ble.writes if frame[0] == 165] == [4, 4, 4, 27]
+
+
+async def test_reconnect_after_readback_refuses_to_program_until_reread(legacy_pump) -> None:
+    """Do not submit any program frames using a reply from the prior connection."""
+    ble, pump = legacy_pump
+    await pump.query_dosed_totals()
+    replies = iter([[dydose_daily_frame()], [DYDOSE_CAPTURED_DAILY]])
+    ble.expect(165, 4, [5], respond=lambda _frame: next(replies))
+    hold = ble.pause("write", mode=4)
+    program = asyncio.create_task(pump.program_channel(0, active=True, dose_per_day_ml=1.0))
+    await hold.wait()
+    disconnect = asyncio.create_task(pump.disconnect())
+    await asyncio.sleep(0)
+    hold.release.set()
+    await disconnect
+    with pytest.raises(BleakError, match="reconnected after querying today's counter"):
+        await program
+    assert [frame[5] for frame in ble.writes if frame[0] == 165] == [4, 4]
+    assert await pump.program_channel(0, active=True, dose_per_day_ml=1.0) is False
+    assert _trace(ble)[-2:] == ["a5: 04 05", "a5: 1b 00 7f 01 01 00 0a"]
+
+
+@pytest.mark.parametrize("error_type", [BleakError, TimeoutError, EOFError, BrokenPipeError])
+async def test_partial_program_write_is_not_replayed(legacy_pump, error_type: type[Exception]) -> None:
+    """Report an ambiguous partial write instead of replaying the batch."""
+    ble, pump = legacy_pump
+    ble.expect(165, 4, [5], respond=[dydose_daily_frame()])
+
+    def fail(_frame: bytes) -> list[bytes]:
+        raise error_type("scripted delivery failure")
+
+    ble.expect(165, 27, respond=fail)
+    with pytest.raises(BleakError, match="may be partially programmed"):
+        await pump.program_channel(
+            0, active=True, dose_per_day_ml=1.0, mode=DosingMode.TIMER, points=[DosingWorkPoint(8, 0, volume_ml=1)]
+        )
+    assert _trace(ble)[2:] == ["a5: 04 05", "a5: 20 00 00 01", "a5: 1b 00 7f 01 00 00 0a"]
+    assert ble.connections == 1
+    assert not ble.is_connected
+
+
+async def test_cancelling_a_submitted_program_preserves_cancellation_and_warns(
+    legacy_pump, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An interrupted batch may already have cleared the slots; log the ambiguity."""
+    ble, pump = legacy_pump
+    ble.expect(165, 4, [5], respond=[dydose_daily_frame()])
+    hold = ble.pause("write", mode=27)
+    task = asyncio.create_task(
+        pump.program_channel(
+            0, active=True, dose_per_day_ml=1.0, mode=DosingMode.TIMER, points=[DosingWorkPoint(8, 0, volume_ml=1)]
+        )
+    )
+    await hold.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 5)
+    assert "Pump channel may be partially programmed" in caplog.text
+    assert _trace(ble)[2:] == ["a5: 04 05", "a5: 20 00 00 01", "a5: 1b 00 7f 01 00 00 0a"]
+    assert not ble.is_connected
+
+
+async def test_invalid_programming_does_not_query_or_clear_slots(legacy_pump) -> None:
+    """Validate settings and slots before communicating with the device."""
+    ble, pump = legacy_pump
+    with pytest.raises(ValueError, match="valid wall-clock time"):
+        await pump.program_channel(
+            0, active=True, dose_per_day_ml=1.0, mode=DosingMode.TIMER, points=[DosingWorkPoint(25, 0, volume_ml=1)]
+        )
+    with pytest.raises(ValueError, match="Frequency must be"):
+        await pump.program_channel(0, active=True, dose_per_day_ml=1.0, frequency=256)
+    assert not ble.writes
 
 
 @pytest.mark.parametrize("name", ["DYDOSE-test", "DYDOSED-test"])
@@ -342,6 +555,15 @@ async def test_legacy_pump_protects_other_channels_and_rejects_unrepresentable_s
     await pump.program_channel(0, active=True, dose_per_day_ml=1.5, is_first_setting=False)
     await pump.disconnect()
     assert _trace(ble)[2:] == ["a5: 20 00 00 01", "a5: 15 00 03 08 00 00 0a", "a5: 1b 00 7f 01 01 00 0f"]
+
+
+async def test_standalone_stirrer_schedule_rejects_the_pump_flag_override() -> None:
+    """Standalone scheduling cannot send a flag reserved for explicit or mirrored pump writes."""
+    ble = ScriptedTransport(name="DYMIXR-test", realtime=False)
+    stirrer = ChihirosMagStirrer(ScriptedBLEDevice(ble.name, ble.address), MAG_STIRRER, transport=ble)
+    with pytest.raises(ValueError, match="Standalone stirrer schedules require first_setting: true"):
+        await stirrer.set_stir_schedule(0, [DosingWorkPoint(8, 0, volume_ml=1)], is_first_setting=False)
+    assert not ble.writes
 
 
 async def test_stirrer_status_does_not_contact_peripheral() -> None:

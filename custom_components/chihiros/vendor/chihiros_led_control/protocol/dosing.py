@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import IntEnum
 
-from .frame import create_command_encoding
+from .frame import calculate_checksum, create_command_encoding
 from .notifications import DosingDailyNotification, DosingModesNotification, DosingTotalsNotification
 
 AUTO_SETTING_PARAMETER_COUNT = 14
@@ -370,6 +370,16 @@ def parse_notification(data: bytes | bytearray):
     if data[5] == 0x22:
         return DosingDailyNotification(values, bytes(data))
     return None
+
+
+def is_dydose_daily_frame(data: bytes | bytearray) -> bool:
+    """Validate the captured DYDOSE-8 daily reply, whose XOR covers offsets 1–10."""
+    return (
+        len(data) == 15
+        and data[:3] == b"\x5b\x01\x0a"
+        and data[5] == 0x22
+        and data[14] == calculate_checksum(data[:11])
+    )
 
 
 def _parse_channel_values(data: bytes | bytearray) -> tuple[int, ...]:

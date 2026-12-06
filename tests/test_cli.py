@@ -6,6 +6,7 @@ import pytest
 from bleak.backends.device import BLEDevice
 from bleak_retry_connector import BleakError
 from click import unstyle
+from dosing_frames import dydose_daily_frame
 from typer.testing import CliRunner
 
 from chihiros_led_control.cli import BluetoothAccess, CliDevice, app
@@ -61,7 +62,8 @@ def test_list_devices_prints_model_and_address() -> None:
 def test_program_translates_one_based_channel_and_weekdays(flags: list[str], flag_byte: str) -> None:
     """CLI defaults to pump readback; both explicit flags bypass it on legacy hardware."""
     peripheral = BluetoothPeripheral("DYDOSE-test")
-    peripheral.ble.expect(165, 4, [5], respond=[bytes.fromhex("5b 10 0a 00 01 22 00 00 00 1b")])
+    if not flags:
+        peripheral.ble.expect(165, 4, [5], respond=[dydose_daily_frame(second=27)])
     result = RUNNER.invoke(
         app,
         ["dosing", "program", ADDRESS, "2", "08:30:2.5", "--daily-ml", "10", "--weekdays", "monday", *flags],
@@ -78,10 +80,26 @@ def test_program_translates_one_based_channel_and_weekdays(flags: list[str], fla
     assert not peripheral.ble.is_connected
 
 
+@pytest.mark.parametrize("daily", [True, False], ids=["daily-settings", "slots-only"])
+def test_cli_program_without_counter_reply(daily: bool) -> None:
+    """Daily settings query the counter but can use the default; slots skip the query."""
+    peripheral = BluetoothPeripheral("DYDOSE-test")
+    result = RUNNER.invoke(
+        app,
+        ["dosing", "program", ADDRESS, "1", "08:30:2.5", *(["--daily-ml", "10"] if daily else [])],
+        obj=peripheral.access,
+    )
+    assert result.exit_code == 0, result.output or result.exception
+    assert [frame[5] for frame in peripheral.ble.writes if frame[0] == 165] == ([4, 32, 27, 21] if daily else [32, 21])
+    if daily:
+        assert peripheral.ble.writes[-2][9] == 0
+
+
 @pytest.mark.parametrize(
     ("args", "message"),
     [
         (["dosing", "program", ADDRESS, "1", "--weekdays", "monday"], "requires --daily-ml"),
+        (["dosing", "program", ADDRESS, "1", "--first-setting"], "requires --daily-ml"),
         (["dosing", "schedule", ADDRESS, "1", "25:00:1"], "expected HH:MM:ML"),
         (["stirrer", "schedule", ADDRESS, "1", "08:00:0"], "between 1 and 999 minutes"),
         (["heater", "manual-set", ADDRESS, "27", "201"], "divisible by 10 watts"),

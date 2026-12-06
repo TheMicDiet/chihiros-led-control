@@ -2,18 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Sequence
+from functools import partial
 
 from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
+from bleak.exc import BleakError
+from bleak_retry_connector import BLEAK_RETRY_EXCEPTIONS
 
 from ..models import DeviceModel, DosingPumpSpec
 from ..protocol import dosing as commands
-from ..protocol.frame import encode_timestamp
+from ..protocol.frame import create_command_encoding, encode_timestamp
 from ..protocol.notifications import DosingDailyNotification, DosingTotalsNotification, ParsedNotification
 from ..registry import DOSING_PUMP, detect_model
-from ..transport import ChihirosTransport
+from ..transport import ChihirosTransport, UnsupportedWriteBoundary, WriteBoundary
 from .base import STATUS_NOTIFICATION_WAIT, BaseChihirosDevice, DeviceClock
+
+_TEMPLATE_MSG_ID = (0, 0)  # Validate frames before assigning IDs in send order.
+_APP_COUNTER_WAIT = 0.7  # My Chihiros 2.8.59 pump confirmModify, 0xa5fe3c and 0xa6aee4.
 
 
 class ChihirosDosingPump(BaseChihirosDevice):
@@ -35,12 +42,20 @@ class ChihirosDosingPump(BaseChihirosDevice):
         super().__init__(ble_device, model or DOSING_PUMP, advertisement_data, transport=transport, clock=clock)
         self.last_dosing_totals_notification: DosingTotalsNotification | None = None
         self.last_dosing_daily_notification: DosingDailyNotification | None = None
+        self._dosed_today_ul: dict[int, int] = {}
+        self._mutation_lock = asyncio.Lock()
+        self._connection_epoch = 0
 
     @property
     def uses_dydose_8_protocol(self) -> bool:
         """Return whether the legacy pump behavior applies."""
         spec = self.model.spec
         return isinstance(spec, DosingPumpSpec) and spec.dydose_8
+
+    async def _connection_prelude(self) -> Sequence[bytes]:
+        """Track sessions so an automatic programming batch cannot cross a reconnect."""
+        self._connection_epoch += 1
+        return await super()._connection_prelude()
 
     def _encode_device_timestamp(self) -> list[int]:
         return encode_timestamp(self._device_time(), sunday_first=self.uses_dydose_8_protocol)
@@ -68,6 +83,8 @@ class ChihirosDosingPump(BaseChihirosDevice):
             )
         elif isinstance(parsed, DosingDailyNotification):
             self.last_dosing_daily_notification = parsed
+            if not self.uses_dydose_8_protocol or commands.is_dydose_daily_frame(parsed.raw):
+                self._dosed_today_ul.update(enumerate(parsed.dose_use_in_day_ul))
             self._logger.debug(
                 "%s: Dosing daily notification received; dose_use_in_day_ul=%s",
                 self.name,
@@ -106,7 +123,7 @@ class ChihirosDosingPump(BaseChihirosDevice):
         ]
         # A disconnect after the final write is ambiguous: the pump may already
         # have accepted the dose. Never replay this non-idempotent transaction.
-        await self._send_command(commands_to_send, retry=1)
+        await self._send_mutation(commands_to_send, retry=1)
         return bytes(manual_dose_frame)
 
     async def query_dosed_totals(self) -> None:
@@ -125,8 +142,11 @@ class ChihirosDosingPump(BaseChihirosDevice):
         The reply lands in :attr:`last_dosing_daily_notification` as a
         ``0x5B``/``0x22`` uplink frame (the ``#0x44`` smi immediate).
         """
+        await self._query_today(STATUS_NOTIFICATION_WAIT)
+
+    async def _query_today(self, wait: float) -> None:
         cmd = commands.create_dose_auth_2_command(self.get_next_msg_id())
-        await self._send_command(cmd, 3, notification_wait=STATUS_NOTIFICATION_WAIT)
+        await self._send_command(cmd, notification_wait=wait)
 
     async def apply_dosing_settings(
         self,
@@ -134,19 +154,16 @@ class ChihirosDosingPump(BaseChihirosDevice):
         dose_per_day_ml: float | None,
         frequency: int = 127,
         *,
-        is_first_setting: bool = True,
+        is_first_setting: bool | None = None,
     ) -> None:
-        """Program a channel's daily dose and weekday repetition (``dosingSet``).
+        """Write ``dosingSet`` only, using the same counter policy as bulk programming.
 
-        ``frequency`` is the wire weekday mask (127 = every day). On DYDOSE-8
-        a false ``is_first_setting`` inhibits scheduled dosing for the day;
-        setting it true clears that latch without resetting the counters.
+        ``frequency`` is the wire weekday mask (127 = every day). A ``None``
+        volume sends the null-volume sentinel, not a slot-only write. Supply
+        ``is_first_setting`` explicitly to bypass the counter query.
         """
         self._validate_channel(channel)
-        cmd = commands.create_dosing_set_command(
-            self.get_next_msg_id(), channel, dose_per_day_ml, frequency, is_first_setting=is_first_setting
-        )
-        await self._send_command(cmd, 3)
+        await self._program_daily(channel, dose_per_day_ml, frequency, is_first_setting)
 
     async def set_channel_active(self, channel: int, *, active: bool = True, compensate: bool = False) -> None:
         """Set channel state; on DYDOSE-8 disabling clears the schedule slots."""
@@ -156,7 +173,7 @@ class ChihirosDosingPump(BaseChihirosDevice):
         cmd = commands.create_dosing_active_compensation_command(
             self.get_next_msg_id(), channel, active=active, compensate=compensate
         )
-        await self._send_command(cmd, 3)
+        await self._send_mutation(cmd)
 
     async def program_channel(
         self,
@@ -172,60 +189,94 @@ class ChihirosDosingPump(BaseChihirosDevice):
     ) -> bool | None:
         """Program one channel and return the first-setting flag actually sent.
 
-        Sends the active/compensation frame, the optional ``dosingSet`` daily
-        volume, and the schedule frames as one paced write batch. The frames
-        are idempotent and the whole batch is retried on failure, so a retry
-        that eventually succeeds converges the channel — but a BLE write batch
-        is not atomic: if every retry fails partway, the pump can end up
-        half-programmed. Omitting daily volume skips the ``dosingSet`` frame;
-        a frequency may only be supplied with daily volume and defaults to
-        every day in that case. ``mode=None`` skips the schedule frames.
-
-        By default, daily settings query the pump's current dosed-today volume
-        first and set the flag if that volume is zero, like the app. If no
-        fresh counter is received, raise before programming rather than guess.
-        Supply ``is_first_setting`` explicitly to bypass the read. Return
-        ``None`` if daily settings were not sent.
-
-        DYDOSE-8 only writes schedule slots for active channels. An active
-        daily-settings-only write leaves existing slots and compensation untouched.
+        Without a daily volume, skip ``dosingSet`` and its counter read, and
+        return ``None``. Otherwise, query today's counter unless the flag is
+        explicit. Like the app, wait 700 ms and use the channel's last counter
+        (initially zero) even if no reply arrives. Automatic programming batches
+        are not replayed on failure.
+        ``mode=None`` skips slots. DYDOSE-8 also skips slots for inactive
+        channels and preserves them on an active daily-settings-only write.
         """
         self._validate_channel(channel)
-        if dose_per_day_ml is None and frequency is not None:
+        state = self._program_state_frames(channel, active=active, compensate=compensate, mode=mode)
+        slots = self._program_slot_frames(channel, active, mode, points)
+        if dose_per_day_ml is not None:
+            repeat = 127 if frequency is None else frequency
+            return await self._program_daily(channel, dose_per_day_ml, repeat, is_first_setting, state, slots)
+        if frequency is not None:
             raise ValueError("A weekday frequency requires a daily volume")
-        first_setting = await self._program_first_setting(channel, dose_per_day_ml, is_first_setting)
-        commands_to_send = self._program_state_frames(channel, active=active, compensate=compensate, mode=mode)
-        if first_setting is not None:
-            commands_to_send.append(
-                commands.create_dosing_set_command(
-                    self.get_next_msg_id(),
-                    channel,
-                    dose_per_day_ml,
-                    127 if frequency is None else frequency,
-                    is_first_setting=first_setting,
-                )
-            )
-        if mode is not None:
-            schedule_frames = self._schedule_frames(channel, mode, points)
-            commands_to_send.extend(schedule_frames if active or not self.uses_dydose_8_protocol else ())
-        if not commands_to_send:
+        if is_first_setting is not None:
+            raise ValueError("first_setting requires a daily volume")
+        if not (frames := state + slots):
             raise ValueError("DYDOSE requires schedule points to enable a channel, or daily volume to update settings")
-        await self._send_command(commands_to_send, 3)
+        async with self._mutation_lock:
+            await self._send_command(self._sequence_program(frames), 3)
+        return None
+
+    async def _program_daily(
+        self,
+        channel: int,
+        volume_ml: float | None,
+        frequency: int,
+        first_setting: bool | None,
+        state: Sequence[bytearray] = (),
+        slots: Sequence[bytearray] = (),
+    ) -> bool:
+        make_daily = partial(commands.create_dosing_set_command, _TEMPLATE_MSG_ID, channel, volume_ml, frequency)
+        daily = make_daily(is_first_setting=bool(first_setting))  # Validate before I/O.
+        query_epoch = None
+        async with self._mutation_lock:
+            if first_setting is None:
+                await self._query_today(_APP_COUNTER_WAIT)
+                query_epoch = self._connection_epoch
+                first_setting = self._dosed_today_ul.get(channel, 0) == 0
+                if first_setting:
+                    daily = make_daily(is_first_setting=True)
+            frames = self._sequence_program([*state, daily, *slots])
+            if query_epoch is None:
+                await self._send_command(frames)
+            else:
+                await self._write_automatic_program(frames, query_epoch)
         return first_setting
 
-    async def _program_first_setting(
-        self, channel: int, dose_per_day_ml: float | None, explicit: bool | None
-    ) -> bool | None:
-        if dose_per_day_ml is None or explicit is not None:
-            return explicit if dose_per_day_ml is not None else None
-        previous = self.last_dosing_daily_notification
-        await self.query_dosed_today()
-        current = self.last_dosing_daily_notification
-        if current is None or current is previous or channel >= len(current.dose_use_in_day_ul):
+    def _sequence_program(self, frames: Sequence[bytearray]) -> list[bytearray]:
+        """Assign message IDs in wire order to the validated programming frames."""
+        return [
+            create_command_encoding(frame[0], frame[5], self.get_next_msg_id(), list(frame[6:-1])) for frame in frames
+        ]
+
+    async def _write_automatic_program(self, frames: list[bytearray], query_epoch: int) -> None:
+        submitted = False
+
+        def before_write() -> None:
+            nonlocal submitted
+            if query_epoch != self._connection_epoch:
+                raise BleakError("Pump reconnected after querying today's counter; retry programming")
+            submitted = True
+
+        try:
+            await self._send_command(frames, retry=1, boundary=WriteBoundary(0, before_write, self._connection_prelude))
+        except (*BLEAK_RETRY_EXCEPTIONS, asyncio.CancelledError, UnsupportedWriteBoundary) as ex:
+            self._report_programming_failure(ex, submitted=submitted)
+            raise
+
+    def _report_programming_failure(self, failure: BaseException, *, submitted: bool) -> None:
+        if isinstance(failure, UnsupportedWriteBoundary):
             raise ValueError(
-                f"No fresh dosed-today counter for channel {channel + 1}; retry or specify first_setting explicitly"
-            )
-        return current.dose_use_in_day_ul[channel] == 0
+                "Transport cannot guard automatic programming; specify first_setting explicitly"
+            ) from failure
+        if not submitted:
+            return
+        message = "Pump channel may be partially programmed"
+        if isinstance(failure, asyncio.CancelledError):
+            self._logger.warning("%s: %s (cancelled after write submission)", self.name, message)
+            return
+        raise BleakError(f"{message}: {failure}") from failure
+
+    async def _send_mutation(self, command: list[bytearray] | bytearray, retry: int = 3) -> None:
+        """Exclude local mutations during another operation's counter read and programming."""
+        async with self._mutation_lock:
+            await self._send_command(command, retry)
 
     def _program_state_frames(
         self, channel: int, *, active: bool, compensate: bool, mode: commands.DosingMode | None
@@ -234,16 +285,28 @@ class ChihirosDosingPump(BaseChihirosDevice):
             return []  # A daily-settings-only write must not clear the existing slots.
         return [
             commands.create_dosing_active_compensation_command(
-                self.get_next_msg_id(), channel, active=active, compensate=compensate
+                _TEMPLATE_MSG_ID, channel, active=active, compensate=compensate
             )
         ]
 
+    def _program_slot_frames(
+        self, channel: int, active: bool, mode: commands.DosingMode | None, points: Sequence[commands.DosingWorkPoint]
+    ) -> list[bytearray]:
+        if mode is None:
+            return []
+        frames = self._schedule_frames(channel, mode, points, _TEMPLATE_MSG_ID)
+        return [] if self.uses_dydose_8_protocol and not active else frames
+
     def _schedule_frames(
-        self, channel: int, mode: commands.DosingMode, points: Sequence[commands.DosingWorkPoint]
+        self,
+        channel: int,
+        mode: commands.DosingMode,
+        points: Sequence[commands.DosingWorkPoint],
+        msg_id: tuple[int, int] | None = None,
     ) -> list[bytearray]:
         if self.uses_dydose_8_protocol:
             commands.validate_dydose_schedule(mode, points)
-        return commands.create_dosing_schedule_command(self.get_next_msg_id(), channel, mode, points)
+        return commands.create_dosing_schedule_command(msg_id or self.get_next_msg_id(), channel, mode, points)
 
     async def set_schedule(
         self, channel: int, mode: commands.DosingMode, points: Sequence[commands.DosingWorkPoint]
@@ -263,7 +326,7 @@ class ChihirosDosingPump(BaseChihirosDevice):
                 )
             )
         cmds.extend(self._schedule_frames(channel, mode, points))
-        await self._send_command(cmds, 3)
+        await self._send_mutation(cmds)
 
     async def reset_channel(self, channel: int) -> bytes:
         """Reset one channel's programming (app's ``resetDosingChannel``).
@@ -273,7 +336,7 @@ class ChihirosDosingPump(BaseChihirosDevice):
         """
         self._validate_channel(channel)
         cmd = commands.create_reset_dosing_channel_command(self.get_next_msg_id(), channel)
-        await self._send_command(cmd, 3)
+        await self._send_mutation(cmd)
         return bytes(cmd)
 
     async def send_frame(self, frame: bytes | bytearray) -> None:
@@ -287,13 +350,13 @@ class ChihirosDosingPump(BaseChihirosDevice):
         Opaque frames may trigger physical dosing. Attempt once because a
         failed write can already have been accepted by the device.
         """
-        await self._send_command(bytearray(frame), 1)
+        await self._send_mutation(bytearray(frame), 1)
 
     async def reset_total_dosed(self, channel: int) -> None:
         """Zero one channel's lifetime dosed counter (app's ``resetTotalDosing``)."""
         self._validate_channel(channel)
         cmd = commands.create_reset_total_dosing_command(self.get_next_msg_id(), channel)
-        await self._send_command(cmd, 3)
+        await self._send_mutation(cmd)
 
     async def calibrate_channel(
         self,
@@ -322,13 +385,13 @@ class ChihirosDosingPump(BaseChihirosDevice):
         # ``dose_ml``). Recording a measured volume is idempotent, so it keeps
         # the normal retry budget.
         retry = 1 if seconds is not None else 3
-        await self._send_command(cmd, retry)
+        await self._send_mutation(cmd, retry)
         return bytes(cmd)
 
     async def set_dose_delay(self, enabled: bool) -> None:
         """Toggle the device-level dose delay flag (app's ``setDosingDelay``)."""
         cmd = commands.create_set_dosing_delay_command(self.get_next_msg_id(), enabled)
-        await self._send_command(cmd, 3)
+        await self._send_mutation(cmd)
 
 
 __all__ = ["ChihirosDosingPump"]

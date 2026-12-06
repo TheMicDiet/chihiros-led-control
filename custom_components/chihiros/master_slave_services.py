@@ -102,7 +102,7 @@ SET_DOSING_SCHEDULE_SCHEMA = vol.Schema(
         vol.Exclusive(ATTR_WEEKDAYS, "repeat"): vol.All(list, [vol.In(WEEKDAY_VALUES)]),
         vol.Exclusive(ATTR_FREQUENCY, "repeat"): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
         vol.Optional(ATTR_ACTIVE, default=True): vol.Boolean(),
-        # When omitted, the pump client derives it from a fresh daily counter.
+        # When omitted, the pump client queries and then uses the channel's cached counter.
         vol.Optional(ATTR_FIRST_SETTING): vol.Boolean(),
         vol.Optional(ATTR_DAILY_ML): vol.All(vol.Coerce(float), vol.Range(min=0, max=DOSE_VOLUME_MAX_ML)),
     }
@@ -114,6 +114,7 @@ SET_CHANNEL_ACTIVE_SCHEMA = vol.Schema(
         vol.Required(ATTR_CHANNEL): vol.All(vol.Coerce(int), vol.Range(min=1, max=8)),
         vol.Optional(ATTR_ENABLE, default=True): vol.Boolean(),
         vol.Optional(ATTR_COMPENSATE, default=False): vol.Boolean(),
+        vol.Optional(ATTR_FIRST_SETTING): vol.Boolean(),
     }
 )
 
@@ -478,7 +479,12 @@ def _pump_schedule_frequency(data: dict[str, Any], daily_ml: float | None, *, su
 
 
 async def _resume_legacy_channel(
-    hass: HomeAssistant, data: DosingChihirosData, channel: int, *, compensate: bool
+    hass: HomeAssistant,
+    data: DosingChihirosData,
+    channel: int,
+    *,
+    compensate: bool,
+    requested_first_setting: bool | None,
 ) -> None:
     """Reinstall the saved schedule; a state-only write cannot enable a legacy pump."""
     tracker = data.dosing_programming
@@ -498,6 +504,7 @@ async def _resume_legacy_channel(
             compensate=compensate,
             dose_per_day_ml=daily_ml,
             frequency=frequency,
+            is_first_setting=requested_first_setting,
             mode=mode,
             points=points,
         )
@@ -564,10 +571,13 @@ def async_register_pump_services(hass: HomeAssistant) -> None:
         channel = int(call.data[ATTR_CHANNEL]) - 1
         _validate_pump_channel(data, channel)
         active, compensate = bool(call.data[ATTR_ENABLE]), bool(call.data[ATTR_COMPENSATE])
+        flag = call.data.get(ATTR_FIRST_SETTING)
         async with data.dosing_programming.channel_lock(channel):
             if active and is_legacy_dosing_pump(data.device):
-                await _resume_legacy_channel(hass, data, channel, compensate=compensate)
+                await _resume_legacy_channel(hass, data, channel, compensate=compensate, requested_first_setting=flag)
                 return
+            if flag is not None:
+                raise HomeAssistantError("first_setting only applies when enabling a legacy pump with daily settings")
             await data.device.set_channel_active(channel, active=active, compensate=compensate)
             setup = {"active": active, "compensate": compensate}
             await _record_and_mirror(hass, data, channel, setup)

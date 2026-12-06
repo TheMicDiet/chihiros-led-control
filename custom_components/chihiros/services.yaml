@@ -288,8 +288,8 @@ set_stir_schedule:
     Replace one magnetic stirrer channel's timer schedule (DYMIXR). Each
     point is a start time and a run time in minutes; the device encodes run
     minutes with the vendor app's 0.6 mL/min dose-rate equivalence. Overlapping
-    or duplicate dose-derived work intervals are rejected before writing. Use
-    YAML mode.
+    or duplicate dose-derived work intervals are rejected before writing.
+    Standalone schedules always use first_setting true. Use YAML mode.
   fields:
     device_id:
       name: Device
@@ -365,9 +365,11 @@ set_dosing_schedule:
     (chihiros.set_stirrer_master), the write is mirrored to the stirrer
     automatically. On legacy DYDOSE pumps, setting active to false saves the
     schedule in Home Assistant without installing its time slots on the pump
-    or linked stirrer. When daily_ml is supplied, read the pump's dosed-today
-    counter to set the first-setting flag. An explicit first_setting in YAML
-    overrides the read. Use YAML mode.
+    or linked stirrer. When daily_ml is supplied, query today's counter to
+    set the first-setting flag. If no reply arrives, use the last known counter
+    (initially zero), like the app. An explicit first_setting in YAML bypasses
+    the query and requires daily_ml.
+    Use YAML mode.
   fields:
     device_id:
       name: Device
@@ -464,6 +466,9 @@ set_channel_active:
     Enable or disable one dosing pump channel (and its interrupt
     compensation). Mirrored to a linked stirrer. Enabling a legacy DYDOSE
     channel requires a schedule saved with chihiros.set_dosing_schedule.
+    If replaying saved daily settings, read the pump's dosed-today counter
+    unless first_setting is supplied in YAML. The flag only applies to this
+    legacy enable operation with daily settings.
   fields:
     device_id:
       name: Device

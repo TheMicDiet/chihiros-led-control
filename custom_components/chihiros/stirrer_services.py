@@ -103,20 +103,15 @@ async def _async_set_stir_schedule(hass: HomeAssistant, call: ServiceCall) -> No
     data = resolve_service_device(hass, call.data)
     if not isinstance(data, StirrerChihirosData):
         raise HomeAssistantError(f"{data.device.name} is not a magnetic stirrer")
+    if not call.data[ATTR_FIRST_SETTING]:
+        raise HomeAssistantError("Standalone stirrer schedules require first_setting: true")
     channel = int(call.data[ATTR_CHANNEL]) - 1
     _validate_channel(data, channel)
     points = validate_stir_points(call.data[ATTR_STIR_POINTS])
     frequency = frequency_from_service_data(call.data)
     active = bool(call.data[ATTR_ACTIVE])
     async with data.dosing_programming.channel_lock(channel):
-        first_setting = call.data[ATTR_FIRST_SETTING]
-        await stirrer_client(data.device).set_stir_schedule(
-            channel,
-            points,
-            frequency=frequency,
-            active=active,
-            is_first_setting=first_setting,
-        )
+        await stirrer_client(data.device).set_stir_schedule(channel, points, frequency=frequency, active=active)
         await data.dosing_programming.async_record(
             channel,
             {
@@ -126,7 +121,7 @@ async def _async_set_stir_schedule(hass: HomeAssistant, call: ServiceCall) -> No
                 "frequency": frequency,
                 "mode": "timer",
                 "points": serialize_points(points),
-                "first_setting": first_setting,
+                "first_setting": True,
             },
         )
 

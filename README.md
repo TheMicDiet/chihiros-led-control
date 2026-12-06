@@ -244,24 +244,24 @@ calibratable (matching the app).
 
 #### Reprogramming a dosing pump
 
-When `chihiros.set_dosing_schedule` writes daily settings (`daily_ml`), it reads
-that channel's dosed-today volume from the pump. Like the vendor app, it sends
-`first_setting: true` when the volume is zero and `false` otherwise. On legacy
-DYDOSE, this lets a dose moved to later today still run if the channel hasn't
-dosed, and inhibits further scheduled doses for today if it has. A schedule-only
-write does not change this flag.
+With `daily_ml`, `chihiros.set_dosing_schedule` requests today's counter,
+waits 700 ms and sends `first_setting: true` if the channel's cached counter
+is zero. Like the app, it uses the last known value if no reply arrives, or
+zero if no value has been seen. On DYDOSE-8, `false` inhibits scheduled doses
+for the rest of the day. Slot-only edits skip the query and leave the latch alone.
 
-If the pump doesn't return a fresh counter, no schedule is written. Retry or
-supply `first_setting` explicitly in YAML to bypass the read. The CLI's
-`dosing program` also accepts `--first-setting` / `--not-first-setting`.
+Supply `first_setting` in YAML (or `--first-setting` / `--not-first-setting` in
+`dosing program`) to bypass the query. If a write may have reached the pump
+before failing, check its schedule before retrying.
 
 #### Scheduling a legacy dosing pump
 
 `chihiros.set_channel_active` disables a legacy schedule by clearing its time
 slots, leaving its weekday mask and daily volume on the pump. It does not stop
 an in-progress dose or block manual doses. Enabling replays the schedule saved
-by Home Assistant. If Home Assistant has no saved schedule (for example, it was
-only set in the vendor app), reprogram it with `chihiros.set_dosing_schedule`.
+by Home Assistant. To bypass the counter query when resuming saved daily settings,
+supply `first_setting` in YAML. If HA has no saved schedule (for example, it was
+only set in the app), reprogram it with `chihiros.set_dosing_schedule`.
 
 **Upgrading an existing legacy pump?** Reapply any schedule that runs on
 specific weekdays. The first connection uses the corrected Sunday-first clock,
@@ -321,9 +321,10 @@ data:
 
 All services accept a Home Assistant `device` target (`device_id`) in
 addition to the raw `entry_id`/`address` fields, so they can be picked from
-the UI device selector. Standalone stirrer schedules use `first_setting: true`
-by default, as does a full replay when linking a master pump. Live schedule
-updates from a linked pump carry the flag actually sent to that pump.
+the UI device selector. Standalone stirrer schedules and full replays when
+linking a master pump always use `first_setting: true`, like the vendor app.
+Standalone schedules reject `first_setting: false`. Live schedule updates
+from a linked pump still carry the flag actually sent to that pump.
 
 ### Heater (DYHET / DYH1T)
 

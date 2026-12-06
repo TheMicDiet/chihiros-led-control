@@ -369,6 +369,8 @@ def dosing_program(
     """
     if weekdays and daily_ml is None:
         raise typer.BadParameter("requires --daily-ml", param_hint="--weekdays")
+    if first_setting is not None and daily_ml is None:
+        raise typer.BadParameter("requires --daily-ml", param_hint="--first-setting/--not-first-setting")
     dosing_mode = _parse_mode(mode) if points else None
     work_points = _parse_work_points(points, dosing_mode) if dosing_mode is not None else []
     _run_dosing_func(

@@ -6,6 +6,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from functools import partial
 from inspect import isawaitable
 from typing import Protocol
 
@@ -42,6 +43,10 @@ class WriteBoundary:
     prelude: PreludeCallback
 
 
+class UnsupportedWriteBoundary(TypeError):
+    """A custom transport does not implement the write-boundary extension."""
+
+
 class ChihirosTransport(Protocol):
     """Transport contract consumed by device drivers.
 
@@ -75,7 +80,7 @@ class ChihirosTransport(Protocol):
 
 
 class ScheduleTransport(ChihirosTransport, Protocol):
-    """Transport extension for observing a schedule- or mode-changing write."""
+    """Optional transport extension for observing write attempts."""
 
     async def send(
         self, frames: Sequence[bytes], *, attempts: int, notification_wait: float, boundary: WriteBoundary | None = None
@@ -293,8 +298,7 @@ class BleTransport:
         """Subscribe to notifications when a paired endpoint is available."""
         if self._read_char is not None:
             self._logger.debug("%s: Subscribe to notifications; RSSI: %s", self.name, self.rssi)
-            callback = self._notification_handler
-            await client.start_notify(self._read_char, callback)
+            await client.start_notify(self._read_char, partial(self._notification_handler, client))
         else:
             self._logger.warning(
                 "%s: No notify characteristic (FFE1/6e400003) found; "
@@ -330,9 +334,9 @@ class BleTransport:
         self._read_char = pair_notify_characteristic(services, self._write_char)
         return self._write_char is not None
 
-    def _notification_handler(self, sender: object, data: bytearray) -> None:
-        """Forward raw notifications to the owning device driver."""
-        if self._notification_callback is None:
+    def _notification_handler(self, client: BleakClientWithServiceCache, sender: object, data: bytearray) -> None:
+        """Forward raw notifications from the active session only."""
+        if client is not self._client or self._notification_callback is None:
             return
         try:
             self._notification_callback(sender, data)
@@ -486,6 +490,7 @@ __all__ = [
     "BleTransport",
     "ChihirosTransport",
     "ScheduleTransport",
+    "UnsupportedWriteBoundary",
     "WriteBoundary",
     "PreludeCallback",
     "RawNotificationCallback",
