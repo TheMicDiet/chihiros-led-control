@@ -192,14 +192,8 @@ async def async_setup_entry(
         hass.async_create_task(_async_request_initial_status(chihiros_data.coordinator))
         return
 
-    if is_heater_capable(chihiros_data.device):
-        registry = er.async_get(hass)
-        entity_id = registry.async_get_entity_id(
-            SENSOR_DOMAIN, DOMAIN, chihiros_unique_id(chihiros_data.coordinator.address, ATTR_FIRMWARE_VERSION)
-        )
-        if entity_id is not None and registry.async_get(entity_id).config_entry_id == entry.entry_id:
-            registry.async_remove(entity_id)
-
+    skipped_keys = HEATER_SKIPPED_SENSOR_KEYS if is_heater_capable(chihiros_data.device) else ()
+    _remove_skipped_sensors(hass, entry, chihiros_data.coordinator.address, skipped_keys)
     async_add_entities(
         ChihirosNotificationSensor(
             chihiros_data.coordinator,
@@ -207,10 +201,23 @@ async def async_setup_entry(
             description,
         )
         for description in SENSOR_DESCRIPTIONS
-        if description.key != ATTR_FIRMWARE_VERSION or not is_heater_capable(chihiros_data.device)
+        if description.key not in skipped_keys
     )
     async_add_entities(_accessory_sensors(chihiros_data))
     hass.async_create_task(_async_request_initial_status(chihiros_data.coordinator))
+
+
+# Heaters send neither LED firmware nor LED schedule frames, so these would stay unknown forever.
+HEATER_SKIPPED_SENSOR_KEYS = (ATTR_FIRMWARE_VERSION, ATTR_SCHEDULE_POINTS)
+
+
+def _remove_skipped_sensors(hass: HomeAssistant, entry: ConfigEntry, address: str, keys: tuple[str, ...]) -> None:
+    """Remove sensors that earlier versions created for a device family that never reports them."""
+    registry = er.async_get(hass)
+    for key in keys:
+        entity_id = registry.async_get_entity_id(SENSOR_DOMAIN, DOMAIN, chihiros_unique_id(address, key))
+        if entity_id is not None and registry.async_get(entity_id).config_entry_id == entry.entry_id:
+            registry.async_remove(entity_id)
 
 
 def _migrate_local_dosing_categories(hass: HomeAssistant, address: str, pump_count: int) -> None:

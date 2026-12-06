@@ -365,7 +365,8 @@ removes the separate **Auto temperature** and **Auto power** numbers: both
 manual and auto writes affect one hardware setpoint pair. Update automations
 to use **Temperature** and **Power**, then select `auto` if needed. The existing
 automatic-power switch keeps its unique ID, but its label and meaning are
-corrected. The unsupported heater firmware-version sensor is removed.
+corrected. The unsupported heater firmware-version and LED schedule sensors are
+removed.
 
 CLI callers should replace `auto-defaults` with `set-state` (shared values,
 mode unchanged), `auto-heating` with `automatic-power`, and `mode … scene`
