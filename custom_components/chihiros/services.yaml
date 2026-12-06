@@ -364,8 +364,10 @@ set_dosing_schedule:
     volume). If a magnetic stirrer is linked to this pump as slave
     (chihiros.set_stirrer_master), the write is mirrored to the stirrer
     automatically. On legacy DYDOSE pumps, setting active to false saves the
-    schedule in Home Assistant without installing it on the pump or linked
-    stirrer. Use YAML mode.
+    schedule in Home Assistant without installing its time slots on the pump
+    or linked stirrer. When daily_ml is supplied, read the pump's dosed-today
+    counter to set the first-setting flag. An explicit first_setting in YAML
+    overrides the read. Use YAML mode.
   fields:
     device_id:
       name: Device

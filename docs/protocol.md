@@ -693,10 +693,11 @@ and that capture do not establish compatibility across hardware revisions.
   keep their existing encoding.
 - **Daily settings:** Subtype `0x01` stores the weekday mask and daily/base
   volume. The following byte (`first?0:1`) sets a same-day scheduled-dose
-  inhibit latch only when it equals `1`; any other value clears it. Bulk legacy
-  programming sends `0` when writing daily settings. Slot-only writes
-  do not change this latch. The firmware clears it at rollover, *after* checking
-  the `00:00` dose.
+  inhibit latch only when it equals `1`; any other value clears it. The vendor
+  app derives `first` from `dose_use_in_day == 0`, not from a prior save. Bulk
+  programming reads the pump's current `0x22` daily counter unless an explicit
+  flag is supplied. Slot-only writes do not change this latch. The firmware
+  clears it at rollover, *after* checking the `00:00` dose.
 - **Clearing and resuming:** `0x20` writes the compensation flag and clears the
   mode, slots, and free-mode count, preserving the weekday mask, daily volume,
   counters, and inhibit latch. It ignores the active flag and does not stop

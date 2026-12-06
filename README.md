@@ -242,6 +242,19 @@ stirrer verbatim, like the vendor app. A per-channel `last calibration`
 sensor shows when each channel was last calibrated. Magnetic stirrers are not
 calibratable (matching the app).
 
+#### Reprogramming a dosing pump
+
+When `chihiros.set_dosing_schedule` writes daily settings (`daily_ml`), it reads
+that channel's dosed-today volume from the pump. Like the vendor app, it sends
+`first_setting: true` when the volume is zero and `false` otherwise. On legacy
+DYDOSE, this lets a dose moved to later today still run if the channel hasn't
+dosed, and inhibits further scheduled doses for today if it has. A schedule-only
+write does not change this flag.
+
+If the pump doesn't return a fresh counter, no schedule is written. Retry or
+supply `first_setting` explicitly in YAML to bypass the read. The CLI's
+`dosing program` also accepts `--first-setting` / `--not-first-setting`.
+
 #### Scheduling a legacy dosing pump
 
 `chihiros.set_channel_active` disables a legacy schedule by clearing its time
@@ -308,8 +321,9 @@ data:
 
 All services accept a Home Assistant `device` target (`device_id`) in
 addition to the raw `entry_id`/`address` fields, so they can be picked from
-the UI device selector. The "first setting of the day" flag is derived from
-the integration's programming record and no longer needs to be passed.
+the UI device selector. Standalone stirrer schedules use `first_setting: true`
+by default, as does a full replay when linking a master pump. Live schedule
+updates from a linked pump carry the flag actually sent to that pump.
 
 ### Heater (DYHET / DYH1T)
 

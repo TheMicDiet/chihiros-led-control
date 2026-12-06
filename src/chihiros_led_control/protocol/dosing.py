@@ -91,7 +91,7 @@ def create_dosing_set_command(
 
     Payload ``[channel, frequency, 1, first?0:1, vol_hi, vol_lo]``: the fixed
     byte 2 is 1 on the wire and the first-setting byte is polarity-inverted
-    (0 when this *is* the channel's first programming of the day). A
+    (0 for true; the pump app derives true when the dosed-today volume is zero). A
     ``dose_per_day_ml`` of ``None`` encodes the app's null volume
     ``[255, 255]``; the stirrer programs daily volume 0 as ``[0, 0]``.
     """

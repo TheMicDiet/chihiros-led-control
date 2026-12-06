@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import DOMAIN
-from .dosing import derive_first_setting, serialize_points
+from .dosing import serialize_points
 from .models import StirrerChihirosData
 from .service_utils import (
     ATTR_WEEKDAYS,
@@ -56,9 +56,8 @@ STIR_SCHEDULE_SCHEMA = vol.Schema(
         vol.Exclusive(ATTR_WEEKDAYS, "repeat"): vol.All(list, [vol.In(WEEKDAY_VALUES)]),
         vol.Exclusive(ATTR_FREQUENCY, "repeat"): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
         vol.Optional(ATTR_ACTIVE, default=True): vol.Boolean(),
-        # Derived from the programming record when omitted (first write of the
-        # day for the channel); exposed for advanced/backwards-compatible use.
-        vol.Optional(ATTR_FIRST_SETTING): vol.Boolean(),
+        # Standalone stirrer programming in the vendor app always uses true.
+        vol.Optional(ATTR_FIRST_SETTING, default=True): vol.Boolean(),
     }
 )
 
@@ -110,7 +109,7 @@ async def _async_set_stir_schedule(hass: HomeAssistant, call: ServiceCall) -> No
     frequency = frequency_from_service_data(call.data)
     active = bool(call.data[ATTR_ACTIVE])
     async with data.dosing_programming.channel_lock(channel):
-        first_setting = derive_first_setting(data.dosing_programming, channel, call.data.get(ATTR_FIRST_SETTING))
+        first_setting = call.data[ATTR_FIRST_SETTING]
         await stirrer_client(data.device).set_stir_schedule(
             channel,
             points,
@@ -118,7 +117,6 @@ async def _async_set_stir_schedule(hass: HomeAssistant, call: ServiceCall) -> No
             active=active,
             is_first_setting=first_setting,
         )
-        # set_stir_schedule sends dosingSet even for inactive channels.
         await data.dosing_programming.async_record(
             channel,
             {

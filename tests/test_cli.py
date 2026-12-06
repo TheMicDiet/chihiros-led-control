@@ -55,18 +55,23 @@ def test_list_devices_prints_model_and_address() -> None:
     assert all(text in result.output for text in ("DYMIXR-test", ADDRESS, "Mag Stirrer"))
 
 
-def test_program_translates_one_based_channel_and_weekdays() -> None:
-    """CLI input becomes an ordered pump program on a single session."""
+@pytest.mark.parametrize(
+    ("flags", "flag_byte"), [([], "01"), (["--first-setting"], "00"), (["--not-first-setting"], "01")]
+)
+def test_program_translates_one_based_channel_and_weekdays(flags: list[str], flag_byte: str) -> None:
+    """CLI defaults to pump readback; both explicit flags bypass it on legacy hardware."""
     peripheral = BluetoothPeripheral("DYDOSE-test")
+    peripheral.ble.expect(165, 4, [5], respond=[bytes.fromhex("5b 10 0a 00 01 22 00 00 00 1b")])
     result = RUNNER.invoke(
         app,
-        ["dosing", "program", ADDRESS, "2", "08:30:2.5", "--daily-ml", "10", "--weekdays", "monday"],
+        ["dosing", "program", ADDRESS, "2", "08:30:2.5", "--daily-ml", "10", "--weekdays", "monday", *flags],
         obj=peripheral.access,
     )
     assert result.exit_code == 0, result.output or result.exception
     assert [frame[5:-1].hex(" ") for frame in peripheral.ble.writes if frame[0] == 165] == [
+        *([] if flags else ["04 05"]),
         "20 01 00 01",
-        "1b 01 20 01 00 00 64",
+        f"1b 01 20 01 {flag_byte} 00 64",
         "15 01 03 08 1e 00 19",
     ]
     assert peripheral.ble.connections == 1

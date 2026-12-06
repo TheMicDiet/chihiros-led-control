@@ -30,8 +30,7 @@ from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import CONF_MASTER_ADDRESS, DOMAIN
-from .coordinator import ATTR_DOSING_DAILY_UL
-from .dosing import derive_first_setting, deserialize_points, is_legacy_dosing_pump, serialize_points
+from .dosing import deserialize_points, is_legacy_dosing_pump, serialize_points
 from .models import DosingChihirosData, StirrerChihirosData
 from .service_utils import (
     ATTR_ADDRESS,
@@ -103,8 +102,7 @@ SET_DOSING_SCHEDULE_SCHEMA = vol.Schema(
         vol.Exclusive(ATTR_WEEKDAYS, "repeat"): vol.All(list, [vol.In(WEEKDAY_VALUES)]),
         vol.Exclusive(ATTR_FREQUENCY, "repeat"): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
         vol.Optional(ATTR_ACTIVE, default=True): vol.Boolean(),
-        # Derived from the programming record when omitted (first write of the
-        # day for the channel); exposed for advanced/backwards-compatible use.
+        # When omitted, the pump client derives it from a fresh daily counter.
         vol.Optional(ATTR_FIRST_SETTING): vol.Boolean(),
         vol.Optional(ATTR_DAILY_ML): vol.All(vol.Coerce(float), vol.Range(min=0, max=DOSE_VOLUME_MAX_ML)),
     }
@@ -417,11 +415,11 @@ async def _record_and_propagate(
 
 
 async def _record_and_mirror(
-    hass: HomeAssistant, data: DosingChihirosData, channel: int, setup: dict[str, Any], *, stamp_programmed: bool
+    hass: HomeAssistant, data: DosingChihirosData, channel: int, setup: dict[str, Any]
 ) -> None:
     """Persist accepted programming and mirror even if local persistence fails."""
     await _record_and_propagate(
-        functools.partial(data.dosing_programming.async_record, channel, setup, stamp_programmed=stamp_programmed),
+        functools.partial(data.dosing_programming.async_record, channel, setup),
         functools.partial(_mirror_to_linked_stirrers, hass, data, channel, setup),
         "programming",
     )
@@ -493,86 +491,71 @@ async def _resume_legacy_channel(
         raise HomeAssistantError(f"No stored schedule for pump channel {channel + 1}; use set_dosing_schedule first")
     daily_ml = setup.get("dose_per_day_ml")
     frequency = _recorded_frequency(setup, sunday_first=True) if daily_ml is not None else None
-    first_setting = derive_first_setting(tracker, channel, None, await _async_dosed_today(data, channel))
-    await data.device.program_channel(
-        channel,
-        active=True,
-        compensate=compensate,
-        dose_per_day_ml=daily_ml,
-        frequency=frequency,
-        is_first_setting=first_setting,
-        mode=mode,
-        points=points,
-    )
-    setup.update(active=True, compensate=compensate, first_setting=first_setting)
-    if daily_ml is not None:
-        setup.update({"frequency": frequency, FREQUENCY_SUNDAY_FIRST: True})
-    await _record_and_mirror(hass, data, channel, setup, stamp_programmed=daily_ml is not None)
-
-
-async def _async_dosed_today(data: DosingChihirosData, channel: int) -> bool | None:
-    """Return whether the channel dosed today, asking the pump first; ``None`` when unknown.
-
-    Only needed for a same-day rewrite, so the pump is asked only then.
-    """
-    if not data.dosing_programming.channel_programmed_today(channel):
-        return None
     try:
-        await data.coordinator.async_request_status()
-    except Exception:  # noqa: BLE001 - fall back to Home Assistant's own count
-        _LOGGER.debug("Could not read today's dose from %s", data.device.name, exc_info=True)
-    reported = data.coordinator.data.get(ATTR_DOSING_DAILY_UL)
-    if reported is not None and channel < len(reported):
-        return reported[channel] > 0
-    return data.dosing_totals.total_ml(channel) > 0
+        first_setting = await data.device.program_channel(
+            channel,
+            active=True,
+            compensate=compensate,
+            dose_per_day_ml=daily_ml,
+            frequency=frequency,
+            mode=mode,
+            points=points,
+        )
+    except ValueError as ex:
+        raise HomeAssistantError(str(ex)) from ex
+    setup.update(active=True, compensate=compensate)
+    if first_setting is not None:
+        setup.update({"frequency": frequency, FREQUENCY_SUNDAY_FIRST: True, "first_setting": first_setting})
+    await _record_and_mirror(hass, data, channel, setup)
+
+
+async def _async_set_dosing_schedule(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Program one pump channel and mirror it to linked stirrers."""
+    data = resolve_service_device(hass, call.data)
+    _ensure_programmable(data)
+    channel = int(call.data[ATTR_CHANNEL]) - 1
+    _validate_pump_channel(data, channel)
+    mode = call.data[ATTR_MODE]
+    points = build_work_points(mode, call.data[ATTR_POINTS])
+    daily_ml = call.data.get(ATTR_DAILY_ML)
+    sunday_first = is_legacy_dosing_pump(data.device)
+    frequency = _pump_schedule_frequency(call.data, daily_ml, sunday_first=sunday_first)
+    active = bool(call.data[ATTR_ACTIVE])
+    async with data.dosing_programming.channel_lock(channel):
+        # Only successful writes are committed locally and propagated.
+        try:
+            first_setting = await data.device.program_channel(
+                channel,
+                active=active,
+                compensate=False,
+                dose_per_day_ml=daily_ml,
+                frequency=frequency,
+                is_first_setting=call.data.get(ATTR_FIRST_SETTING),
+                mode=DosingMode[mode.upper()],
+                points=points,
+            )
+        except ValueError as ex:
+            raise HomeAssistantError(str(ex)) from ex
+        setup: dict[str, Any] = {
+            "active": active,
+            "compensate": False,
+            "mode": mode,
+            "points": serialize_points(points),
+        }
+        if first_setting is not None:
+            setup.update(
+                {
+                    "dose_per_day_ml": daily_ml,
+                    "frequency": frequency,
+                    FREQUENCY_SUNDAY_FIRST: sunday_first,
+                    "first_setting": first_setting,
+                }
+            )
+        await _record_and_mirror(hass, data, channel, setup)
 
 
 def async_register_pump_services(hass: HomeAssistant) -> None:
     """Register the dosing pump programming services."""
-
-    async def async_set_dosing_schedule(call: ServiceCall) -> None:
-        """Program one pump channel and mirror it to linked stirrers."""
-        data = resolve_service_device(hass, call.data)
-        _ensure_programmable(data)
-        channel = int(call.data[ATTR_CHANNEL]) - 1
-        _validate_pump_channel(data, channel)
-        mode = call.data[ATTR_MODE]
-        points = build_work_points(mode, call.data[ATTR_POINTS])
-        daily_ml = call.data.get(ATTR_DAILY_ML)
-        sunday_first = is_legacy_dosing_pump(data.device)
-        frequency = _pump_schedule_frequency(call.data, daily_ml, sunday_first=sunday_first)
-        async with data.dosing_programming.channel_lock(channel):
-            first_setting = derive_first_setting(
-                data.dosing_programming,
-                channel,
-                call.data.get(ATTR_FIRST_SETTING),
-                await _async_dosed_today(data, channel),
-            )
-            # Structured programming retains its existing idempotent batch retry policy.
-            # Failed or cancelled batches may leave partial hardware state, so only
-            # successful writes are committed locally and propagated.
-            await data.device.program_channel(
-                channel,
-                active=bool(call.data[ATTR_ACTIVE]),
-                compensate=False,
-                dose_per_day_ml=daily_ml,
-                frequency=frequency,
-                is_first_setting=first_setting,
-                mode=DosingMode[mode.upper()],
-                points=points,
-            )
-            setup: dict[str, Any] = {
-                "active": bool(call.data[ATTR_ACTIVE]),
-                "compensate": False,
-                "mode": mode,
-                "points": serialize_points(points),
-                "first_setting": first_setting,
-            }
-            if daily_ml is not None:
-                setup.update(
-                    {"dose_per_day_ml": float(daily_ml), "frequency": frequency, FREQUENCY_SUNDAY_FIRST: sunday_first}
-                )
-            await _record_and_mirror(hass, data, channel, setup, stamp_programmed=daily_ml is not None)
 
     async def async_set_channel_active(call: ServiceCall) -> None:
         """Enable/disable one pump channel and mirror it to linked stirrers."""
@@ -587,10 +570,13 @@ def async_register_pump_services(hass: HomeAssistant) -> None:
                 return
             await data.device.set_channel_active(channel, active=active, compensate=compensate)
             setup = {"active": active, "compensate": compensate}
-            await _record_and_mirror(hass, data, channel, setup, stamp_programmed=False)
+            await _record_and_mirror(hass, data, channel, setup)
 
     hass.services.async_register(
-        DOMAIN, SERVICE_SET_DOSING_SCHEDULE, async_set_dosing_schedule, schema=SET_DOSING_SCHEDULE_SCHEMA
+        DOMAIN,
+        SERVICE_SET_DOSING_SCHEDULE,
+        functools.partial(_async_set_dosing_schedule, hass),
+        schema=SET_DOSING_SCHEDULE_SCHEMA,
     )
     hass.services.async_register(
         DOMAIN, SERVICE_SET_CHANNEL_ACTIVE, async_set_channel_active, schema=SET_CHANNEL_ACTIVE_SCHEMA

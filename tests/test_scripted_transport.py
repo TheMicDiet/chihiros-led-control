@@ -275,9 +275,29 @@ async def test_pump_program_weekdays_require_daily_volume() -> None:
         await pump.program_channel(0, active=True, frequency=64, mode=DosingMode.TIMER, points=points)
     assert not ble.writes
     assert ble.connections == 0
-    await pump.program_channel(0, active=True, frequency=64, dose_per_day_ml=1.0, mode=DosingMode.TIMER, points=points)
+    ble.expect(165, 4, [5], respond=[bytes.fromhex("5b 10 0a 00 01 22 00 00")])
+    first_setting = await pump.program_channel(
+        0, active=True, frequency=64, dose_per_day_ml=1.0, mode=DosingMode.TIMER, points=points
+    )
     await pump.disconnect()
-    assert [line for line in _trace(ble) if line.startswith("a5: 1b")] == ["a5: 1b 00 40 01 00 00 0a"]
+    assert first_setting is True
+    assert _trace(ble)[2:] == ["a5: 04 05", "a5: 20 00 00 01", "a5: 1b 00 40 01 00 00 0a", "a5: 15 00 03 08 00 00 0a"]
+
+
+@pytest.mark.parametrize("reply", [[], [bytes.fromhex("5b 10 0a 00 01 22 00 00")]])
+async def test_pump_program_requires_fresh_counter_for_channel(reply: list[bytes]) -> None:
+    """Do not use a stale or partial reply; an explicit choice needs no read."""
+    ble = ScriptedTransport(name="DYDOSE-test", realtime=False)
+    pump = _pump(ble)
+    replies = iter([[bytes.fromhex("5b 10 0a 00 01 22 00 00 00 00")], reply])
+    ble.expect(165, 4, [5], respond=lambda _frame: next(replies))
+    await pump.query_dosed_today()
+    with pytest.raises(ValueError, match="No fresh dosed-today counter for channel 2"):
+        await pump.program_channel(1, active=True, dose_per_day_ml=1.0)
+    assert _trace(ble)[2:] == ["a5: 04 05"] * 2
+    assert await pump.program_channel(1, active=True, dose_per_day_ml=1.0, is_first_setting=False) is False
+    assert _trace(ble)[2:] == ["a5: 04 05", "a5: 04 05", "a5: 1b 01 7f 01 01 00 0a"]
+    await pump.disconnect()
 
 
 @pytest.mark.parametrize("name", ["DYDOSE-test", "DYDOSED-test"])
@@ -321,7 +341,7 @@ async def test_legacy_pump_protects_other_channels_and_rejects_unrepresentable_s
     await pump.set_schedule(0, DosingMode.TIMER, [DosingWorkPoint(8, 0, volume_ml=1)])
     await pump.program_channel(0, active=True, dose_per_day_ml=1.5, is_first_setting=False)
     await pump.disconnect()
-    assert _trace(ble)[2:] == ["a5: 20 00 00 01", "a5: 15 00 03 08 00 00 0a", "a5: 1b 00 7f 01 00 00 0f"]
+    assert _trace(ble)[2:] == ["a5: 20 00 00 01", "a5: 15 00 03 08 00 00 0a", "a5: 1b 00 7f 01 01 00 0f"]
 
 
 async def test_stirrer_status_does_not_contact_peripheral() -> None:

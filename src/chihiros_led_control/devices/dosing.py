@@ -166,11 +166,11 @@ class ChihirosDosingPump(BaseChihirosDevice):
         compensate: bool = False,
         dose_per_day_ml: float | None = None,
         frequency: int | None = None,
-        is_first_setting: bool = True,
+        is_first_setting: bool | None = None,
         mode: commands.DosingMode | None = None,
         points: Sequence[commands.DosingWorkPoint] = (),
-    ) -> None:
-        """Program one channel in a *single* connection (app's ``startWork``, §5).
+    ) -> bool | None:
+        """Program one channel and return the first-setting flag actually sent.
 
         Sends the active/compensation frame, the optional ``dosingSet`` daily
         volume, and the schedule frames as one paced write batch. The frames
@@ -180,31 +180,52 @@ class ChihirosDosingPump(BaseChihirosDevice):
         half-programmed. Omitting daily volume skips the ``dosingSet`` frame;
         a frequency may only be supplied with daily volume and defaults to
         every day in that case. ``mode=None`` skips the schedule frames.
-        DYDOSE-8 only writes schedule slots for active channels. Daily settings
-        always clear the inhibit latch. An active daily-settings-only write
-        leaves existing slots and compensation untouched.
+
+        By default, daily settings query the pump's current dosed-today volume
+        first and set the flag if that volume is zero, like the app. If no
+        fresh counter is received, raise before programming rather than guess.
+        Supply ``is_first_setting`` explicitly to bypass the read. Return
+        ``None`` if daily settings were not sent.
+
+        DYDOSE-8 only writes schedule slots for active channels. An active
+        daily-settings-only write leaves existing slots and compensation untouched.
         """
         self._validate_channel(channel)
         if dose_per_day_ml is None and frequency is not None:
             raise ValueError("A weekday frequency requires a daily volume")
-        legacy = self.uses_dydose_8_protocol
+        first_setting = await self._program_first_setting(channel, dose_per_day_ml, is_first_setting)
         commands_to_send = self._program_state_frames(channel, active=active, compensate=compensate, mode=mode)
-        if dose_per_day_ml is not None:
+        if first_setting is not None:
             commands_to_send.append(
                 commands.create_dosing_set_command(
                     self.get_next_msg_id(),
                     channel,
                     dose_per_day_ml,
                     127 if frequency is None else frequency,
-                    is_first_setting=legacy or is_first_setting,
+                    is_first_setting=first_setting,
                 )
             )
         if mode is not None:
             schedule_frames = self._schedule_frames(channel, mode, points)
-            commands_to_send.extend(schedule_frames if active or not legacy else ())
+            commands_to_send.extend(schedule_frames if active or not self.uses_dydose_8_protocol else ())
         if not commands_to_send:
             raise ValueError("DYDOSE requires schedule points to enable a channel, or daily volume to update settings")
         await self._send_command(commands_to_send, 3)
+        return first_setting
+
+    async def _program_first_setting(
+        self, channel: int, dose_per_day_ml: float | None, explicit: bool | None
+    ) -> bool | None:
+        if dose_per_day_ml is None or explicit is not None:
+            return explicit if dose_per_day_ml is not None else None
+        previous = self.last_dosing_daily_notification
+        await self.query_dosed_today()
+        current = self.last_dosing_daily_notification
+        if current is None or current is previous or channel >= len(current.dose_use_in_day_ul):
+            raise ValueError(
+                f"No fresh dosed-today counter for channel {channel + 1}; retry or specify first_setting explicitly"
+            )
+        return current.dose_use_in_day_ul[channel] == 0
 
     def _program_state_frames(
         self, channel: int, *, active: bool, compensate: bool, mode: commands.DosingMode | None
