@@ -102,5 +102,270 @@
         }
       }
     }
+  },
+  "entity": {
+    "light": {
+      "white": {
+        "name": "White"
+      },
+      "red": {
+        "name": "Red"
+      },
+      "green": {
+        "name": "Green"
+      },
+      "blue": {
+        "name": "Blue"
+      },
+      "warm": {
+        "name": "Warm white"
+      },
+      "rgb": {
+        "name": "RGB"
+      },
+      "rgbw": {
+        "name": "RGBW"
+      }
+    },
+    "switch": {
+      "schedule": {
+        "name": "Schedule"
+      },
+      "feeding_light": {
+        "name": "Feeding light"
+      },
+      "schedule_sun": {
+        "name": "Schedule follows sun"
+      },
+      "acclimatization": {
+        "name": "Acclimatization"
+      },
+      "temperature_protection": {
+        "name": "Temperature protection"
+      },
+      "indicator_led": {
+        "name": "Indicator LED"
+      },
+      "heater_automatic_power": {
+        "name": "Automatic power increase"
+      },
+      "heater_backlight": {
+        "name": "Backlight"
+      },
+      "pump_schedule": {
+        "name": "Pump {pump} schedule"
+      },
+      "stir_channel": {
+        "name": "Stir channel {channel}"
+      }
+    },
+    "number": {
+      "feeding_light_duration": {
+        "name": "Feeding light duration"
+      },
+      "schedule_brightness": {
+        "name": "Schedule brightness"
+      },
+      "schedule_ramp": {
+        "name": "Schedule ramp"
+      },
+      "acclimatization_start": {
+        "name": "Acclimatization start"
+      },
+      "acclimatization_weeks": {
+        "name": "Acclimatization weeks"
+      },
+      "fan_start_temperature": {
+        "name": "Fan start temperature"
+      },
+      "fan_stop_temperature": {
+        "name": "Fan stop temperature"
+      },
+      "heater_temperature": {
+        "name": "Target temperature"
+      },
+      "heater_power": {
+        "name": "Power"
+      },
+      "heater_protection_temperature": {
+        "name": "Protection temperature"
+      },
+      "heater_calibration_temperature": {
+        "name": "Calibration temperature"
+      },
+      "heater_scene_temperature": {
+        "name": "Schedule {scene}: temperature"
+      },
+      "pump_dose_volume": {
+        "name": "Pump {pump} dose volume"
+      },
+      "pump_hourly_minute": {
+        "name": "Pump {pump} d) 24-hour minute"
+      },
+      "pump_timer_volume": {
+        "name": "Pump {pump} d) time {slot} dose"
+      },
+      "pump_window_count": {
+        "name": "Pump {pump} d) window {window} doses"
+      },
+      "pump_daily_dose": {
+        "name": "Pump {pump} c) daily dose"
+      },
+      "pump_container_size": {
+        "name": "Pump {pump} e) container size"
+      },
+      "pump_container_remaining": {
+        "name": "Pump {pump} container remaining"
+      },
+      "stir_speed": {
+        "name": "Stir channel {channel} speed"
+      },
+      "stir_pre_run": {
+        "name": "Stir channel {channel} pre-run"
+      }
+    },
+    "time": {
+      "schedule_on_time": {
+        "name": "Schedule on time"
+      },
+      "schedule_off_time": {
+        "name": "Schedule off time"
+      },
+      "co2_period_on": {
+        "name": "Schedule {period}: on"
+      },
+      "co2_period_off": {
+        "name": "Schedule {period}: off"
+      },
+      "heater_scene_on": {
+        "name": "Schedule {scene}: on"
+      },
+      "heater_scene_off": {
+        "name": "Schedule {scene}: off"
+      },
+      "pump_timer_time": {
+        "name": "Pump {pump} d) time {slot}"
+      },
+      "pump_window_start": {
+        "name": "Pump {pump} d) window {window} start"
+      },
+      "pump_window_end": {
+        "name": "Pump {pump} d) window {window} end"
+      },
+      "pump_dose_time": {
+        "name": "Pump {pump} d) dose time"
+      }
+    },
+    "sensor": {
+      "firmware_version": {
+        "name": "Firmware version"
+      },
+      "schedule": {
+        "name": "Schedule"
+      },
+      "last_notification": {
+        "name": "Last notification"
+      },
+      "fan_speed": {
+        "name": "Fan speed"
+      },
+      "fan_temperature": {
+        "name": "Temperature"
+      },
+      "heater_alarms": {
+        "name": "Alarms"
+      },
+      "heater_current_temperature": {
+        "name": "Water temperature"
+      },
+      "heater_measured_power": {
+        "name": "Measured power"
+      },
+      "heater_configured_power": {
+        "name": "Configured power"
+      },
+      "heater_runtime": {
+        "name": "Heating runtime"
+      },
+      "pump_container_lasts": {
+        "name": "Pump {pump} container lasts"
+      },
+      "pump_dosed_today": {
+        "name": "Pump {pump} dosed today"
+      },
+      "pump_total": {
+        "name": "Pump {pump} dosed in total"
+      },
+      "pump_schedule_mode": {
+        "name": "Pump {pump} schedule mode",
+        "state": {
+          "single": "Single",
+          "auto": "Auto",
+          "timer": "Timer",
+          "free": "Free",
+          "inactive": "Inactive"
+        }
+      },
+      "pump_ha_doses_today": {
+        "name": "Pump {pump} HA manual doses today"
+      },
+      "pump_ha_dose_total": {
+        "name": "Pump {pump} HA manual dose total"
+      },
+      "pump_ha_dose_cycles": {
+        "name": "Pump {pump} HA manual dose cycles"
+      },
+      "pump_last_calibration": {
+        "name": "Pump {pump} last calibration"
+      }
+    },
+    "fan": {
+      "fan": {
+        "name": "Fan"
+      }
+    },
+    "select": {
+      "heater_temperature_unit": {
+        "name": "Temperature unit"
+      },
+      "pump_schedule_type": {
+        "name": "Pump {pump} a) schedule type",
+        "state": {
+          "single": "Single",
+          "auto": "24 hours",
+          "timer": "Timer",
+          "free": "Custom"
+        }
+      },
+      "pump_schedule_days": {
+        "name": "Pump {pump} b) days",
+        "state": {
+          "everyday": "Every day",
+          "weekdays": "Weekdays",
+          "weekend": "Weekend",
+          "mon_wed_fri": "Mon, Wed, Fri",
+          "tue_thu_sat": "Tue, Thu, Sat"
+        }
+      }
+    },
+    "button": {
+      "heater_reset_runtime": {
+        "name": "Reset runtime"
+      },
+      "calibrate_pump": {
+        "name": "Calibrate pump"
+      },
+      "pump_dose": {
+        "name": "Pump {pump} dose now"
+      },
+      "pump_container_refilled": {
+        "name": "Pump {pump} container refilled"
+      }
+    },
+    "text": {
+      "pump_liquid": {
+        "name": "Pump {pump}"
+      }
+    }
   }
 }

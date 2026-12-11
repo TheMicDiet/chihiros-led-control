@@ -1,30 +1,32 @@
-"""Switch platform for Chihiros LED Control to toggle auto/manual mode."""
+"""Switch platform for Chihiros devices."""
 
 import logging
 from collections.abc import Awaitable, Callable
 from typing import Any, cast
 
-from homeassistant.components.bluetooth.passive_update_coordinator import (
-    PassiveBluetoothCoordinatorEntity,
-)
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
-from homeassistant.util import dt as dt_util
 
+from .co2 import co2_switches
 from .const import DOMAIN
-from .coordinator import MODE_AUTO, MODE_MANUAL, ChihirosDataUpdateCoordinator
-from .entity import chihiros_device_info, chihiros_entity_name, chihiros_unique_id
+from .container import container_entities
+from .entity import chihiros_device_info, chihiros_unique_id
 from .heater import (
     ChihirosHeaterAutomaticPowerSwitch,
     ChihirosHeaterBacklightSwitch,
     heater_client,
     is_heater_capable,
 )
+from .heater_schedule import heater_schedule_entities
+from .led_controls import light_control_entities
+from .led_schedule import led_schedule_entities
 from .models import ChihirosData, StirrerChihirosData
+from .names import set_entity_name
 from .runtime import LedChihirosClient, has_led_feature, is_device_kind
 from .stirrer import ChihirosStirSwitch
 from .vendor.chihiros_led_control.models import DeviceKind, LedFeature
@@ -40,17 +42,15 @@ async def async_setup_entry(
     """Set up the switch platform for Chihiros LED Control."""
     chihiros_data: ChihirosData = hass.data[DOMAIN][entry.entry_id]
     entities = _accessory_switches(chihiros_data)
+    entities.extend(light_control_entities(chihiros_data, "switch"))
+    entities.extend(led_schedule_entities(chihiros_data))
+    entities.extend(container_entities(chihiros_data, "switch"))
+    entities.extend(heater_schedule_entities(chihiros_data, "switch"))
     if not is_device_kind(chihiros_data.device, DeviceKind.LED):
         if entities:
             async_add_entities(entities)
         return
     device = cast(LedChihirosClient, chihiros_data.device)
-    entities.append(
-        ChihirosAutoManualSwitch(
-            chihiros_data.coordinator,
-            device,
-        )
-    )
     if has_led_feature(device, LedFeature.TEMPERATURE_PROTECTION):
         entities.extend(_vivid3_switches(device))
     async_add_entities(entities)
@@ -58,7 +58,7 @@ async def async_setup_entry(
 
 def _accessory_switches(chihiros_data: ChihirosData) -> list[SwitchEntity]:
     """Build the switches of the stirrer and heater accessories."""
-    entities: list[SwitchEntity] = []
+    entities: list[SwitchEntity] = co2_switches(chihiros_data)
     if isinstance(chihiros_data, StirrerChihirosData):
         entities.extend(
             ChihirosStirSwitch(chihiros_data.device, chihiros_data, channel)
@@ -83,52 +83,6 @@ def _vivid3_switches(device: LedChihirosClient) -> list[SwitchEntity]:
     ]
 
 
-class ChihirosAutoManualSwitch(
-    PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator],
-    SwitchEntity,
-):
-    """Switch to toggle between auto and manual mode."""
-
-    _attr_assumed_state = True
-
-    def __init__(
-        self,
-        coordinator: ChihirosDataUpdateCoordinator,
-        device: LedChihirosClient,
-    ) -> None:
-        """Initialize the switch."""
-        super().__init__(coordinator)
-        self._device = device
-        self._attr_name = chihiros_entity_name(device, "Auto Mode")
-        self._attr_unique_id = chihiros_unique_id(coordinator.address, "auto_mode")
-        self._attr_device_info = chihiros_device_info(device, coordinator.address)
-
-    @property
-    def available(self) -> bool:
-        """Return whether the switch is available."""
-        if self.coordinator.always_available:
-            return True
-        return super().available
-
-    @property
-    def is_on(self) -> bool | None:
-        """Return the tracked auto mode, or None if unknown."""
-        mode = self.coordinator.commanded_mode
-        return None if mode is None else mode == MODE_AUTO
-
-    async def async_turn_on(self, **kwargs: Any) -> None:
-        """Auto mode: set brightness to auto level and enable auto mode."""
-        async with self.coordinator.async_mode_command(MODE_AUTO):
-            await self._device.enable_auto_mode(dt_util.now())
-        _LOGGER.debug("Switched to auto mode for %s", self._device.name)
-
-    async def async_turn_off(self, **kwargs: Any) -> None:
-        """Switch to manual mode without changing brightness."""
-        async with self.coordinator.async_mode_command(MODE_MANUAL):
-            await self._device.set_manual_mode()
-        _LOGGER.debug("Switched to manual mode for %s", self._device.name)
-
-
 class ChihirosVivid3Switch(SwitchEntity, RestoreEntity):
     """Optimistic VIVID III switch (temperature protection / indicator LED).
 
@@ -136,8 +90,9 @@ class ChihirosVivid3Switch(SwitchEntity, RestoreEntity):
     without being re-sent; otherwise the switch stays unknown until a successful write.
     """
 
-    _attr_assumed_state = True
+    _attr_assumed_state = False  # one on/off toggle in the UI instead of two buttons
     _attr_should_poll = False
+    _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(
         self,
@@ -148,7 +103,7 @@ class ChihirosVivid3Switch(SwitchEntity, RestoreEntity):
     ) -> None:
         """Initialize the switch."""
         self._setter = setter
-        self._attr_name = chihiros_entity_name(device, name_suffix)
+        set_entity_name(self, name_suffix)
         self._attr_unique_id = chihiros_unique_id(device.address, unique_id_suffix)
         self._attr_device_info = chihiros_device_info(device, device.address)
 
