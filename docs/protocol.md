@@ -397,8 +397,10 @@ The current time is required for auto mode and can be set with:
 The third date field is firmware/app-generation dependent:
 
 - The default is ISO weekday, `1` to `7` for Monday to Sunday.
-- The legacy `DYDOSE` / `DYDOSED` profile uses `1` to `7` for Sunday to
-  Saturday. The generic pump and stirrer time sync is unchanged.
+- The legacy `DYDOSE` / `DYDOSED` profile defaults to `1` to `7` for Sunday
+  to Saturday for compatibility with existing schedules. Opting in to My
+  Chihiros weekday order changes both clock sync and named masks to
+  Monday-first (see [legacy dosing](#legacy-dydose--dydosed-firmware)).
 - The old Chihiros Magic 2.6.0e app used day of month.
 
 Captured newer-style examples use the weekday-like form.
@@ -685,12 +687,23 @@ A vendor-app HCI capture of one `DYDOSE` (firmware `07.25.18`) shows the
 subtype `0x02` manual write and both counter increments. The firmware audit
 and that capture do not establish compatibility across hardware revisions.
 
-- **Weekdays:** Time sync uses Sunday=`1` through Saturday=`7`. Named
-  schedule weekdays use bit 6 for Sunday through bit 0 for Saturday. Raw
-  `frequency` is passed through as the on-wire mask (Monday only is `0x20`;
-  every day is `0x7F`). Home Assistant translates older saved ISO-ordered named
-  weekday masks when resuming a legacy schedule. Generic pumps and stirrers
-  keep their existing encoding.
+- **Weekdays:** The scheduler maps clock IDs 1–7 to mask bits 6–0. The
+  `0x09` firmware handler stores the incoming weekday ID verbatim and the
+  clock wraps `7 → 1` at midnight; the firmware assigns no calendar names.
+  The legacy library convention is Sunday=`1` / bit 6 (Monday only = `0x20`).
+  My Chihiros 2.8.59 uses Monday=`1` / bit 6 (Monday only = `0x40`):
+  `setTimeCode` reads Dart's ISO weekday at `0x8ef490–0x8ef520`, and
+  `weekListToInt` packs the Monday-first widget order into bits 6–0
+  (`0xa352fc` onward; `0x9e95c0–0x9e95d8`). The library's opt-in app mode
+  changes both fields together, not the masks already stored on the pump.
+  Raw `frequency` is passed through for new writes; `0x7F` means every day
+  in either order. Home Assistant translates its saved masks into the
+  destination order when resuming a schedule or mirroring to a linked
+  stirrer; unmarked records are Monday-first. Replaying APK-derived and
+  library frames in the recovered firmware's receive, clock and scheduler
+  routines preserved all seven weekdays in both controller orders with the
+  opt-in enabled. The available BLE capture uses `0x7F`; no physical pump
+  test verified single-weekday behavior.
 - **Daily settings:** Subtype `0x01` stores the weekday mask and daily/base
   volume. The following byte (`first?0:1`) sets a same-day scheduled-dose
   inhibit latch only when it equals `1`; any other value clears it. The vendor

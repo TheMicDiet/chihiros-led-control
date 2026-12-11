@@ -17,12 +17,15 @@ from homeassistant.core import callback
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .discovery import ChihirosDiscovery, discovery_title
 from .dosing import (
+    CONF_APP_COMPATIBLE_WEEKDAYS,
     CONF_PUMP_COUNT,
     CONF_STIRRER_CHANNEL_COUNT,
     PUMP_COUNT,
     STIRRER_CHANNEL_COUNT_OPTIONS,
     STIRRER_CHANNEL_MAX,
+    entry_app_compatible_weekdays,
     is_dosing_capable,
+    is_legacy_dosing_pump,
     normalize_pump_count,
     normalize_stirrer_channel_count,
     pump_count_options,
@@ -42,6 +45,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # Sentinel select value for "no master pump linked" (addresses never look like this).
 UNLINKED_MASTER = "none"
+CONF_WEEKDAY_CHANGE_ACKNOWLEDGED = "weekday_change_acknowledged"
 
 
 class ChihirosConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -109,24 +113,25 @@ class ChihirosConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(step_id="bluetooth_confirm", description_placeholders=placeholders)
 
     async def async_step_dosing_config(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Ask user how many channels a dosing pump has."""
+        """Ask for pump count and, on DYDOSE-8, the existing weekday convention."""
         assert self._entry_title is not None
         assert self._entry_address is not None
         options = pump_count_options(self._discovered_device)
+        legacy = is_legacy_dosing_pump(self._discovered_device)
 
         if user_input is not None:
-            return self.async_create_entry(
-                title=self._entry_title,
-                data={
-                    CONF_ADDRESS: self._entry_address,
-                    CONF_PUMP_COUNT: normalize_pump_count(user_input[CONF_PUMP_COUNT], options),
-                },
-            )
+            data = {
+                CONF_ADDRESS: self._entry_address,
+                CONF_PUMP_COUNT: normalize_pump_count(user_input[CONF_PUMP_COUNT], options),
+            }
+            if legacy:
+                data[CONF_APP_COMPATIBLE_WEEKDAYS] = user_input[CONF_APP_COMPATIBLE_WEEKDAYS]
+            return self.async_create_entry(title=self._entry_title, data=data)
 
-        data_schema = vol.Schema(
-            {vol.Required(CONF_PUMP_COUNT, default=PUMP_COUNT): vol.All(vol.Coerce(int), vol.In(options))}
-        )
-        return self.async_show_form(step_id="dosing_config", data_schema=data_schema, errors={})
+        fields = {vol.Required(CONF_PUMP_COUNT, default=PUMP_COUNT): vol.All(vol.Coerce(int), vol.In(options))}
+        if legacy:
+            fields[vol.Optional(CONF_APP_COMPATIBLE_WEEKDAYS, default=False)] = vol.Boolean()
+        return self.async_show_form(step_id="dosing_config", data_schema=vol.Schema(fields), errors={})
 
     async def async_step_stirrer_config(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Ask user how many stir channels the magnetic stirrer should expose."""
@@ -289,21 +294,37 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
         return self.async_abort(reason="no_options")
 
     def _pump_count_step(self, data: DosingChihirosData, user_input: dict[str, Any] | None) -> ConfigFlowResult:
-        """Handle the dosing-pump channel-count form.
+        """Save pump options only after a weekday-order change is acknowledged."""
+        current = entry_app_compatible_weekdays(self.config_entry)
+        if user_input is None:
+            return self._pump_options_form(data, current)
+        result = {CONF_PUMP_COUNT: int(user_input[CONF_PUMP_COUNT])}
+        if is_legacy_dosing_pump(data.device):
+            selected = user_input.get(CONF_APP_COMPATIBLE_WEEKDAYS, current)
+            if selected != current and not user_input.get(CONF_WEEKDAY_CHANGE_ACKNOWLEDGED):
+                return self._pump_options_form(data, selected, errors={"base": "weekday_change_not_acknowledged"})
+            result[CONF_APP_COMPATIBLE_WEEKDAYS] = selected
+        return self.async_create_entry(title="", data=result)
 
-        The frontend reliably preselects the current value only for string options.
-        """
-        if user_input is not None:
-            return self.async_create_entry(title="", data={CONF_PUMP_COUNT: int(user_input[CONF_PUMP_COUNT])})
+    def _pump_options_form(
+        self, data: DosingChihirosData, app_weekdays: bool, *, errors: dict[str, str] | None = None
+    ) -> ConfigFlowResult:
+        """Show app compatibility only for DYDOSE-8 profiles."""
         options = pump_count_options(data.device)
-        data_schema = vol.Schema(
-            {
-                vol.Required(CONF_PUMP_COUNT, default=str(data.dosing_totals.pump_count)): vol.All(
-                    vol.Coerce(str), vol.In({str(option): str(option) for option in options})
-                )
-            }
-        )
-        return self.async_show_form(step_id="init", data_schema=data_schema)
+        # The frontend reliably preselects the current value only for string options.
+        fields = {
+            vol.Required(CONF_PUMP_COUNT, default=str(data.dosing_totals.pump_count)): vol.All(
+                vol.Coerce(str), vol.In({str(option): str(option) for option in options})
+            )
+        }
+        if is_legacy_dosing_pump(data.device):
+            fields.update(
+                {
+                    vol.Optional(CONF_APP_COMPATIBLE_WEEKDAYS, default=app_weekdays): vol.Boolean(),
+                    vol.Optional(CONF_WEEKDAY_CHANGE_ACKNOWLEDGED, default=False): vol.Boolean(),
+                }
+            )
+        return self.async_show_form(step_id="init", data_schema=vol.Schema(fields), errors=errors)
 
     async def _async_stirrer_step(
         self, data: StirrerChihirosData, user_input: dict[str, Any] | None

@@ -263,15 +263,31 @@ by Home Assistant. To bypass the counter query when resuming saved daily setting
 supply `first_setting` in YAML. If HA has no saved schedule (for example, it was
 only set in the app), reprogram it with `chihiros.set_dosing_schedule`.
 
-**Upgrading an existing legacy pump?** Reapply any schedule that runs on
-specific weekdays. The first connection uses the corrected Sunday-first clock,
-but does not rewrite weekday masks already stored on the pump. Home Assistant
-can translate an older saved mask when you re-enable a schedule it programmed.
-This preserves the physical days it ran under the old clock. If you supplied a
-raw mask on the old version or programmed it in the app, check the days and
-reprogram them explicitly. An every-day
-schedule needs no weekday change. Use named `weekdays` where possible; a raw
-`frequency` is an on-wire mask (Monday only is `0x20` on legacy pumps).
+**Using the same DYDOSE-8 with Home Assistant and My Chihiros 2.8.59?** Select
+**Use My Chihiros weekday order (Monday first)** when adding an app-programmed
+pump to HA. The default stays Sunday-first for compatibility with existing HA
+schedules. Do not mix the two conventions: connecting can update the pump
+clock even when you're only reading counters.
+
+To change the convention on a pump already programmed through HA:
+
+1. Take the dosing outlets out of the aquarium and use water for verification.
+   Record each schedule and its intended days, then disable all pump channels
+   before changing the option.
+2. Change the option and confirm that all schedules were disabled. This changes
+   clock sync, not the masks already stored on the pump.
+3. Reprogram each schedule with `daily_ml` and named `weekdays` (or save it in
+   My Chihiros with Monday-first selected in HA). If HA saved both the slots and
+   daily settings and they still match your intent, you can instead re-enable
+   the channel through HA; this translates the saved mask, including an old raw
+   mask, to the new order. Don't rely on a slot-only edit to migrate a mask.
+4. Verify a single-weekday schedule with water after connecting in both
+   directions before returning to normal dosing. Keep any CLI or library
+   scripts on the same convention as HA.
+
+For new writes, raw `frequency` is passed through unchanged: Monday only is
+`0x40` in app-compatible mode or `0x20` in Sunday-first mode. Every day is
+`0x7F` in both. Generic pumps and stirrers remain Monday-first.
 
 Legacy pumps have 24 slots per channel. Single mode uses `daily_ml` for its
 one dose, auto divides it across 24 hourly doses, and free mode divides it
@@ -543,19 +559,19 @@ uv run chihirosctl reset-settings <device-address>
 uv run chihirosctl reset-settings <device-address> --controller-mode custom_curve
 
 # trigger a manual dose on a dosing pump: channel 1, 2.5 mL
-uv run chihirosctl dosing <device-address> dose 1 2.5
+uv run chihirosctl dosing dose <device-address> 1 2.5
 
 # program weekday repetition, daily volume, and timer slots in one connection
-uv run chihirosctl dosing <device-address> program 1 08:00:5.5 20:00:5.5 \
+uv run chihirosctl dosing program <device-address> 1 08:00:5.5 20:00:5.5 \
     --daily-ml 60 --weekdays monday --weekdays tuesday
-uv run chihirosctl dosing <device-address> schedule 1 08:00:5.5 20:00:5.5
-uv run chihirosctl dosing <device-address> active 1 --disable
-uv run chihirosctl dosing <device-address> calibrate 1 --seconds 5
-uv run chihirosctl dosing <device-address> reset 1
+uv run chihirosctl dosing schedule <device-address> 1 08:00:5.5 20:00:5.5
+uv run chihirosctl dosing active <device-address> 1 --disable
+uv run chihirosctl dosing calibrate <device-address> 1 --seconds 5
+uv run chihirosctl dosing reset <device-address> 1
 
 # read the pump's counters back
-uv run chihirosctl dosing <device-address> totals
-uv run chihirosctl dosing <device-address> today
+uv run chihirosctl dosing totals <device-address>
+uv run chihirosctl dosing today <device-address>
 
 # magnetic stirrer: start/stop, speed/pre-run, and timer schedule
 uv run chihirosctl stirrer on <device-address> 1 --seconds 300
@@ -589,6 +605,14 @@ The `--disable` option to `active` clears slots rather than stopping a running
 dose. Standalone `active --enable` cannot restore a schedule; use `schedule` to
 rewrite the slots or `program` to also set the daily volume and weekday mask.
 For a legacy calibration run, use `--seconds 5`.
+
+For a DYDOSE-8 already set up for Monday-first, use
+`chihirosctl dosing --app-compatible-weekdays ...` on **every** dosing command
+for that pump, including read-only commands. If all your DYDOSE-8 pumps use
+Monday-first, you can set `CHIHIROS_APP_COMPATIBLE_WEEKDAYS=1` instead.
+Library callers can use `pump.enable_app_compatible_weekdays()` before the
+first connection. This does not migrate stored masks; follow the
+[steps above](#scheduling-a-legacy-dosing-pump) before switching.
 
 ## Protocol
 

@@ -16,9 +16,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.util import dt as dt_util
 
-from .dosing import entry_pump_count
+from .dosing import entry_app_compatible_weekdays, entry_pump_count
 from .fake import create_fake_device, fake_devices_enabled, is_fake_address
-from .vendor.chihiros_led_control import create_device, needs_device_type
+from .vendor.chihiros_led_control import ChihirosDosingPump, create_device, needs_device_type
 from .vendor.chihiros_led_control.devices.led import LedSchedule
 from .vendor.chihiros_led_control.exceptions import UnsupportedDeviceError
 from .vendor.chihiros_led_control.models import DeviceKind, DeviceModel, LedControllerMode, LedFeature, LedSpec
@@ -171,6 +171,9 @@ class DosingChihirosClient(BaseChihirosClient, Protocol):
 
     last_dosing_totals_notification: DosingTotalsNotification | None
     last_dosing_daily_notification: DosingDailyNotification | None
+
+    @property
+    def uses_sunday_first_weekdays(self) -> bool: ...
 
     async def dose_ml(self, pump_idx: int, volume_ml: float, *, extra: bool = True) -> bytes: ...
 
@@ -349,4 +352,11 @@ async def _resolve_ble_runtime(hass: HomeAssistant, entry: ConfigEntry, address:
         client = create_device(ble_device, device_type=entry.data.get("device_type"), clock=dt_util.now)
     except UnsupportedDeviceError as ex:
         raise ConfigEntryNotReady(str(ex)) from ex
+    _configure_pump_weekdays(client, entry)
     return ChihirosRuntime(client=client, address=ble_device.address)
+
+
+def _configure_pump_weekdays(client: ChihirosClient, entry: ConfigEntry) -> None:
+    """Apply the persisted choice before a client can write the pump clock."""
+    if isinstance(client, ChihirosDosingPump) and entry_app_compatible_weekdays(entry):
+        client.enable_app_compatible_weekdays()

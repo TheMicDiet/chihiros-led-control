@@ -247,9 +247,10 @@ def _validate_pump_channel(data: DosingChihirosData, channel: int) -> None:
 
 
 def _recorded_frequency(setup: dict[str, Any], *, sunday_first: bool) -> int:
-    """Translate weekday bits between legacy pump and ISO order, preserving bit 7."""
+    """Translate a stored mask to the target clock order, preserving bit 7."""
     frequency = setup.get("frequency", 127)
-    # Preserve the actual run days under the old ISO clock, even for an old raw mask.
+    # An unmarked record predates Sunday-first. Raw inputs are tagged on save
+    # just like named masks, so replay preserves their original run days.
     if setup.get(FREQUENCY_SUNDAY_FIRST, False) == sunday_first:
         return frequency
     if sunday_first:
@@ -496,7 +497,8 @@ async def _resume_legacy_channel(
     if mode is None or not points:
         raise HomeAssistantError(f"No stored schedule for pump channel {channel + 1}; use set_dosing_schedule first")
     daily_ml = setup.get("dose_per_day_ml")
-    frequency = _recorded_frequency(setup, sunday_first=True) if daily_ml is not None else None
+    sunday_first = data.device.uses_sunday_first_weekdays
+    frequency = _recorded_frequency(setup, sunday_first=sunday_first) if daily_ml is not None else None
     try:
         first_setting = await data.device.program_channel(
             channel,
@@ -512,7 +514,7 @@ async def _resume_legacy_channel(
         raise HomeAssistantError(str(ex)) from ex
     setup.update(active=True, compensate=compensate)
     if first_setting is not None:
-        setup.update({"frequency": frequency, FREQUENCY_SUNDAY_FIRST: True, "first_setting": first_setting})
+        setup.update({"frequency": frequency, FREQUENCY_SUNDAY_FIRST: sunday_first, "first_setting": first_setting})
     await _record_and_mirror(hass, data, channel, setup)
 
 
@@ -525,7 +527,7 @@ async def _async_set_dosing_schedule(hass: HomeAssistant, call: ServiceCall) -> 
     mode = call.data[ATTR_MODE]
     points = build_work_points(mode, call.data[ATTR_POINTS])
     daily_ml = call.data.get(ATTR_DAILY_ML)
-    sunday_first = is_legacy_dosing_pump(data.device)
+    sunday_first = data.device.uses_sunday_first_weekdays
     frequency = _pump_schedule_frequency(call.data, daily_ml, sunday_first=sunday_first)
     active = bool(call.data[ATTR_ACTIVE])
     async with data.dosing_programming.channel_lock(channel):

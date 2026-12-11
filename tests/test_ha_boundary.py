@@ -28,6 +28,7 @@ from homeassistant.helpers import issue_registry as ir  # noqa: E402
 from homeassistant.helpers.storage import Store  # noqa: E402
 from homeassistant.loader import async_setup as setup_loader  # noqa: E402
 from homeassistant.setup import async_setup_component  # noqa: E402
+from homeassistant.util import dt as dt_util  # noqa: E402
 
 from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 
@@ -84,7 +85,7 @@ async def ha(tmp_path: Path) -> AsyncIterator[HomeAssistant]:
         yield hass
 
 
-async def _add_device(hass: HomeAssistant, address: str, **options: int) -> ConfigEntry:
+async def _add_device(hass: HomeAssistant, address: str, **options: int | bool) -> ConfigEntry:
     """Pick a peripheral and complete the user flow, including any channel form."""
     flow = hass.config_entries.flow
     result = await flow.async_init(DOMAIN, context={"source": SOURCE_USER})
@@ -602,6 +603,56 @@ async def test_legacy_pump_resumes_old_iso_record_without_changing_stirrer_days(
     await _call(ha, DOMAIN, "mirror_stirrer", address=STIRRER)
     assert _payloads(stirrer, 27) == ["01 c1 01 00 00 19", "01 c1 01 01 00 19", "01 c1 01 00 00 19"]
     assert _payloads(stirrer, 21) == ["01 03 08 1e 00 19"] * 3
+
+
+async def test_legacy_pump_can_use_app_weekdays_on_first_connection(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Adding an app-programmed pump must not send a Sunday-first prelude."""
+    pump = _pump(proxy)
+    before = dt_util.now().isoweekday()
+    entry = await _add_device(ha, PUMP, pump_count=2, app_compatible_weekdays=True)
+    after = dt_util.now().isoweekday()
+    assert entry.data["app_compatible_weekdays"] is True
+    clock_writes = [frame[8] for frame in pump.writes if frame[0] == 90 and frame[5] == 9]
+    assert clock_writes and set(clock_writes) <= {before, after}
+    assert _payloads(pump, 21) == _payloads(pump, 27) == []
+
+
+async def test_legacy_weekday_opt_in_preserves_recorded_days_on_resume_and_mirror(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Changing the clock requires acknowledgment and never rewrites schedules on reload."""
+    pump, stirrer = _pump(proxy), ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", stirrer)
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    await _add_device(ha, STIRRER, stirrer_channel_count=2)
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP, mirror=False)
+    selector = {"address": PUMP, "channel": 2}
+    schedule = {"mode": "timer", "points": [{"start": "08:30", "ml": 2.5}], "daily_ml": 2.5, "first_setting": True}
+    await _call(ha, DOMAIN, "set_dosing_schedule", **selector, **schedule, frequency=0xA0)
+    assert _payloads(pump, 27) == ["01 a0 01 00 00 19"]  # Raw Sunday-first Monday passes through unchanged.
+    assert _payloads(stirrer, 27) == ["01 c0 01 00 00 19"]  # Bit 7 is preserved on translation.
+
+    options = ha.config_entries.options
+    change = {"app_compatible_weekdays": True}
+    form = await options.async_init(entry.entry_id)
+    before = len(pump.writes)
+    rejected = await options.async_configure(form["flow_id"], change)
+    assert rejected["errors"] == {"base": "weekday_change_not_acknowledged"}
+    assert len(pump.writes) == before
+    await _call(ha, DOMAIN, "set_channel_active", **selector, enable=False)
+    pump.writes.clear()
+    saved = await options.async_configure(form["flow_id"], {**change, "weekday_change_acknowledged": True})
+    assert saved["type"] == FlowResultType.CREATE_ENTRY
+    await ha.async_block_till_done()
+    assert _payloads(pump, 21) == _payloads(pump, 27) == []
+
+    await _call(ha, DOMAIN, "set_channel_active", **selector, first_setting=True)
+    assert _payloads(pump, 27) == ["01 c0 01 00 00 19"]
+    assert _payloads(stirrer, 27)[-1] == "01 c0 01 00 00 19"
+    await _call(ha, DOMAIN, "mirror_stirrer", address=STIRRER)
+    assert _payloads(stirrer, 27)[-1] == "01 c0 01 00 00 19"  # No second rotation.
+    await _call(ha, DOMAIN, "set_dosing_schedule", **selector, **schedule, weekdays=["sunday"])
+    assert _payloads(pump, 27)[-1] == _payloads(stirrer, 27)[-1] == "01 01 01 00 00 19"
 
 
 @pytest.mark.parametrize("prefix", ["DYDOSE", "DYDOSED"])
