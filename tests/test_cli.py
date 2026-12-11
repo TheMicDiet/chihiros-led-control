@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 import pytest
 from bleak.backends.device import BLEDevice
 from bleak_retry_connector import BleakError
@@ -43,7 +41,7 @@ class BluetoothPeripheral:
             DeviceKind.MAG_STIRRER: ChihirosMagStirrer,
             DeviceKind.HEATER: ChihirosHeater,
         }[model.device_kind]
-        return driver(self.device, model, transport=self.ble, clock=lambda: datetime(2026, 11, 23, 7, 59))
+        return driver(self.device, model, transport=self.ble)
 
     async def discover(self, _timeout: int) -> list[BLEDevice]:
         """Return the peripheral currently advertising."""
@@ -75,26 +73,11 @@ def test_program_translates_one_based_channel_and_weekdays(flags: list[str], fla
     assert [frame[5:-1].hex(" ") for frame in peripheral.ble.writes if frame[0] == 165] == [
         *([] if flags else ["04 05"]),
         "20 01 00 01",
-        f"1b 01 20 01 {flag_byte} 00 64",
+        f"1b 01 40 01 {flag_byte} 00 64",
         "15 01 03 08 1e 00 19",
     ]
     assert peripheral.ble.connections == 1
     assert not peripheral.ble.is_connected
-
-
-@pytest.mark.parametrize(("weekday", "mask"), [("monday", 0x40), ("sunday", 0x01)])
-def test_legacy_cli_uses_app_clock_and_mask_together(weekday: str, mask: int) -> None:
-    """The app-compatible option applies to both frames in a single connection."""
-    peripheral = BluetoothPeripheral("DYDOSE-test")
-    result = RUNNER.invoke(
-        app,
-        ["dosing", "--app-compatible-weekdays", "program", ADDRESS, "1", "--daily-ml", "10", "--weekdays", weekday],
-        obj=peripheral.access,
-    )
-    assert result.exit_code == 0, result.output or result.exception
-    assert peripheral.ble.connections == 1
-    assert [frame[8] for frame in peripheral.ble.writes if frame[5] == 9] == [1]  # Monday.
-    assert [frame[7] for frame in peripheral.ble.writes if frame[5] == 27] == [mask]
 
 
 @pytest.mark.parametrize("daily", [True, False], ids=["daily-settings", "slots-only"])

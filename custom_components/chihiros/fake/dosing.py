@@ -16,8 +16,6 @@ from .base import FakeBaseDevice
 class FakeDosingDevice(FakeBaseDevice):
     """In-memory dosing client with only pump-family operations."""
 
-    uses_sunday_first_weekdays = False
-
     def __init__(self, device_info, pump_count: int = 4) -> None:
         super().__init__(device_info)
         self.pump_count = normalize_pump_count(pump_count)

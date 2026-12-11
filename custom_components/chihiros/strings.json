@@ -21,11 +21,7 @@
       "dosing_config": {
         "description": "Choose how many pump channels this dosing pump has",
         "data": {
-          "pump_count": "Pump channels",
-          "app_compatible_weekdays": "Use My Chihiros weekday order (Monday first)"
-        },
-        "data_description": {
-          "app_compatible_weekdays": "Select this for schedules programmed in My Chihiros 2.8.59. Keep it off for existing Sunday-first schedules. Home Assistant syncs the pump clock on its first connection without changing stored schedule masks."
+          "pump_count": "Pump channels"
         }
       },
       "stirrer_config": {
@@ -55,17 +51,9 @@
         "data": {
           "pump_count": "Pump channels",
           "stirrer_channel_count": "Stir channels",
-          "master_address": "Master pump",
-          "app_compatible_weekdays": "Use My Chihiros weekday order (Monday first)",
-          "weekday_change_acknowledged": "I disabled all pump schedules before changing weekday order"
-        },
-        "data_description": {
-          "app_compatible_weekdays": "Changing this option updates the pump clock but does not rewrite saved pump schedules. Disable all channels first, then reprogram or restore each schedule with its intended weekdays. Verify with water before resuming dosing."
+          "master_address": "Master pump"
         }
       }
-    },
-    "error": {
-      "weekday_change_not_acknowledged": "Before changing weekday order, disable all pump schedules and confirm below."
     },
     "abort": {
       "not_loaded": "The device is not loaded yet",

@@ -13,7 +13,7 @@ from bleak_retry_connector import BLEAK_RETRY_EXCEPTIONS
 
 from ..models import DeviceModel, DosingPumpSpec
 from ..protocol import dosing as commands
-from ..protocol.frame import create_command_encoding, encode_timestamp
+from ..protocol.frame import create_command_encoding
 from ..protocol.notifications import DosingDailyNotification, DosingTotalsNotification, ParsedNotification
 from ..registry import DOSING_PUMP, detect_model
 from ..transport import ChihirosTransport, UnsupportedWriteBoundary, WriteBoundary
@@ -45,7 +45,6 @@ class ChihirosDosingPump(BaseChihirosDevice):
         self._dosed_today_ul: dict[int, int] = {}
         self._mutation_lock = asyncio.Lock()
         self._connection_epoch = 0
-        self._app_compatible_weekdays = False
 
     @property
     def uses_dydose_8_protocol(self) -> bool:
@@ -53,29 +52,10 @@ class ChihirosDosingPump(BaseChihirosDevice):
         spec = self.model.spec
         return isinstance(spec, DosingPumpSpec) and spec.dydose_8
 
-    @property
-    def uses_sunday_first_weekdays(self) -> bool:
-        """Return the order used for clock sync and named weekday masks."""
-        return self.uses_dydose_8_protocol and not self._app_compatible_weekdays
-
-    def enable_app_compatible_weekdays(self) -> None:
-        """Select My Chihiros 2.8.59's Monday-first order before the first connection.
-
-        This changes clock sync, not schedules already stored on the pump.
-        Before switching an existing pump, disable its schedules and prepare
-        to rewrite their weekday masks. Raw frequency arguments remain on-wire.
-        """
-        if self._connection_epoch and self.uses_sunday_first_weekdays:
-            raise ValueError("Select app-compatible weekdays before connecting to the pump")
-        self._app_compatible_weekdays = True
-
     async def _connection_prelude(self) -> Sequence[bytes]:
         """Track sessions so an automatic programming batch cannot cross a reconnect."""
         self._connection_epoch += 1
         return await super()._connection_prelude()
-
-    def _encode_device_timestamp(self) -> list[int]:
-        return encode_timestamp(self._device_time(), sunday_first=self.uses_sunday_first_weekdays)
 
     def _validate_channel(self, channel: int) -> None:
         spec = self.model.spec

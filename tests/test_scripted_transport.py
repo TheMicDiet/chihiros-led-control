@@ -514,25 +514,17 @@ async def test_invalid_programming_does_not_query_or_clear_slots(legacy_pump) ->
 
 
 @pytest.mark.parametrize("name", ["DYDOSE-test", "DYDOSED-test"])
-@pytest.mark.parametrize(("app_weekdays", "monday"), [(False, "02"), (True, "01")])
-async def test_legacy_pump_writes_selected_clock_and_correct_dose_subtypes(
-    name: str, app_weekdays: bool, monday: str
-) -> None:
-    """Clock order is set before connecting and doesn't change legacy dose subtypes."""
+async def test_legacy_pump_uses_app_clock_and_correct_dose_subtypes(name: str) -> None:
+    """Real legacy driver writes Monday-first time and distinguishes extra/test doses."""
     ble = ScriptedTransport(name=name, realtime=False)
     pump = ChihirosDosingPump(
         ScriptedBLEDevice(ble.name, ble.address), transport=ble, clock=lambda: datetime(2026, 11, 23, 7, 59)
     )
-    if app_weekdays:
-        pump.enable_app_compatible_weekdays()
     await pump.dose_ml(0, 2.5)
-    if not app_weekdays:
-        with pytest.raises(ValueError, match="before connecting"):
-            pump.enable_app_compatible_weekdays()
     await pump.dose_ml(0, 4.0, extra=False)
     await pump.disconnect()
     trace = _trace(ble)
-    assert trace[1] == f"5a: 09 1a 0b {monday} 07 3b 00"
+    assert trace[1] == "5a: 09 1a 0b 01 07 3b 00"  # My Chihiros uses weekday 1 for Monday.
     assert [line for line in trace if line.startswith("a5: 1b")] == [
         "a5: 1b 00 00 02 00 19",
         "a5: 1b 00 00 00 00 28",

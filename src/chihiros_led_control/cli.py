@@ -79,7 +79,6 @@ def _run_device_func(device_address: str, command: DeviceCommand) -> None:
 
 def _run_dosing_func(device_address: str, command: DosingDeviceCommand) -> None:
     """Run a pump-only command, rejecting non-dosing devices and stirrers."""
-    app_weekdays = click.get_current_context().meta.get("app_compatible_weekdays", False)
 
     async def _async_func() -> None:
         dev = await _bluetooth_access().connect(device_address)
@@ -87,8 +86,6 @@ def _run_dosing_func(device_address: str, command: DosingDeviceCommand) -> None:
             if getattr(dev, "device_kind", None) is not DeviceKind.DOSING_PUMP:
                 raise typer.BadParameter(f"{dev.name} is not a dosing pump")
             try:
-                if app_weekdays:
-                    dev.enable_app_compatible_weekdays()
                 await command(dev)
             except ValueError as ex:
                 raise typer.BadParameter(str(ex)) from ex
@@ -319,21 +316,6 @@ def enable_auto_mode(
     )
 
 
-@dosing_app.callback()
-def dosing_options(
-    ctx: typer.Context,
-    app_compatible_weekdays: Annotated[
-        bool,
-        typer.Option(
-            envvar="CHIHIROS_APP_COMPATIBLE_WEEKDAYS",
-            help="Use Monday-first on DYDOSE-8. Disable old schedules before switching; use on every pump command.",
-        ),
-    ] = False,
-) -> None:
-    """Control a Chihiros dosing pump (DYDOSE)."""
-    ctx.meta["app_compatible_weekdays"] = app_compatible_weekdays
-
-
 @dosing_app.command("dose")
 def dosing_dose(
     device_address: str,
@@ -398,9 +380,7 @@ def dosing_program(
             active=enable,
             compensate=compensate,
             dose_per_day_ml=daily_ml,
-            frequency=(
-                encode_selected_weekdays(weekdays, sunday_first=dev.uses_sunday_first_weekdays) if weekdays else None
-            ),
+            frequency=encode_selected_weekdays(weekdays) if weekdays else None,
             is_first_setting=first_setting,
             mode=dosing_mode,
             points=work_points,

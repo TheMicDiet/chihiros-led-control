@@ -365,8 +365,10 @@ set_dosing_schedule:
     (chihiros.set_stirrer_master), the write is mirrored to the stirrer
     automatically. On legacy DYDOSE pumps, setting active to false saves the
     schedule in Home Assistant without installing its time slots on the pump
-    or linked stirrer. When daily_ml is supplied, query today's counter to
-    set the first-setting flag. If no reply arrives, use the last known counter
+    or linked stirrer. Before activating or editing an active legacy schedule,
+    save it with daily_ml and the intended weekdays to write a Monday-first
+    mask. When daily_ml is supplied, query today's counter to set the
+    first-setting flag. If no reply arrives, use the last known counter
     (initially zero), like the app. An explicit first_setting in YAML bypasses
     the query and requires daily_ml.
     Use YAML mode.
@@ -465,9 +467,10 @@ set_channel_active:
   description: >
     Enable or disable one dosing pump channel (and its interrupt
     compensation). Mirrored to a linked stirrer. Enabling a legacy DYDOSE
-    channel requires a schedule saved with chihiros.set_dosing_schedule.
-    If replaying saved daily settings, read the pump's dosed-today counter
-    unless first_setting is supplied in YAML. The flag only applies to this
+    channel requires a schedule saved with chihiros.set_dosing_schedule that
+    includes daily_ml and a Monday-first weekday mask. When replaying those
+    daily settings, read the pump's dosed-today counter unless first_setting
+    is supplied in YAML. The flag only applies to this
     legacy enable operation with daily settings.
   fields:
     device_id:

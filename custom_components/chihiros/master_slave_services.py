@@ -82,7 +82,7 @@ ATTR_DAILY_ML = "daily_ml"
 
 MINUTES_PER_DAY = 24 * 60
 DOSE_MODES = ("single", "auto", "free", "timer")
-FREQUENCY_SUNDAY_FIRST = "frequency_sunday_first"
+MONDAY_FIRST_SETTINGS_WRITTEN = "monday_first_settings_written"
 
 DOSE_POINT_SCHEMA = vol.Schema(
     {
@@ -246,16 +246,21 @@ def _validate_pump_channel(data: DosingChihirosData, channel: int) -> None:
         raise HomeAssistantError(f"{data.device.name} has {data.dosing_totals.pump_count} pump channels configured")
 
 
-def _recorded_frequency(setup: dict[str, Any], *, sunday_first: bool) -> int:
-    """Translate a stored mask to the target clock order, preserving bit 7."""
-    frequency = setup.get("frequency", 127)
-    # An unmarked record predates Sunday-first. Raw inputs are tagged on save
-    # just like named masks, so replay preserves their original run days.
-    if setup.get(FREQUENCY_SUNDAY_FIRST, False) == sunday_first:
-        return frequency
-    if sunday_first:
-        return (frequency & 0x80) | ((frequency & 0x7E) >> 1) | ((frequency & 0x01) << 6)
-    return (frequency & 0x80) | ((frequency & 0x3F) << 1) | ((frequency & 0x40) >> 6)
+def _has_monday_first_settings(setup: dict[str, Any]) -> bool:
+    """Tell whether HA has successfully written daily settings in app order."""
+    return (
+        setup.get(MONDAY_FIRST_SETTINGS_WRITTEN) is True
+        and setup.get("dose_per_day_ml") is not None
+        and setup.get("frequency") is not None
+    )
+
+
+def _weekday_mask_required(channel: int) -> HomeAssistantError:
+    """Explain how to replace an unknown legacy weekday mask."""
+    return HomeAssistantError(
+        f"Pump channel {channel + 1} needs a Monday-first weekday mask; "
+        "use set_dosing_schedule with daily_ml and the intended weekdays before activating it"
+    )
 
 
 def _recorded_schedule(setup: dict[str, Any]) -> tuple[DosingMode | None, list[DosingWorkPoint]]:
@@ -279,6 +284,12 @@ async def _apply_channel_setup(
     """
     client = stirrer_client(stirrer_device)
     active = setup.get("active", False)
+    if legacy_pump and start_as_slave and not _has_monday_first_settings(setup):
+        if active:
+            raise _weekday_mask_required(channel)
+        # A dormant, incomplete record can still disable the stirrer, but must not replay old daily settings.
+        setup = {"compensate": setup.get("compensate", False)}
+        start_as_slave = False
     try:
         mode, points = _recorded_schedule(setup) if active or not legacy_pump else (None, [])
         await client.program_channel(
@@ -286,7 +297,7 @@ async def _apply_channel_setup(
             active=active,
             compensate=setup.get("compensate", False),
             dose_per_day_ml=setup.get("dose_per_day_ml", 0.0 if start_as_slave else None),
-            frequency=_recorded_frequency(setup, sunday_first=False),
+            frequency=setup.get("frequency", 127),
             is_first_setting=start_as_slave or setup.get("first_setting", True),
             mode=mode,
             points=points,
@@ -470,10 +481,10 @@ async def _async_reset_dosing_channel(hass: HomeAssistant, call: ServiceCall) ->
         )
 
 
-def _pump_schedule_frequency(data: dict[str, Any], daily_ml: float | None, *, sunday_first: bool) -> int | None:
+def _pump_schedule_frequency(data: dict[str, Any], daily_ml: float | None) -> int | None:
     """Only the daily-volume frame can set weekdays on the pump."""
     if daily_ml is not None:
-        return frequency_from_service_data(data, sunday_first=sunday_first)
+        return frequency_from_service_data(data)
     if ATTR_WEEKDAYS in data or ATTR_FREQUENCY in data:
         raise HomeAssistantError("Setting weekdays or frequency requires daily_ml")
     return None
@@ -496,25 +507,22 @@ async def _resume_legacy_channel(
         raise HomeAssistantError(f"Corrupt programming record for channel {channel + 1}: {ex}") from ex
     if mode is None or not points:
         raise HomeAssistantError(f"No stored schedule for pump channel {channel + 1}; use set_dosing_schedule first")
-    daily_ml = setup.get("dose_per_day_ml")
-    sunday_first = data.device.uses_sunday_first_weekdays
-    frequency = _recorded_frequency(setup, sunday_first=sunday_first) if daily_ml is not None else None
+    if not _has_monday_first_settings(setup):
+        raise _weekday_mask_required(channel)
     try:
         first_setting = await data.device.program_channel(
             channel,
             active=True,
             compensate=compensate,
-            dose_per_day_ml=daily_ml,
-            frequency=frequency,
+            dose_per_day_ml=setup["dose_per_day_ml"],
+            frequency=setup["frequency"],
             is_first_setting=requested_first_setting,
             mode=mode,
             points=points,
         )
     except ValueError as ex:
         raise HomeAssistantError(str(ex)) from ex
-    setup.update(active=True, compensate=compensate)
-    if first_setting is not None:
-        setup.update({"frequency": frequency, FREQUENCY_SUNDAY_FIRST: sunday_first, "first_setting": first_setting})
+    setup.update(active=True, compensate=compensate, first_setting=first_setting)
     await _record_and_mirror(hass, data, channel, setup)
 
 
@@ -527,10 +535,12 @@ async def _async_set_dosing_schedule(hass: HomeAssistant, call: ServiceCall) -> 
     mode = call.data[ATTR_MODE]
     points = build_work_points(mode, call.data[ATTR_POINTS])
     daily_ml = call.data.get(ATTR_DAILY_ML)
-    sunday_first = data.device.uses_sunday_first_weekdays
-    frequency = _pump_schedule_frequency(call.data, daily_ml, sunday_first=sunday_first)
+    frequency = _pump_schedule_frequency(call.data, daily_ml)
     active = bool(call.data[ATTR_ACTIVE])
     async with data.dosing_programming.channel_lock(channel):
+        if active and daily_ml is None and is_legacy_dosing_pump(data.device):
+            if not _has_monday_first_settings(data.dosing_programming.channels.get(channel, {})):
+                raise _weekday_mask_required(channel)
         # Only successful writes are committed locally and propagated.
         try:
             first_setting = await data.device.program_channel(
@@ -556,7 +566,7 @@ async def _async_set_dosing_schedule(hass: HomeAssistant, call: ServiceCall) -> 
                 {
                     "dose_per_day_ml": daily_ml,
                     "frequency": frequency,
-                    FREQUENCY_SUNDAY_FIRST: sunday_first,
+                    MONDAY_FIRST_SETTINGS_WRITTEN: True,
                     "first_setting": first_setting,
                 }
             )

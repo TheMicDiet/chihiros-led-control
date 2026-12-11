@@ -25,7 +25,6 @@ CALIBRATION_STORAGE_KEY = f"{DOMAIN}_dosing_calibration"
 SIGNAL_DOSING_TOTALS_UPDATED = f"{DOMAIN}_dosing_totals_updated"
 SIGNAL_DOSING_CALIBRATION_UPDATED = f"{DOMAIN}_dosing_calibration_updated"
 CONF_PUMP_COUNT = "pump_count"
-CONF_APP_COMPATIBLE_WEEKDAYS = "app_compatible_weekdays"
 PUMP_COUNT = 4
 PUMP_COUNT_OPTIONS = (2, 4, 8)
 # The stirrer speaks the dosing-pump protocol with up to 8 channels
@@ -385,11 +384,6 @@ def normalize_stirrer_channel_count(value: object) -> int:
     if count in STIRRER_CHANNEL_COUNT_OPTIONS:
         return count
     return STIRRER_CHANNEL_MAX
-
-
-def entry_app_compatible_weekdays(entry: ConfigEntry) -> bool:
-    """Return the pump's weekday setting, preferring entry options over data."""
-    return bool(entry.options.get(CONF_APP_COMPATIBLE_WEEKDAYS, entry.data.get(CONF_APP_COMPATIBLE_WEEKDAYS, False)))
 
 
 def entry_pump_count(entry: ConfigEntry, device: object = None) -> int:

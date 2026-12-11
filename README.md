@@ -256,38 +256,23 @@ before failing, check its schedule before retrying.
 
 #### Scheduling a legacy dosing pump
 
+**Upgrading a DYDOSE-8 previously programmed by HA or the CLI? Disable its
+channels before the first connection with this version.** The library now uses
+Monday-first clock sync and weekday masks, like My Chihiros 2.8.59. Even a
+status check can sync the clock; it does not rewrite masks already on the pump.
+An old Sunday-first mask can therefore run on the wrong day. There is no
+automatic migration. Record the intended schedules, then reprogram them with
+`daily_ml` and named `weekdays` and verify with water before returning to
+normal dosing. Raw `frequency` is passed through unchanged: Monday only is
+`0x40`, Sunday only is `0x01`, and every day is `0x7F`.
+
 `chihiros.set_channel_active` disables a legacy schedule by clearing its time
 slots, leaving its weekday mask and daily volume on the pump. It does not stop
-an in-progress dose or block manual doses. Enabling replays the schedule saved
-by Home Assistant. To bypass the counter query when resuming saved daily settings,
-supply `first_setting` in YAML. If HA has no saved schedule (for example, it was
-only set in the app), reprogram it with `chihiros.set_dosing_schedule`.
-
-**Using the same DYDOSE-8 with Home Assistant and My Chihiros 2.8.59?** Select
-**Use My Chihiros weekday order (Monday first)** when adding an app-programmed
-pump to HA. The default stays Sunday-first for compatibility with existing HA
-schedules. Do not mix the two conventions: connecting can update the pump
-clock even when you're only reading counters.
-
-To change the convention on a pump already programmed through HA:
-
-1. Take the dosing outlets out of the aquarium and use water for verification.
-   Record each schedule and its intended days, then disable all pump channels
-   before changing the option.
-2. Change the option and confirm that all schedules were disabled. This changes
-   clock sync, not the masks already stored on the pump.
-3. Reprogram each schedule with `daily_ml` and named `weekdays` (or save it in
-   My Chihiros with Monday-first selected in HA). If HA saved both the slots and
-   daily settings and they still match your intent, you can instead re-enable
-   the channel through HA; this translates the saved mask, including an old raw
-   mask, to the new order. Don't rely on a slot-only edit to migrate a mask.
-4. Verify a single-weekday schedule with water after connecting in both
-   directions before returning to normal dosing. Keep any CLI or library
-   scripts on the same convention as HA.
-
-For new writes, raw `frequency` is passed through unchanged: Monday only is
-`0x40` in app-compatible mode or `0x20` in Sunday-first mode. Every day is
-`0x7F` in both. Generic pumps and stirrers remain Monday-first.
+an in-progress dose or block manual doses. Before HA can enable, edit active
+slots, or mirror an active schedule on a legacy channel, HA must have written
+its daily settings in Monday-first order with `chihiros.set_dosing_schedule`.
+Once saved, a slot-only edit preserves those settings. To bypass the counter
+query when resuming saved daily settings, supply `first_setting` in YAML.
 
 Legacy pumps have 24 slots per channel. Single mode uses `daily_ml` for its
 one dose, auto divides it across 24 hourly doses, and free mode divides it
@@ -452,6 +437,8 @@ frames. Home Assistant cannot broadcast, so mirroring is explicit:
   pump channel and replay the write to linked stirrers automatically. To set
   `weekdays` (or the raw `frequency`), supply `daily_ml` in the same call. If
   you omit all three, the pump's existing daily volume and repetition are unchanged.
+  Legacy DYDOSE channels need a full HA save in Monday-first order before
+  slot-only edits or replay to a stirrer.
 - `chihiros.set_stirrer_master` links a stirrer to a pump and replays the
   pump's recorded programming on linking; omit the master fields to unlink.
 - `chihiros.mirror_stirrer` replays the pump's full recorded programming on
@@ -475,11 +462,12 @@ So stirring precedes dosing only if the pre-run is set and/or the dose delay
 is enabled — at the defaults, both devices act at the same instant.
 
 ```yaml
-# Link the stirrer to the pump and mirror the pump's current programming:
+# Link the stirrer to the pump before programming the schedule:
 service: chihiros.set_stirrer_master
 data:
   address: "AA:BB:CC:DD:EE:FF"   # stirrer
   master_address: "11:22:33:44:55:66"
+  mirror: false                 # no saved schedule to replay yet
 
 # Program the master — the stirrer follows automatically:
 service: chihiros.set_dosing_schedule
@@ -487,6 +475,8 @@ data:
   address: "11:22:33:44:55:66"   # pump
   channel: 1
   mode: timer
+  daily_ml: 3.5
+  weekdays: [everyday]
   points:
     - start: "08:00"
       ml: 2.5
@@ -606,13 +596,9 @@ dose. Standalone `active --enable` cannot restore a schedule; use `schedule` to
 rewrite the slots or `program` to also set the daily volume and weekday mask.
 For a legacy calibration run, use `--seconds 5`.
 
-For a DYDOSE-8 already set up for Monday-first, use
-`chihirosctl dosing --app-compatible-weekdays ...` on **every** dosing command
-for that pump, including read-only commands. If all your DYDOSE-8 pumps use
-Monday-first, you can set `CHIHIROS_APP_COMPATIBLE_WEEKDAYS=1` instead.
-Library callers can use `pump.enable_app_compatible_weekdays()` before the
-first connection. This does not migrate stored masks; follow the
-[steps above](#scheduling-a-legacy-dosing-pump) before switching.
+After upgrading a DYDOSE-8 from Sunday-first, use CLI `program` with
+`--daily-ml` and `--weekdays` to replace the saved mask before using `schedule`
+or reconnecting the dosing lines. See the [upgrade warning](#scheduling-a-legacy-dosing-pump).
 
 ## Protocol
 

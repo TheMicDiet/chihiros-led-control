@@ -27,9 +27,8 @@ _WEEKDAY_BITS: dict[WeekdaySelect, int] = {
 }
 
 
-def encode_selected_weekdays(selection: list[WeekdaySelect], *, sunday_first: bool = False) -> int:
-    """Encode weekday names in ISO or Sunday-first wire order."""
+def encode_selected_weekdays(selection: list[WeekdaySelect]) -> int:
+    """Encode weekday names in Monday-first wire order."""
     if WeekdaySelect.everyday in selection:
         return 127
-    mask = sum(bit for day, bit in _WEEKDAY_BITS.items() if day in selection)
-    return (mask >> 1) | ((mask & 1) << 6) if sunday_first else mask
+    return sum(bit for day, bit in _WEEKDAY_BITS.items() if day in selection)
