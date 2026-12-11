@@ -82,8 +82,9 @@ class FakeStirrerDevice(FakeBaseDevice):
         active: bool = True,
         is_first_setting: bool = True,
     ) -> None:
+        if not is_first_setting:
+            raise ValueError("Standalone stirrer schedules require first_setting: true")
         await asyncio.sleep(0)
-        del is_first_setting
         records = tuple((point.start_hour, point.start_minute, point.volume_ml) for point in points)
         self.stir_schedules.append((channel, records, frequency, active))
 

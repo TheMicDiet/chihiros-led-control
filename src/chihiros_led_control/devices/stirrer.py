@@ -130,16 +130,18 @@ class ChihirosMagStirrer(BaseChihirosDevice):
         workload from the timer points alone), then — only when the channel
         is active — the timer-mode schedule frames (§6.2 sends
         ``dosingWorkNew`` only ``if is_active != 0``). Point volumes should
-        come from :func:`commands.stirrer_dosage_for_minutes`.
+        come from :func:`commands.stirrer_dosage_for_minutes`. Standalone
+        schedules always use ``is_first_setting=True`` like the app; linked
+        pump programming can forward either flag via :meth:`program_channel`.
         """
+        if not is_first_setting:
+            raise ValueError("Standalone stirrer schedules require first_setting: true")
         stirrer.validate_stirrer_work_points(points)
         commands_to_send: list[bytes] = [
             dosing.create_dosing_active_compensation_command(
                 self.get_next_msg_id(), channel, active=active, compensate=False
             ),
-            dosing.create_dosing_set_command(
-                self.get_next_msg_id(), channel, 0.0, frequency, is_first_setting=is_first_setting
-            ),
+            dosing.create_dosing_set_command(self.get_next_msg_id(), channel, 0.0, frequency, is_first_setting=True),
         ]
         if active:
             commands_to_send.extend(

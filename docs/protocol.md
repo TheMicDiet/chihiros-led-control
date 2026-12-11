@@ -396,9 +396,8 @@ The current time is required for auto mode and can be set with:
 
 The third date field is firmware/app-generation dependent:
 
-- The default is ISO weekday, `1` to `7` for Monday to Sunday.
-- The legacy `DYDOSE` / `DYDOSED` profile uses `1` to `7` for Sunday to
-  Saturday. The generic pump and stirrer time sync is unchanged.
+- The library uses ISO weekday, `1` to `7` for Monday to Sunday, including
+  `DYDOSE` / `DYDOSED` (see [legacy dosing](#legacy-dydose--dydosed-firmware)).
 - The old Chihiros Magic 2.6.0e app used day of month.
 
 Captured newer-style examples use the weekday-like form.
@@ -685,18 +684,30 @@ A vendor-app HCI capture of one `DYDOSE` (firmware `07.25.18`) shows the
 subtype `0x02` manual write and both counter increments. The firmware audit
 and that capture do not establish compatibility across hardware revisions.
 
-- **Weekdays:** Time sync uses Sunday=`1` through Saturday=`7`. Named
-  schedule weekdays use bit 6 for Sunday through bit 0 for Saturday. Raw
-  `frequency` is passed through as the on-wire mask (Monday only is `0x20`;
-  every day is `0x7F`). Home Assistant translates older saved ISO-ordered named
-  weekday masks when resuming a legacy schedule. Generic pumps and stirrers
-  keep their existing encoding.
+- **Weekdays:** The scheduler maps clock IDs 1–7 to mask bits 6–0. The
+  `0x09` firmware handler stores the incoming weekday ID verbatim and the
+  clock wraps `7 → 1` at midnight; the firmware assigns no calendar names.
+  The library uses the My Chihiros 2.8.59 convention: Monday=`1` / bit 6
+  (Monday only = `0x40`). `setTimeCode` reads Dart's ISO weekday at
+  `0x8ef490–0x8ef520`, and `weekListToInt` packs the Monday-first widget order
+  into bits 6–0 (`0xa352fc` onward; `0x9e95c0–0x9e95d8`). Replaying APK-derived
+  and library frames in the recovered firmware preserved all seven weekdays
+  in both controller orders. Raw `frequency` is passed through; `0x7F` means
+  every day. Clock sync does not rewrite existing masks, and Home Assistant
+  does not migrate old records. A successful HA write of Monday-first daily
+  settings is required before HA can activate or mirror a legacy schedule.
+  The available BLE capture uses `0x7F`; no physical pump test verified
+  single-weekday behavior.
 - **Daily settings:** Subtype `0x01` stores the weekday mask and daily/base
   volume. The following byte (`first?0:1`) sets a same-day scheduled-dose
-  inhibit latch only when it equals `1`; any other value clears it. Bulk legacy
-  programming sends `0` when writing daily settings. Slot-only writes
-  do not change this latch. The firmware clears it at rollover, *after* checking
-  the `00:00` dose.
+  inhibit latch only when it equals `1`; any other value clears it. The vendor
+  app derives `first` from its channel model's `dose_use_in_day == 0`, not from
+  a prior save. The DYDOSE-8 driver uses verified `0x22` replies to update its
+  programming cache: 15 bytes with length byte `0x0A`, four big-endian counters
+  at offsets 6–13 (0.1 mL units), and `frame[14] == XOR(frame[1:11])`. This
+  short uplink checksum is not the downlink checksum. Slot-only writes neither
+  query the counter nor change this latch. The firmware clears it at rollover,
+  *after* checking the `00:00` dose.
 - **Clearing and resuming:** `0x20` writes the compensation flag and clears the
   mode, slots, and free-mode count, preserving the weekday mask, daily volume,
   counters, and inhibit latch. It ignores the active flag and does not stop
@@ -704,6 +715,8 @@ and that capture do not establish compatibility across hardware revisions.
   and enables by replaying its saved schedule; without one, reprogram the pump.
   CLI `schedule` clears before writing replacement slots without rewriting the
   daily settings; standalone `active --enable` cannot restore the slots.
+  HA resume uses the same counter policy when replaying saved daily settings;
+  its optional `first_setting` bypasses the query on that operation only.
 - **Calibration:** A `0x16` time byte other than `0xFF` starts a fixed 100-tick
   run (about five seconds), not a user-selected duration. A `0xFF` time byte
   stores the measured result. The separate `0x1B` subtype `0x00` verification
@@ -713,6 +726,19 @@ and that capture do not establish compatibility across hardware revisions.
   the same-day inhibit latch), and `29`–`32` clear today's total. Do not use
   the generic reset formulas beyond channel index `3`: the
   selector ranges overlap, so a reset can affect a different channel or counter.
+
+Both pump programming APIs follow the app's query-and-cache behavior
+(`0xa5fdec` and `0xa6ae94`): send `0xA5/0x04/[5]`, wait 700 ms, then test the
+selected channel's cached counter for zero. The latest accepted value wins;
+no reply means keep the old value, initially zero. Replies are not matched to
+requests. For generic pumps, complete counter pairs from `0x22` update their
+respective channels without checking byte 2 or the trailer (`0x92aac4–0x92acf0`).
+The library does not reproduce the app's local dose estimates.
+
+Local mutations wait for the query/write pair, but the firmware and other
+clients do not. Automatic programming refuses a reconnect between query and
+write and does not replay a possibly partial batch. In `apply_dosing_settings`,
+`dose_per_day_ml=None` sends the null-volume sentinel, not a slot-only edit.
 
 Each channel has **24 stored slots** for timer or expanded free-mode points.
 The firmware drops writes beyond that capacity. The modes use the daily

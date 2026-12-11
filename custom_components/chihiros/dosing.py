@@ -293,28 +293,10 @@ class DosingProgrammingTracker:
             self._channel_locks[channel] = asyncio.Lock()
         return self._channel_locks[channel]
 
-    async def async_record(self, channel: int, setup: dict[str, Any], *, stamp_programmed: bool = True) -> None:
-        """Merge one channel's programming write into the record and persist it.
-
-        ``stamp_programmed`` marks writes that actually sent ``dosingSet``.
-        Schedule-only and state-only writes keep any earlier stamp. The
-        in-memory record is retained if persistence fails: the hardware write
-        already succeeded and must still inform subsequent programming.
-        """
-        record = {**self._channels.get(channel, {}), **setup}
-        if stamp_programmed:
-            record["last_programmed"] = self._today()
-        self._channels[channel] = record
+    async def async_record(self, channel: int, setup: dict[str, Any]) -> None:
+        """Merge and retain the accepted programming even if persistence fails."""
+        self._channels[channel] = {**self._channels.get(channel, {}), **setup}
         await self._async_save()
-
-    def channel_programmed_today(self, channel: int) -> bool:
-        """Return whether the channel's schedule was written through HA today."""
-        record = self._channels.get(channel)
-        return bool(record) and record.get("last_programmed") == self._today()
-
-    def _today(self) -> str:
-        """Return the local date string used for programming stamps."""
-        return dt_util.now().date().isoformat()
 
     async def async_record_device(self, settings: dict[str, Any]) -> None:
         """Merge device-level settings into the record and persist them."""
@@ -334,21 +316,6 @@ class DosingProgrammingTracker:
                 "device": self._device,
             }
         )
-
-
-def derive_first_setting(tracker: DosingProgrammingTracker | None, channel: int, explicit: bool | None) -> bool:
-    """Return the device's ``first_setting`` flag for a channel write.
-
-    The flag is True unless this channel was already programmed through Home
-    Assistant today. An explicit service value wins; without a programming
-    record the flag defaults to True. Legacy DYDOSE pumps clear the same-day
-    inhibit latch on every daily-settings write, independent of this flag.
-    """
-    if explicit is not None:
-        return explicit
-    if tracker is None:
-        return True
-    return not tracker.channel_programmed_today(channel)
 
 
 def serialize_points(points: list[DosingWorkPoint]) -> list[dict[str, Any]]:

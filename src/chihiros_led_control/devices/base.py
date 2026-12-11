@@ -16,7 +16,7 @@ from ..models import DeviceKind, DeviceModel
 from ..protocol.frame import create_command_encoding, encode_timestamp, next_message_id
 from ..protocol.notifications import ParsedNotification
 from ..registry import FALLBACK
-from ..transport import BleTransport, ChihirosTransport, ScheduleTransport, WriteBoundary
+from ..transport import BleTransport, ChihirosTransport, ScheduleTransport, UnsupportedWriteBoundary, WriteBoundary
 
 DEFAULT_ATTEMPTS = 3
 COMMAND_NOTIFICATION_WAIT = 0.5
@@ -191,7 +191,9 @@ class BaseChihirosDevice:
                 commands_to_send, attempts=attempts, notification_wait=notification_wait, boundary=boundary
             )
         except TypeError as ex:
-            raise TypeError("Custom transports must implement send(..., boundary=...) for this operation") from ex
+            raise UnsupportedWriteBoundary(
+                "Custom transports must implement send(..., boundary=...) for this operation"
+            ) from ex
         await send
 
     def _parse_notification(self, data: bytes | bytearray) -> ParsedNotification | None:

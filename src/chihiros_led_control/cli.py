@@ -353,19 +353,24 @@ def dosing_program(
     weekdays: Annotated[list[WeekdaySelect] | None, typer.Option()] = None,
     enable: Annotated[bool, typer.Option("--enable/--disable")] = True,
     compensate: Annotated[bool, typer.Option("--compensate/--no-compensate")] = False,
-    first_setting: Annotated[bool, typer.Option("--first-setting/--not-first-setting")] = True,
+    first_setting: Annotated[
+        bool | None, typer.Option("--first-setting/--not-first-setting", show_default=False)
+    ] = None,
 ) -> None:
-    """Program a pump channel in a single connection.
+    """Program a pump channel.
 
     Sends the active/compensation frame, an optional ``--daily-ml`` volume,
     and an optional schedule as one paced transaction (the app's ``startWork``).
     Setting weekdays requires ``--daily-ml``. With a daily volume and no
-    weekdays, the pump is programmed for every day. On legacy DYDOSE, omit
-    points to update daily settings without clearing the schedule, or pass
-    --disable to clear its slots.
+    weekdays, the pump is programmed for every day. When writing daily settings,
+    read the pump's dosed-today counter unless either first-setting option is
+    supplied. On legacy DYDOSE, omit points to update daily settings without
+    clearing the schedule, or pass --disable to clear its slots.
     """
     if weekdays and daily_ml is None:
         raise typer.BadParameter("requires --daily-ml", param_hint="--weekdays")
+    if first_setting is not None and daily_ml is None:
+        raise typer.BadParameter("requires --daily-ml", param_hint="--first-setting/--not-first-setting")
     dosing_mode = _parse_mode(mode) if points else None
     work_points = _parse_work_points(points, dosing_mode) if dosing_mode is not None else []
     _run_dosing_func(
@@ -375,9 +380,7 @@ def dosing_program(
             active=enable,
             compensate=compensate,
             dose_per_day_ml=daily_ml,
-            frequency=(
-                encode_selected_weekdays(weekdays, sunday_first=dev.uses_dydose_8_protocol) if weekdays else None
-            ),
+            frequency=encode_selected_weekdays(weekdays) if weekdays else None,
             is_first_setting=first_setting,
             mode=dosing_mode,
             points=work_points,

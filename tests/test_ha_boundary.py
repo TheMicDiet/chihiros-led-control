@@ -12,6 +12,7 @@ import pytest
 pytest.importorskip("homeassistant")
 
 from bleak.exc import BleakError  # noqa: E402
+from dosing_frames import dydose_daily_frame  # noqa: E402
 from ha_peripheral import PeripheralProxy  # noqa: E402
 from homeassistant.bootstrap import async_load_base_functionality  # noqa: E402
 from homeassistant.components.bluetooth import async_register_scanner  # noqa: E402
@@ -125,10 +126,11 @@ def _payloads(ble: ScriptedResponder, mode: int) -> list[str]:
     return [frame[6:-1].hex(" ") for frame in ble.writes if frame[5] == mode]
 
 
-def _pump(proxy: PeripheralProxy) -> ScriptedResponder:
+def _pump(proxy: PeripheralProxy, daily: list[bytes] | None = None) -> ScriptedResponder:
     ble = ScriptedResponder()
     ble.expect(165, 4, [4], respond=[bytes.fromhex("5b 10 10 00 01 1e 00 14 00 b8")])
-    ble.expect(165, 4, [5], respond=[bytes.fromhex("5b 10 0e 00 01 22 00 64 00 1b")])
+    replies = [dydose_daily_frame(first=100, second=27)] if daily is None else daily
+    ble.expect(165, 4, [5], respond=lambda _frame: replies)
     proxy.advertise(PUMP, "DYDOSE-test", ble)
     return ble
 
@@ -436,8 +438,8 @@ async def test_linked_stirrer_mirrors_program_and_verbatim_dose(ha: HomeAssistan
     await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP)
     assert stir.data["master_address"] == PUMP
     assert _payloads(stirrer, 21) == _payloads(pump, 21) == ["01 03 08 1e 00 19"]
-    assert _payloads(pump, 27) == ["01 20 01 00 00 19"]  # Monday on a legacy pump.
-    assert _payloads(stirrer, 27) == ["01 40 01 00 00 19"]  # Monday on an ISO stirrer.
+    assert _payloads(pump, 27) == ["01 40 01 01 00 19"]  # Monday; pump reported today's dose.
+    assert _payloads(stirrer, 27) == ["01 40 01 00 00 19"]  # Full replay uses ISO Monday and flag 0.
 
     stirrer.expect(165, 27, [1], fail=True)
     await _call(ha, DOMAIN, "dose_ml", address=PUMP, pump=2, ml=3.5)
@@ -452,7 +454,8 @@ async def test_linked_stirrer_mirrors_program_and_verbatim_dose(ha: HomeAssistan
 
 async def test_legacy_pump_stages_and_resumes_schedule(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
     """Disabled schedules stay dormant on both devices and survive a reload."""
-    pump, stirrer = _pump(proxy), ScriptedResponder()
+    daily = [dydose_daily_frame(second=27)]
+    pump, stirrer = _pump(proxy, daily), ScriptedResponder()
     proxy.advertise(STIRRER, "DYMIXR-test", stirrer)
     entry = await _add_device(ha, PUMP, pump_count=2)
     await _add_device(ha, STIRRER, stirrer_channel_count=2)
@@ -477,14 +480,13 @@ async def test_legacy_pump_stages_and_resumes_schedule(ha: HomeAssistant, proxy:
     assert _payloads(pump, 32) == _payloads(stirrer, 32) == ["01 00 00"]
     await _call(ha, DOMAIN, "mirror_stirrer", address=STIRRER)
     assert _payloads(pump, 21) == _payloads(stirrer, 21) == []
-    assert _payloads(pump, 27) == ["01 60 01 00 00 19"]  # Daily settings don't install runnable slots.
-    assert _payloads(stirrer, 27) == ["01 41 01 00 00 19"] * 2  # Live and full replay both translate.
+    assert _payloads(pump, 27) == ["01 41 01 01 00 19"]  # Daily settings don't install runnable slots.
+    assert _payloads(stirrer, 27) == ["01 41 01 01 00 19", "01 41 01 00 00 19"]  # Live vs. full replay.
 
     await _call(ha, DOMAIN, "set_channel_active", **selector, compensate=True)
     assert _payloads(pump, 32)[-1] == _payloads(stirrer, 32)[-1] == "01 01 01"
     assert _payloads(pump, 21) == _payloads(stirrer, 21) == ["01 03 08 1e 00 19"]
-    assert _payloads(pump, 27)[-1] == "01 60 01 00 00 19"
-    assert _payloads(stirrer, 27)[-1].split()[1] == "41"
+    assert _payloads(pump, 27)[-1] == _payloads(stirrer, 27)[-1] == "01 41 01 01 00 19"
 
     before = [len(ble.writes) for ble in (pump, stirrer)]
     await _call(ha, DOMAIN, "set_channel_active", **selector, enable=False)
@@ -494,12 +496,22 @@ async def test_legacy_pump_stages_and_resumes_schedule(ha: HomeAssistant, proxy:
         ]
     assert await ha.config_entries.async_reload(entry.entry_id)
     await ha.async_block_till_done()
+    daily.clear()
+    with pytest.raises(HomeAssistantError, match="only applies when enabling a legacy pump"):
+        await _call(ha, DOMAIN, "set_channel_active", **selector, enable=False, first_setting=True)
+    before_pump = len(pump.writes)
     await _call(ha, DOMAIN, "set_channel_active", **selector)
+    assert [frame[5] for frame in pump.writes[before_pump:] if frame[0] == 165] == [4, 32, 27, 21]
     assert _payloads(pump, 21) == _payloads(stirrer, 21) == ["01 03 08 1e 00 19"] * 2
-    assert _payloads(pump, 27)[-1] == "01 60 01 00 00 19"
+    # Use the counter from the startup poll.
+    assert _payloads(pump, 27)[-1] == _payloads(stirrer, 27)[-1] == "01 41 01 01 00 19"
 
-    # Same-day reprogramming must clear the legacy inhibit latch even with first_setting=False.
-    # Raw frequency, including its high bit, passes through to the pump unchanged.
+    before_pump = len(pump.writes)
+    await _call(ha, DOMAIN, "set_channel_active", **selector, first_setting=True)
+    assert [frame[5] for frame in pump.writes[before_pump:] if frame[0] == 165] == [32, 27, 21]
+    assert _payloads(pump, 27)[-1] == _payloads(stirrer, 27)[-1] == "01 41 01 00 00 19"
+
+    # An explicit flag can clear the latch. A raw frequency can include bit 7.
     await _call(
         ha,
         DOMAIN,
@@ -509,20 +521,66 @@ async def test_legacy_pump_stages_and_resumes_schedule(ha: HomeAssistant, proxy:
         points=[{"start": "10:00", "end": "12:00"}],
         daily_ml=4,
         frequency=0xA0,
-        first_setting=False,
+        first_setting=True,
     )
-    assert _payloads(pump, 27)[-1] == "01 a0 01 00 00 28"
-    assert _payloads(stirrer, 27)[-1] == "01 c0 01 01 00 28"
+    assert _payloads(pump, 27)[-1] == _payloads(stirrer, 27)[-1] == "01 a0 01 00 00 28"
     assert _payloads(pump, 23) == _payloads(stirrer, 23) == ["01 0a 00 0c 00 02"]
 
+    before = [len(ble.writes) for ble in (pump, stirrer)]
+    await _call(ha, DOMAIN, "set_dosing_schedule", **selector, mode="timer", points=[{"start": "11:00", "ml": 1}])
+    for ble, start in zip((pump, stirrer), before, strict=True):
+        assert [frame[5] for frame in ble.writes[start:] if frame[0] == 165] == [32, 21]
 
-async def test_legacy_pump_resumes_old_iso_record_without_changing_stirrer_days(
-    ha: HomeAssistant, proxy: PeripheralProxy
+
+@pytest.mark.parametrize("name", ["DYTDOS-test", "DYDOSE-test"])
+async def test_same_day_rewrite_inhibits_only_after_todays_dose(
+    ha: HomeAssistant, proxy: PeripheralProxy, name: str
 ) -> None:
-    """An unmarked record stays ISO on a stirrer and converts on a legacy pump."""
+    """Today's pump volume decides the flag, regardless of earlier HA writes."""
+    dosed = [100, 0]  # tenths of a mL per channel, as the pump reports them
+    ble = ScriptedResponder()
+
+    def reply(_frame: bytes) -> list[bytes]:
+        if name.startswith("DYDOSE"):
+            return [dydose_daily_frame(*dosed)]
+        return [bytes.fromhex("5b 10 16 00 01 22") + bytes([0, dosed[0], 0, dosed[1]]) + bytes(12)]
+
+    ble.expect(165, 4, [5], respond=reply)
+    proxy.advertise(PUMP, name, ble)
+    entry = await _add_device(ha, PUMP, pump_count=2)
+
+    async def program(at: str, channel: int = 2) -> int:
+        await _call(
+            ha,
+            DOMAIN,
+            "set_dosing_schedule",
+            entry_id=entry.entry_id,
+            channel=channel,
+            mode="single",
+            points=[{"start": at, "ml": 10}],
+            daily_ml=10,
+            active=True,
+        )
+        return [frame for frame in ble.writes if frame[5] == 27][-1][9]  # first?0:1, the inhibit latch
+
+    assert await program("09:00", channel=1) == 1  # Already dosed before the first HA save.
+    assert await program("09:00") == 0  # First write and no dose yet.
+    assert await program("12:35") == 0  # moved before it dosed: the dose still runs today
+    dosed[1] = 100
+    assert await program("18:00") == 1  # already dosed today: no second dose
+
+
+@pytest.mark.parametrize("old_mask", [None, 0x20], ids=["slots-only", "sunday-first-mask"])
+async def test_legacy_pump_requires_new_weekdays_before_reusing_old_slots(
+    ha: HomeAssistant, proxy: PeripheralProxy, old_mask: int | None
+) -> None:
+    """Unknown and old masks cannot activate slots on either device under a Monday-first clock."""
     pump, stirrer = _pump(proxy), ScriptedResponder()
     proxy.advertise(STIRRER, "DYMIXR-test", stirrer)
     key = f"{DOMAIN}_dosing_programming_{PUMP.lower().replace(':', '_')}"
+    old_daily = (
+        {} if old_mask is None else {"dose_per_day_ml": 2.5, "frequency": old_mask, "frequency_sunday_first": True}
+    )
     await Store(ha, 1, key).async_save(
         {
             "channels": {
@@ -530,21 +588,38 @@ async def test_legacy_pump_resumes_old_iso_record_without_changing_stirrer_days(
                     "active": True,
                     "mode": "timer",
                     "points": [{"start_hour": 8, "start_minute": 30, "volume_ml": 2.5}],
-                    "dose_per_day_ml": 2.5,
-                    "frequency": 0xC1,
+                    **old_daily,
                 }
             }
         }
     )
-    await _add_device(ha, PUMP, pump_count=2)
+    entry = await _add_device(ha, PUMP, pump_count=2)
     await _add_device(ha, STIRRER, stirrer_channel_count=2)
-    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP)
-    assert _payloads(stirrer, 27) == ["01 c1 01 00 00 19"]
-    await _call(ha, DOMAIN, "set_channel_active", address=PUMP, channel=2)
-    assert _payloads(pump, 27) == ["01 e0 01 00 00 19"]
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP, mirror=False)
+    selector = {"address": PUMP, "channel": 2}
+    schedule = {"mode": "timer", "points": [{"start": "08:30", "ml": 2.5}]}
+    before = [list(ble.writes) for ble in (pump, stirrer)]
+    with pytest.raises(HomeAssistantError, match="needs a Monday-first weekday mask"):
+        await _call(ha, DOMAIN, "set_channel_active", **selector)
+    with pytest.raises(HomeAssistantError, match="needs a Monday-first weekday mask"):
+        await _call(ha, DOMAIN, "set_dosing_schedule", **selector, **schedule)
+    with pytest.raises(HomeAssistantError, match="needs a Monday-first weekday mask"):
+        await _call(ha, DOMAIN, "mirror_stirrer", address=STIRRER)
+    assert [ble.writes for ble in (pump, stirrer)] == before
+
+    await _call(ha, DOMAIN, "set_dosing_schedule", **selector, **schedule, active=False)
     await _call(ha, DOMAIN, "mirror_stirrer", address=STIRRER)
-    assert _payloads(stirrer, 27) == ["01 c1 01 00 00 19"] * 3
-    assert _payloads(stirrer, 21) == ["01 03 08 1e 00 19"] * 3
+    assert _payloads(pump, 21) == _payloads(stirrer, 21) == []
+    assert _payloads(pump, 27) == _payloads(stirrer, 27) == []
+
+    await _call(
+        ha, DOMAIN, "set_dosing_schedule", **selector, **schedule, daily_ml=2.5, weekdays=["monday"], first_setting=True
+    )
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    await _call(ha, DOMAIN, "set_dosing_schedule", **selector, **schedule)
+    assert _payloads(pump, 21) == _payloads(stirrer, 21) == ["01 03 08 1e 00 19"] * 2
+    assert _payloads(pump, 27) == _payloads(stirrer, 27) == ["01 40 01 00 00 19"]
 
 
 @pytest.mark.parametrize("prefix", ["DYDOSE", "DYDOSED"])
@@ -583,8 +658,9 @@ async def test_legacy_pump_limits_channel_options_and_stale_entries(
 
 
 async def test_generic_pump_keeps_eight_channels_and_iso_programming(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """Legacy-only changes leave the generic pump's service and frame behavior intact."""
+    """Legacy slot and weekday constraints do not apply to a generic pump."""
     pump = ScriptedResponder()
+    pump.expect(165, 4, [5], respond=[bytes.fromhex("5b 10 16 00 01 22") + bytes(16)])
     proxy.advertise(PUMP, "DYNDOS-test", pump)
     entry = await _add_device(ha, PUMP, pump_count=8)
     mode_uid = f"{entry.unique_id}_dosing_pump_1_schedule_mode"
@@ -626,9 +702,13 @@ async def test_stirrer_service_respects_configured_channels(ha: HomeAssistant, p
     before = list(ble.writes)
     with pytest.raises(HomeAssistantError, match="has 2 stir channels configured"):
         await _call(ha, DOMAIN, "set_stir_schedule", address=STIRRER, channel=3, points=points)
+    with pytest.raises(HomeAssistantError, match="Standalone stirrer schedules require first_setting: true"):
+        await _call(ha, DOMAIN, "set_stir_schedule", address=STIRRER, channel=2, points=points, first_setting=False)
     assert ble.writes == before
     await _call(ha, DOMAIN, "set_stir_schedule", address=STIRRER, channel=2, points=points, weekdays=["monday"])
     assert _payloads(ble, 21) == ["01 03 08 00 00 1e"]
+    await _call(ha, DOMAIN, "set_stir_schedule", address=STIRRER, channel=2, points=points, weekdays=["monday"])
+    assert _payloads(ble, 27) == ["01 40 01 00 00 00"] * 2
 
 
 @pytest.mark.parametrize("decision", ["retry", "continue"])

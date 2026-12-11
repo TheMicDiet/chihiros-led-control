@@ -62,7 +62,7 @@ class FakeDosingDevice(FakeBaseDevice):
         dose_per_day_ml: float | None,
         frequency: int = 127,
         *,
-        is_first_setting: bool = True,
+        is_first_setting: bool | None = None,
     ) -> None:
         await asyncio.sleep(0)
         self.dosing_programming_calls.append(
@@ -71,7 +71,7 @@ class FakeDosingDevice(FakeBaseDevice):
                 "channel": channel,
                 "ml": dose_per_day_ml,
                 "frequency": frequency,
-                "first_setting": is_first_setting,
+                "first_setting": self._dosed_ml[channel] == 0 if is_first_setting is None else is_first_setting,
             }
         )
 
@@ -98,13 +98,18 @@ class FakeDosingDevice(FakeBaseDevice):
         compensate: bool = False,
         dose_per_day_ml: float | None = None,
         frequency: int | None = None,
-        is_first_setting: bool = True,
+        is_first_setting: bool | None = None,
         mode: object = None,
         points: Sequence[object] = (),
-    ) -> None:
+    ) -> bool | None:
         if dose_per_day_ml is None and frequency is not None:
             raise ValueError("A weekday frequency requires a daily volume")
+        if dose_per_day_ml is None and is_first_setting is not None:
+            raise ValueError("first_setting requires a daily volume")
         await asyncio.sleep(0)
+        first_setting = None
+        if dose_per_day_ml is not None:
+            first_setting = self._dosed_ml[channel] == 0 if is_first_setting is None else is_first_setting
         self.dosing_programming_calls.append(
             {
                 "kind": "program",
@@ -113,11 +118,12 @@ class FakeDosingDevice(FakeBaseDevice):
                 "compensate": compensate,
                 "ml": dose_per_day_ml,
                 "frequency": frequency,
-                "first_setting": is_first_setting,
+                "first_setting": first_setting,
                 "mode": getattr(mode, "name", None),
                 "points": tuple(points),
             }
         )
+        return first_setting
 
     def _dosing_totals_notification(self) -> DosingTotalsNotification:
         return DosingTotalsNotification(tuple(round(volume * 1000) for volume in self._dosed_ml), raw=b"")

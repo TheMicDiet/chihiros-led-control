@@ -192,14 +192,14 @@ class DosingChihirosClient(BaseChihirosClient, Protocol):
         dose_per_day_ml: float | None,
         frequency: int = 127,
         *,
-        is_first_setting: bool = True,
+        is_first_setting: bool | None = None,
     ) -> None: ...
 
     async def set_schedule(self, channel: int, mode: object, points: Sequence[object]) -> None: ...
 
     async def set_dose_delay(self, enabled: bool) -> None: ...
 
-    async def program_channel(self, channel: int, **kwargs: Any) -> None: ...
+    async def program_channel(self, channel: int, **kwargs: Any) -> bool | None: ...
 
 
 class StirrerChihirosClient(BaseChihirosClient, Protocol):
