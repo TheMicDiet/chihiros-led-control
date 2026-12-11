@@ -26,8 +26,10 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
+from .container import container_entities
 from .coordinator import (
     ATTR_DOSING_DAILY_UL,
     ATTR_DOSING_LIFETIME_UL,
@@ -44,11 +46,13 @@ from .coordinator import (
     ChihirosDataUpdateCoordinator,
 )
 from .dosing import DosingCalibrationTracker, DosingDailyTotals, is_legacy_dosing_pump
-from .entity import chihiros_device_info, chihiros_entity_name, chihiros_unique_id
+from .entity import chihiros_device_info, chihiros_unique_id
 from .heater import ChihirosHeaterAlarmSensor, heater_client, is_heater_capable
+from .led_controls import LightControls, daily_schedule
 from .models import ChihirosData, DosingChihirosData
-from .runtime import BaseChihirosClient, DosingChihirosClient, has_led_feature
-from .vendor.chihiros_led_control.models import LedFeature
+from .names import set_entity_name
+from .runtime import BaseChihirosClient, DosingChihirosClient, has_led_feature, is_device_kind
+from .vendor.chihiros_led_control.models import DeviceKind, LedFeature
 from .vendor.chihiros_led_control.protocol.dosing import DYDOSE_REPORTED_MODES
 
 _LOGGER = logging.getLogger(__name__)
@@ -164,41 +168,21 @@ async def async_setup_entry(
 ) -> None:
     """Set up notification sensors for Chihiros LED Control."""
     chihiros_data: ChihirosData = hass.data[DOMAIN][entry.entry_id]
+    if is_device_kind(chihiros_data.device, DeviceKind.CO2_CONTROLLER):
+        return
     if isinstance(chihiros_data, DosingChihirosData):
-        totals = chihiros_data.dosing_totals
-        _migrate_local_dosing_categories(hass, chihiros_data.coordinator.address, totals.pump_count)
-        entities: list[SensorEntity] = []
-        descriptions = _pump_sensor_descriptions(chihiros_data.device)
-        for pump_idx in range(totals.pump_count):
-            entities.append(
-                ChihirosDosingDailyTotalSensor(chihiros_data.coordinator, chihiros_data.device, totals, pump_idx)
-            )
-            entities.append(
-                ChihirosDosingLifetimeTotalSensor(chihiros_data.coordinator, chihiros_data.device, totals, pump_idx)
-            )
-            entities.extend(
-                ChihirosDosingDeviceSensor(chihiros_data.coordinator, chihiros_data.device, pump_idx, description)
-                for description in descriptions
-            )
-            entities.append(
-                ChihirosDosingLifetimeCyclesSensor(chihiros_data.coordinator, chihiros_data.device, totals, pump_idx)
-            )
-            entities.append(
-                ChihirosDosingLastCalibrationSensor(
-                    chihiros_data.coordinator, chihiros_data.device, totals, chihiros_data.dosing_calibration, pump_idx
-                )
-            )
-        async_add_entities(entities)
-        hass.async_create_task(_async_request_initial_status(chihiros_data.coordinator))
+        _async_setup_dosing_sensors(hass, chihiros_data, async_add_entities)
         return
 
     skipped_keys = HEATER_SKIPPED_SENSOR_KEYS if is_heater_capable(chihiros_data.device) else ()
     _remove_skipped_sensors(hass, entry, chihiros_data.coordinator.address, skipped_keys)
+    controls = getattr(chihiros_data, "light_controls", None)
     async_add_entities(
         ChihirosNotificationSensor(
             chihiros_data.coordinator,
             chihiros_data.device,
             description,
+            light_controls=controls if description.key == ATTR_SCHEDULE_POINTS else None,
         )
         for description in SENSOR_DESCRIPTIONS
         if description.key not in skipped_keys
@@ -218,6 +202,40 @@ def _remove_skipped_sensors(hass: HomeAssistant, entry: ConfigEntry, address: st
         entity_id = registry.async_get_entity_id(SENSOR_DOMAIN, DOMAIN, chihiros_unique_id(address, key))
         if entity_id is not None and registry.async_get(entity_id).config_entry_id == entry.entry_id:
             registry.async_remove(entity_id)
+
+
+def _async_setup_dosing_sensors(
+    hass: HomeAssistant,
+    chihiros_data: DosingChihirosData,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Add the per-pump sensors of a dosing pump and request its counters."""
+    totals = chihiros_data.dosing_totals
+    _migrate_local_dosing_categories(hass, chihiros_data.coordinator.address, totals.pump_count)
+    entities: list[SensorEntity] = []
+    descriptions = _pump_sensor_descriptions(chihiros_data.device)
+    for pump_idx in range(totals.pump_count):
+        entities.append(
+            ChihirosDosingDailyTotalSensor(chihiros_data.coordinator, chihiros_data.device, totals, pump_idx)
+        )
+        entities.append(
+            ChihirosDosingLifetimeTotalSensor(chihiros_data.coordinator, chihiros_data.device, totals, pump_idx)
+        )
+        entities.extend(
+            ChihirosDosingDeviceSensor(chihiros_data.coordinator, chihiros_data.device, pump_idx, description, totals)
+            for description in descriptions
+        )
+        entities.append(
+            ChihirosDosingLifetimeCyclesSensor(chihiros_data.coordinator, chihiros_data.device, totals, pump_idx)
+        )
+        entities.append(
+            ChihirosDosingLastCalibrationSensor(
+                chihiros_data.coordinator, chihiros_data.device, totals, chihiros_data.dosing_calibration, pump_idx
+            )
+        )
+    entities.extend(container_entities(chihiros_data, "sensor"))
+    async_add_entities(entities)
+    hass.async_create_task(_async_request_initial_status(chihiros_data.coordinator))
 
 
 def _migrate_local_dosing_categories(hass: HomeAssistant, address: str, pump_count: int) -> None:
@@ -273,12 +291,14 @@ class ChihirosNotificationSensor(
         device: BaseChihirosClient,
         description: SensorEntityDescription,
         entity_category: EntityCategory | None = EntityCategory.DIAGNOSTIC,
+        light_controls: LightControls | None = None,
     ) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator)
         self.entity_description = description
+        self._light_controls = light_controls
         self._device = device
-        self._attr_name = chihiros_entity_name(device, description.name)
+        set_entity_name(self, description.name)
         self._attr_unique_id = chihiros_unique_id(coordinator.address, description.key)
         self._attr_device_info = chihiros_device_info(device, coordinator.address)
         self._attr_device_class = description.device_class
@@ -302,10 +322,18 @@ class ChihirosNotificationSensor(
                 return None
             return value.get("mode") or value.get("parsed_type")
         if self.entity_description.key == ATTR_SCHEDULE_POINTS:
-            if value is None:
-                return None
-            return _format_schedule_state(value)
+            return self._schedule_state(value)
         return value
+
+    def _schedule_state(self, value: object) -> str | None:
+        controls = self._light_controls
+        if controls is not None and controls.settings.schedule:
+            # The lamp does not report scene schedules; show the one Home Assistant writes.
+            plan = daily_schedule(self.hass, controls.settings, dt_util.now().date())
+            return f"{plan.on:%H:%M}–{plan.off:%H:%M}, {plan.brightness}%"
+        if value is None:
+            return None
+        return _format_schedule_state(value)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
@@ -354,7 +382,7 @@ class ChihirosDosingSensorBase(
         self._coordinator = coordinator
         self._totals = totals
         self._pump_idx = pump_idx
-        self._attr_name = chihiros_entity_name(device, name_suffix)
+        set_entity_name(self, name_suffix)
         self._attr_unique_id = chihiros_unique_id(coordinator.address, unique_id_suffix)
         self._attr_device_info = chihiros_device_info(device, coordinator.address)
 
@@ -456,7 +484,11 @@ class ChihirosDosingDeviceSensor(
     PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator],
     SensorEntity,
 ):
-    """Per-channel value read from a device notification, not HA's local record."""
+    """Per-channel value the pump reports; without a report, Home Assistant's own count.
+
+    Home Assistant counts its manual doses and the doses of its schedules, so the
+    dosed today and dosed in total values are known for pumps that never report them.
+    """
 
     _attr_should_poll = False
 
@@ -466,31 +498,62 @@ class ChihirosDosingDeviceSensor(
         device: DosingChihirosClient,
         pump_idx: int,
         description: SensorEntityDescription,
+        totals: DosingDailyTotals | None = None,
     ) -> None:
         """Create a device-reported sensor for one pump."""
         super().__init__(coordinator)
         self.entity_description = description
         self._pump_idx = pump_idx
+        self._totals = totals
         pump_number = pump_idx + 1
-        self._attr_name = chihiros_entity_name(device, f"Pump {pump_number} {description.name.lower()}")
+        set_entity_name(self, f"Pump {pump_number} {description.name.lower()}")
         self._attr_unique_id = chihiros_unique_id(coordinator.address, f"dosing_pump_{pump_number}_{description.key}")
         self._attr_device_info = chihiros_device_info(device, coordinator.address)
         self._attr_state_class = description.state_class
 
+    async def async_added_to_hass(self) -> None:
+        """Refresh when Home Assistant counts a dose."""
+        await super().async_added_to_hass()
+        if self._totals is not None:
+            self.async_on_remove(
+                async_dispatcher_connect(self.hass, self._totals.address_signal, self.async_write_ha_state)
+            )
+
+    def _reported(self) -> float | None:
+        return _dosing_ul_value(self.coordinator.data.get(self.entity_description.key), self._pump_idx)
+
+    def _counted(self) -> float | None:
+        """Return Home Assistant's own count of this volume."""
+        if self._totals is None:
+            return None
+        if self.entity_description.key == ATTR_DOSING_DAILY_UL:
+            return round(self._totals.total_ml(self._pump_idx) + self._totals.scheduled_ml(self._pump_idx), 1)
+        return round(self._totals.lifetime_ml(self._pump_idx) + self._totals.scheduled_lifetime_ml(self._pump_idx), 1)
+
     @property
     def available(self) -> bool:
-        """Retain lifetime readouts through Bluetooth gaps; daily counters stay live."""
+        """Retain lifetime readouts through Bluetooth gaps; daily counters stay live unless counted here."""
         if self.entity_description.key == ATTR_DOSING_LIFETIME_UL or self.coordinator.always_available:
+            return True
+        if self.entity_description.key == ATTR_DOSING_DAILY_UL and self._reported() is None and self._totals:
             return True
         return super().available
 
     @property
     def native_value(self) -> str | float | None:
-        """Return the reported mode or volume only after its notification arrives."""
-        values = self.coordinator.data.get(self.entity_description.key)
+        """Return the reported mode or volume; for volumes not reported, Home Assistant's count."""
         if self.entity_description.key == ATTR_DOSING_SCHEDULE_MODE:
+            values = self.coordinator.data.get(self.entity_description.key)
             return values[self._pump_idx] if values is not None else None
-        return _dosing_ul_value(values, self._pump_idx)
+        reported = self._reported()
+        return reported if reported is not None else self._counted()
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Say whether the pump reported the volume or Home Assistant counted it."""
+        if self.entity_description.key == ATTR_DOSING_SCHEDULE_MODE:
+            return None
+        return {"source": "pump" if self._reported() is not None else "home_assistant"}
 
 
 class ChihirosDosingLifetimeCyclesSensor(ChihirosDosingSensorBase):

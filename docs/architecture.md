@@ -111,7 +111,7 @@ Choose how to initialize an entity from what it represents, not its device famil
 | State | Initialization and updates |
 | --- | --- |
 | Device reports (fan RPM, heater alarms, pump counters) | Start `unknown`; publish device data when it arrives. A stored schedule is not a report of the active mode, and zero RPM does not identify the fan preset. |
-| Active operation without readback (LED Auto Mode, heater Mode) | Restore the last successfully commanded mode as assumed; start `unknown` without one. Never infer mode from settings, schedule points, or a driver default. |
+| Active operation without readback (LED Mode, heater Mode) | Restore the last successfully commanded mode as assumed; start `unknown` without one. Never infer mode from settings, schedule points, or a driver default. |
 | Write-only configuration (display unit, protection switches) | Restore only a valid saved value and mark it assumed; otherwise start `unknown`. Driver defaults used to construct a command do not establish device state. |
 | Home Assistant-owned values (quick-dose amount, local dose totals) | Persist and restore normally. No device confirmation is expected. |
 

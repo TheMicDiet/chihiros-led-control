@@ -9,7 +9,9 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
 from .const import CONF_MASTER_ADDRESS, DOMAIN
+from .container import DosingContainerTracker
 from .coordinator import ChihirosDataUpdateCoordinator, commanded_mode_store
+from .dose_estimate import async_start_dose_counting
 from .dosing import (
     DosingCalibrationTracker,
     DosingDailyTotals,
@@ -19,13 +21,24 @@ from .dosing import (
     entry_stirrer_channel_count,
 )
 from .dosing_services import async_register_dosing_service, async_remove_dosing_service
+from .heater_schedule import async_create_heater_schedule
+from .led_controls import LightControls, supports_light_controls
+from .led_schedule import async_remove_replaced_mode_entities
 from .master_slave_services import (
     async_register_pump_services,
     async_register_stirrer_link_services,
     async_remove_pump_services,
     async_remove_stirrer_link_services,
 )
-from .models import ChihirosData, DosingChihirosData, StirrerChannelState, StirrerChihirosData
+from .models import (
+    ChihirosData,
+    Co2ChihirosData,
+    DosingChihirosData,
+    HeaterChihirosData,
+    LedChihirosData,
+    StirrerChannelState,
+    StirrerChihirosData,
+)
 from .runtime import is_device_kind, resolve_chihiros_runtime
 from .schedule_services import async_register_schedule_services, async_remove_schedule_services
 from .stirrer import set_stirrer_pre_run_entities_enabled
@@ -40,6 +53,8 @@ PLATFORMS: list[Platform] = [
     Platform.BUTTON,
     Platform.FAN,
     Platform.SELECT,
+    Platform.TEXT,
+    Platform.TIME,
 ]
 
 
@@ -94,10 +109,50 @@ async def _async_create_entry_data(
         await programming.async_load()
         calibration = DosingCalibrationTracker(hass, address)
         await calibration.async_load()
-        return DosingChihirosData(
-            entry.title, client, coordinator, totals, [1.0] * totals.pump_count, programming, calibration
+        containers = DosingContainerTracker(hass, address, totals.pump_count)
+        await containers.async_load()
+        data = DosingChihirosData(
+            entry.title, client, coordinator, totals, [1.0] * totals.pump_count, programming, calibration, containers
         )
+        cleanup.callback(async_start_dose_counting(hass, data))
+        return data
+    return await _async_create_other_data(hass, entry, coordinator, cleanup)
+
+
+async def _async_create_other_data(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    coordinator: ChihirosDataUpdateCoordinator,
+    cleanup: AsyncExitStack,
+) -> ChihirosData:
+    """Create the data of CO2 controllers, heaters and lamps."""
+    client = coordinator.api
+    if is_device_kind(client, DeviceKind.CO2_CONTROLLER):
+        return Co2ChihirosData(entry.title, client, coordinator)
+    if is_device_kind(client, DeviceKind.HEATER):
+        store = await async_create_heater_schedule(hass, entry, coordinator.address)
+        return HeaterChihirosData(entry.title, client, coordinator, heater_schedule=store)
+    if is_device_kind(client, DeviceKind.LED):
+        return await _async_create_led_data(hass, entry, coordinator, cleanup)
     return ChihirosData(entry.title, client, coordinator)
+
+
+async def _async_create_led_data(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    coordinator: ChihirosDataUpdateCoordinator,
+    cleanup: AsyncExitStack,
+) -> LedChihirosData:
+    """Attach the Home Assistant-side light controls to lamps that store scene schedules."""
+    client = coordinator.api
+    async_remove_replaced_mode_entities(hass, entry, coordinator.address)
+    data = LedChihirosData(entry.title, client, coordinator)
+    if supports_light_controls(client):
+        controls = LightControls(hass, coordinator, client, data.cancel_fades)
+        cleanup.push_async_callback(controls.async_close)
+        await controls.async_load()
+        data.light_controls = controls
+    return data
 
 
 def _async_remove_entry_data(hass: HomeAssistant, entry_id: str) -> None:
@@ -111,11 +166,22 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         chihiros_data: ChihirosData = hass.data[DOMAIN].pop(entry.entry_id)
         await chihiros_data.coordinator.async_close()
-        if isinstance(chihiros_data, DosingChihirosData):
-            chihiros_data.dosing_totals.async_close()
+        await _async_close_family_data(chihiros_data)
         _async_update_services(hass)
         await chihiros_data.device.disconnect()
     return unload_ok
+
+
+async def _async_close_family_data(chihiros_data: ChihirosData) -> None:
+    """Stop the family's Home Assistant-side features and write their pending state."""
+    if isinstance(chihiros_data, LedChihirosData):
+        chihiros_data.cancel_fades()
+        if chihiros_data.light_controls is not None:
+            await chihiros_data.light_controls.async_close()
+    if isinstance(chihiros_data, DosingChihirosData):
+        chihiros_data.dosing_totals.async_close()
+        if chihiros_data.containers is not None:
+            await chihiros_data.containers.async_flush()
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

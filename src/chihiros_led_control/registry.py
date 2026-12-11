@@ -12,6 +12,7 @@ from .models import (
     WRGB_CHANNELS,
     X300_CHANNELS,
     Z_LIGHT_TINY_CHANNELS,
+    Co2ControllerSpec,
     DeviceModel,
     DosingPumpSpec,
     HeaterSpec,
@@ -51,6 +52,7 @@ DYDOSE_PUMP = DeviceModel("Dosing Pump", ("DYDOSE", "DYDOSED"), DosingPumpSpec(c
 DOSING_PUMP = DeviceModel("Dosing Pump", ("DYTDOS", "DYNDOS"), DosingPumpSpec())
 MAG_STIRRER = DeviceModel("Mag Stirrer", ("DYMIXR",), MagStirrerSpec())
 HEATER = DeviceModel("Heater", ("DYHET", "DYH1T"), HeaterSpec())
+CO2_CONTROLLER = DeviceModel("CO2 Controller", ("DYPCO2",), Co2ControllerSpec())
 
 SUPPORTED_MODELS: tuple[DeviceModel, ...] = (
     _led("Z Light TINY", ("DYSSD", "DYZSD"), Z_LIGHT_TINY_CHANNELS),
@@ -115,6 +117,7 @@ SUPPORTED_MODELS: tuple[DeviceModel, ...] = (
     DOSING_PUMP,
     MAG_STIRRER,
     HEATER,
+    CO2_CONTROLLER,
 )
 
 GENERIC_MODELS_BY_DEVICE_TYPE = MappingProxyType({"white": GENERIC_WHITE, "rgb": GENERIC_RGB, "wrgb": GENERIC_WRGB})

@@ -19,11 +19,6 @@ def chihiros_device_info(device: BaseChihirosClient, address: str) -> DeviceInfo
     )
 
 
-def chihiros_entity_name(device: BaseChihirosClient, suffix: str) -> str:
-    """Return a consistent Chihiros entity name."""
-    return f"{device.name} {suffix}"
-
-
 def chihiros_unique_id(address: str, suffix: str) -> str:
     """Return a consistent Chihiros unique id."""
     return f"{address}_{suffix}"

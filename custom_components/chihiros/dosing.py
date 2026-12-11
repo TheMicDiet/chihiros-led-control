@@ -48,6 +48,9 @@ class DosingDailyTotals:
     _totals: list[float] = field(init=False)
     _lifetime_ml: list[float] = field(init=False)
     _lifetime_cycles: list[int] = field(init=False)
+    _scheduled: list[float] = field(init=False)
+    _scheduled_lifetime: list[float] = field(init=False)
+    _estimated_until: str | None = None
     _unsub_midnight_reset: Any = None
     _closed: bool = False
 
@@ -59,6 +62,8 @@ class DosingDailyTotals:
         self._totals = [0.0] * self.pump_count
         self._lifetime_ml = [0.0] * self.pump_count
         self._lifetime_cycles = [0] * self.pump_count
+        self._scheduled = [0.0] * self.pump_count
+        self._scheduled_lifetime = [0.0] * self.pump_count
 
     @property
     def address_signal(self) -> str:
@@ -72,11 +77,15 @@ class DosingDailyTotals:
         if isinstance(stored, dict):
             self._lifetime_ml = _coerce_total_list(stored.get("lifetime_ml"), self.pump_count)
             self._lifetime_cycles = _coerce_cycles_list(stored.get("lifetime_cycles"), self.pump_count)
+            self._scheduled_lifetime = _coerce_total_list(stored.get("scheduled_lifetime_ml"), self.pump_count)
+            until = stored.get("estimated_until")
+            self._estimated_until = until if isinstance(until, str) else None
             stored_date = stored.get("date")
             stored_totals = stored.get("totals_ml")
             if stored_date == self._today() and isinstance(stored_totals, list):
                 self._date = stored_date
                 self._totals = _coerce_total_list(stored_totals, self.pump_count)
+                self._scheduled = _coerce_total_list(stored.get("scheduled_ml"), self.pump_count)
             else:
                 await self.async_reset()
         self._schedule_midnight_reset()
@@ -97,6 +106,34 @@ class DosingDailyTotals:
         self._validate_pump_idx(pump_idx)
         return self._lifetime_cycles[pump_idx]
 
+    def scheduled_ml(self, pump_idx: int) -> float:
+        """Return today's volume dosed by the Home Assistant schedule, as calculated."""
+        self._ensure_today_sync()
+        self._validate_pump_idx(pump_idx)
+        return self._scheduled[pump_idx]
+
+    def scheduled_lifetime_ml(self, pump_idx: int) -> float:
+        """Return the calculated volume dosed by the Home Assistant schedule since tracking began."""
+        self._validate_pump_idx(pump_idx)
+        return self._scheduled_lifetime[pump_idx]
+
+    @property
+    def estimated_until(self) -> datetime | None:
+        """Return the time up to which scheduled doses have been counted."""
+        return dt_util.parse_datetime(self._estimated_until) if self._estimated_until else None
+
+    async def async_add_scheduled(self, doses: dict[int, float], until: datetime) -> None:
+        """Count the scheduled doses that fell due up to ``until``."""
+        self._ensure_today_sync()
+        for pump_idx, volume_ml in doses.items():
+            self._validate_pump_idx(pump_idx)
+            self._scheduled[pump_idx] = round(self._scheduled[pump_idx] + volume_ml, 2)
+            self._scheduled_lifetime[pump_idx] = round(self._scheduled_lifetime[pump_idx] + volume_ml, 2)
+        self._estimated_until = until.isoformat()
+        await self.async_save()
+        if doses:
+            async_dispatcher_send(self.hass, self.address_signal)
+
     async def async_add_dose(self, pump_idx: int, volume_ml: float) -> None:
         """Add a successful manual dose to today's local total."""
         self._ensure_today_sync()
@@ -113,6 +150,7 @@ class DosingDailyTotals:
         """Reset totals for the current day."""
         self._date = self._today()
         self._totals = [0.0] * len(self._totals)
+        self._scheduled = [0.0] * len(self._scheduled)
         await self.async_save()
         async_dispatcher_send(self.hass, self.address_signal)
 
@@ -124,6 +162,9 @@ class DosingDailyTotals:
                 "totals_ml": self._totals,
                 "lifetime_ml": self._lifetime_ml,
                 "lifetime_cycles": self._lifetime_cycles,
+                "scheduled_ml": self._scheduled,
+                "scheduled_lifetime_ml": self._scheduled_lifetime,
+                "estimated_until": self._estimated_until,
             }
         )
 
@@ -139,6 +180,7 @@ class DosingDailyTotals:
         if self._date != today:
             self._date = today
             self._totals = [0.0] * len(self._totals)
+            self._scheduled = [0.0] * len(self._scheduled)
 
     def _today(self) -> str:
         return dt_util.now().date().isoformat()
@@ -428,11 +470,20 @@ def entry_pump_count(entry: ConfigEntry, device: object = None) -> int:
 
 @callback
 def async_remove_excess_pump_entities(hass: HomeAssistant, entry: ConfigEntry, address: str, pump_count: int) -> None:
-    """Remove entities of pumps beyond the configured count, e.g. after lowering it from 4 to 2."""
+    """Remove entities of pumps beyond the configured count, e.g. after lowering it from 4 to 2.
+
+    Also drops replaced channel entities: the read-only remaining-content sensors (now
+    settable numbers) and the channel mode selects (now the schedule switches).
+    """
     registry = er.async_get(hass)
     prefix = f"{address}_dosing_pump_"
     for registry_entry in er.async_entries_for_config_entry(registry, entry.entry_id):
         if not registry_entry.unique_id.startswith(prefix):
+            continue
+        if (registry_entry.domain == "select" and registry_entry.unique_id.endswith("_mode")) or (
+            registry_entry.domain == "sensor" and registry_entry.unique_id.endswith("_container_remaining")
+        ):
+            registry.async_remove(registry_entry.entity_id)
             continue
         pump_number, _, _ = registry_entry.unique_id.removeprefix(prefix).partition("_")
         if pump_number.isdigit() and int(pump_number) > pump_count:
