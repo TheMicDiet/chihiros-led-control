@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import datetime
 import logging
+from collections.abc import Mapping
 from typing import Any, cast
 
 from homeassistant.components.bluetooth.passive_update_coordinator import (
@@ -22,11 +23,11 @@ from homeassistant.components.bluetooth.passive_update_coordinator import (
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.components.time import TimeEntity
 from homeassistant.const import STATE_OFF, STATE_ON
-from homeassistant.core import State, callback
+from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.event import async_call_later, async_track_time_change
-from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
 from .coordinator import ChihirosDataUpdateCoordinator
 from .entity import chihiros_device_info, chihiros_unique_id
@@ -48,6 +49,7 @@ ATTR_ON_TIME = "on_time"
 ATTR_OFF_TIME = "off_time"
 ATTR_PERIODS = "periods"
 ATTR_WRITTEN = "written_slots"
+ATTR_ENABLED = "enabled"
 
 
 def _parse_time(value: object) -> datetime.time | None:
@@ -141,6 +143,18 @@ class ChihirosCo2Entity(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoor
                 self.coordinator.async_update_listeners()
 
 
+class Co2StoredSchedule(ExtraStoredData):
+    """The schedule as stored for a restart, kept even while the controller is unreachable."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        """Wrap the stored values."""
+        self._data = data
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return the stored values."""
+        return self._data
+
+
 class ChihirosCo2ScheduleSwitch(ChihirosCo2Entity, SwitchEntity, RestoreEntity):
     """Enable or disable the daily CO2 schedule."""
 
@@ -158,8 +172,14 @@ class ChihirosCo2ScheduleSwitch(ChihirosCo2Entity, SwitchEntity, RestoreEntity):
     async def async_added_to_hass(self) -> None:
         """Restore the last written state, then keep the device schedule and clock in step."""
         await super().async_added_to_hass()
-        if (state := await self.async_get_last_state()) is not None:
-            self._restore(state)
+        # The extra data survives a shutdown while the controller is unreachable (e.g. a power cut
+        # that also took the Bluetooth proxy down), when the saved state is only "unavailable".
+        if (extra := await self.async_get_last_extra_data()) is not None:
+            stored = extra.as_dict()
+            enabled = stored.get(ATTR_ENABLED)
+            self._restore(enabled if isinstance(enabled, bool) else None, stored)
+        elif (state := await self.async_get_last_state()) is not None:
+            self._restore({STATE_ON: True, STATE_OFF: False}.get(state.state), state.attributes)
         # Home Assistant may have been down through a power cut, so start in step.
         self._was_available = self.available
         if self._was_available:
@@ -175,16 +195,16 @@ class ChihirosCo2ScheduleSwitch(ChihirosCo2Entity, SwitchEntity, RestoreEntity):
         )
         self.async_on_remove(self._async_cancel_retry)
 
-    def _restore(self, state: State) -> None:
+    def _restore(self, enabled: bool | None, attributes: Mapping[str, Any]) -> None:
         """Restore the schedule; the switch also restores the times, so a re-sync never races the time entities."""
         schedule = self._schedule
-        if state.state in (STATE_ON, STATE_OFF):
-            schedule.enabled = state.state == STATE_ON
-        restored = _restored_periods(state.attributes)[: len(schedule.periods)]
+        if enabled is not None:
+            schedule.enabled = enabled
+        restored = _restored_periods(attributes)[: len(schedule.periods)]
         schedule.periods[: len(restored)] = [
             period or current for period, current in zip(restored, schedule.periods, strict=False)
         ]
-        written = state.attributes.get(ATTR_WRITTEN)
+        written = attributes.get(ATTR_WRITTEN)
         if isinstance(written, list):
             schedule.written = frozenset(at for text in written if (at := _parse_time(text)) is not None)
         elif schedule.enabled:
@@ -256,6 +276,11 @@ class ChihirosCo2ScheduleSwitch(ChihirosCo2Entity, SwitchEntity, RestoreEntity):
     def is_on(self) -> bool | None:
         """Return the last schedule state written through Home Assistant."""
         return self._schedule.enabled
+
+    @property
+    def extra_restore_state_data(self) -> Co2StoredSchedule:
+        """Store the schedule for a restart, whether or not the controller is reachable."""
+        return Co2StoredSchedule({ATTR_ENABLED: self._schedule.enabled, **self.extra_state_attributes})
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

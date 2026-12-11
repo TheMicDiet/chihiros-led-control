@@ -19,12 +19,13 @@ from homeassistant.components.bluetooth import async_register_scanner  # noqa: E
 from homeassistant.components.repairs import repairs_flow_manager  # noqa: E402
 from homeassistant.config_entries import SOURCE_USER, ConfigEntries, ConfigEntry, ConfigEntryState  # noqa: E402
 from homeassistant.const import CONF_ADDRESS, SUN_EVENT_SUNRISE, SUN_EVENT_SUNSET  # noqa: E402
-from homeassistant.core import HomeAssistant  # noqa: E402
+from homeassistant.core import HomeAssistant, State  # noqa: E402
 from homeassistant.core_config import async_process_ha_core_config  # noqa: E402
 from homeassistant.data_entry_flow import FlowResultType, InvalidData  # noqa: E402
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError  # noqa: E402
 from homeassistant.helpers import entity_registry as er  # noqa: E402
 from homeassistant.helpers import issue_registry as ir  # noqa: E402
+from homeassistant.helpers import restore_state  # noqa: E402
 from homeassistant.helpers.entity import EntityCategory  # noqa: E402
 from homeassistant.helpers.storage import Store  # noqa: E402
 from homeassistant.helpers.sun import get_astral_event_date  # noqa: E402
@@ -865,6 +866,38 @@ async def test_co2_schedule_switch_writes_restores_and_resyncs(ha: HomeAssistant
         await _call(ha, "time", "set_value", entity_id=entity, time="00:00:00")
     with pytest.raises(HomeAssistantError, match="at least one CO2 period"):
         await _call(ha, "switch", "turn_on", entity_id=switch)
+
+
+async def test_co2_schedule_survives_a_restart_while_the_controller_is_unreachable(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """A power cut can stop Home Assistant while the controller is unreachable; its schedule must still come back."""
+    ble = ScriptedResponder()
+    proxy.advertise(CO2, "DYPCO2-test", ble)
+    entry = await _add_device(ha, CO2)
+    switch = _entity(ha, entry, "switch", "co2_schedule")
+    await _call(ha, "time", "set_value", entity_id=_entity(ha, entry, "time", "co2_start"), time="11:30:00")
+    await _call(ha, "time", "set_value", entity_id=_entity(ha, entry, "time", "co2_end"), time="19:30:00")
+    await _call(ha, "switch", "turn_on", entity_id=switch)
+
+    assert await ha.config_entries.async_unload(entry.entry_id)
+    # What Home Assistant saved when it shut down with the Bluetooth proxy already gone.
+    saved = restore_state.async_get(ha).last_states[switch]
+    restore_state.async_get(ha).last_states[switch] = restore_state.StoredState(
+        State(switch, "unavailable"), saved.extra_data, saved.last_seen
+    )
+    ble.writes.clear()
+    assert await ha.config_entries.async_setup(entry.entry_id)
+    await ha.async_block_till_done()
+
+    assert ha.states.is_state(switch, "on")
+    assert ha.states.is_state(_entity(ha, entry, "time", "co2_start"), "11:30:00")
+    for _ in range(50):
+        if len(_payloads(ble, 22)) == 2:
+            break
+        await asyncio.sleep(0.1)
+    assert _payloads(ble, 9), "the controller's clock is set again"
+    assert _payloads(ble, 22) == ["0b 1e 64", "13 1e 00"]
 
 
 def _totals_frame(*tenths_ml: int) -> bytes:
