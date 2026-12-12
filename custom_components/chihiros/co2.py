@@ -1,4 +1,4 @@
-"""Write-only DYPCO2 controls and entry-owned schedule recovery."""
+"""Write-only CO2 controller controls and entry-owned schedule recovery."""
 
 from __future__ import annotations
 

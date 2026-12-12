@@ -721,13 +721,14 @@ async def test_heater_has_no_led_schedule_sensor(ha: HomeAssistant, proxy: Perip
     assert er.async_get(ha).async_get_entity_id("sensor", DOMAIN, f"{entry.unique_id}_schedule_points") is None
 
 
-async def test_fake_co2_schedule_through_device_picker(tmp_path: Path) -> None:
-    """The development controller exposes write-only schedule controls through HA."""
+@pytest.mark.parametrize("address", ["FA:CE:C0:00:00:11", "FA:CE:C0:00:00:12"], ids=["Pro", "APRO"])
+async def test_fake_co2_schedule_through_device_picker(tmp_path: Path, address: str) -> None:
+    """Both simulated controllers expose write-only schedule controls through HA."""
     old_value = os.environ.get("CHIHIROS_FAKE_DEVICES")
     os.environ["CHIHIROS_FAKE_DEVICES"] = "1"
     try:
         async with _running_ha(tmp_path) as hass:
-            entry = await _add_device(hass, "FA:CE:C0:00:00:11")
+            entry = await _add_device(hass, address)
             switch = _entity(hass, entry, "switch", "co2_schedule")
             start = _entity(hass, entry, "time", "co2_start")
             end = _entity(hass, entry, "time", "co2_end")
@@ -753,10 +754,13 @@ async def test_fake_co2_schedule_through_device_picker(tmp_path: Path) -> None:
             os.environ["CHIHIROS_FAKE_DEVICES"] = old_value
 
 
-async def test_co2_schedule_switch_writes_restores_and_resyncs(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """An enabled schedule is restored and replayed at startup."""
+@pytest.mark.parametrize("prefix", ["DYPCO2", "DYAPRCO2"])
+async def test_co2_schedule_switch_writes_restores_and_resyncs(
+    ha: HomeAssistant, proxy: PeripheralProxy, prefix: str
+) -> None:
+    """Both models are discovered and replay an enabled schedule at startup."""
     ble = ScriptedResponder()
-    proxy.advertise(CO2, "DYPCO2-test", ble)
+    proxy.advertise(CO2, f"{prefix}-test", ble)
     entry = await _add_device(ha, CO2)
     switch = _entity(ha, entry, "switch", "co2_schedule")
     start = _entity(ha, entry, "time", "co2_start")

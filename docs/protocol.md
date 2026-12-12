@@ -883,12 +883,15 @@ cleaning runtime does not reset the separate accumulated heating-seconds
 counter reported in `0x0b`. Target temperature, mode, automatic-power flag,
 display unit and protection limit remain locally tracked settings.
 
-### CO2 Controller (DYPCO2)
+### CO2 controllers (DYPCO2 and DYAPRCO2)
 
 An authenticated My Chihiros `device/info` lookup for `DYPCO2` returned
 `device_type: Co2Generator`. The app maps that type to `ChihirosCo2`, its
-Classic CO2 controller. The original `0x5a` slot writes were verified on a
-physical Pro: the valve closed and reopened at the written times.
+Classic CO2 controller. The app maps `DYAPRCO2` to `AproCo2`, which uses
+the same daily schedule commands. The original `0x5a` slot writes were
+verified on a physical Pro: the valve closed and reopened at the written
+times. APRO support is based on the matching version-3 firmware and app
+commands, not a physical APRO valve test.
 
 | Command ID | Mode | Parameters | Meaning |
 | ---: | ---: | --- | --- |
@@ -920,6 +923,9 @@ and the CLI also enforce that order and replace a single window; the app
 can edit multiple windows. Both version-3 images support midnight wrap
 and accept `A5/14` temporary open, close, and cancel, but the app maps
 DYPCO2 to the Classic screen and does not expose the APRO override there.
+This integration and CLI support daily schedules on both models, not
+temporary overrides. No firmware was available for `DYCO2`, `DYNCO2`, or
+`DYNSCO2`; those models are not supported.
 
 ## Decompiler Notes
 

@@ -52,7 +52,7 @@ DYDOSE_PUMP = DeviceModel("Dosing Pump", ("DYDOSE", "DYDOSED"), DosingPumpSpec(c
 DOSING_PUMP = DeviceModel("Dosing Pump", ("DYTDOS", "DYNDOS"), DosingPumpSpec())
 MAG_STIRRER = DeviceModel("Mag Stirrer", ("DYMIXR",), MagStirrerSpec())
 HEATER = DeviceModel("Heater", ("DYHET", "DYH1T"), HeaterSpec())
-CO2_CONTROLLER = DeviceModel("CO2 Controller", ("DYPCO2",), Co2ControllerSpec())
+CO2_CONTROLLER = DeviceModel("CO2 Controller", ("DYPCO2", "DYAPRCO2"), Co2ControllerSpec())
 
 SUPPORTED_MODELS: tuple[DeviceModel, ...] = (
     _led("Z Light TINY", ("DYSSD", "DYZSD"), Z_LIGHT_TINY_CHANNELS),
@@ -122,7 +122,7 @@ SUPPORTED_MODELS: tuple[DeviceModel, ...] = (
 
 GENERIC_MODELS_BY_DEVICE_TYPE = MappingProxyType({"white": GENERIC_WHITE, "rgb": GENERIC_RGB, "wrgb": GENERIC_WRGB})
 MODEL_BY_CODE = MappingProxyType({code: model for model in SUPPORTED_MODELS for code in model.advertised_codes})
-KNOWN_UNSUPPORTED_DEVICE_PREFIXES = ("DYAPRCO2", "DYCHIL", "DYCO2")
+KNOWN_UNSUPPORTED_DEVICE_PREFIXES = ("DYCHIL", "DYCO2", "DYNCO2", "DYNSCO2")
 
 
 def iter_model_codes_by_specificity() -> tuple[tuple[str, DeviceModel], ...]:

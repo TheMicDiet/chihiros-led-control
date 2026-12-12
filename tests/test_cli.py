@@ -108,13 +108,16 @@ def test_cli_rejects_wrong_family() -> None:
     assert peripheral.ble.writes == []
 
 
+@pytest.mark.parametrize("prefix", ["DYPCO2", "DYAPRCO2"])
 @pytest.mark.parametrize(
     ("extra_args", "values", "enabled"),
     [([], (0x64, 0x00), 1), (["--disable"], (0x6F, 0x6F), 0)],
 )
-def test_co2_schedule_writes_daily_slots(extra_args: list[str], values: tuple[int, int], enabled: int) -> None:
+def test_co2_schedule_writes_daily_slots(
+    prefix: str, extra_args: list[str], values: tuple[int, int], enabled: int
+) -> None:
     """Both setting and disabling preserve the supplied slot times."""
-    peripheral = BluetoothPeripheral("DYPCO2-test")
+    peripheral = BluetoothPeripheral(f"{prefix}-test")
     result = RUNNER.invoke(app, ["co2", "schedule", ADDRESS, "08:45", "17:15", *extra_args], obj=peripheral.access)
     assert result.exit_code == 0, result.output or result.exception
     assert [(frame[0], frame[5], list(frame[6:-1])) for frame in peripheral.ble.writes[2:]] == [

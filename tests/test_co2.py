@@ -9,7 +9,7 @@ import pytest
 from bleak_retry_connector import BleakError
 
 from chihiros_led_control.devices import ChihirosCo2Controller
-from chihiros_led_control.factory import create_device, detect_model
+from chihiros_led_control.factory import create_device
 from chihiros_led_control.models import DeviceKind
 from chihiros_led_control.protocol.co2 import (
     CO2_SLOT_ON,
@@ -33,13 +33,12 @@ def _reference_frame(seq: int, cmd: int, data: list[int]) -> bytes:
 
 
 @pytest.mark.unit
-def test_dypco2_resolves_to_co2_controller() -> None:
-    """The advertised DYPCO2 prefix selects the CO2 controller family."""
-    model = detect_model("DYPCO2E4C6EFB0E11B")
-    assert model is CO2_CONTROLLER
-    assert model.device_kind is DeviceKind.CO2_CONTROLLER
-    device = create_device(ScriptedBLEDevice("DYPCO2E4C6EFB0E11B", TEST_ADDRESS))  # type: ignore[arg-type]
+@pytest.mark.parametrize("prefix", ["DYPCO2", "DYAPRCO2"])
+def test_co2_advertisement_selects_schedule_controller(prefix: str) -> None:
+    """Neither the Pro nor APRO should be recognized as a light."""
+    device = create_device(ScriptedBLEDevice(f"{prefix}E4C6EFB0E11B", TEST_ADDRESS))  # type: ignore[arg-type]
     assert isinstance(device, ChihirosCo2Controller)
+    assert device.device_kind is DeviceKind.CO2_CONTROLLER
 
 
 @pytest.mark.unit

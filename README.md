@@ -31,7 +31,7 @@ compatibility; see [protocol evidence and limits](docs/protocol.md).
   and generic profile (`DYTDOS` / `DYNDOS`), with manual dosing, scheduling,
   calibration, and volume counters. See [legacy firmware evidence and limits](docs/protocol.md#legacy-dydose--dydosed-firmware).
 - Chihiros heater (`DYHET*`, `DYH1T*`) with target temperature, configured power, overheat-protection and calibration numbers, automatic power adjustment, display-unit and mode selects, and measured-power/temperature/runtime/alarm sensors
-- Chihiros CO2 controller (`DYPCO2*`, sold as CO2 Controller PRO) with a daily on/off schedule: a switch plus on and off time entities
+- Chihiros CO2 controllers (`DYPCO2*` Pro and `DYAPRCO2*` APRO) with a daily on/off schedule: a switch plus on and off time entities
 - Chihiros magnetic stirrer (`DYMIXR*`) with per-channel stir switches, speed and pre-run numbers, timer schedule programming, and master/slave mirroring of a linked dosing pump
 - [Chihiros LED A2](https://www.chihirosaquaticstudio.com/products/chihiros-a-ii-built-in-bluetooth)
 - Chihiros New C
@@ -408,12 +408,13 @@ alarms (`insufficient_water`, `power_too_low`, `water_overheat`,
 `needs_cleaning`, `exceeds_protection_temperature`, `heating_failure`,
 `sensor_failure`).
 
-### CO2 controller (DYPCO2)
+### CO2 controllers (DYPCO2 and DYAPRCO2)
 
-The CO2 Controller Pro opens its solenoid from a daily schedule held in the
+Both controllers open their solenoids on a daily schedule held in the
 device's memory. Firmware version 3 loses that schedule when it restarts.
 Home Assistant manages one same-day window: the on time must be before the
-off time, as in the official app.
+off time, as in the official app. The APRO's temporary override is not
+exposed. `DYCO2`, `DYNCO2`, and `DYNSCO2` are not supported.
 
 - **CO2** (switch) — on writes the daily schedule; off clears both timed
   slots.
@@ -617,7 +618,7 @@ uv run chihirosctl heater protector <device-address> 37
 uv run chihirosctl heater calibrate <device-address> 26.0
 uv run chihirosctl heater reset-work-time <device-address>
 
-# CO2 Controller Pro (DYPCO2): set or clear the two daily slots
+# CO2 controllers (DYPCO2 and DYAPRCO2): set or clear the two daily slots
 uv run chihirosctl co2 schedule <device-address> 12:30 19:00
 uv run chihirosctl co2 schedule <device-address> 12:30 19:00 --disable
 # sync the clock without changing the slots

@@ -170,6 +170,7 @@ FAKE_DEVICES = (
     FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:0F", "DYMIXR-fake", MAG_STIRRER),
     FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:10", "DYHET-fake", HEATER),
     FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:11", "DYPCO2-fake", CO2_CONTROLLER),
+    FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:12", "DYAPRCO2-fake", CO2_CONTROLLER),
 )
 FAKE_DEVICES_BY_ADDRESS = {device.address: device for device in FAKE_DEVICES}
 

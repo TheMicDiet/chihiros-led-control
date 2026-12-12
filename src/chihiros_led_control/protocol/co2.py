@@ -1,15 +1,15 @@
 """CO2 controller command codec.
 
-The DYPCO2 uses the official app's Classic CO2 schedule protocol. A full
-replacement clears the schedule, writes two timed points, then sends their
-window state. The original slot writes were also captured by chihiros-esphome:
+The DYPCO2 and DYAPRCO2 share the official app's Classic CO2 schedule protocol.
+A full replacement clears the schedule, writes two timed points, then sends
+the app's window frame. Slot writes were also captured by chihiros-esphome:
 
 * ``5a 01 08 00 <seq> 05 07 ff ff <crc>``: reset the schedule
 * ``5a 01 08 00 <seq> 16 <hour> <minute> <value> <crc>``: one schedule slot,
   where value ``0x64`` opens the valve, ``0x00`` closes it and ``0x6f`` marks
   the slot unused.
 * ``5f/01 [sh sm eh em enabled]``: the app's window frame, with ``01`` to
-  enable or ``00`` to disable the window.
+  enable or ``00`` to disable the window. Version-3 firmware ignores it.
 """
 
 from __future__ import annotations
