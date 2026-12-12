@@ -36,11 +36,19 @@ PreludeCallback = Callable[[], PreludeResult]
 
 @dataclass(frozen=True)
 class WriteBoundary:
-    """Use this prelude for this batch only; notify before submitting frame `index` on each attempt."""
+    """Configure connection setup and the write boundary for one batch.
+
+    ``attempt_prefix``, when set, produces one frame immediately before its
+    write on every attempt, after connection setup. It is not included in
+    ``index``; ``before_write`` runs immediately before the indexed batch frame.
+    The prefix uses the batch's inter-frame delay and may be the only frame.
+    """
 
     index: int
     before_write: Callable[[], None]
     prelude: PreludeCallback
+    write_delay: float | None = None
+    attempt_prefix: Callable[[], bytes] | None = None
 
 
 class UnsupportedWriteBoundary(TypeError):
@@ -161,6 +169,12 @@ class BleTransport:
         """Return the pacing interval between frames in one batch."""
         return BATCH_WRITE_DELAY
 
+    def _batch_delay(self, boundary: WriteBoundary | None) -> float:
+        """Return the pacing interval for this batch."""
+        if boundary is not None and boundary.write_delay is not None:
+            return boundary.write_delay
+        return self.batch_write_delay
+
     def set_callbacks(
         self,
         *,
@@ -188,7 +202,7 @@ class BleTransport:
         if attempts < 1:
             raise ValueError("attempts must be at least 1")
         commands_to_send = [bytes(frame) for frame in frames]
-        if not commands_to_send:
+        if not commands_to_send and (boundary is None or boundary.attempt_prefix is None):
             return
         if self._operation_lock.locked():
             self._logger.debug("%s: Operation already in progress, waiting; RSSI: %s", self.name, self.rssi)
@@ -366,11 +380,28 @@ class BleTransport:
         write_char = self._write_char
         if write_char is None:
             raise CharacteristicMissingError("Write characteristic missing")
+        await self._write_attempt_prefix(client, write_char, boundary, followed_by_frames=bool(frames))
         for index, frame in enumerate(frames):
             self._prepare_write(index, boundary)
             await self._write_frame(client, write_char, frame)
             if index < len(frames) - 1:
-                await asyncio.sleep(self.batch_write_delay)
+                await asyncio.sleep(self._batch_delay(boundary))
+
+    async def _write_attempt_prefix(
+        self,
+        client: BleakClientWithServiceCache,
+        write_char: BleakGATTCharacteristic,
+        boundary: WriteBoundary | None,
+        *,
+        followed_by_frames: bool,
+    ) -> None:
+        """Generate the optional prefix at the point it goes on the wire."""
+        if boundary is None or boundary.attempt_prefix is None:
+            return
+        self._prepare_write(0, None)
+        await self._write_frame(client, write_char, boundary.attempt_prefix())
+        if followed_by_frames:
+            await asyncio.sleep(self._batch_delay(boundary))
 
     def _prepare_write(self, index: int, boundary: WriteBoundary | None) -> None:
         """After local checks, mark the frame as possibly accepted before awaiting GATT."""

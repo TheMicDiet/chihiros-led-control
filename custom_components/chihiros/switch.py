@@ -15,6 +15,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util import dt as dt_util
 
+from .co2 import async_setup_co2_entities, co2_switches
 from .const import DOMAIN
 from .coordinator import MODE_AUTO, MODE_MANUAL, ChihirosDataUpdateCoordinator
 from .entity import chihiros_device_info, chihiros_entity_name, chihiros_unique_id
@@ -24,7 +25,7 @@ from .heater import (
     heater_client,
     is_heater_capable,
 )
-from .models import ChihirosData, StirrerChihirosData
+from .models import ChihirosData, Co2ChihirosData, StirrerChihirosData
 from .runtime import LedChihirosClient, has_led_feature, is_device_kind
 from .stirrer import ChihirosStirSwitch
 from .vendor.chihiros_led_control.models import DeviceKind, LedFeature
@@ -39,6 +40,9 @@ async def async_setup_entry(
 ) -> None:
     """Set up the switch platform for Chihiros LED Control."""
     chihiros_data: ChihirosData = hass.data[DOMAIN][entry.entry_id]
+    if isinstance(chihiros_data, Co2ChihirosData):
+        async_setup_co2_entities(chihiros_data, entry, async_add_entities, co2_switches)
+        return
     entities = _accessory_switches(chihiros_data)
     if not is_device_kind(chihiros_data.device, DeviceKind.LED):
         if entities:

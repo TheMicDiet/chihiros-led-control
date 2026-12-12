@@ -44,11 +44,37 @@
         }
     },
     "options": {
+        "error": {
+            "schedule_error": "{error}"
+        },
         "abort": {
             "no_options": "This device has no configurable options",
             "not_loaded": "The device is not loaded yet"
         },
         "step": {
+            "co2": {
+                "title": "CO2 schedules",
+                "description": "Schedules repeat every day. Turn a schedule off before editing its times.",
+                "menu_options": {
+                    "co2_add_schedule": "Add schedule",
+                    "co2_remove_schedule": "Remove schedule"
+                }
+            },
+            "co2_add_schedule": {
+                "title": "Add CO2 schedule",
+                "description": "Choose a same-day time range. The new schedule is created off.",
+                "data": {
+                    "start": "Start Time",
+                    "end": "End Time"
+                }
+            },
+            "co2_remove_schedule": {
+                "title": "Remove CO2 schedule",
+                "description": "Select the schedule to remove. Its switch and time controls will also be removed.",
+                "data": {
+                    "row_id": "Schedule"
+                }
+            },
             "init": {
                 "data": {
                     "master_address": "Master pump",

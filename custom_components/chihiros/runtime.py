@@ -22,6 +22,7 @@ from .vendor.chihiros_led_control import create_device, needs_device_type
 from .vendor.chihiros_led_control.devices.led import LedSchedule
 from .vendor.chihiros_led_control.exceptions import UnsupportedDeviceError
 from .vendor.chihiros_led_control.models import DeviceKind, DeviceModel, LedControllerMode, LedFeature, LedSpec
+from .vendor.chihiros_led_control.protocol.co2 import Co2Window
 from .vendor.chihiros_led_control.protocol.dosing import DosingMode, DosingWorkPoint
 from .vendor.chihiros_led_control.protocol.notifications import (
     DosingDailyNotification,
@@ -244,6 +245,16 @@ class StirrerChihirosClient(BaseChihirosClient, Protocol):
     async def set_dose_delay(self, enabled: bool) -> None: ...
 
 
+class Co2ChihirosClient(BaseChihirosClient, Protocol):
+    """Home Assistant-facing CO2 controller surface."""
+
+    def add_schedule_interruption_callback(self, callback: Callable[[bool], None]) -> Callable[[], None]: ...
+
+    async def replace_schedule(self, windows: Sequence[Co2Window], *, disabled: Sequence[Co2Window] = ()) -> None: ...
+
+    async def sync_clock(self) -> None: ...
+
+
 class HeaterChihirosClient(BaseChihirosClient, Protocol):
     """Home Assistant-facing heater client surface."""
 
@@ -298,7 +309,9 @@ class HeaterChihirosClient(BaseChihirosClient, Protocol):
     async def reset_work_time(self) -> None: ...
 
 
-ChihirosClient = LedChihirosClient | DosingChihirosClient | StirrerChihirosClient | HeaterChihirosClient
+ChihirosClient = (
+    LedChihirosClient | DosingChihirosClient | StirrerChihirosClient | HeaterChihirosClient | Co2ChihirosClient
+)
 
 
 @dataclass(frozen=True)

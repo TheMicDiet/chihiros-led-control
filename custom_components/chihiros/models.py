@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from .coordinator import ChihirosDataUpdateCoordinator
 from .dosing import DosingCalibrationTracker, DosingDailyTotals, DosingProgrammingTracker
 from .runtime import BaseChihirosClient, DosingChihirosClient, StirrerChihirosClient
 from .vendor.chihiros_led_control.protocol.stirrer import STIRRER_SPEED_DEFAULT
+
+if TYPE_CHECKING:
+    from .co2 import Co2Schedule
 
 
 @dataclass
@@ -48,3 +52,10 @@ class StirrerChihirosData(ChihirosData):
     device: StirrerChihirosClient
     stirrer_states: list[StirrerChannelState]
     dosing_programming: DosingProgrammingTracker
+
+
+@dataclass
+class Co2ChihirosData(ChihirosData):
+    """Data held for a CO2 controller entry."""
+
+    co2_schedule: Co2Schedule

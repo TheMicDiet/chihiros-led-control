@@ -16,6 +16,7 @@ class DeviceKind(StrEnum):
     DOSING_PUMP = "dosing_pump"
     MAG_STIRRER = "mag_stirrer"
     HEATER = "heater"
+    CO2_CONTROLLER = "co2_controller"
 
 
 class LedProtocol(StrEnum):
@@ -151,7 +152,14 @@ class HeaterSpec:
     """Heater family metadata."""
 
 
-DeviceSpec: TypeAlias = LedSpec | DosingPumpSpec | MagStirrerSpec | HeaterSpec
+@dataclass(frozen=True)
+class Co2ControllerSpec:
+    """CO2 controller family metadata."""
+
+    replay_on_availability: bool = False  # Enable only when firmware is known to lose its slots on boot.
+
+
+DeviceSpec: TypeAlias = LedSpec | DosingPumpSpec | MagStirrerSpec | HeaterSpec | Co2ControllerSpec
 
 
 @dataclass(frozen=True)
@@ -166,8 +174,8 @@ class DeviceModel:
 
     def __post_init__(self) -> None:
         """Reject untyped metadata at the profile boundary."""
-        if not isinstance(self.spec, (LedSpec, DosingPumpSpec, MagStirrerSpec, HeaterSpec)):
-            raise TypeError("spec must be a LedSpec, DosingPumpSpec, MagStirrerSpec, or HeaterSpec")
+        if not isinstance(self.spec, (LedSpec, DosingPumpSpec, MagStirrerSpec, HeaterSpec, Co2ControllerSpec)):
+            raise TypeError("spec must be a LedSpec, DosingPumpSpec, MagStirrerSpec, HeaterSpec, or Co2ControllerSpec")
 
     @property
     def device_kind(self) -> DeviceKind:
@@ -178,6 +186,8 @@ class DeviceModel:
             return DeviceKind.DOSING_PUMP
         if isinstance(self.spec, MagStirrerSpec):
             return DeviceKind.MAG_STIRRER
+        if isinstance(self.spec, Co2ControllerSpec):
+            return DeviceKind.CO2_CONTROLLER
         return DeviceKind.HEATER
 
     @property

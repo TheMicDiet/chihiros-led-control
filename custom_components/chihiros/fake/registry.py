@@ -16,8 +16,15 @@ from ..vendor.chihiros_led_control.models import (
     LedProtocol,
     LedSpec,
 )
-from ..vendor.chihiros_led_control.registry import DOSING_PUMP, HEATER, MAG_STIRRER
+from ..vendor.chihiros_led_control.registry import (
+    CO2_CONTROLLER,
+    DOSING_PUMP,
+    HEATER,
+    LEGACY_CO2_CONTROLLER,
+    MAG_STIRRER,
+)
 from .base import FakeBaseDevice
+from .co2 import FakeCo2Device
 from .dosing import FakeDosingDevice
 from .heater import FakeHeaterDevice
 from .led import FakeLedDevice
@@ -168,22 +175,31 @@ FAKE_DEVICES = (
     ),
     FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:0F", "DYMIXR-fake", MAG_STIRRER),
     FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:10", "DYHET-fake", HEATER),
+    FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:11", "DYPCO2-fake", CO2_CONTROLLER),
+    FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:12", "DYAPRCO2-fake", CO2_CONTROLLER),
+    FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:13", "DYCO2-fake", LEGACY_CO2_CONTROLLER),
 )
 FAKE_DEVICES_BY_ADDRESS = {device.address: device for device in FAKE_DEVICES}
 
-FakeDevice: TypeAlias = FakeBaseDevice | FakeLedDevice | FakeDosingDevice | FakeStirrerDevice | FakeHeaterDevice
+FakeDevice: TypeAlias = (
+    FakeBaseDevice | FakeLedDevice | FakeDosingDevice | FakeStirrerDevice | FakeHeaterDevice | FakeCo2Device
+)
+
+
+_FAKE_FACTORIES: dict[DeviceKind, type[FakeBaseDevice]] = {
+    DeviceKind.LED: FakeLedDevice,
+    DeviceKind.MAG_STIRRER: FakeStirrerDevice,
+    DeviceKind.HEATER: FakeHeaterDevice,
+    DeviceKind.CO2_CONTROLLER: FakeCo2Device,
+}
 
 
 def create_fake_device(address: str, pump_count: int = 4) -> FakeDevice:
     """Create a family-specific fake from a fake address."""
     info = FAKE_DEVICES_BY_ADDRESS[address]
-    match info.model.device_kind:
-        case DeviceKind.LED:
-            return FakeLedDevice(info)
-        case DeviceKind.DOSING_PUMP:
-            return FakeDosingDevice(info, pump_count)
-        case DeviceKind.MAG_STIRRER:
-            return FakeStirrerDevice(info)
-        case DeviceKind.HEATER:
-            return FakeHeaterDevice(info)
-    raise ValueError(f"Unsupported fake device kind: {info.model.device_kind}")
+    kind = info.model.device_kind
+    if kind is DeviceKind.DOSING_PUMP:
+        return FakeDosingDevice(info, pump_count)
+    if (factory := _FAKE_FACTORIES.get(kind)) is None:
+        raise ValueError(f"Unsupported fake device kind: {kind}")
+    return factory(info)

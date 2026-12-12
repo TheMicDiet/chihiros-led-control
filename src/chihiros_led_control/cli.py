@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, time
 
 import click
 import typer
@@ -15,9 +15,10 @@ from rich import print
 from rich.table import Table
 from typing_extensions import Annotated
 
-from .devices import ChihirosDevice, ChihirosDosingPump, ChihirosHeater, ChihirosMagStirrer
+from .devices import ChihirosCo2Controller, ChihirosDevice, ChihirosDosingPump, ChihirosHeater, ChihirosMagStirrer
 from .factory import detect_model, get_device_from_address
 from .models import DeviceKind, LedControllerMode
+from .protocol.co2 import CO2_MAX_WINDOWS, Co2Window, validate_schedule_window
 from .protocol.dosing import (
     DOSE_VOLUME_MAX_ML,
     MANUAL_DOSE_VOLUME_MAX_ML,
@@ -37,15 +38,18 @@ app = typer.Typer()
 dosing_app = typer.Typer(help="Control a Chihiros dosing pump (DYDOSE).")
 stirrer_app = typer.Typer(help="Control a Chihiros magnetic stirrer (DYMIXR).")
 heater_app = typer.Typer(help="Control a Chihiros heater (DYHET).")
+co2_app = typer.Typer(help="Control a Chihiros CO2 controller (DYCO2, DYPCO2, or DYAPRCO2).")
 app.add_typer(dosing_app, name="dosing", rich_help_panel="Dosing & stirring")
 app.add_typer(stirrer_app, name="stirrer", rich_help_panel="Dosing & stirring")
 app.add_typer(heater_app, name="heater", rich_help_panel="Heater")
+app.add_typer(co2_app, name="co2", rich_help_panel="CO2")
 
 DeviceCommand = Callable[[ChihirosDevice], Awaitable[None]]
 DosingDeviceCommand = Callable[[ChihirosDosingPump], Awaitable[None]]
 StirrerDeviceCommand = Callable[[ChihirosMagStirrer], Awaitable[None]]
 HeaterDeviceCommand = Callable[[ChihirosHeater], Awaitable[None]]
-CliDevice = ChihirosDevice | ChihirosDosingPump | ChihirosMagStirrer | ChihirosHeater
+Co2DeviceCommand = Callable[[ChihirosCo2Controller], Awaitable[None]]
+CliDevice = ChihirosDevice | ChihirosDosingPump | ChihirosMagStirrer | ChihirosHeater | ChihirosCo2Controller
 
 
 @dataclass(frozen=True)
@@ -119,6 +123,24 @@ def _run_heater_func(device_address: str, command: HeaterDeviceCommand) -> None:
             if getattr(dev, "device_kind", None) is not DeviceKind.HEATER:
                 raise typer.BadParameter(f"{dev.name} is not a heater")
             await command(dev)
+        finally:
+            await dev.disconnect()
+
+    asyncio.run(_async_func())
+
+
+def _run_co2_func(device_address: str, command: Co2DeviceCommand) -> None:
+    """Run a CO2 controller command, rejecting every other device."""
+
+    async def _async_func() -> None:
+        dev = await _bluetooth_access().connect(device_address)
+        try:
+            if getattr(dev, "device_kind", None) is not DeviceKind.CO2_CONTROLLER:
+                raise typer.BadParameter(f"{dev.name} is not a CO2 controller")
+            try:
+                await command(dev)
+            except ValueError as ex:
+                raise typer.BadParameter(str(ex)) from ex
         finally:
             await dev.disconnect()
 
@@ -314,6 +336,43 @@ def enable_auto_mode(
             else dev.enable_auto_mode()
         ),
     )
+
+
+def _parse_co2_window(start: str, end: str) -> Co2Window:
+    window = time(*_parse_clock(start)), time(*_parse_clock(end))
+    try:
+        validate_schedule_window(*window)
+    except ValueError as ex:
+        raise typer.BadParameter(str(ex)) from ex
+    return window
+
+
+@co2_app.command("schedule")
+def co2_schedule(
+    device_address: str,
+    start: str,
+    end: str,
+    additional_times: Annotated[list[str] | None, typer.Argument()] = None,
+    disable: Annotated[bool, typer.Option("--disable", help="Clear the controller schedule.")] = False,
+) -> None:
+    """Replace the daily CO2 schedule with up to five HH:MM pairs."""
+    times = (start, end, *(additional_times or ()))
+    if len(times) % 2:
+        raise typer.BadParameter("Each CO2 window requires a START and END time")
+    if len(times) > 2 * CO2_MAX_WINDOWS:
+        raise typer.BadParameter(f"At most {CO2_MAX_WINDOWS} CO2 windows are allowed")
+    clock_times = iter(times)
+    windows = [_parse_co2_window(first, last) for first, last in zip(clock_times, clock_times, strict=True)]
+    if disable:
+        _run_co2_func(device_address, lambda dev: dev.replace_schedule((), disabled=windows))
+    else:
+        _run_co2_func(device_address, lambda dev: dev.replace_schedule(windows))
+
+
+@co2_app.command("sync-clock")
+def co2_sync_clock(device_address: str) -> None:
+    """Synchronize the CO2 controller clock without changing its schedule."""
+    _run_co2_func(device_address, lambda dev: dev.sync_clock())
 
 
 @dosing_app.command("dose")

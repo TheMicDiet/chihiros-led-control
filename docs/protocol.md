@@ -76,7 +76,7 @@ The implementation is split by responsibility:
   data classes and passive notification dispatch.
 - `chihiros_led_control.protocol.led` contains LED commands and LED-family
   notification parsing.
-- `chihiros_led_control.protocol.dosing`, `.stirrer`, and `.heater` contain
+- `chihiros_led_control.protocol.dosing`, `.stirrer`, `.heater`, and `.co2` contain
   their family commands and notification codecs.
 
 Family drivers in `chihiros_led_control.devices` select the appropriate codec
@@ -240,6 +240,7 @@ Other observed `0x5a / 0x05` first parameters:
 | `4` | Stop/exit demo in the old app |
 | `5` | Reset auto settings |
 | `6` | Temporary/new-firmware demo in the old app |
+| `7` | CO2 Controller PRO: clear schedule slots before replacing them |
 | `11` / `0x0b` | `switchToManual`; sent by the vendor app before manual slider control on the WRGB VIVID III |
 | `17` | `autoFan` (the 2.8.59 app's fan-auto-mode switch, `[0x11, 0xFF, 0xFF]`) |
 | `18` | `switchToScene` / enable auto schedule |
@@ -907,6 +908,56 @@ The app also warns once `runtime_hours / 2160 > 0.9` (~1944 h). Resetting
 cleaning runtime does not reset the separate accumulated heating-seconds
 counter reported in `0x0b`. Target temperature, mode, automatic-power flag,
 display unit and protection limit remain locally tracked settings.
+
+### CO2 controllers (DYCO2, DYPCO2, and DYAPRCO2)
+
+An authenticated My Chihiros `device/info` lookup for `DYPCO2` returned
+`device_type: Co2Generator`. The app maps that type to `ChihirosCo2`, its
+Classic CO2 controller, also used for `DYCO2`. `DYAPRCO2` uses `AproCo2`
+with the same daily schedule commands. The original `0x5a` slot writes
+were verified on a physical Pro. APRO support is based on the matching
+version-3 firmware and app commands. `DYCO2` support is based on app
+commands; no `DYCO2` firmware or physical unit was tested.
+
+| Command ID | Mode | Parameters | Meaning |
+| ---: | ---: | --- | --- |
+| `90` | `5` | `[7, 255, 255]` | Clear the existing schedule slots |
+| `90` | `22` / `0x16` | `[hour, minute, value]` | Schedule a valve opening (`0x64`) or closing (`0x00`); `0x6f` marks the slot unused |
+| `95` / `0x5f` | `1` | `[start_hour, start_minute, end_hour, end_minute, enabled]` | App window frame (`1` enabled, `0` disabled); ignored by DYPCO2/DYAPRCO2 firmware version 3 |
+
+The btsnoop-derived [chihiros-esphome bridge](https://github.com/BartdeJonge/chihiros-esphome)
+reports that a replacement can actuate the valve. A replacement writes the
+clock and clears the table once, then writes both points and the Classic
+window frame for every enabled window. When disabling a window, the
+replacement also sends its disabled points and window frame before
+reprogramming the remaining windows. An interrupted replacement is retried
+as a batch. If it still fails after the reset may have reached the device,
+cleanup clears the table and disables every attempted window. Failed
+cleanup leaves the schedule uncertain.
+
+**Version-3 firmware:** The DYPCO2 and DYAPRCO2 application images differ
+only in Bluetooth name setup. Their BLE receiver accepts `5A` and `A5`
+headers, so `5F/01` is sent for app parity only. Both images zero the
+40-entry schedule table in RAM at boot and do not reload it from flash.
+The RTC-only sequence (`5A/04 [01]` on connection, then `5A/09`) cannot
+restore the slots. Home Assistant replays a saved enabled schedule on
+startup and after observed Bluetooth outages on those two models.
+`DYCO2` only syncs the clock at startup and reconnect because its slot
+retention is unknown. A Bluetooth outage is not proof of reboot. These
+firmware findings are from static analysis, not a physical power-cycle
+or valve test.
+
+**App parity scope:** My Chihiros Android 2.8.59 emits `5F/01` after the two
+points and requires start to precede end on the same day. Home Assistant
+and the CLI enforce the same rule and reject overlaps or shared endpoints
+between enabled windows. The integration and CLI limit scheduling to five
+windows; the 40-entry table describes the analyzed firmware, not the software limit.
+Both version-3 images support midnight wrap and accept `A5/14` temporary
+open, close, and cancel. The app maps DYPCO2 to the Classic screen, which
+does not expose the APRO override.
+The integration and CLI support daily schedules, not temporary overrides.
+`DYNCO2` and `DYNSCO2` use a different linked-light protocol and are not
+supported.
 
 ## Decompiler Notes
 

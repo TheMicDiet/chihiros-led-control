@@ -10,7 +10,13 @@ from dosing_frames import dydose_daily_frame
 from typer.testing import CliRunner
 
 from chihiros_led_control.cli import BluetoothAccess, CliDevice, app
-from chihiros_led_control.devices import ChihirosDevice, ChihirosDosingPump, ChihirosHeater, ChihirosMagStirrer
+from chihiros_led_control.devices import (
+    ChihirosCo2Controller,
+    ChihirosDevice,
+    ChihirosDosingPump,
+    ChihirosHeater,
+    ChihirosMagStirrer,
+)
 from chihiros_led_control.exceptions import DeviceNotFound
 from chihiros_led_control.models import DeviceKind
 from chihiros_led_control.registry import detect_model
@@ -40,6 +46,7 @@ class BluetoothPeripheral:
             DeviceKind.DOSING_PUMP: ChihirosDosingPump,
             DeviceKind.MAG_STIRRER: ChihirosMagStirrer,
             DeviceKind.HEATER: ChihirosHeater,
+            DeviceKind.CO2_CONTROLLER: ChihirosCo2Controller,
         }[model.device_kind]
         return driver(self.device, model, transport=self.ble)
 
@@ -103,6 +110,9 @@ def test_cli_program_without_counter_reply(daily: bool) -> None:
         (["dosing", "schedule", ADDRESS, "1", "25:00:1"], "expected HH:MM:ML"),
         (["stirrer", "schedule", ADDRESS, "1", "08:00:0"], "between 1 and 999 minutes"),
         (["heater", "manual-set", ADDRESS, "27", "201"], "divisible by 10 watts"),
+        (["co2", "schedule", ADDRESS, "25:00", "17:15"], "Invalid time"),
+        (["co2", "schedule", ADDRESS, "08:45", "17:60", "--disable"], "Invalid time"),
+        (["co2", "schedule", ADDRESS, "not-a-time", "17:15"], "expected HH:MM"),
     ],
 )
 def test_cli_rejects_invalid_input_before_using_bluetooth(args: list[str], message: str) -> None:
@@ -119,6 +129,100 @@ def test_cli_rejects_wrong_family() -> None:
     assert result.exit_code == 2
     assert "not a dosing pump" in unstyle(result.output)
     assert peripheral.ble.writes == []
+
+
+@pytest.mark.parametrize("prefix", ["DYCO2", "DYPCO2", "DYAPRCO2"])
+@pytest.mark.parametrize(
+    ("extra_args", "values", "enabled"),
+    [([], (0x64, 0x00), 1), (["--disable"], (0x6F, 0x6F), 0)],
+)
+def test_co2_schedule_writes_daily_slots(
+    prefix: str, extra_args: list[str], values: tuple[int, int], enabled: int
+) -> None:
+    """Both setting and disabling preserve the supplied slot times."""
+    peripheral = BluetoothPeripheral(f"{prefix}-test")
+    result = RUNNER.invoke(app, ["co2", "schedule", ADDRESS, "08:45", "17:15", *extra_args], obj=peripheral.access)
+    assert result.exit_code == 0, result.output or result.exception
+    assert [(frame[0], frame[5], list(frame[6:-1])) for frame in peripheral.ble.writes[2:]] == [
+        (0x5A, 5, [7, 255, 255]),
+        (0x5A, 22, [8, 45, values[0]]),
+        (0x5A, 22, [17, 15, values[1]]),
+        (0x5F, 1, [8, 45, 17, 15, enabled]),
+    ]
+    assert [frame[5] for frame in peripheral.ble.writes[:2]] == [4, 9]
+    assert not peripheral.ble.is_connected
+
+
+@pytest.mark.parametrize(
+    ("extra", "start_value", "end_value", "enabled"),
+    [([], 100, 0, 1), (["--disable"], 111, 111, 0)],
+)
+def test_co2_schedule_multiple_windows(extra: list[str], start_value: int, end_value: int, enabled: int) -> None:
+    """A CLI replacement clears the table once and encodes both windows."""
+    peripheral = BluetoothPeripheral("DYPCO2-test")
+    result = RUNNER.invoke(
+        app, ["co2", "schedule", ADDRESS, "08:00", "09:00", "12:00", "13:00", *extra], obj=peripheral.access
+    )
+    assert result.exit_code == 0, result.output or result.exception
+    assert [(frame[5], list(frame[6:-1])) for frame in peripheral.ble.writes[2:]] == [
+        (5, [7, 255, 255]),
+        (22, [8, 0, start_value]),
+        (22, [9, 0, end_value]),
+        (1, [8, 0, 9, 0, enabled]),
+        (22, [12, 0, start_value]),
+        (22, [13, 0, end_value]),
+        (1, [12, 0, 13, 0, enabled]),
+    ]
+
+
+def test_co2_schedule_rejects_unpaired_time() -> None:
+    """Reject an incomplete window without needing a Bluetooth device."""
+    result = RUNNER.invoke(app, ["co2", "schedule", ADDRESS, "08:00", "09:00", "12:00"])
+    assert result.exit_code == 2
+    assert "START and END" in unstyle(result.output)
+
+
+def test_co2_sync_clock_does_not_change_schedule() -> None:
+    """Clock synchronization writes no schedule frames."""
+    peripheral = BluetoothPeripheral("DYPCO2-test")
+    result = RUNNER.invoke(app, ["co2", "sync-clock", ADDRESS], obj=peripheral.access)
+    assert result.exit_code == 0, result.output or result.exception
+    assert [frame[5] for frame in peripheral.ble.writes] == [4, 9]
+    assert not peripheral.ble.is_connected
+
+
+@pytest.mark.parametrize("extra", [[], ["--disable"]])
+@pytest.mark.parametrize(("start", "end"), [("09:00", "09:00"), ("21:00", "06:00")])
+def test_co2_schedule_rejects_invalid_times(start: str, end: str, extra: list[str]) -> None:
+    """Invalid times must not replace or clear an existing schedule."""
+    peripheral = BluetoothPeripheral("DYPCO2-test")
+    result = RUNNER.invoke(app, ["co2", "schedule", ADDRESS, start, end, *extra], obj=peripheral.access)
+    assert result.exit_code == 2
+    assert "Start Time must be before End Time on the same day" in unstyle(result.output)
+    assert peripheral.ble.writes == []
+    assert not peripheral.ble.is_connected
+
+
+@pytest.mark.parametrize("extra", [[], ["--disable"]])
+def test_co2_schedule_rejects_six_windows(extra: list[str]) -> None:
+    """An oversized list is rejected before sending a reset."""
+    peripheral = BluetoothPeripheral("DYPCO2-test")
+    times = [f"{hour:02d}:00" for hour in range(12)]
+    result = RUNNER.invoke(app, ["co2", "schedule", ADDRESS, *times, *extra], obj=peripheral.access)
+    assert result.exit_code == 2
+    assert "At most 5 CO2 windows are allowed" in unstyle(result.output)
+    assert peripheral.ble.writes == []
+
+
+@pytest.mark.parametrize("command", [["sync-clock"], ["schedule", "08:45", "17:15"]])
+def test_co2_rejects_wrong_family(command: list[str]) -> None:
+    """CO2 commands cannot operate on another device family."""
+    peripheral = BluetoothPeripheral("DYMIXR-test")
+    result = RUNNER.invoke(app, ["co2", command[0], ADDRESS, *command[1:]], obj=peripheral.access)
+    assert result.exit_code == 2
+    assert "not a CO2 controller" in unstyle(result.output)
+    assert peripheral.ble.writes == []
+    assert not peripheral.ble.is_connected
 
 
 def test_cli_surfaces_failed_dose_without_repeating_it() -> None:

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from contextlib import AsyncExitStack
+from typing import cast
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
+from .co2 import Co2Schedule, co2_schedule_store
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .coordinator import ChihirosDataUpdateCoordinator, commanded_mode_store
 from .dosing import (
@@ -25,8 +27,8 @@ from .master_slave_services import (
     async_remove_pump_services,
     async_remove_stirrer_link_services,
 )
-from .models import ChihirosData, DosingChihirosData, StirrerChannelState, StirrerChihirosData
-from .runtime import is_device_kind, resolve_chihiros_runtime
+from .models import ChihirosData, Co2ChihirosData, DosingChihirosData, StirrerChannelState, StirrerChihirosData
+from .runtime import Co2ChihirosClient, is_device_kind, resolve_chihiros_runtime
 from .schedule_services import async_register_schedule_services, async_remove_schedule_services
 from .stirrer import set_stirrer_pre_run_entities_enabled
 from .stirrer_services import async_register_stirrer_service, async_remove_stirrer_service
@@ -40,6 +42,7 @@ PLATFORMS: list[Platform] = [
     Platform.BUTTON,
     Platform.FAN,
     Platform.SELECT,
+    Platform.TIME,
 ]
 
 
@@ -67,6 +70,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             coordinator.async_start_dosing_refresh()
         if isinstance(data, StirrerChihirosData) and entry.data.get(CONF_MASTER_ADDRESS):
             set_stirrer_pre_run_entities_enabled(hass, runtime.address, len(data.stirrer_states), enabled=True)
+        if isinstance(data, Co2ChihirosData):
+            data.co2_schedule.async_start()
         cleanup.pop_all()
     return True
 
@@ -97,6 +102,11 @@ async def _async_create_entry_data(
         return DosingChihirosData(
             entry.title, client, coordinator, totals, [1.0] * totals.pump_count, programming, calibration
         )
+    if is_device_kind(client, DeviceKind.CO2_CONTROLLER):
+        schedule = Co2Schedule(cast(Co2ChihirosClient, client), coordinator, entry.entry_id)
+        cleanup.push_async_callback(schedule.async_close)
+        await schedule.async_load()
+        return Co2ChihirosData(entry.title, client, coordinator, schedule)
     return ChihirosData(entry.title, client, coordinator)
 
 
@@ -110,6 +120,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         chihiros_data: ChihirosData = hass.data[DOMAIN].pop(entry.entry_id)
+        if isinstance(chihiros_data, Co2ChihirosData):
+            await chihiros_data.co2_schedule.async_close()
         await chihiros_data.coordinator.async_close()
         if isinstance(chihiros_data, DosingChihirosData):
             chihiros_data.dosing_totals.async_close()
@@ -119,8 +131,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Discard mode history when the device is removed, not on reload."""
+    """Discard command history when the device is removed, not on reload."""
     await commanded_mode_store(hass, entry.entry_id).async_remove()
+    await co2_schedule_store(hass, entry.entry_id).async_remove()
 
 
 def _async_update_services(hass: HomeAssistant) -> None:
