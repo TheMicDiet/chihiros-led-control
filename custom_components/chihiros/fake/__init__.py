@@ -6,6 +6,7 @@ import os
 from collections.abc import Iterable
 
 from .base import FakeBaseDevice
+from .co2 import FakeCo2Device
 from .dosing import FakeDosingDevice
 from .heater import FakeHeaterDevice
 from .led import FakeLedDevice
@@ -45,6 +46,7 @@ __all__ = [
     "FAKE_DEVICES_BY_ADDRESS",
     "FakeBaseDevice",
     "FakeChihirosDeviceInfo",
+    "FakeCo2Device",
     "FakeDevice",
     "FakeDosingDevice",
     "FakeHeaterDevice",

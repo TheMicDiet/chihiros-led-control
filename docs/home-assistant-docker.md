@@ -12,7 +12,13 @@ docker compose up
 
 Open <http://localhost:8123>, complete the first-run Home Assistant onboarding, then add the Chihiros integration from **Settings -> Devices & services -> Add integration**.
 
-The default Docker Compose setup enables development fake devices with `CHIHIROS_FAKE_DEVICES=1`. These fake devices appear in the Chihiros integration device picker and let you test entity setup, controls, firmware/runtime sensors, and schedule snapshot attributes without Bluetooth hardware. To disable them:
+The default Docker Compose setup enables development fake devices with `CHIHIROS_FAKE_DEVICES=1`. These fake devices appear in the Chihiros integration device picker and let you test entity setup, controls, firmware/runtime sensors, and schedule snapshot attributes without Bluetooth hardware.
+
+Select **DYPCO2-fake** to try the CO2 Controller Pro schedule switch and its two
+time entities. Like the real integration, this fake does not report valve
+position or measured CO2.
+
+To disable fake devices:
 
 ```bash
 CHIHIROS_FAKE_DEVICES=0 docker compose up

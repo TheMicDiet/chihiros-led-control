@@ -611,10 +611,16 @@ uv run chihirosctl heater protector <device-address> 37
 uv run chihirosctl heater calibrate <device-address> 26.0
 uv run chihirosctl heater reset-work-time <device-address>
 
-# read measured temperature/power, configured power, runtime and alarms
-uv run chihirosctl heater status <device-address>
-
+# CO2 Controller Pro (DYPCO2): set or clear the two daily slots
+uv run chihirosctl co2 schedule <device-address> 12:30 19:00
+uv run chihirosctl co2 schedule <device-address> 12:30 19:00 --disable
+# sync the clock without changing the slots
+uv run chihirosctl co2 sync-clock <device-address>
 ```
+
+The CO2 CLI writes directly to the controller using the computer's local wall
+clock. It cannot read the schedule or valve position. CLI schedule changes are
+not reflected in Home Assistant's remembered settings.
 
 On legacy dosing pumps, CLI `schedule` replaces the old slots without changing
 the saved weekday mask or daily volume; it turns off interrupt compensation.

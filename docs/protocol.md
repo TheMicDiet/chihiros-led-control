@@ -904,8 +904,20 @@ both slots. Failed cleanup leaves the device schedule uncertain.
 
 The controller can lose its clock on a power cut. The bridge's RTC-only
 sequence uses the normal `5A/04 [01]` connection request and a `5A/09` clock
-write without resetting the schedule. Slot retention after a power cut is
-not established here.
+write without resetting the schedule. The bridge sends the clock twice on
+a full connect-and-program sequence; the original Pro hardware check used
+one clock write and verified the timed transitions. Neither that check nor
+the bridge establishes slot retention across a power cut.
+
+**App parity scope:** My Chihiros Android 2.8.59 has offline or selection
+entries for `DYCO2`, `DYAPRCO2`, `DYNCO2`, and `DYNSCO2`. No `DYPCO2`
+mapping was found in the recovered device tables or object pool. The
+Legacy/APRO controller page writes an extra `5F/01` window frame; APRO
+also has timed overrides. The New/Smart models have a separate linked-master
+protocol. None of those paths establishes that the Pro needs those commands,
+rejects overnight times, or supports schedule readback. The Pro implementation
+keeps to the single schedule pair and RTC operations supported by the evidence
+above.
 
 ## Decompiler Notes
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, time
 
 import click
 import typer
@@ -15,7 +15,7 @@ from rich import print
 from rich.table import Table
 from typing_extensions import Annotated
 
-from .devices import ChihirosDevice, ChihirosDosingPump, ChihirosHeater, ChihirosMagStirrer
+from .devices import ChihirosCo2Controller, ChihirosDevice, ChihirosDosingPump, ChihirosHeater, ChihirosMagStirrer
 from .factory import detect_model, get_device_from_address
 from .models import DeviceKind, LedControllerMode
 from .protocol.dosing import (
@@ -37,15 +37,18 @@ app = typer.Typer()
 dosing_app = typer.Typer(help="Control a Chihiros dosing pump (DYDOSE).")
 stirrer_app = typer.Typer(help="Control a Chihiros magnetic stirrer (DYMIXR).")
 heater_app = typer.Typer(help="Control a Chihiros heater (DYHET).")
+co2_app = typer.Typer(help="Control a Chihiros CO2 controller (DYPCO2).")
 app.add_typer(dosing_app, name="dosing", rich_help_panel="Dosing & stirring")
 app.add_typer(stirrer_app, name="stirrer", rich_help_panel="Dosing & stirring")
 app.add_typer(heater_app, name="heater", rich_help_panel="Heater")
+app.add_typer(co2_app, name="co2", rich_help_panel="CO2")
 
 DeviceCommand = Callable[[ChihirosDevice], Awaitable[None]]
 DosingDeviceCommand = Callable[[ChihirosDosingPump], Awaitable[None]]
 StirrerDeviceCommand = Callable[[ChihirosMagStirrer], Awaitable[None]]
 HeaterDeviceCommand = Callable[[ChihirosHeater], Awaitable[None]]
-CliDevice = ChihirosDevice | ChihirosDosingPump | ChihirosMagStirrer | ChihirosHeater
+Co2DeviceCommand = Callable[[ChihirosCo2Controller], Awaitable[None]]
+CliDevice = ChihirosDevice | ChihirosDosingPump | ChihirosMagStirrer | ChihirosHeater | ChihirosCo2Controller
 
 
 @dataclass(frozen=True)
@@ -119,6 +122,24 @@ def _run_heater_func(device_address: str, command: HeaterDeviceCommand) -> None:
             if getattr(dev, "device_kind", None) is not DeviceKind.HEATER:
                 raise typer.BadParameter(f"{dev.name} is not a heater")
             await command(dev)
+        finally:
+            await dev.disconnect()
+
+    asyncio.run(_async_func())
+
+
+def _run_co2_func(device_address: str, command: Co2DeviceCommand) -> None:
+    """Run a CO2 controller command, rejecting every other device."""
+
+    async def _async_func() -> None:
+        dev = await _bluetooth_access().connect(device_address)
+        try:
+            if getattr(dev, "device_kind", None) is not DeviceKind.CO2_CONTROLLER:
+                raise typer.BadParameter(f"{dev.name} is not a CO2 controller")
+            try:
+                await command(dev)
+            except ValueError as ex:
+                raise typer.BadParameter(str(ex)) from ex
         finally:
             await dev.disconnect()
 
@@ -314,6 +335,28 @@ def enable_auto_mode(
             else dev.enable_auto_mode()
         ),
     )
+
+
+@co2_app.command("schedule")
+def co2_schedule(
+    device_address: str,
+    start: str,
+    end: str,
+    disable: Annotated[bool, typer.Option("--disable", help="Clear the two timed slots.")] = False,
+) -> None:
+    """Set a daily CO2 schedule, or clear its supplied HH:MM slots."""
+    start_time = time(*_parse_clock(start))
+    end_time = time(*_parse_clock(end))
+    if disable:
+        _run_co2_func(device_address, lambda dev: dev.clear_schedule(start_time, end_time))
+    else:
+        _run_co2_func(device_address, lambda dev: dev.set_schedule(start_time, end_time))
+
+
+@co2_app.command("sync-clock")
+def co2_sync_clock(device_address: str) -> None:
+    """Synchronize the CO2 controller clock without changing its schedule."""
+    _run_co2_func(device_address, lambda dev: dev.sync_clock())
 
 
 @dosing_app.command("dose")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import socket
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -718,6 +719,38 @@ async def test_heater_has_no_led_schedule_sensor(ha: HomeAssistant, proxy: Perip
     proxy.advertise(HEATER, "DYHET-test", ScriptedResponder())
     entry = await _add_device(ha, HEATER)
     assert er.async_get(ha).async_get_entity_id("sensor", DOMAIN, f"{entry.unique_id}_schedule_points") is None
+
+
+async def test_fake_co2_schedule_through_device_picker(tmp_path: Path) -> None:
+    """The development controller exposes write-only schedule controls through HA."""
+    old_value = os.environ.get("CHIHIROS_FAKE_DEVICES")
+    os.environ["CHIHIROS_FAKE_DEVICES"] = "1"
+    try:
+        async with _running_ha(tmp_path) as hass:
+            entry = await _add_device(hass, "FA:CE:C0:00:00:11")
+            switch = _entity(hass, entry, "switch", "co2_schedule")
+            start = _entity(hass, entry, "time", "co2_start")
+            end = _entity(hass, entry, "time", "co2_end")
+            assert hass.states.is_state(switch, "unknown")
+
+            await _call(hass, "time", "set_value", entity_id=start, time="12:30:00")
+            await _call(hass, "time", "set_value", entity_id=end, time="19:00:00")
+            await _call(hass, "switch", "turn_on", entity_id=switch)
+            assert hass.states.is_state(switch, "on")
+            await _call(hass, "time", "set_value", entity_id=end, time="18:45:00")
+
+            assert await hass.config_entries.async_reload(entry.entry_id)
+            await hass.async_block_till_done()
+            assert hass.states.is_state(switch, "on")
+            assert hass.states.is_state(start, "12:30:00")
+            assert hass.states.is_state(end, "18:45:00")
+            await _call(hass, "switch", "turn_off", entity_id=switch)
+            assert hass.states.is_state(switch, "off")
+    finally:
+        if old_value is None:
+            os.environ.pop("CHIHIROS_FAKE_DEVICES", None)
+        else:
+            os.environ["CHIHIROS_FAKE_DEVICES"] = old_value
 
 
 async def test_co2_schedule_switch_writes_restores_and_resyncs(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
