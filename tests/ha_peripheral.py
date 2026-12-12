@@ -10,7 +10,7 @@ from bleak.backends.client import BaseBleakClient, NotifyCallback
 from bleak.backends.device import BLEDevice
 from bleak.backends.service import BleakGATTService, BleakGATTServiceCollection
 from bleak.exc import BleakError
-from habluetooth import BaseHaRemoteScanner, HaBluetoothConnector
+from habluetooth import BaseHaRemoteScanner, HaBluetoothConnector, get_manager
 
 from chihiros_led_control.const import HM10_RX_CHAR_UUID
 from chihiros_led_control.testing import ScriptedPause, ScriptedResponder
@@ -127,3 +127,11 @@ class PeripheralProxy(BaseHaRemoteScanner):
         """Send a peripheral advertisement to Home Assistant's normal scanner callback."""
         self.peripherals[address] = peripheral
         self._async_on_advertisement(address, -50, name, [], {}, {}, None, {}, monotonic())
+
+    def expire(self, address: str, name: str) -> None:
+        """Age out a peripheral and run Bluetooth's normal availability check."""
+        self._async_on_advertisement(address, -50, name, [], {}, {}, None, {}, monotonic() - 3600)
+        self._async_expire_devices()
+        manager = get_manager()
+        manager._cancel_unavailable_tracking.cancel()
+        manager._async_check_unavailable()

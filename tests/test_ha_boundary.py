@@ -754,7 +754,7 @@ async def test_fake_co2_schedule_through_device_picker(tmp_path: Path) -> None:
 
 
 async def test_co2_schedule_switch_writes_restores_and_resyncs(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """Restoring an enabled schedule syncs the clock without rewriting valve slots."""
+    """An enabled schedule is restored and replayed at startup."""
     ble = ScriptedResponder()
     proxy.advertise(CO2, "DYPCO2-test", ble)
     entry = await _add_device(ha, CO2)
@@ -780,20 +780,15 @@ async def test_co2_schedule_switch_writes_restores_and_resyncs(ha: HomeAssistant
 
     ble.writes.clear()
     assert await ha.config_entries.async_reload(entry.entry_id)
-    await ha.async_block_till_done()
+    await ha.async_block_till_done(wait_background_tasks=True)
     assert ha.states.is_state(switch, "on")
     assert ha.states.is_state(start, "12:30:00")
     assert ha.states.is_state(end, "18:45:00")
     assert ha.states.get(switch).attributes["off_time"] == "18:45"
-    # The clock sync runs in the background so startup does not wait for Bluetooth.
-    for _ in range(20):
-        if _payloads(ble, 9):
-            break
-        await asyncio.sleep(0.1)
     assert len(_payloads(ble, 9)) == 1
-    assert _payloads(ble, 5) == []
-    assert _payloads(ble, 22) == []
-    assert _payloads(ble, 1) == []
+    assert _payloads(ble, 5) == ["07 ff ff"]
+    assert _payloads(ble, 22) == ["0c 1e 64", "12 2d 00"]
+    assert _payloads(ble, 1) == ["0c 1e 12 2d 01"]
 
     ble.writes.clear()
     await _call(ha, "switch", "turn_off", entity_id=switch)
@@ -808,8 +803,33 @@ async def test_co2_schedule_switch_writes_restores_and_resyncs(ha: HomeAssistant
     assert ble.writes == []
 
 
-async def test_co2_time_edit_during_turn_off_stays_off(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """A time change queued behind disabling must not reactivate the valve."""
+async def test_co2_replays_only_on_return_of_availability(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """A controller returning after an outage gets the saved window once."""
+    name = "DYPCO2-test"
+    ble = ScriptedResponder()
+    proxy.advertise(CO2, name, ble)
+    entry = await _add_device(ha, CO2)
+    switch = _entity(ha, entry, "switch", "co2_schedule")
+    await _call(ha, "switch", "turn_on", entity_id=switch)
+
+    ble.writes.clear()
+    proxy.expire(CO2, name)
+    assert ha.states.is_state(switch, "unavailable")
+    proxy.advertise(CO2, name, ble)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert ha.states.is_state(switch, "on")
+    assert len(_payloads(ble, 9)) == 1
+    assert _payloads(ble, 5) == ["07 ff ff"]
+    assert _payloads(ble, 22) == ["09 00 64", "11 00 00"]
+
+    ble.writes.clear()
+    proxy.advertise(CO2, name, ble)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert ble.writes == []
+
+
+async def test_co2_time_edit_and_recovery_during_turn_off_stay_off(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Time edits and a reconnect queued behind disabling must not reactivate the valve."""
     ble = ScriptedResponder()
     proxy.advertise(CO2, "DYPCO2-test", ble)
     entry = await _add_device(ha, CO2)
@@ -825,6 +845,9 @@ async def test_co2_time_edit_during_turn_off_stays_off(ha: HomeAssistant, proxy:
     turn_off = asyncio.create_task(ha.services.async_call("switch", "turn_off", {"entity_id": switch}, blocking=True))
     try:
         await pause.wait(timeout=2)
+        proxy.expire(CO2, "DYPCO2-test")
+        assert ha.states.is_state(switch, "unavailable")
+        proxy.advertise(CO2, "DYPCO2-test", ble)
         edit = asyncio.create_task(
             ha.services.async_call("time", "set_value", {"entity_id": start, "time": "13:15:00"}, blocking=True)
         )
@@ -832,15 +855,15 @@ async def test_co2_time_edit_during_turn_off_stays_off(ha: HomeAssistant, proxy:
     finally:
         pause.release.set()
     await asyncio.gather(turn_off, edit)
-    await ha.async_block_till_done()
+    await ha.async_block_till_done(wait_background_tasks=True)
     assert ha.states.is_state(switch, "off")
     assert ha.states.is_state(start, "13:15:00")
     assert ha.states.is_state(end, "19:00:00")
     assert _payloads(ble, 22) == ["0c 1e 6f", "13 00 6f"]
 
 
-async def test_co2_unload_cancels_inflight_startup_sync(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """Unloading must not wait for a Bluetooth write or leave it running on the old client."""
+async def test_co2_unload_cancels_inflight_startup_replay(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Unloading cancels replay and clears slots after the reset may have landed."""
     ble = ScriptedResponder()
     proxy.advertise(CO2, "DYPCO2-test", ble)
     entry = await _add_device(ha, CO2)
@@ -848,24 +871,30 @@ async def test_co2_unload_cancels_inflight_startup_sync(ha: HomeAssistant, proxy
     await _call(ha, "switch", "turn_on", entity_id=switch)
 
     ble.writes.clear()
-    pause = proxy.pause_write(CO2, 9)
+    pause = proxy.pause_write(CO2, 22)
     try:
         assert await ha.config_entries.async_reload(entry.entry_id)
         await pause.wait(timeout=2)
         assert await asyncio.wait_for(ha.config_entries.async_unload(entry.entry_id), timeout=2)
     finally:
         pause.release.set()
-    await ha.async_block_till_done()
-    assert _payloads(ble, 9) == []
+    assert _payloads(ble, 22) == ["09 00 6f", "11 00 6f"]
+
+    ble.writes.clear()
+    assert await ha.config_entries.async_setup(entry.entry_id)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert ha.states.is_state(switch, "off")
     assert _payloads(ble, 22) == []
 
 
-async def test_co2_interrupted_write_restores_pending_clear(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """If the close point and immediate cleanup both fail, retry clearing across reload."""
+async def test_co2_interrupted_replay_restores_pending_clear(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """If replay and cleanup both fail, clear across reload instead of replaying again."""
     ble = ScriptedResponder()
     proxy.advertise(CO2, "DYPCO2-test", ble)
     entry = await _add_device(ha, CO2)
     switch = _entity(ha, entry, "switch", "co2_schedule")
+    await _call(ha, "switch", "turn_on", entity_id=switch)
+    ble.writes.clear()
     clear_available = False
 
     def write_empty(_frame: bytes) -> list[bytes]:
@@ -875,25 +904,22 @@ async def test_co2_interrupted_write_restores_pending_clear(ha: HomeAssistant, p
 
     ble.expect(90, 22, [17, 0, 0x00], fail=True)
     ble.expect(90, 22, [9, 0, 0x6F], respond=write_empty)
-    with pytest.raises(HomeAssistantError, match="Could not update the CO2 schedule"):
-        await _call(ha, "switch", "turn_on", entity_id=switch)
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done(wait_background_tasks=True)
     assert ha.states.is_state(switch, "unknown")
     assert "09 00 64" in _payloads(ble, 22)
 
     clear_available = True
     ble.writes.clear()
     assert await ha.config_entries.async_reload(entry.entry_id)
-    for _ in range(20):
-        if ha.states.is_state(switch, "off"):
-            break
-        await asyncio.sleep(0.1)
+    await ha.async_block_till_done(wait_background_tasks=True)
     assert ha.states.is_state(switch, "off")
     assert _payloads(ble, 22) == ["09 00 6f", "11 00 6f"]
     assert _payloads(ble, 1) == ["09 00 11 00 00"]
 
 
 async def test_co2_failed_clock_write_preserves_enabled_schedule(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """A failure before reset cannot erase an enabled schedule or replay it on recovery."""
+    """A failure before reset preserves the previously saved window for recovery."""
     ble = ScriptedResponder()
     proxy.advertise(CO2, "DYPCO2-test", ble)
     entry = await _add_device(ha, CO2)
@@ -924,14 +950,10 @@ async def test_co2_failed_clock_write_preserves_enabled_schedule(ha: HomeAssista
     failing = False
     ble.writes.clear()
     assert await ha.config_entries.async_reload(entry.entry_id)
-    await ha.async_block_till_done()
-    for _ in range(20):
-        if _payloads(ble, 9):
-            break
-        await asyncio.sleep(0.1)
+    await ha.async_block_till_done(wait_background_tasks=True)
     assert ha.states.is_state(switch, "on")
     assert ha.states.is_state(start, "12:30:00")
     assert ha.states.is_state(end, "19:00:00")
     assert len(_payloads(ble, 9)) == 1
-    assert _payloads(ble, 5) == []
-    assert _payloads(ble, 22) == []
+    assert _payloads(ble, 5) == ["07 ff ff"]
+    assert _payloads(ble, 22) == ["0c 1e 64", "13 00 00"]

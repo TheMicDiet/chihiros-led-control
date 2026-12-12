@@ -894,7 +894,7 @@ physical Pro: the valve closed and reopened at the written times.
 | ---: | ---: | --- | --- |
 | `90` | `5` | `[7, 255, 255]` | Clear the existing schedule slots |
 | `90` | `22` / `0x16` | `[hour, minute, value]` | Schedule a valve opening (`0x64`) or closing (`0x00`); `0x6f` marks the slot unused |
-| `95` / `0x5f` | `1` | `[start_hour, start_minute, end_hour, end_minute, enabled]` | Set the window state after both slot writes: `1` enabled, `0` disabled |
+| `95` / `0x5f` | `1` | `[start_hour, start_minute, end_hour, end_minute, enabled]` | App window frame (`1` enabled, `0` disabled); ignored by firmware version 3 |
 
 The btsnoop-derived [chihiros-esphome bridge](https://github.com/BartdeJonge/chihiros-esphome)
 reports that a replacement can actuate the valve. A replacement writes the
@@ -904,20 +904,22 @@ An interrupted replacement is retried as a batch; if it still fails after
 reset may have reached the device, cleanup clears both slots and sends
 the disabled window frame. Failed cleanup leaves the schedule uncertain.
 
-The controller can lose its clock on a power cut. The bridge's RTC-only
-sequence uses the normal `5A/04 [01]` connection request and a `5A/09` clock
-write without resetting the schedule. The bridge sends the clock twice on
-a full connect-and-program sequence; the original Pro hardware check used
-one clock write and verified the timed transitions. Neither that check nor
-the bridge establishes slot retention across a power cut.
+**Version-3 firmware:** The DYPCO2 and DYAPRCO2 application images differ
+only in Bluetooth name setup. Their BLE receiver accepts `5A` and `A5`
+headers, so `5F/01` is sent for app parity only. Both images zero the
+40-entry schedule table in RAM at boot and do not reload it from flash.
+The RTC-only sequence (`5A/04 [01]` on connection, then `5A/09`) cannot
+restore the slots. Home Assistant replays a saved enabled schedule on
+startup and after observed Bluetooth outages; daily sync is clock-only.
+A Bluetooth outage is not proof of reboot. These firmware findings are
+from static analysis, not a physical power-cycle or valve test.
 
-**App parity scope:** My Chihiros Android 2.8.59 emits `5F/01` after the
-two points and requires start to precede end on the same day. The window
-frame is not a poll; its effect on Pro firmware has not been tested on
-hardware. Home Assistant and the CLI replace a single window and may
-reset it; the app can also edit a list of windows and toggle one without
-resetting the whole schedule. The Pro does not use the APRO override or
-the New/Smart linked-master protocol.
+**App parity scope:** My Chihiros Android 2.8.59 emits `5F/01` after the two
+points and requires start to precede end on the same day. Home Assistant
+and the CLI also enforce that order and replace a single window; the app
+can edit multiple windows. Both version-3 images support midnight wrap
+and accept `A5/14` temporary open, close, and cancel, but the app maps
+DYPCO2 to the Classic screen and does not expose the APRO override there.
 
 ## Decompiler Notes
 

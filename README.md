@@ -410,9 +410,10 @@ alarms (`insufficient_water`, `power_too_low`, `water_overheat`,
 
 ### CO2 controller (DYPCO2)
 
-The CO2 Controller Pro opens its solenoid from a daily schedule stored on the
-device. Home Assistant manages one same-day window: the on time must be
-before the off time, as in the official app.
+The CO2 Controller Pro opens its solenoid from a daily schedule held in the
+device's memory. Firmware version 3 loses that schedule when it restarts.
+Home Assistant manages one same-day window: the on time must be before the
+off time, as in the official app.
 
 - **CO2** (switch) — on writes the daily schedule; off clears both timed
   slots.
@@ -422,19 +423,23 @@ before the off time, as in the official app.
 
 The controller has no schedule readback. The switch is assumed state, not the
 current valve position. Home Assistant remembers the switch and both times
-even while the controller is unavailable. While the schedule is enabled,
-Home Assistant syncs the clock at startup, when Bluetooth availability returns,
-and daily at 03:17. It retries after one minute and then every 15 minutes if
-the clock sync fails. These clock updates do not reset or rewrite the schedule.
+even while the controller is unavailable. Home Assistant writes an enabled
+schedule back when the integration starts and the controller is reachable,
+and when Bluetooth availability returns after an outage. A replacement can
+affect the valve, and Home Assistant cannot tell a controller restart from
+a Bluetooth outage. The daily 03:17 clock sync does not rewrite the schedule.
+Failed recovery or clock sync is retried after one minute and then every
+15 minutes.
 
 If an interrupted write may have left an incomplete schedule, Home Assistant
 tries to clear it rather than leave an opening time without a closing time.
 The switch is unknown while clearing is still pending. Turn the switch back
 on when the controller is reachable to program both times again.
 
-Home Assistant cannot see schedules written in the vendor app or detect lost
-slots. If the controller loses its schedule, turn the switch on again to
-program it. Close the vendor app if it is holding the Bluetooth connection.
+Home Assistant cannot see schedules written in the vendor app. If a brief
+power cut goes unnoticed by Bluetooth availability tracking, turn the switch
+on again to reprogram the controller. Close the vendor app if it is holding
+the Bluetooth connection.
 
 ```yaml
 # open the valve at 12:30 and close it at 19:00 every day

@@ -1,4 +1,4 @@
-"""Write-only DYPCO2 controls and entry-owned clock recovery."""
+"""Write-only DYPCO2 controls and entry-owned schedule recovery."""
 
 from __future__ import annotations
 
@@ -62,6 +62,7 @@ class Co2Schedule:
         self.start = datetime.time(9)
         self.end = datetime.time(17)
         self._needs_clear = False
+        self._needs_replay = False
         self._closed = False
         self._was_available = False
         self._resync: asyncio.Task[None] | None = None
@@ -95,7 +96,7 @@ class Co2Schedule:
 
     @callback
     def async_start(self) -> None:
-        """Start clock sync and pending recovery after platforms are set up."""
+        """Start schedule recovery and daily clock sync after platforms are set up."""
         self._unsubscribes.append(self._coordinator.async_add_listener(self._async_availability_changed))
         resync_time = CO2_DAILY_RESYNC
         self._unsubscribes.append(
@@ -160,6 +161,7 @@ class Co2Schedule:
             self._enabled = enabled
             self.start, self.end = start, end
             self._needs_clear = False
+            self._needs_replay = False
             self._async_reset_retry()
         finally:
             if self._needs_clear:
@@ -170,6 +172,7 @@ class Co2Schedule:
     @callback
     def _async_interrupted(self, cleared: bool) -> None:
         """Never automatically re-enable a schedule after a destructive failure."""
+        self._needs_replay = False
         self._needs_clear = not cleared
         if cleared:
             self._enabled = False
@@ -193,6 +196,9 @@ class Co2Schedule:
         available, was_available = self._available, self._was_available
         self._was_available = available
         if available and not was_available:
+            # There is no reboot signal. Only first or renewed availability
+            # justifies replacing slots; ordinary advertisements and clock sync do not.
+            self._needs_replay = self.is_on is True
             self._async_request_resync()
 
     def _should_resync(self) -> bool:
@@ -212,17 +218,20 @@ class Co2Schedule:
             async with self._lock:
                 if not self._should_resync():
                     return
-                if self._needs_clear:
-                    await self._async_write(False, self.start, self.end)
+                if self._needs_clear or self._needs_replay:
+                    await self._async_write(not self._needs_clear, self.start, self.end)
                 else:
                     await self._client.sync_clock()
         except _CO2_RESYNC_ERRORS as ex:
             _LOGGER.warning("%s: Could not re-sync the CO2 controller: %s", self._coordinator.address, ex)
             self._async_schedule_retry()
-        else:
-            self._async_reset_retry()
+            return
         finally:
             self._resync = None
+        self._async_reset_retry()
+        # Availability may have returned while a clock-only update was in flight.
+        if self._needs_replay:
+            self._async_request_resync()
 
     @callback
     def _async_schedule_retry(self) -> None:
