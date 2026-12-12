@@ -239,8 +239,8 @@ Other observed `0x5a / 0x05` first parameters:
 | `3` | `switchToAuto` (the 2.8.59 app's own auto-mode switch) |
 | `4` | Stop/exit demo in the old app |
 | `5` | Reset auto settings |
-| `7` | CO2 controller: evaluate the schedule before new slots are written |
 | `6` | Temporary/new-firmware demo in the old app |
+| `7` | CO2 Controller PRO: clear schedule slots before replacing them |
 | `11` / `0x0b` | `switchToManual`; sent by the vendor app before manual slider control on the WRGB VIVID III |
 | `17` | `autoFan` (the 2.8.59 app's fan-auto-mode switch, `[0x11, 0xFF, 0xFF]`) |
 | `18` | `switchToScene` / enable auto schedule |
@@ -885,22 +885,27 @@ display unit and protection limit remain locally tracked settings.
 
 ### CO2 Controller (DYPCO2)
 
-The CO2 controller (sold as CO2 Controller PRO) uses standard `0x5a` framing
-and the common authentication and clock-sync prelude. It switches its solenoid
-from a schedule of two slots and reports nothing back. The frames follow the
-btsnoop-derived [chihiros-esphome](https://github.com/BartdeJonge/chihiros-esphome)
-bridge and were verified on a physical `DYPCO2` unit: the valve closed and
-reopened at the written slot times.
+The CO2 Controller PRO uses standard `0x5a` framing. It runs two timed
+output changes and has no known schedule readback. The original slot writes
+were verified on a physical `DYPCO2`: the valve closed and reopened at the
+written times. The evidence below is for `DYPCO2` only.
 
 | Command ID | Mode | Parameters | Meaning |
 | ---: | ---: | --- | --- |
-| `90` | `5` | `[7, 255, 255]` | Evaluate the schedule; sent before the slots |
-| `90` | `22` / `0x16` | `[hour, minute, value]` | One schedule slot: `0x64` opens the valve, `0x00` closes it, `0x6f` marks the slot unused |
+| `90` | `5` | `[7, 255, 255]` | Clear the existing schedule slots |
+| `90` | `22` / `0x16` | `[hour, minute, value]` | Schedule a valve opening (`0x64`) or closing (`0x00`); `0x6f` marks the slot unused |
 
-A full write is the evaluate frame, the opening slot and the closing slot, paced
-200 ms apart as in the reference bridge. Disabling the schedule rewrites both
-slots with `0x6f`. The controller's clock is lost on a power cut, so the
-schedule only runs at the right time after the next connection prelude.
+The btsnoop-derived [chihiros-esphome bridge](https://github.com/BartdeJonge/chihiros-esphome)
+reports that a replacement can actuate the valve. A replacement writes the
+clock, clears the slots, then writes both points. Disabling writes `0x6f` in
+both slots. An interrupted replacement is retried as a batch; if it still
+fails after reset may have reached the device, the driver attempts to clear
+both slots. Failed cleanup leaves the device schedule uncertain.
+
+The controller can lose its clock on a power cut. The bridge's RTC-only
+sequence uses the normal `5A/04 [01]` connection request and a `5A/09` clock
+write without resetting the schedule. Slot retention after a power cut is
+not established here.
 
 ## Decompiler Notes
 

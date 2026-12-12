@@ -247,9 +247,13 @@ class StirrerChihirosClient(BaseChihirosClient, Protocol):
 class Co2ChihirosClient(BaseChihirosClient, Protocol):
     """Home Assistant-facing CO2 controller surface."""
 
+    def add_schedule_interruption_callback(self, callback: Callable[[bool], None]) -> Callable[[], None]: ...
+
     async def set_schedule(self, start: time, end: time) -> None: ...
 
     async def clear_schedule(self, start: time, end: time) -> None: ...
+
+    async def sync_clock(self) -> None: ...
 
 
 class HeaterChihirosClient(BaseChihirosClient, Protocol):

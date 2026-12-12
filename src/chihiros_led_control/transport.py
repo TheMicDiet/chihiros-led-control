@@ -40,6 +40,7 @@ class WriteBoundary:
     index: int
     before_write: Callable[[], None]
     prelude: PreludeCallback
+    write_delay: float | None = None
 
 
 class ChihirosTransport(Protocol):
@@ -155,6 +156,12 @@ class BleTransport:
     def batch_write_delay(self) -> float:
         """Return the pacing interval between frames in one batch."""
         return BATCH_WRITE_DELAY
+
+    def _batch_delay(self, boundary: WriteBoundary | None) -> float:
+        """Return the pacing interval for this batch."""
+        if boundary is not None and boundary.write_delay is not None:
+            return boundary.write_delay
+        return self.batch_write_delay
 
     def set_callbacks(
         self,
@@ -366,7 +373,7 @@ class BleTransport:
             self._prepare_write(index, boundary)
             await self._write_frame(client, write_char, frame)
             if index < len(frames) - 1:
-                await asyncio.sleep(self.batch_write_delay)
+                await asyncio.sleep(self._batch_delay(boundary))
 
     def _prepare_write(self, index: int, boundary: WriteBoundary | None) -> None:
         """After local checks, mark the frame as possibly accepted before awaiting GATT."""

@@ -413,26 +413,27 @@ alarms (`insufficient_water`, `power_too_low`, `water_overheat`,
 The CO2 controller opens its solenoid from a daily schedule stored on the
 device. Home Assistant drives it by rewriting that schedule:
 
-- **CO2** (switch) — on writes the schedule below; off marks both schedule
-  slots unused, so the valve stays closed.
+- **CO2** (switch) — on writes the daily schedule; off clears both timed
+  slots.
 - **CO2 on time** / **CO2 off time** (time) — when the valve opens and closes
   each day. While the switch is on, changing a time rewrites the schedule at
   once; while it is off, the times are only stored.
 
-The controller has no readback, so all three entities are assumed state: the
-last schedule successfully written through Home Assistant, restored without
-re-sending it. Every write also syncs the controller's clock. A power cut
-resets that clock, so while the schedule is enabled Home Assistant rewrites it
-whenever the controller becomes reachable again and once a day (03:17),
-retrying after a minute and then every 15 minutes if the controller cannot be
-reached. Changing the schedule in the vendor app is not seen by Home Assistant,
-and the app keeps the Bluetooth connection while it is open.
+The controller has no schedule readback. The switch is assumed state, not the
+current valve position. Home Assistant remembers the switch and both times
+even while the controller is unavailable. While the schedule is enabled,
+Home Assistant syncs the clock at startup, when Bluetooth availability returns,
+and daily at 03:17. It retries after one minute and then every 15 minutes if
+the clock sync fails. These clock updates do not reset or rewrite the schedule.
 
-The frames (`evaluate schedule` mode `0x05 07 ff ff`, then two `0x16` slots of
-`hour minute value`, where `0x64` opens, `0x00` closes and `0x6f` marks an
-unused slot) follow the
-[chihiros-esphome](https://github.com/BartdeJonge/chihiros-esphome) bridge and
-were verified on a CO2 Controller PRO (`DYPCO2`).
+If an interrupted write may have left an incomplete schedule, Home Assistant
+tries to clear it rather than leave an opening time without a closing time.
+The switch is unknown while clearing is still pending. Turn the switch back
+on when the controller is reachable to program both times again.
+
+Home Assistant cannot see schedules written in the vendor app or detect lost
+slots. If the controller loses its schedule, turn the switch on again to
+program it. Close the vendor app if it is holding the Bluetooth connection.
 
 ```yaml
 # open the valve at 12:30 and close it at 19:00 every day

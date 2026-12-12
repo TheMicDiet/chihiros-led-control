@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import asyncio
-import datetime
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from .coordinator import ChihirosDataUpdateCoordinator
 from .dosing import DosingCalibrationTracker, DosingDailyTotals, DosingProgrammingTracker
 from .runtime import BaseChihirosClient, DosingChihirosClient, StirrerChihirosClient
 from .vendor.chihiros_led_control.protocol.stirrer import STIRRER_SPEED_DEFAULT
+
+if TYPE_CHECKING:
+    from .co2 import Co2Schedule
 
 
 @dataclass
@@ -52,17 +55,7 @@ class StirrerChihirosData(ChihirosData):
 
 
 @dataclass
-class Co2ScheduleState:
-    """Schedule written to a CO2 controller through Home Assistant."""
-
-    enabled: bool | None = None
-    start: datetime.time = datetime.time(9, 0)
-    end: datetime.time = datetime.time(17, 0)
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-
-
-@dataclass
 class Co2ChihirosData(ChihirosData):
     """Data held for a CO2 controller entry."""
 
-    co2_schedule: Co2ScheduleState = field(default_factory=Co2ScheduleState)
+    co2_schedule: Co2Schedule

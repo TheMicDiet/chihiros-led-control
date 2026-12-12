@@ -292,6 +292,10 @@ class ScriptedTransport(BleTransport):
         """Return the scriptable production pacing interval."""
         return BATCH_WRITE_DELAY if self.realtime else 0
 
+    def _batch_delay(self, boundary: WriteBoundary | None) -> float:
+        """Skip both default and per-batch pacing when not running in real time."""
+        return super()._batch_delay(boundary) if self.realtime else 0
+
     async def send(
         self, frames: Sequence[bytes], *, attempts: int, notification_wait: float, boundary: WriteBoundary | None = None
     ) -> None:

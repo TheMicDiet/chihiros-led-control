@@ -721,7 +721,7 @@ async def test_heater_has_no_led_schedule_sensor(ha: HomeAssistant, proxy: Perip
 
 
 async def test_co2_schedule_switch_writes_restores_and_resyncs(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """Writing the CO2 schedule, then rewriting it when the controller comes back after a reload."""
+    """Restoring an enabled schedule syncs the clock without rewriting valve slots."""
     ble = ScriptedResponder()
     proxy.advertise(CO2, "DYPCO2-test", ble)
     entry = await _add_device(ha, CO2)
@@ -747,15 +747,17 @@ async def test_co2_schedule_switch_writes_restores_and_resyncs(ha: HomeAssistant
     assert await ha.config_entries.async_reload(entry.entry_id)
     await ha.async_block_till_done()
     assert ha.states.is_state(switch, "on")
+    assert ha.states.is_state(start, "12:30:00")
     assert ha.states.is_state(end, "18:45:00")
     assert ha.states.get(switch).attributes["off_time"] == "18:45"
-    # The re-sync runs in the background so an unreachable controller never delays startup.
-    for _ in range(50):
-        if len(_payloads(ble, 22)) == 2:
+    # The clock sync runs in the background so startup does not wait for Bluetooth.
+    for _ in range(20):
+        if _payloads(ble, 9):
             break
         await asyncio.sleep(0.1)
-    assert _payloads(ble, 9), "the clock is synced again"
-    assert _payloads(ble, 22) == ["0c 1e 64", "12 2d 00"]
+    assert len(_payloads(ble, 9)) == 1
+    assert _payloads(ble, 5) == []
+    assert _payloads(ble, 22) == []
 
     ble.writes.clear()
     await _call(ha, "switch", "turn_off", entity_id=switch)
@@ -763,3 +765,131 @@ async def test_co2_schedule_switch_writes_restores_and_resyncs(ha: HomeAssistant
     assert ha.states.is_state(switch, "off")
     with pytest.raises(HomeAssistantError, match="must differ"):
         await _call(ha, "time", "set_value", entity_id=start, time="18:45:00")
+
+
+async def test_co2_time_edit_during_turn_off_stays_off(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """A time change queued behind disabling must not reactivate the valve."""
+    ble = ScriptedResponder()
+    proxy.advertise(CO2, "DYPCO2-test", ble)
+    entry = await _add_device(ha, CO2)
+    switch = _entity(ha, entry, "switch", "co2_schedule")
+    start = _entity(ha, entry, "time", "co2_start")
+    end = _entity(ha, entry, "time", "co2_end")
+    await _call(ha, "time", "set_value", entity_id=start, time="12:30:00")
+    await _call(ha, "time", "set_value", entity_id=end, time="19:00:00")
+    await _call(ha, "switch", "turn_on", entity_id=switch)
+
+    ble.writes.clear()
+    pause = proxy.pause_write(CO2, 5)
+    turn_off = asyncio.create_task(ha.services.async_call("switch", "turn_off", {"entity_id": switch}, blocking=True))
+    try:
+        await pause.wait(timeout=2)
+        edit = asyncio.create_task(
+            ha.services.async_call("time", "set_value", {"entity_id": start, "time": "13:15:00"}, blocking=True)
+        )
+        await asyncio.sleep(0)
+    finally:
+        pause.release.set()
+    await asyncio.gather(turn_off, edit)
+    await ha.async_block_till_done()
+    assert ha.states.is_state(switch, "off")
+    assert ha.states.is_state(start, "13:15:00")
+    assert ha.states.is_state(end, "19:00:00")
+    assert _payloads(ble, 22) == ["0c 1e 6f", "13 00 6f"]
+
+
+async def test_co2_unload_cancels_inflight_startup_sync(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Unloading must not wait for a Bluetooth write or leave it running on the old client."""
+    ble = ScriptedResponder()
+    proxy.advertise(CO2, "DYPCO2-test", ble)
+    entry = await _add_device(ha, CO2)
+    switch = _entity(ha, entry, "switch", "co2_schedule")
+    await _call(ha, "switch", "turn_on", entity_id=switch)
+
+    ble.writes.clear()
+    pause = proxy.pause_write(CO2, 9)
+    try:
+        assert await ha.config_entries.async_reload(entry.entry_id)
+        await pause.wait(timeout=2)
+        assert await asyncio.wait_for(ha.config_entries.async_unload(entry.entry_id), timeout=2)
+    finally:
+        pause.release.set()
+    await ha.async_block_till_done()
+    assert _payloads(ble, 9) == []
+    assert _payloads(ble, 22) == []
+
+
+async def test_co2_interrupted_write_restores_pending_clear(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """If the close point and immediate cleanup both fail, retry clearing across reload."""
+    ble = ScriptedResponder()
+    proxy.advertise(CO2, "DYPCO2-test", ble)
+    entry = await _add_device(ha, CO2)
+    switch = _entity(ha, entry, "switch", "co2_schedule")
+    clear_available = False
+
+    def write_empty(_frame: bytes) -> list[bytes]:
+        if not clear_available:
+            raise BleakError("cleanup unavailable")
+        return []
+
+    ble.expect(90, 22, [17, 0, 0x00], fail=True)
+    ble.expect(90, 22, [9, 0, 0x6F], respond=write_empty)
+    with pytest.raises(HomeAssistantError, match="Could not update the CO2 schedule"):
+        await _call(ha, "switch", "turn_on", entity_id=switch)
+    assert ha.states.is_state(switch, "unknown")
+    assert "09 00 64" in _payloads(ble, 22)
+
+    clear_available = True
+    ble.writes.clear()
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    for _ in range(20):
+        if ha.states.is_state(switch, "off"):
+            break
+        await asyncio.sleep(0.1)
+    assert ha.states.is_state(switch, "off")
+    assert _payloads(ble, 22) == ["09 00 6f", "11 00 6f"]
+
+
+async def test_co2_failed_clock_write_preserves_enabled_schedule(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """A failure before reset cannot erase an enabled schedule or replay it on recovery."""
+    ble = ScriptedResponder()
+    proxy.advertise(CO2, "DYPCO2-test", ble)
+    entry = await _add_device(ha, CO2)
+    switch = _entity(ha, entry, "switch", "co2_schedule")
+    start = _entity(ha, entry, "time", "co2_start")
+    end = _entity(ha, entry, "time", "co2_end")
+    await _call(ha, "time", "set_value", entity_id=start, time="12:30:00")
+    await _call(ha, "time", "set_value", entity_id=end, time="19:00:00")
+    await _call(ha, "switch", "turn_on", entity_id=switch)
+
+    failing = True
+
+    def fail_clock(_frame: bytes) -> list[bytes]:
+        if failing:
+            raise BleakError("clock unavailable")
+        return []
+
+    ble.expect(90, 9, respond=fail_clock)
+    ble.writes.clear()
+    with pytest.raises(HomeAssistantError):
+        await _call(ha, "time", "set_value", entity_id=end, time="18:45:00")
+    assert ha.states.is_state(switch, "on")
+    assert ha.states.is_state(start, "12:30:00")
+    assert ha.states.is_state(end, "19:00:00")
+    assert _payloads(ble, 5) == []
+    assert _payloads(ble, 22) == []
+
+    failing = False
+    ble.writes.clear()
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    for _ in range(20):
+        if _payloads(ble, 9):
+            break
+        await asyncio.sleep(0.1)
+    assert ha.states.is_state(switch, "on")
+    assert ha.states.is_state(start, "12:30:00")
+    assert ha.states.is_state(end, "19:00:00")
+    assert len(_payloads(ble, 9)) == 1
+    assert _payloads(ble, 5) == []
+    assert _payloads(ble, 22) == []

@@ -13,16 +13,23 @@ from bleak.exc import BleakError
 from habluetooth import BaseHaRemoteScanner, HaBluetoothConnector
 
 from chihiros_led_control.const import HM10_RX_CHAR_UUID
-from chihiros_led_control.testing import ScriptedResponder
+from chihiros_led_control.testing import ScriptedPause, ScriptedResponder
 
 
 class PeripheralClient(BaseBleakClient):
     """Bleak backend for the in-memory GATT server advertised by the proxy."""
 
-    def __init__(self, peripherals: dict[str, ScriptedResponder], device: BLEDevice, **kwargs) -> None:
+    def __init__(
+        self,
+        peripherals: dict[str, ScriptedResponder],
+        pauses: dict[tuple[str, int], ScriptedPause],
+        device: BLEDevice,
+        **kwargs,
+    ) -> None:
         """Use the peripheral associated with this advertisement."""
         super().__init__(device, **kwargs)
         self.peripheral = peripherals[device.address]
+        self.pauses = pauses
         self.device_name = device.name
         self.connected = False
         self.notification: NotifyCallback | None = None
@@ -69,6 +76,10 @@ class PeripheralClient(BaseBleakClient):
     async def write_gatt_char(self, characteristic, data, response: bool) -> None:
         """Record accepted writes and return configured replies over GATT."""
         frame = bytes(data)
+        pause = self.pauses.pop((self.address, frame[5]), None)
+        if pause is not None:
+            pause.entered.set()
+            await pause.release.wait()
         self.peripheral.writes.append(frame)
         for reply in self.peripheral.replies_for(frame):
             if self.notification is not None:
@@ -102,8 +113,15 @@ class PeripheralProxy(BaseHaRemoteScanner):
         """Register a connectable source like a real Bluetooth proxy."""
         source = "scripted-proxy"
         self.peripherals: dict[str, ScriptedResponder] = {}
-        connector = HaBluetoothConnector(partial(PeripheralClient, self.peripherals), source, lambda: True)
+        self.pauses: dict[tuple[str, int], ScriptedPause] = {}
+        connector = HaBluetoothConnector(partial(PeripheralClient, self.peripherals, self.pauses), source, lambda: True)
         super().__init__(source, source, connector, connectable=True)
+
+    def pause_write(self, address: str, mode: int) -> ScriptedPause:
+        """Pause the next matching write at the GATT boundary."""
+        pause = ScriptedPause()
+        self.pauses[address, mode] = pause
+        return pause
 
     def advertise(self, address: str, name: str, peripheral: ScriptedResponder) -> None:
         """Send a peripheral advertisement to Home Assistant's normal scanner callback."""
