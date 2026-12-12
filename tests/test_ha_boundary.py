@@ -721,9 +721,11 @@ async def test_heater_has_no_led_schedule_sensor(ha: HomeAssistant, proxy: Perip
     assert er.async_get(ha).async_get_entity_id("sensor", DOMAIN, f"{entry.unique_id}_schedule_points") is None
 
 
-@pytest.mark.parametrize("address", ["FA:CE:C0:00:00:11", "FA:CE:C0:00:00:12"], ids=["Pro", "APRO"])
+@pytest.mark.parametrize(
+    "address", ["FA:CE:C0:00:00:11", "FA:CE:C0:00:00:12", "FA:CE:C0:00:00:13"], ids=["Pro", "APRO", "Classic"]
+)
 async def test_fake_co2_schedule_through_device_picker(tmp_path: Path, address: str) -> None:
-    """Both simulated controllers expose write-only schedule controls through HA."""
+    """All simulated controllers expose write-only schedule controls through HA."""
     old_value = os.environ.get("CHIHIROS_FAKE_DEVICES")
     os.environ["CHIHIROS_FAKE_DEVICES"] = "1"
     try:
@@ -754,11 +756,11 @@ async def test_fake_co2_schedule_through_device_picker(tmp_path: Path, address: 
             os.environ["CHIHIROS_FAKE_DEVICES"] = old_value
 
 
-@pytest.mark.parametrize("prefix", ["DYPCO2", "DYAPRCO2"])
+@pytest.mark.parametrize(("prefix", "replays"), [("DYPCO2", True), ("DYAPRCO2", True), ("DYCO2", False)])
 async def test_co2_schedule_switch_writes_restores_and_resyncs(
-    ha: HomeAssistant, proxy: PeripheralProxy, prefix: str
+    ha: HomeAssistant, proxy: PeripheralProxy, prefix: str, replays: bool
 ) -> None:
-    """Both models are discovered and replay an enabled schedule at startup."""
+    """Restore the saved setting for all models without rewriting unverified slots on startup."""
     ble = ScriptedResponder()
     proxy.advertise(CO2, f"{prefix}-test", ble)
     entry = await _add_device(ha, CO2)
@@ -790,9 +792,12 @@ async def test_co2_schedule_switch_writes_restores_and_resyncs(
     assert ha.states.is_state(end, "18:45:00")
     assert ha.states.get(switch).attributes["off_time"] == "18:45"
     assert len(_payloads(ble, 9)) == 1
-    assert _payloads(ble, 5) == ["07 ff ff"]
-    assert _payloads(ble, 22) == ["0c 1e 64", "12 2d 00"]
-    assert _payloads(ble, 1) == ["0c 1e 12 2d 01"]
+    if replays:
+        assert _payloads(ble, 5) == ["07 ff ff"]
+        assert _payloads(ble, 22) == ["0c 1e 64", "12 2d 00"]
+        assert _payloads(ble, 1) == ["0c 1e 12 2d 01"]
+    else:
+        assert [frame[5] for frame in ble.writes] == [4, 9]
 
     ble.writes.clear()
     await _call(ha, "switch", "turn_off", entity_id=switch)
@@ -807,9 +812,12 @@ async def test_co2_schedule_switch_writes_restores_and_resyncs(
     assert ble.writes == []
 
 
-async def test_co2_replays_only_on_return_of_availability(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """A controller returning after an outage gets the saved window once."""
-    name = "DYPCO2-test"
+@pytest.mark.parametrize(("prefix", "replays"), [("DYPCO2", True), ("DYCO2", False)])
+async def test_co2_resync_on_return_of_availability(
+    ha: HomeAssistant, proxy: PeripheralProxy, prefix: str, replays: bool
+) -> None:
+    """Returning controllers get only the clock unless slot loss is known."""
+    name = f"{prefix}-test"
     ble = ScriptedResponder()
     proxy.advertise(CO2, name, ble)
     entry = await _add_device(ha, CO2)
@@ -823,8 +831,11 @@ async def test_co2_replays_only_on_return_of_availability(ha: HomeAssistant, pro
     await ha.async_block_till_done(wait_background_tasks=True)
     assert ha.states.is_state(switch, "on")
     assert len(_payloads(ble, 9)) == 1
-    assert _payloads(ble, 5) == ["07 ff ff"]
-    assert _payloads(ble, 22) == ["09 00 64", "11 00 00"]
+    if replays:
+        assert _payloads(ble, 5) == ["07 ff ff"]
+        assert _payloads(ble, 22) == ["09 00 64", "11 00 00"]
+    else:
+        assert [frame[5] for frame in ble.writes if frame[5] != 4] == [9]
 
     ble.writes.clear()
     proxy.advertise(CO2, name, ble)

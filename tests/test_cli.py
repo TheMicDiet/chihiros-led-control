@@ -108,7 +108,7 @@ def test_cli_rejects_wrong_family() -> None:
     assert peripheral.ble.writes == []
 
 
-@pytest.mark.parametrize("prefix", ["DYPCO2", "DYAPRCO2"])
+@pytest.mark.parametrize("prefix", ["DYCO2", "DYPCO2", "DYAPRCO2"])
 @pytest.mark.parametrize(
     ("extra_args", "values", "enabled"),
     [([], (0x64, 0x00), 1), (["--disable"], (0x6F, 0x6F), 0)],

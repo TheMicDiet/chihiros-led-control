@@ -883,21 +883,21 @@ cleaning runtime does not reset the separate accumulated heating-seconds
 counter reported in `0x0b`. Target temperature, mode, automatic-power flag,
 display unit and protection limit remain locally tracked settings.
 
-### CO2 controllers (DYPCO2 and DYAPRCO2)
+### CO2 controllers (DYCO2, DYPCO2, and DYAPRCO2)
 
 An authenticated My Chihiros `device/info` lookup for `DYPCO2` returned
 `device_type: Co2Generator`. The app maps that type to `ChihirosCo2`, its
-Classic CO2 controller. The app maps `DYAPRCO2` to `AproCo2`, which uses
-the same daily schedule commands. The original `0x5a` slot writes were
-verified on a physical Pro: the valve closed and reopened at the written
-times. APRO support is based on the matching version-3 firmware and app
-commands, not a physical APRO valve test.
+Classic CO2 controller, also used for `DYCO2`. `DYAPRCO2` uses `AproCo2`
+with the same daily schedule commands. The original `0x5a` slot writes
+were verified on a physical Pro. APRO support is based on the matching
+version-3 firmware and app commands. `DYCO2` support is based on app
+commands; no `DYCO2` firmware or physical unit was tested.
 
 | Command ID | Mode | Parameters | Meaning |
 | ---: | ---: | --- | --- |
 | `90` | `5` | `[7, 255, 255]` | Clear the existing schedule slots |
 | `90` | `22` / `0x16` | `[hour, minute, value]` | Schedule a valve opening (`0x64`) or closing (`0x00`); `0x6f` marks the slot unused |
-| `95` / `0x5f` | `1` | `[start_hour, start_minute, end_hour, end_minute, enabled]` | App window frame (`1` enabled, `0` disabled); ignored by firmware version 3 |
+| `95` / `0x5f` | `1` | `[start_hour, start_minute, end_hour, end_minute, enabled]` | App window frame (`1` enabled, `0` disabled); ignored by DYPCO2/DYAPRCO2 firmware version 3 |
 
 The btsnoop-derived [chihiros-esphome bridge](https://github.com/BartdeJonge/chihiros-esphome)
 reports that a replacement can actuate the valve. A replacement writes the
@@ -913,9 +913,11 @@ headers, so `5F/01` is sent for app parity only. Both images zero the
 40-entry schedule table in RAM at boot and do not reload it from flash.
 The RTC-only sequence (`5A/04 [01]` on connection, then `5A/09`) cannot
 restore the slots. Home Assistant replays a saved enabled schedule on
-startup and after observed Bluetooth outages; daily sync is clock-only.
-A Bluetooth outage is not proof of reboot. These firmware findings are
-from static analysis, not a physical power-cycle or valve test.
+startup and after observed Bluetooth outages on those two models.
+`DYCO2` only syncs the clock at startup and reconnect because its slot
+retention is unknown. A Bluetooth outage is not proof of reboot. These
+firmware findings are from static analysis, not a physical power-cycle
+or valve test.
 
 **App parity scope:** My Chihiros Android 2.8.59 emits `5F/01` after the two
 points and requires start to precede end on the same day. Home Assistant
@@ -923,9 +925,9 @@ and the CLI also enforce that order and replace a single window; the app
 can edit multiple windows. Both version-3 images support midnight wrap
 and accept `A5/14` temporary open, close, and cancel, but the app maps
 DYPCO2 to the Classic screen and does not expose the APRO override there.
-This integration and CLI support daily schedules on both models, not
-temporary overrides. No firmware was available for `DYCO2`, `DYNCO2`, or
-`DYNSCO2`; those models are not supported.
+The integration and CLI support daily schedules, not temporary overrides.
+`DYNCO2` and `DYNSCO2` use a different linked-light protocol and are not
+supported.
 
 ## Decompiler Notes
 

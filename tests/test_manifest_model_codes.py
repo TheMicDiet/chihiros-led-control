@@ -41,14 +41,12 @@ def test_manifest_bluetooth_matchers_follow_app_prefix_discovery() -> None:
 def test_manifest_bluetooth_matchers_exclude_unsupported_families() -> None:
     """Unsupported Chihiros families are not discovered by name.
 
-    ``DYCHIL`` and ``DYCO2`` are unavoidably matched by ``DYC*``.
+    ``DYCHIL`` is unavoidably matched by ``DYC*``.
     Other unsupported families must not be matched.
     """
     prefixes = _manifest_local_name_prefixes()
-    unavoidable = {"DYCHIL", "DYCO2"}
     unsupported = (
         "DYCHIL",  # chiller
-        "DYCO2",  # CO2 controller
         "DYECO",  # eco device
         "DYFAN",  # cooling fan
         "DYGATE",  # gateway
@@ -64,4 +62,4 @@ def test_manifest_bluetooth_matchers_exclude_unsupported_families() -> None:
         "DYTEST",  # test device
     )
     matched = {name for name in unsupported if any(name.startswith(prefix) for prefix in prefixes)}
-    assert matched == unavoidable
+    assert matched == {"DYCHIL"}

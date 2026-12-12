@@ -120,7 +120,7 @@ def test_factory_created_device_uses_generic_wrgb_model() -> None:
     assert colors == {"white": 3, "red": 0, "green": 1, "blue": 2}
 
 
-@pytest.mark.parametrize("prefix", ["DYCO2", "DYNCO2", "DYNSCO2"])
+@pytest.mark.parametrize("prefix", ["DYNCO2", "DYNSCO2"])
 def test_factory_rejects_known_unsupported_devices(prefix: str) -> None:
     """Unsupported CO2 devices cannot be constructed as fallback LED clients."""
 
@@ -179,9 +179,8 @@ def test_detect_model_matches_single_channel_white_prefixes() -> None:
 
 
 def test_detect_model_rejects_unsupported_short_prefix_collisions() -> None:
-    """Known non-LED accessories must not be classified as short-prefix LEDs."""
-    for name in ("DYCHIL-123", "DYCO2-123"):
-        assert detect_model(name) is FALLBACK
+    """A chiller must not be classified as a New C light."""
+    assert detect_model("DYCHIL-123") is FALLBACK
 
 
 def test_detect_model_matches_x300_two_channel_prefix() -> None:

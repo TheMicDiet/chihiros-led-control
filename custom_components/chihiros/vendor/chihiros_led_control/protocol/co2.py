@@ -1,6 +1,6 @@
 """CO2 controller command codec.
 
-The DYPCO2 and DYAPRCO2 share the official app's Classic CO2 schedule protocol.
+The DYCO2, DYPCO2, and DYAPRCO2 share the official app's Classic CO2 schedule protocol.
 A full replacement clears the schedule, writes two timed points, then sends
 the app's window frame. Slot writes were also captured by chihiros-esphome:
 
@@ -9,7 +9,7 @@ the app's window frame. Slot writes were also captured by chihiros-esphome:
   where value ``0x64`` opens the valve, ``0x00`` closes it and ``0x6f`` marks
   the slot unused.
 * ``5f/01 [sh sm eh em enabled]``: the app's window frame, with ``01`` to
-  enable or ``00`` to disable the window. Version-3 firmware ignores it.
+  enable or ``00`` to disable the window. The DYPCO2/DYAPRCO2 version-3 firmware ignores it.
 """
 
 from __future__ import annotations

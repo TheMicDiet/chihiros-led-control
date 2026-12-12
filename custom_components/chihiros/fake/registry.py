@@ -16,7 +16,13 @@ from ..vendor.chihiros_led_control.models import (
     LedProtocol,
     LedSpec,
 )
-from ..vendor.chihiros_led_control.registry import CO2_CONTROLLER, DOSING_PUMP, HEATER, MAG_STIRRER
+from ..vendor.chihiros_led_control.registry import (
+    CO2_CONTROLLER,
+    DOSING_PUMP,
+    HEATER,
+    LEGACY_CO2_CONTROLLER,
+    MAG_STIRRER,
+)
 from .base import FakeBaseDevice
 from .co2 import FakeCo2Device
 from .dosing import FakeDosingDevice
@@ -171,6 +177,7 @@ FAKE_DEVICES = (
     FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:10", "DYHET-fake", HEATER),
     FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:11", "DYPCO2-fake", CO2_CONTROLLER),
     FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:12", "DYAPRCO2-fake", CO2_CONTROLLER),
+    FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:13", "DYCO2-fake", LEGACY_CO2_CONTROLLER),
 )
 FAKE_DEVICES_BY_ADDRESS = {device.address: device for device in FAKE_DEVICES}
 

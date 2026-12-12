@@ -31,7 +31,7 @@ compatibility; see [protocol evidence and limits](docs/protocol.md).
   and generic profile (`DYTDOS` / `DYNDOS`), with manual dosing, scheduling,
   calibration, and volume counters. See [legacy firmware evidence and limits](docs/protocol.md#legacy-dydose--dydosed-firmware).
 - Chihiros heater (`DYHET*`, `DYH1T*`) with target temperature, configured power, overheat-protection and calibration numbers, automatic power adjustment, display-unit and mode selects, and measured-power/temperature/runtime/alarm sensors
-- Chihiros CO2 controllers (`DYPCO2*` Pro and `DYAPRCO2*` APRO) with a daily on/off schedule: a switch plus on and off time entities
+- Chihiros CO2 controllers (`DYCO2*` Classic, `DYPCO2*` Pro, and `DYAPRCO2*` APRO) with a daily on/off schedule: a switch plus on and off time entities
 - Chihiros magnetic stirrer (`DYMIXR*`) with per-channel stir switches, speed and pre-run numbers, timer schedule programming, and master/slave mirroring of a linked dosing pump
 - [Chihiros LED A2](https://www.chihirosaquaticstudio.com/products/chihiros-a-ii-built-in-bluetooth)
 - Chihiros New C
@@ -408,13 +408,11 @@ alarms (`insufficient_water`, `power_too_low`, `water_overheat`,
 `needs_cleaning`, `exceeds_protection_temperature`, `heating_failure`,
 `sensor_failure`).
 
-### CO2 controllers (DYPCO2 and DYAPRCO2)
+### CO2 controllers (DYCO2, DYPCO2, and DYAPRCO2)
 
-Both controllers open their solenoids on a daily schedule held in the
-device's memory. Firmware version 3 loses that schedule when it restarts.
 Home Assistant manages one same-day window: the on time must be before the
 off time, as in the official app. The APRO's temporary override is not
-exposed. `DYCO2`, `DYNCO2`, and `DYNSCO2` are not supported.
+exposed. `DYNCO2` and `DYNSCO2` are not supported.
 
 - **CO2** (switch) — on writes the daily schedule; off clears both timed
   slots.
@@ -424,23 +422,24 @@ exposed. `DYCO2`, `DYNCO2`, and `DYNSCO2` are not supported.
 
 The controller has no schedule readback. The switch is assumed state, not the
 current valve position. Home Assistant remembers the switch and both times
-even while the controller is unavailable. Home Assistant writes an enabled
-schedule back when the integration starts and the controller is reachable,
-and when Bluetooth availability returns after an outage. A replacement can
-affect the valve, and Home Assistant cannot tell a controller restart from
-a Bluetooth outage. The daily 03:17 clock sync does not rewrite the schedule.
-Failed recovery or clock sync is retried after one minute and then every
-15 minutes.
+even while the controller is unavailable. Version-3 firmware for `DYPCO2`
+and `DYAPRCO2` loses its schedule on reboot, so Home Assistant rewrites an
+enabled schedule on startup and after an observed Bluetooth outage. A
+replacement can affect the valve, and a Bluetooth outage does not prove a
+reboot. For `DYCO2`, schedule retention is unverified, so startup and
+reconnect only sync the clock. The daily 03:17 sync is clock-only for every
+model. Failed recovery or clock sync is retried after one minute and then
+every 15 minutes.
 
 If an interrupted write may have left an incomplete schedule, Home Assistant
 tries to clear it rather than leave an opening time without a closing time.
 The switch is unknown while clearing is still pending. Turn the switch back
 on when the controller is reachable to program both times again.
 
-Home Assistant cannot see schedules written in the vendor app. If a brief
-power cut goes unnoticed by Bluetooth availability tracking, turn the switch
-on again to reprogram the controller. Close the vendor app if it is holding
-the Bluetooth connection.
+Home Assistant cannot see schedules written in the vendor app. If the
+controller loses its schedule and Home Assistant does not replay it, call
+`switch.turn_on` on the CO2 switch to send the saved times again. Close the
+vendor app if it is holding the Bluetooth connection.
 
 ```yaml
 # open the valve at 12:30 and close it at 19:00 every day
@@ -618,7 +617,7 @@ uv run chihirosctl heater protector <device-address> 37
 uv run chihirosctl heater calibrate <device-address> 26.0
 uv run chihirosctl heater reset-work-time <device-address>
 
-# CO2 controllers (DYPCO2 and DYAPRCO2): set or clear the two daily slots
+# CO2 controllers (DYCO2, DYPCO2, DYAPRCO2): set or clear the two daily slots
 uv run chihirosctl co2 schedule <device-address> 12:30 19:00
 uv run chihirosctl co2 schedule <device-address> 12:30 19:00 --disable
 # sync the clock without changing the slots

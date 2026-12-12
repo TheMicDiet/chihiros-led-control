@@ -156,6 +156,8 @@ class HeaterSpec:
 class Co2ControllerSpec:
     """CO2 controller family metadata."""
 
+    replay_on_availability: bool = False  # Enable only when firmware is known to lose its slots on boot.
+
 
 DeviceSpec: TypeAlias = LedSpec | DosingPumpSpec | MagStirrerSpec | HeaterSpec | Co2ControllerSpec
 

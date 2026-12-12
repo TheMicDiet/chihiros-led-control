@@ -25,6 +25,7 @@ from .entity import chihiros_device_info, chihiros_entity_name, chihiros_unique_
 from .models import Co2ChihirosData
 from .runtime import Co2ChihirosClient
 from .vendor.chihiros_led_control.exceptions import CharacteristicMissingError
+from .vendor.chihiros_led_control.models import Co2ControllerSpec
 from .vendor.chihiros_led_control.protocol.co2 import validate_schedule_window
 
 _LOGGER = logging.getLogger(__name__)
@@ -54,6 +55,8 @@ class Co2Schedule:
     def __init__(self, client: Co2ChihirosClient, coordinator: ChihirosDataUpdateCoordinator, entry_id: str) -> None:
         """Initialize an unknown switch and the default editable times."""
         self._client = client
+        spec = client.model.spec
+        self._replay_on_availability = isinstance(spec, Co2ControllerSpec) and spec.replay_on_availability
         self._coordinator = coordinator
         self._hass = coordinator.hass
         self._store = co2_schedule_store(self._hass, entry_id)
@@ -196,9 +199,9 @@ class Co2Schedule:
         available, was_available = self._available, self._was_available
         self._was_available = available
         if available and not was_available:
-            # There is no reboot signal. Only first or renewed availability
-            # justifies replacing slots; ordinary advertisements and clock sync do not.
-            self._needs_replay = self.is_on is True
+            # Availability is not a reboot signal. Replay only on profiles
+            # known to lose their slots on reboot.
+            self._needs_replay = self._replay_on_availability and self.is_on is True
             self._async_request_resync()
 
     def _should_resync(self) -> bool:

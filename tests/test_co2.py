@@ -33,9 +33,9 @@ def _reference_frame(seq: int, cmd: int, data: list[int]) -> bytes:
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("prefix", ["DYPCO2", "DYAPRCO2"])
+@pytest.mark.parametrize("prefix", ["DYCO2", "DYPCO2", "DYAPRCO2"])
 def test_co2_advertisement_selects_schedule_controller(prefix: str) -> None:
-    """Neither the Pro nor APRO should be recognized as a light."""
+    """All supported prefixes select the CO2 client, never a light."""
     device = create_device(ScriptedBLEDevice(f"{prefix}E4C6EFB0E11B", TEST_ADDRESS))  # type: ignore[arg-type]
     assert isinstance(device, ChihirosCo2Controller)
     assert device.device_kind is DeviceKind.CO2_CONTROLLER
