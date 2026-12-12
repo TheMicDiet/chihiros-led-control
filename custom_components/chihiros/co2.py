@@ -28,8 +28,9 @@ from homeassistant.helpers.storage import Store, get_internal_store_manager
 
 from .const import DOMAIN
 from .coordinator import ChihirosDataUpdateCoordinator
-from .entity import chihiros_device_info, chihiros_entity_name, chihiros_unique_id
+from .entity import chihiros_device_info, chihiros_unique_id
 from .models import Co2ChihirosData
+from .names import set_entity_name
 from .runtime import Co2ChihirosClient
 from .vendor.chihiros_led_control.exceptions import CharacteristicMissingError
 from .vendor.chihiros_led_control.models import Co2ControllerSpec
@@ -569,7 +570,7 @@ class ChihirosCo2Entity(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoor
         super().__init__(data.coordinator)
         self._schedule = data.co2_schedule
         self._row_id = row_id
-        self._attr_name = chihiros_entity_name(data.device, name_suffix)
+        set_entity_name(self, name_suffix)
         self._attr_unique_id = _row_unique_id(data.coordinator.address, unique_id_suffix, row_id)
         self._attr_device_info = chihiros_device_info(data.device, data.coordinator.address)
 

@@ -24,6 +24,7 @@ from .vendor.chihiros_led_control.exceptions import UnsupportedDeviceError
 from .vendor.chihiros_led_control.models import DeviceKind, DeviceModel, LedControllerMode, LedFeature, LedSpec
 from .vendor.chihiros_led_control.protocol.co2 import Co2Window
 from .vendor.chihiros_led_control.protocol.dosing import DosingMode, DosingWorkPoint
+from .vendor.chihiros_led_control.protocol.heater import HeaterScene
 from .vendor.chihiros_led_control.protocol.notifications import (
     DosingDailyNotification,
     DosingTotalsNotification,
@@ -289,6 +290,8 @@ class HeaterChihirosClient(BaseChihirosClient, Protocol):
     async def set_manual_mode(self) -> None: ...
 
     async def set_auto_mode(self) -> None: ...
+
+    async def replace_scenes(self, scenes: Sequence[HeaterScene]) -> None: ...
 
     async def set_state(self, temperature_c: float, power_watts: int) -> None: ...
 

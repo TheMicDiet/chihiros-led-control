@@ -6,11 +6,13 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 
 from ..vendor.chihiros_led_control.protocol.heater import (
     HEATER_DEFAULT_POWER_WATTS,
     HEATER_DEFAULT_PROTECTOR_TEMPERATURE_C,
     HEATER_DEFAULT_TEMPERATURE_C,
+    HeaterScene,
     heater_alarm_names,
 )
 from ..vendor.chihiros_led_control.protocol.notifications import (
@@ -37,6 +39,7 @@ class FakeHeaterDevice(FakeBaseDevice):
         self._heater_work_hours = 120
         self._heater_heating_seconds = 734032
         self._heater_alarms = 0
+        self._heater_scenes: tuple[HeaterScene, ...] = ()
         self.last_heater_temperature_notification: HeaterTemperatureNotification | None = None
         self.last_heater_status_notification: HeaterStatusNotification | None = None
         self.last_heater_power_notification: HeaterPowerNotification | None = None
@@ -90,6 +93,10 @@ class FakeHeaterDevice(FakeBaseDevice):
 
     async def set_auto_mode(self) -> None:
         await asyncio.sleep(0)
+
+    async def replace_scenes(self, scenes: Sequence[HeaterScene]) -> None:
+        await self.set_auto_mode()
+        self._heater_scenes = tuple(scenes)
 
     def restore_setting_temperature(self, temperature_c: float) -> None:
         self._heater_setting_c = temperature_c

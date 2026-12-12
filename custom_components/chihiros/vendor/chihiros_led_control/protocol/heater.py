@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import datetime
 from dataclasses import dataclass
 from types import MappingProxyType
 
 from .frame import create_command_encoding
+from .led import create_add_auto_setting_command, create_reset_scene_settings_command
 from .notifications import HeaterPowerNotification, HeaterStatusNotification, HeaterTemperatureNotification
 
 HEATER_MAX_POWER_WATTS = 2000
@@ -33,6 +35,34 @@ HEATER_ALARM_BITS = MappingProxyType(
         "sensor_failure": 0x40,
     }
 )
+
+
+# The firmware stores five scenes (``0x5a/0x05 [40]`` deletes them).
+HEATER_MAX_SCENES = 5
+
+
+@dataclass(frozen=True, slots=True)
+class HeaterScene:
+    """One automatic-mode period with its own target temperature.
+
+    The app (``HeaterInfo::addScene``) writes heater scenes with the LED scene
+    frame ``0xa5/0x19``: ``[start h, start m, end h, end m, ramp, weekdays,
+    temp_whole, temp_hundredths, 255…]``; its new scenes use ramp ``0`` and all
+    weekdays (``127``).
+    """
+
+    start: datetime.time
+    end: datetime.time
+    temperature_c: float
+    weekdays: int = 127
+
+    def __post_init__(self) -> None:
+        """Require distinct times, an encodable temperature and a seven-bit weekday mask."""
+        if self.start.replace(second=0, microsecond=0) == self.end.replace(second=0, microsecond=0):
+            raise ValueError("Heater scene start and end time must differ")
+        split_heater_temperature(self.temperature_c)
+        if type(self.weekdays) is not int or not 1 <= self.weekdays <= 127:
+            raise ValueError("Heater scene weekdays must be a mask between 1 and 127")
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +132,17 @@ def create_heater_set_command(
     whole, hundredths = split_heater_temperature(temperature_c)
     parameters = [0 if manual else 1, whole, hundredths, encode_heater_power_watts(power_watts)]
     return create_command_encoding(90, 43, msg_id, parameters)
+
+
+def create_heater_scene_command(msg_id: tuple[int, int], scene: HeaterScene) -> bytearray:
+    """Encode one automatic-mode scene like the app's ``setLedNewScene``."""
+    whole, hundredths = split_heater_temperature(scene.temperature_c)
+    return create_add_auto_setting_command(msg_id, scene.start, scene.end, [whole, hundredths], 0, scene.weekdays)
+
+
+def create_heater_reset_scenes_command(msg_id: tuple[int, int]) -> bytearray:
+    """Delete the stored scenes (``0x5a/0x05 [40]``), as the app does before rewriting them."""
+    return create_reset_scene_settings_command(msg_id)
 
 
 def create_switch_to_manual_mode_command(msg_id: tuple[int, int]) -> bytearray:
@@ -214,6 +255,10 @@ def parse_notification(data: bytes | bytearray):
 
 
 __all__ = [
+    "HEATER_MAX_SCENES",
+    "HeaterScene",
+    "create_heater_reset_scenes_command",
+    "create_heater_scene_command",
     "HEATER_MAX_POWER_WATTS",
     "HEATER_MAX_TEMPERATURE_C",
     "HEATER_DEFAULT_TEMPERATURE_C",

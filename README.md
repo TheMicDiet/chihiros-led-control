@@ -29,8 +29,11 @@ compatibility; see [protocol evidence and limits](docs/protocol.md).
 - Chihiros Commander X
 - Chihiros dosing pumps: four-channel legacy profile (`DYDOSE` / `DYDOSED`)
   and generic profile (`DYTDOS` / `DYNDOS`), with manual dosing, scheduling,
-  calibration, and volume counters. See [legacy firmware evidence and limits](docs/protocol.md#legacy-dydose--dydosed-firmware).
-- Chihiros heater (`DYHET*`, `DYH1T*`) with target temperature, configured power, overheat-protection and calibration numbers, automatic power adjustment, display-unit and mode selects, and measured-power/temperature/runtime/alarm sensors
+  calibration, volume counters, and container levels. See [legacy firmware evidence and limits](docs/protocol.md#legacy-dydose--dydosed-firmware).
+- Light extras on lamps that store scene schedules: brightness transitions, a
+  feeding light, and a Home Assistant-managed daily schedule with an optional
+  sun cycle and acclimatization
+- Chihiros heater (`DYHET*`, `DYH1T*`) with target temperature, configured power, overheat-protection and calibration numbers, automatic power adjustment, a schedule switch, display-unit select, and measured-power/temperature/runtime/alarm sensors
 - Chihiros CO2 controllers (`DYCO2*` Classic, `DYPCO2*` Pro, and `DYAPRCO2*` APRO) with multiple daily schedules
 - Chihiros magnetic stirrer (`DYMIXR*`) with per-channel stir switches, speed and pre-run numbers, timer schedule programming, and master/slave mirroring of a linked dosing pump
 - [Chihiros LED A2](https://www.chihirosaquaticstudio.com/products/chihiros-a-ii-built-in-bluetooth)
@@ -148,12 +151,19 @@ channels, invalid brightness values, invalid weekdays, empty replacement
 schedules, and multiple replacement periods for the same weekday are rejected.
 Known devices replace the previous period for a weekday when another one is
 written, so `set_schedule` accepts at most one period per weekday. Full schedule
-and curve replacements select their respective auto controller and update the
-`Auto Mode` switch after a successful write. After incremental edits, enable
-the switch to run the stored schedule.
+and curve replacements select their respective auto controller and turn the
+**Schedule** switch on after a successful write. After incremental edits, turn
+the switch on to run the stored schedule.
 
-The `Auto Mode` switch shows the last mode successfully commanded from Home
-Assistant and restores it as **assumed** after a restart or reload. Restoring
+Lamps have a **Schedule** switch: on runs the schedule, off selects manual
+mode. On lamps that store scene schedules, turning it on writes the schedule
+set under *Configuration*, replacing one set in the vendor app. Other lamps
+run their stored schedule. The switch replaces the former `Auto Mode` and
+`Light schedule` switches and `LED Mode` select; update automations to use
+the new **Schedule** switch. Lamp firmware keeps one period per weekday, so
+the managed lamp schedule has one daily period. The switch shows the last
+mode successfully commanded from Home Assistant and restores it as **assumed**
+after a restart or reload. Restoring
 it doesn't send a mode command to the lamp. The switch is `unknown` if no
 successful command is saved or if a later command failed after it may have
 changed the mode. Stored schedule points don't indicate the active mode, and
@@ -243,6 +253,50 @@ stirrer verbatim, like the vendor app. A per-channel `last calibration`
 sensor shows when each channel was last calibrated. Magnetic stirrers are not
 calibratable (matching the app).
 
+#### Dosing pump container levels
+
+Each channel has a **Container size** number, a **Container refilled** button,
+a **Container remaining** number with `percent` and `refilled` attributes,
+and a **Container lasts** sensor estimating days at the average use since
+refill. The estimate is unknown during the first day or without a usage rate.
+Setting the first size marks the container full; press **Container refilled**
+after a refill. Set **Container remaining** directly for a partial refill.
+
+Home Assistant tracks consumption using the pump's lifetime counter, including
+scheduled, manual, and vendor-app doses after a successful counter read. It
+does not reset that counter. A lower counter reading is treated as a reset
+and counting resumes from zero. The `chihiros.set_container_remaining` action
+also sets the current content:
+
+```yaml
+action: chihiros.set_container_remaining
+data:
+  device_id: <pump device>
+  pump: 1
+  ml: 320
+```
+
+#### Liquid names and pump schedules
+
+Each channel has a **Pump N** text entity for its liquid name. A channel's
+**Schedule** switch and its configuration entities provide four schedule
+types:
+
+| Type | Settings |
+| --- | --- |
+| Single | **dose time**, **daily dose** |
+| 24 hours | **daily dose** divided into 24 hourly doses, **24-hour minute** |
+| Timer | **time 1–4** and **time 1–4 dose**; zero volume leaves a slot unused |
+| Custom | **window 1–2 start / end / doses**; zero doses leaves a window unused, and the pump divides **daily dose** among the doses |
+
+**Days** offers every day, weekdays, weekend, Mon/Wed/Fri, or Tue/Thu/Sat.
+Turning the switch on programs the channel through
+`chihiros.set_dosing_schedule`, including linked-stirrer mirroring; turning it
+off deactivates the schedule. Changes are written while on and stored while
+off. Validation requires at least 0.2 mL per dose, at most 24 doses a day,
+and windows of at least 30 minutes. Former per-channel mode selects are
+removed on upgrade; update automations to use the schedule controls.
+
 #### Reprogramming a dosing pump
 
 With `daily_ml`, `chihiros.set_dosing_schedule` requests today's counter,
@@ -328,6 +382,49 @@ linking a master pump always use `first_setting: true`, like the vendor app.
 Standalone schedules reject `first_setting: false`. Live schedule updates
 from a linked pump still carry the flag actually sent to that pump.
 
+### Light extras
+
+Lamps that store scene schedules get a few features that run in Home
+Assistant and drive the lamp with the vendor app's own commands:
+
+- **Transitions** — `light.turn_on` and `light.turn_off` accept `transition`.
+  Home Assistant fades in manual mode with at most one write per second and
+  per brightness level; any other light command stops a running fade.
+- **Feeding light** (switch) and **Feeding light duration** (number, minutes)
+  — full light for the duration, then back to the previous state: auto mode if
+  the lamp was in auto mode, otherwise the last manual levels set from Home
+  Assistant. Turning the switch off ends it early. A feeding light that runs
+  through a Home Assistant restart still ends on time.
+- **Schedule** (switch) — writes and runs one daily period from **Schedule on
+  time** to **Schedule off time**, at **Schedule brightness** with a
+  **Schedule ramp** (minutes up and down). While on, setting changes are
+  written immediately and the schedule is rewritten nightly at 00:10, also
+  re-syncing the clock. Today's computed schedule appears as switch
+  attributes and in the **Schedule** diagnostic sensor. Setting manual
+  levels from Home Assistant leaves the managed schedule.
+- **Schedule follows sun** (switch) — the period follows today's sunrise and sunset at
+  the Home Assistant location, kept within the on and off times (so they act
+  as earliest on and latest off).
+- **Acclimatization** (switch) with **Acclimatization start** (percent) and
+  **Acclimatization weeks** — for a new tank: the schedule starts at the given
+  share of its brightness and rises daily to full brightness over the weeks,
+  then the switch turns itself off.
+
+The lamp keeps playing the last written schedule on its own when Home
+Assistant is down. Changing the schedule in the vendor app is overwritten by
+the next nightly rewrite while the Home Assistant schedule is enabled.
+
+### Entity names and grouping
+
+Entity names are translated (English and Hungarian so far; add a language in
+`custom_components/chihiros/names.py` and run `scripts/sync_translations.py`).
+Everyday controls stay under *Controls*, settings that are set once move to
+*Configuration*, and counters for troubleshooting to *Diagnostic*. Channel
+entities start with the channel (`Pump 1 …`, `Stir channel 1 …`) and the
+settings of one feature share a prefix (`Schedule …`, `Acclimatization …`), so
+they sort next to each other. Replaced mode entities have new entity IDs;
+update automations that refer to them.
+
 ### Heater (DYHET / DYH1T)
 
 Heaters expose the controls of the vendor app as ordinary entities:
@@ -342,9 +439,8 @@ Heaters expose the controls of the vendor app as ordinary entities:
   by the device, separate from actual measured consumption. Unlike the **Power**
   number, it stays unknown until a report arrives and does not change merely
   because Home Assistant writes a new power setting.
-- **Mode** (select: `manual`/`auto`) — `manual` uses the shared target and power;
-  `auto` applies the stored schedule, using the shared target as its fallback.
-  Switching modes preserves settings and never deletes schedules.
+- **Schedule** (switch) — selects automatic scheduling when on and manual mode
+  when off. Turning it on with configured scenes replaces the stored scenes.
 - **Automatic power increase** (switch) — allows the firmware to increase
   configured power automatically. It works in either mode; it is not a
   heating-element on/off switch.
@@ -367,7 +463,7 @@ Heaters expose the controls of the vendor app as ordinary entities:
 - **Reset runtime** (button) — zeroes the runtime counter after cleaning the
   heating tube (the app warns to clean past ~1944 h).
 
-The heater does not report its active **Mode**. Like LED Auto Mode, it restores
+The heater does not report its active mode. Like the lamp's Schedule switch, it restores
 the last successfully commanded mode as **assumed**, without sending it to the
 heater. Until there's a saved successful command, or if a later failed write may
 have changed the mode, it shows `unknown`.
@@ -380,7 +476,9 @@ stay `unknown` until set from Home Assistant.
 The firmware-backed correction for [issue #57](https://github.com/TheMicDiet/chihiros-led-control/issues/57)
 removes the separate **Auto temperature** and **Auto power** numbers: both
 manual and auto writes affect one hardware setpoint pair. Update automations
-to use **Temperature** and **Power**, then select `auto` if needed. The existing
+to use **Temperature** and **Power**, then turn **Schedule** on if needed. The
+existing **Mode** select is replaced by the schedule switch; update automations
+that used it. The existing
 automatic-power switch keeps its unique ID, but its label and meaning are
 corrected. The unsupported heater firmware-version and LED schedule sensors are
 removed.
@@ -392,8 +490,16 @@ and `set_auto_mode`; `restore_power` restores the shared configured power.
 
 Every manual write — the **Temperature** and **Power** numbers — sends
 `switchToManual` plus the manual state frame, exactly like the vendor app, so
-setting a manual value leaves auto mode and moves the **Mode** select back to
-`manual`.
+setting a manual value leaves auto mode and turns the **Schedule** switch off.
+
+**Schedule** (switch) runs the heater's automatic mode with up to five scenes,
+like the app's heater automation: each scene (**Schedule 1–5: on / off /
+temperature** under *Configuration*) holds a period and a target of 10–35 °C;
+equal on and off times leave a scene unused. Outside every scene the heater
+uses the shared target. With at least one configured scene, turning the switch
+on deletes the stored scenes and writes the configured ones. With no scene
+configured, it only selects automatic mode and does not clear stored scenes.
+While on, a changed scene is written at once.
 
 ```yaml
 # heat to 26.5 °C (each write switches the heater to manual mode)
@@ -410,12 +516,10 @@ target:
 data:
   value: 800
 
-# run the heater on the schedule stored on the device
-service: select.select_option
+# run the heater's schedule
+service: switch.turn_on
 target:
-  entity_id: select.chihiros_heater_mode
-data:
-  option: auto
+  entity_id: switch.chihiros_heater_schedule
 ```
 
 The `Alarms` sensor is the automation hook for the device's fault flags — its
