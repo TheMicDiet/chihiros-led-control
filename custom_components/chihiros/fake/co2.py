@@ -7,9 +7,9 @@ from __future__ import annotations
 
 import asyncio
 import datetime
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
-from ..vendor.chihiros_led_control.protocol.co2 import validate_schedule_window
+from ..vendor.chihiros_led_control.protocol.co2 import Co2Window, validate_schedule_windows
 from .base import FakeBaseDevice
 
 
@@ -18,7 +18,7 @@ class FakeCo2Device(FakeBaseDevice):
 
     def __init__(self, device_info) -> None:
         super().__init__(device_info)
-        self.schedule: tuple[datetime.time, datetime.time] | None = None
+        self.schedule: tuple[Co2Window, ...] = ()
         self.last_clock_sync: datetime.datetime | None = None
 
     def add_schedule_interruption_callback(self, callback: Callable[[bool], None]) -> Callable[[], None]:
@@ -29,14 +29,13 @@ class FakeCo2Device(FakeBaseDevice):
         await asyncio.sleep(0)
         self.last_clock_sync = datetime.datetime.now()
 
-    async def set_schedule(self, start: datetime.time, end: datetime.time) -> None:
-        validate_schedule_window(start, end)
+    async def replace_schedule(self, windows: Sequence[Co2Window], *, disabled: Sequence[Co2Window] = ()) -> None:
+        validate_schedule_windows(windows)
+        schedule = tuple(
+            (datetime.time(start.hour, start.minute), datetime.time(end.hour, end.minute)) for start, end in windows
+        )
         await self.sync_clock()
-        self.schedule = start.replace(second=0, microsecond=0), end.replace(second=0, microsecond=0)
-
-    async def clear_schedule(self, start: datetime.time, end: datetime.time) -> None:
-        await self.sync_clock()
-        self.schedule = None
+        self.schedule = schedule
 
     async def query_status(self) -> None:
         """Do not publish status; the real controller has no readback."""

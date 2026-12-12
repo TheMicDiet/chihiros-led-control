@@ -6,8 +6,9 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .co2 import co2_times
+from .co2 import async_setup_co2_entities, co2_times
 from .const import DOMAIN
+from .models import Co2ChihirosData
 
 
 async def async_setup_entry(
@@ -16,5 +17,6 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up time entities for the configured Chihiros device."""
-    if entities := co2_times(hass.data[DOMAIN][entry.entry_id]):
-        async_add_entities(entities)
+    data = hass.data[DOMAIN][entry.entry_id]
+    if isinstance(data, Co2ChihirosData):
+        async_setup_co2_entities(data, entry, async_add_entities, co2_times)

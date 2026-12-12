@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import datetime
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, replace
 from typing import Any, TypedDict
 
 from bleak_retry_connector import BLEAK_RETRY_EXCEPTIONS
@@ -14,8 +15,12 @@ from homeassistant.components.bluetooth.passive_update_coordinator import (
 )
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.components.time import TimeEntity
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity import Entity
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later, async_track_time_change
 from homeassistant.helpers.storage import Store
 
@@ -26,7 +31,7 @@ from .models import Co2ChihirosData
 from .runtime import Co2ChihirosClient
 from .vendor.chihiros_led_control.exceptions import CharacteristicMissingError
 from .vendor.chihiros_led_control.models import Co2ControllerSpec
-from .vendor.chihiros_led_control.protocol.co2 import validate_schedule_window
+from .vendor.chihiros_led_control.protocol.co2 import CO2_MAX_WINDOWS, Co2Window, validate_schedule_window
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -36,17 +41,64 @@ CO2_RESYNC_RETRY = datetime.timedelta(minutes=15)
 _CO2_WRITE_ERRORS = (*BLEAK_RETRY_EXCEPTIONS, CharacteristicMissingError)
 _CO2_RESYNC_ERRORS = (*_CO2_WRITE_ERRORS, HomeAssistantError)
 
+_ROW_ENTITIES = (("switch", "co2_schedule"), ("time", "co2_start"), ("time", "co2_end"))
+_PRIMARY_ROW = 1
 
-class _StoredCo2Schedule(TypedDict):
+
+@dataclass(frozen=True)
+class Co2ScheduleRow:
+    """One local schedule window and its last known setting."""
+
+    start: datetime.time = datetime.time(9)
+    end: datetime.time = datetime.time(17)
+    enabled: bool | None = None
+
+    @property
+    def window(self) -> Co2Window:
+        """Return the two times to send to the device."""
+        return self.start, self.end
+
+
+class _StoredCo2Row(TypedDict):
     enabled: bool | None
     start: str
     end: str
+
+
+class _StoredSingleSchedule(_StoredCo2Row):
     needs_clear: bool
 
 
-def co2_schedule_store(hass: HomeAssistant, entry_id: str) -> Store[_StoredCo2Schedule]:
+class _StoredCo2Schedule(TypedDict):
+    rows: dict[str, _StoredCo2Row]
+    next_row: int
+    pending_clear: list[tuple[str, str]] | None
+
+
+def co2_schedule_store(hass: HomeAssistant, entry_id: str) -> Store[_StoredCo2Schedule | _StoredSingleSchedule]:
     """Store schedule intent independently of entity availability or registry state."""
     return Store(hass, 1, f"{DOMAIN}.co2_schedule.{entry_id}", atomic_writes=True)
+
+
+def co2_schedule_name(row_id: int) -> str:
+    """Name a schedule without renumbering existing rows after removal."""
+    return "CO2 schedule" if row_id == _PRIMARY_ROW else f"Schedule {row_id}"
+
+
+def _row_unique_id(address: str, suffix: str, row_id: int) -> str:
+    return chihiros_unique_id(address, suffix if row_id == _PRIMARY_ROW else f"{suffix}_{row_id}")
+
+
+def _restore_row(saved: _StoredCo2Row) -> Co2ScheduleRow:
+    return Co2ScheduleRow(
+        datetime.time.fromisoformat(saved["start"]),
+        datetime.time.fromisoformat(saved["end"]),
+        saved["enabled"],
+    )
+
+
+def _active_windows(rows: Mapping[int, Co2ScheduleRow]) -> tuple[Co2Window, ...]:
+    return tuple(row.window for row in rows.values() if row.enabled)
 
 
 class Co2Schedule:
@@ -61,11 +113,12 @@ class Co2Schedule:
         self._hass = coordinator.hass
         self._store = co2_schedule_store(self._hass, entry_id)
         self._lock = asyncio.Lock()
-        self._enabled: bool | None = None
-        self.start = datetime.time(9)
-        self.end = datetime.time(17)
-        self._needs_clear = False
+        self._rows = {_PRIMARY_ROW: Co2ScheduleRow()}
+        self._next_row = _PRIMARY_ROW + 1
+        self._pending_clear: tuple[Co2Window, ...] | None = None
+        self._interrupted: bool | None = None
         self._needs_replay = False
+        self._row_listeners: set[Callable[[int], None]] = set()
         self._closed = False
         self._was_available = False
         self._resync: asyncio.Task[None] | None = None
@@ -74,9 +127,20 @@ class Co2Schedule:
         self._unsubscribes = [client.add_schedule_interruption_callback(self._async_interrupted)]
 
     @property
-    def is_on(self) -> bool | None:
+    def rows(self) -> Mapping[int, Co2ScheduleRow]:
+        """Return the persisted windows in their display order."""
+        return self._rows
+
+    def is_on(self, row_id: int) -> bool | None:
         """Report the last known write, not the current valve position."""
-        return None if self._needs_clear else self._enabled
+        row = self._rows.get(row_id)
+        return None if row is None or self._pending_clear is not None else row.enabled
+
+    @callback
+    def async_listen_rows(self, listener: Callable[[int], None]) -> Callable[[], None]:
+        """Subscribe to newly created schedule rows."""
+        self._row_listeners.add(listener)
+        return lambda: self._row_listeners.discard(listener)
 
     @property
     def _available(self) -> bool:
@@ -90,12 +154,24 @@ class Co2Schedule:
         except (HomeAssistantError, KeyError, TypeError, ValueError):
             _LOGGER.warning("%s: Could not restore the CO2 schedule", self._coordinator.address, exc_info=True)
 
-    def _restore(self, saved: _StoredCo2Schedule) -> None:
-        start = datetime.time.fromisoformat(saved["start"])
-        end = datetime.time.fromisoformat(saved["end"])
-        self._enabled = saved["enabled"]
-        self.start, self.end = start, end
-        self._needs_clear = saved["needs_clear"]
+    def _restore(self, saved: _StoredCo2Schedule | _StoredSingleSchedule) -> None:
+        if "rows" not in saved:
+            row = _restore_row(saved)
+            if saved["needs_clear"]:
+                self._pending_clear = (row.window,)
+                row = replace(row, enabled=False)
+            self._rows = {_PRIMARY_ROW: row}
+            return
+
+        rows = {int(row_id): _restore_row(row) for row_id, row in saved["rows"].items()}
+        pending = saved["pending_clear"]
+        self._pending_clear = (
+            None
+            if pending is None
+            else tuple((datetime.time.fromisoformat(start), datetime.time.fromisoformat(end)) for start, end in pending)
+        )
+        self._next_row = saved["next_row"]
+        self._rows = rows
 
     @callback
     def async_start(self) -> None:
@@ -124,6 +200,12 @@ class Co2Schedule:
         if self._closed:
             raise HomeAssistantError("Chihiros device is unloading")
 
+    def _get_row(self, row_id: int) -> Co2ScheduleRow:
+        self._check_open()
+        if (row := self._rows.get(row_id)) is None:
+            raise HomeAssistantError("The CO2 schedule no longer exists")
+        return row
+
     @staticmethod
     def _validate_times(start: datetime.time, end: datetime.time) -> None:
         try:
@@ -131,61 +213,116 @@ class Co2Schedule:
         except ValueError as ex:
             raise HomeAssistantError(str(ex)) from ex
 
-    async def async_set_enabled(self, enabled: bool) -> None:
-        """Apply the latest pair while holding the same lock as time edits."""
+    async def async_add_schedule(self, start: datetime.time, end: datetime.time) -> None:
+        """Add a disabled row without changing the controller."""
+        start, end = datetime.time(start.hour, start.minute), datetime.time(end.hour, end.minute)
+        self._validate_times(start, end)
         async with self._lock:
             self._check_open()
-            if enabled:
-                self._validate_times(self.start, self.end)
-            await self._async_write(enabled, self.start, self.end)
+            if len(self._rows) >= CO2_MAX_WINDOWS:
+                raise HomeAssistantError(f"At most {CO2_MAX_WINDOWS} CO2 schedules can be configured")
+            row_id = self._next_row
+            self._next_row += 1
+            self._rows[row_id] = Co2ScheduleRow(start, end, False)
+            await self._async_save_state()
+            for listener in tuple(self._row_listeners):
+                listener(row_id)
 
-    async def async_set_time(self, value: datetime.time, *, is_start: bool) -> None:
-        """Edit one time and only write to hardware if the schedule is enabled."""
+    async def async_remove_schedule(self, row_id: int) -> None:
+        """Remove a row, clearing its hardware window if it was enabled."""
+        async with self._lock:
+            row = self._get_row(row_id)
+            rows = {key: value for key, value in self._rows.items() if key != row_id}
+            if row.enabled:
+                await self._async_write(rows, disabled=(row.window,))
+            else:
+                self._rows = rows
+                await self._async_save_state()
+            self._async_remove_row_entities(row_id)
+
+    @callback
+    def _async_remove_row_entities(self, row_id: int) -> None:
+        registry = er.async_get(self._hass)
+        for domain, suffix in _ROW_ENTITIES:
+            unique_id = _row_unique_id(self._coordinator.address, suffix, row_id)
+            if (entity_id := registry.async_get_entity_id(domain, DOMAIN, unique_id)) is not None:
+                registry.async_remove(entity_id)
+
+    async def async_set_enabled(self, row_id: int, enabled: bool) -> None:
+        """Replace the active windows while holding the same lock as time edits."""
+        async with self._lock:
+            row = self._get_row(row_id)
+            if self._pending_clear is not None:
+                if enabled:
+                    raise HomeAssistantError("Turn the CO2 schedule off to finish clearing it before enabling it")
+                await self._async_write(self._rows, disabled=self._pending_clear)
+                return
+            rows = {**self._rows, row_id: replace(row, enabled=enabled)}
+            await self._async_write(rows, disabled=() if enabled else (row.window,))
+
+    async def async_set_time(self, row_id: int, value: datetime.time, *, is_start: bool) -> None:
+        """Save a time locally without rewriting the active schedule."""
         value = datetime.time(value.hour, value.minute)
         async with self._lock:
-            self._check_open()
-            start, end = (value, self.end) if is_start else (self.start, value)
-            self._validate_times(start, end)
-            if self.is_on is True:
-                await self._async_write(True, start, end)
-            else:
-                self.start, self.end = start, end
-                await self._async_save_state()
+            row = self._get_row(row_id)
+            if row.enabled:
+                raise HomeAssistantError("Turn off this CO2 schedule before changing its times")
+            updated = replace(row, start=value) if is_start else replace(row, end=value)
+            self._validate_times(*updated.window)
+            self._rows[row_id] = updated
+            await self._async_save_state()
 
-    async def _async_write(self, enabled: bool, start: datetime.time, end: datetime.time) -> None:
-        """Write and record the result locked, including changes made by cleanup."""
-        previous = self._stored_state()
+    async def _async_write(self, rows: dict[int, Co2ScheduleRow], *, disabled: tuple[Co2Window, ...] = ()) -> None:
+        """Replace hardware windows and record success or cleanup while locked."""
+        previous_rows, previous_clear = self._rows, self._pending_clear
+        active = _active_windows(rows)
+        self._interrupted = None
         try:
-            write = self._client.set_schedule if enabled else self._client.clear_schedule
-            await write(start, end)
-        except _CO2_WRITE_ERRORS as ex:
+            await self._client.replace_schedule(active, disabled=disabled)
+        except (ValueError, *_CO2_WRITE_ERRORS) as ex:
             raise HomeAssistantError(f"Could not update the CO2 schedule of {self._client.name}: {ex}") from ex
         else:
-            self._enabled = enabled
-            self.start, self.end = start, end
-            self._needs_clear = False
+            self._rows = rows
+            self._pending_clear = None
             self._needs_replay = False
             self._async_reset_retry()
         finally:
-            if self._needs_clear:
-                self._async_schedule_retry()
-            if previous != self._stored_state():
+            if self._interrupted is not None:
+                self._record_interruption(active, disabled)
+            if previous_rows != self._rows or previous_clear != self._pending_clear:
                 await self._async_save_state()
 
     @callback
     def _async_interrupted(self, cleared: bool) -> None:
-        """Never automatically re-enable a schedule after a destructive failure."""
+        self._interrupted = cleared
+
+    def _record_interruption(self, active: tuple[Co2Window, ...], disabled: tuple[Co2Window, ...]) -> None:
+        """Disarm every row after a failed destructive write; never replay a partial set."""
+        self._rows = {row_id: replace(row, enabled=False) for row_id, row in self._rows.items()}
         self._needs_replay = False
-        self._needs_clear = not cleared
-        if cleared:
-            self._enabled = False
+        self._pending_clear = None if self._interrupted else (*active, *disabled)
+        if self._pending_clear is not None:
+            self._async_schedule_retry()
 
     def _stored_state(self) -> _StoredCo2Schedule:
+        pending = self._pending_clear
         return {
-            "enabled": self._enabled,
-            "start": self.start.isoformat(timespec="minutes"),
-            "end": self.end.isoformat(timespec="minutes"),
-            "needs_clear": self._needs_clear,
+            "rows": {
+                str(row_id): {
+                    "enabled": row.enabled,
+                    "start": row.start.isoformat(timespec="minutes"),
+                    "end": row.end.isoformat(timespec="minutes"),
+                }
+                for row_id, row in self._rows.items()
+            },
+            "next_row": self._next_row,
+            "pending_clear": (
+                None
+                if pending is None
+                else [
+                    (start.isoformat(timespec="minutes"), end.isoformat(timespec="minutes")) for start, end in pending
+                ]
+            ),
         }
 
     async def _async_save_state(self) -> None:
@@ -201,11 +338,14 @@ class Co2Schedule:
         if available and not was_available:
             # Availability is not a reboot signal. Replay only on profiles
             # known to lose their slots on reboot.
-            self._needs_replay = self._replay_on_availability and self.is_on is True
+            self._needs_replay = self._replay_on_availability and self._has_enabled_rows()
             self._async_request_resync()
 
+    def _has_enabled_rows(self) -> bool:
+        return any(row.enabled for row in self._rows.values())
+
     def _should_resync(self) -> bool:
-        return not self._closed and (self._enabled is True or self._needs_clear)
+        return not self._closed and (self._pending_clear is not None or self._has_enabled_rows())
 
     @callback
     def _async_request_resync(self, _now: datetime.datetime | None = None) -> None:
@@ -221,10 +361,7 @@ class Co2Schedule:
             async with self._lock:
                 if not self._should_resync():
                     return
-                if self._needs_clear or self._needs_replay:
-                    await self._async_write(not self._needs_clear, self.start, self.end)
-                else:
-                    await self._client.sync_clock()
+                await self._async_apply_resync()
         except _CO2_RESYNC_ERRORS as ex:
             _LOGGER.warning("%s: Could not re-sync the CO2 controller: %s", self._coordinator.address, ex)
             self._async_schedule_retry()
@@ -235,6 +372,14 @@ class Co2Schedule:
         # Availability may have returned while a clock-only update was in flight.
         if self._needs_replay:
             self._async_request_resync()
+
+    async def _async_apply_resync(self) -> None:
+        if self._pending_clear is not None:
+            await self._async_write(self._rows, disabled=self._pending_clear)
+        elif self._needs_replay:
+            await self._async_write(self._rows)
+        else:
+            await self._client.sync_clock()
 
     @callback
     def _async_schedule_retry(self) -> None:
@@ -265,18 +410,25 @@ class ChihirosCo2Entity(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoor
     _attr_should_poll = False
     _attr_assumed_state = True
 
-    def __init__(self, data: Co2ChihirosData, unique_id_suffix: str, name_suffix: str) -> None:
+    def __init__(self, data: Co2ChihirosData, row_id: int, unique_id_suffix: str, name_suffix: str) -> None:
         """Initialize the CO2 entity."""
         super().__init__(data.coordinator)
         self._schedule = data.co2_schedule
+        self._row_id = row_id
         self._attr_name = chihiros_entity_name(data.device, name_suffix)
-        self._attr_unique_id = chihiros_unique_id(data.coordinator.address, unique_id_suffix)
+        self._attr_unique_id = _row_unique_id(data.coordinator.address, unique_id_suffix, row_id)
         self._attr_device_info = chihiros_device_info(data.device, data.coordinator.address)
+
+    async def async_added_to_hass(self) -> None:
+        """Remove a registry entry if its row was deleted while entity setup was queued."""
+        await super().async_added_to_hass()
+        if self._row_id not in self._schedule.rows:
+            er.async_get(self.hass).async_remove(self.entity_id)
 
     @property
     def available(self) -> bool:
         """Return whether the device is reachable (or faked)."""
-        return self.coordinator.always_available or super().available
+        return self._row_id in self._schedule.rows and (self.coordinator.always_available or super().available)
 
 
 class ChihirosCo2ScheduleSwitch(ChihirosCo2Entity, SwitchEntity):
@@ -284,64 +436,80 @@ class ChihirosCo2ScheduleSwitch(ChihirosCo2Entity, SwitchEntity):
 
     _attr_icon = "mdi:molecule-co2"
 
-    def __init__(self, data: Co2ChihirosData) -> None:
+    def __init__(self, data: Co2ChihirosData, row_id: int) -> None:
         """Initialize the schedule switch."""
-        super().__init__(data, "co2_schedule", "CO2")
+        super().__init__(data, row_id, "co2_schedule", co2_schedule_name(row_id))
 
     @property
     def is_on(self) -> bool | None:
         """Return the assumed schedule setting, not the valve position."""
-        return self._schedule.is_on
+        return self._schedule.is_on(self._row_id)
 
     @property
-    def extra_state_attributes(self) -> dict[str, str]:
+    def extra_state_attributes(self) -> dict[str, str] | None:
         """Expose the schedule times for automations."""
+        if (row := self._schedule.rows.get(self._row_id)) is None:
+            return None
         return {
-            "on_time": self._schedule.start.isoformat(timespec="minutes"),
-            "off_time": self._schedule.end.isoformat(timespec="minutes"),
+            "on_time": row.start.isoformat(timespec="minutes"),
+            "off_time": row.end.isoformat(timespec="minutes"),
         }
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Write the daily on/off slots."""
-        await self._schedule.async_set_enabled(True)
+        await self._schedule.async_set_enabled(self._row_id, True)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Clear the daily on/off slots."""
-        await self._schedule.async_set_enabled(False)
+        await self._schedule.async_set_enabled(self._row_id, False)
 
 
 class ChihirosCo2Time(ChihirosCo2Entity, TimeEntity):
     """Daily valve opening or closing time."""
 
-    def __init__(self, data: Co2ChihirosData, *, is_start: bool) -> None:
+    def __init__(self, data: Co2ChihirosData, row_id: int, *, is_start: bool) -> None:
         """Initialize the schedule time."""
-        if is_start:
-            super().__init__(data, "co2_start", "CO2 on time")
-            self._attr_icon = "mdi:clock-start"
-        else:
-            super().__init__(data, "co2_end", "CO2 off time")
-            self._attr_icon = "mdi:clock-end"
+        label = "Start Time" if is_start else "End Time"
+        if row_id != _PRIMARY_ROW:
+            label = f"{co2_schedule_name(row_id)} {label}"
+        super().__init__(data, row_id, "co2_start" if is_start else "co2_end", label)
+        self._attr_icon = "mdi:clock-start" if is_start else "mdi:clock-end"
         self._is_start = is_start
 
     @property
-    def native_value(self) -> datetime.time:
+    def native_value(self) -> datetime.time | None:
         """Return the scheduled time."""
-        return self._schedule.start if self._is_start else self._schedule.end
+        if (row := self._schedule.rows.get(self._row_id)) is None:
+            return None
+        return row.start if self._is_start else row.end
 
     async def async_set_value(self, value: datetime.time) -> None:
-        """Store the time and rewrite the schedule while it is enabled."""
-        await self._schedule.async_set_time(value, is_start=self._is_start)
+        """Store the time while its schedule is off."""
+        await self._schedule.async_set_time(self._row_id, value, is_start=self._is_start)
 
 
-def co2_switches(data: object) -> list[SwitchEntity]:
-    """Return the CO2 switch for a CO2 controller entry."""
-    if isinstance(data, Co2ChihirosData):
-        return [ChihirosCo2ScheduleSwitch(data)]
-    return []
+def co2_switches(data: Co2ChihirosData, row_id: int) -> tuple[SwitchEntity, ...]:
+    """Create the switch for one CO2 schedule."""
+    return (ChihirosCo2ScheduleSwitch(data, row_id),)
 
 
-def co2_times(data: object) -> list[TimeEntity]:
-    """Return the CO2 schedule times for a CO2 controller entry."""
-    if isinstance(data, Co2ChihirosData):
-        return [ChihirosCo2Time(data, is_start=True), ChihirosCo2Time(data, is_start=False)]
-    return []
+def co2_times(data: Co2ChihirosData, row_id: int) -> tuple[TimeEntity, ...]:
+    """Create the start and end time entities for one CO2 schedule."""
+    return ChihirosCo2Time(data, row_id, is_start=True), ChihirosCo2Time(data, row_id, is_start=False)
+
+
+@callback
+def async_setup_co2_entities(
+    data: Co2ChihirosData,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+    factory: Callable[[Co2ChihirosData, int], Iterable[Entity]],
+) -> None:
+    """Expose the existing and future rows on a CO2 entity platform."""
+
+    @callback
+    def add_schedule(row_id: int) -> None:
+        async_add_entities(factory(data, row_id))
+
+    entry.async_on_unload(data.co2_schedule.async_listen_rows(add_schedule))
+    async_add_entities([entity for row_id in data.co2_schedule.rows for entity in factory(data, row_id)])

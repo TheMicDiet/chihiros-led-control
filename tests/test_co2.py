@@ -12,10 +12,12 @@ from chihiros_led_control.devices import ChihirosCo2Controller
 from chihiros_led_control.factory import create_device
 from chihiros_led_control.models import DeviceKind
 from chihiros_led_control.protocol.co2 import (
+    CO2_MAX_WINDOWS,
     CO2_SLOT_ON,
     create_reset_schedule_command,
     create_schedule_slot_command,
     create_schedule_window_command,
+    validate_schedule_windows,
 )
 from chihiros_led_control.registry import CO2_CONTROLLER
 from chihiros_led_control.testing import ScriptedBLEDevice, ScriptedTransport
@@ -73,6 +75,107 @@ def _payloads(transport: ScriptedTransport) -> list[tuple[int, list[int]]]:
     return [(frame[5], list(frame[6:-1])) for frame in transport.writes if frame[5] not in (4, 9)]
 
 
+@pytest.mark.unit
+def test_co2_window_validation_checks_overlap_and_limit_at_wire_precision() -> None:
+    """Forty windows fit, but nested windows and shared endpoint minutes do not."""
+    windows = [
+        (datetime.time(minute // 60, minute % 60), datetime.time((minute + 1) // 60, (minute + 1) % 60))
+        for minute in range(0, 80, 2)
+    ]
+    validate_schedule_windows(windows)
+    with pytest.raises(ValueError, match=str(CO2_MAX_WINDOWS)):
+        validate_schedule_windows([*windows, (datetime.time(2), datetime.time(3))])
+    with pytest.raises(ValueError, match="overlap"):
+        validate_schedule_windows(
+            [(datetime.time(10), datetime.time(11)), (datetime.time(9), datetime.time(10, 0, 59))]
+        )
+    with pytest.raises(ValueError, match="overlap"):
+        validate_schedule_windows([(datetime.time(8), datetime.time(12)), (datetime.time(9), datetime.time(10))])
+
+
+@pytest.mark.component
+async def test_co2_replace_schedule_orders_disabled_then_enabled_and_snapshots() -> None:
+    """Keep the original batch when a caller changes its input during a write."""
+    transport = ScriptedTransport(name="DYPCO2-test", realtime=False)
+    controller = _make_controller(transport)
+    windows = [(datetime.time(12), datetime.time(13)), (datetime.time(8), datetime.time(9))]
+    disabled = [(datetime.time(6), datetime.time(7))]
+    pause = transport.pause("write", mode=9)
+    task = asyncio.create_task(controller.replace_schedule(windows, disabled=disabled))
+    try:
+        await pause.wait()
+        windows.clear()
+        disabled.clear()
+        pause.release.set()
+        await task
+        assert _payloads(transport) == [
+            (5, [7, 255, 255]),
+            (22, [6, 0, 111]),
+            (22, [7, 0, 111]),
+            (1, [6, 0, 7, 0, 0]),
+            (22, [12, 0, 100]),
+            (22, [13, 0, 0]),
+            (1, [12, 0, 13, 0, 1]),
+            (22, [8, 0, 100]),
+            (22, [9, 0, 0]),
+            (1, [8, 0, 9, 0, 1]),
+        ]
+    finally:
+        await controller.disconnect()
+
+
+@pytest.mark.component
+async def test_co2_replace_empty_clears_table() -> None:
+    """An empty replacement clears the table without installing any timed points."""
+    transport = ScriptedTransport(name="DYPCO2-test", realtime=False)
+    controller = _make_controller(transport)
+    try:
+        await controller.replace_schedule(())
+        assert _payloads(transport) == [(5, [7, 255, 255])]
+    finally:
+        await controller.disconnect()
+
+
+@pytest.mark.component
+async def test_co2_multi_failure_clears_every_intended_window() -> None:
+    """Cleanup clears every attempted window after an incomplete replacement."""
+    transport = ScriptedTransport(name="DYPCO2-test", realtime=False)
+    transport.expect(0x5F, 1, [8, 0, 9, 0, 1], fail=True)
+    controller = _make_controller(transport)
+    try:
+        with pytest.raises(BleakError):
+            await controller.replace_schedule(
+                [(datetime.time(8), datetime.time(9)), (datetime.time(12), datetime.time(13))],
+                disabled=[(datetime.time(6), datetime.time(7))],
+            )
+        assert _payloads(transport)[-10:] == [
+            (5, [7, 255, 255]),
+            (22, [6, 0, 111]),
+            (22, [7, 0, 111]),
+            (1, [6, 0, 7, 0, 0]),
+            (22, [8, 0, 111]),
+            (22, [9, 0, 111]),
+            (1, [8, 0, 9, 0, 0]),
+            (22, [12, 0, 111]),
+            (22, [13, 0, 111]),
+            (1, [12, 0, 13, 0, 0]),
+        ]
+    finally:
+        await controller.disconnect()
+
+
+@pytest.mark.component
+async def test_co2_multi_invalid_schedule_has_no_io() -> None:
+    """Reject overlapping windows before connecting to the controller."""
+    transport = ScriptedTransport(name="DYPCO2-test", realtime=False)
+    controller = _make_controller(transport)
+    with pytest.raises(ValueError, match="overlap"):
+        await controller.replace_schedule(
+            [(datetime.time(8), datetime.time(10)), (datetime.time(10), datetime.time(11))]
+        )
+    assert transport.writes == []
+
+
 @pytest.mark.component
 async def test_co2_set_schedule_writes_window_after_both_slots() -> None:
     """A schedule write sends the enabled window after the timed points."""
@@ -120,7 +223,7 @@ async def test_co2_schedule_requires_same_day_order(start: datetime.time, end: d
     """Equal wire minutes and overnight windows are rejected before Bluetooth I/O."""
     transport = ScriptedTransport(name="DYPCO2-test", realtime=False)
     controller = _make_controller(transport)
-    with pytest.raises(ValueError, match="before off time"):
+    with pytest.raises(ValueError, match="Start Time must be before End Time"):
         await controller.set_schedule(start, end)
     assert transport.writes == []
 

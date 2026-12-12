@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 
 from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
@@ -64,33 +64,42 @@ class ChihirosCo2Controller(BaseChihirosDevice):
 
     async def set_schedule(self, start: datetime.time, end: datetime.time) -> None:
         """Open the valve daily at ``start`` and close it later the same day at ``end``."""
-        commands.validate_schedule_window(start, end)
-        await self._write_schedule(start, end, enabled=True)
+        await self.replace_schedule(((start, end),))
 
     async def clear_schedule(self, start: datetime.time, end: datetime.time) -> None:
         """Clear both timed output changes and disable the window."""
-        await self._write_schedule(start, end, enabled=False)
+        await self.replace_schedule((), disabled=((start, end),))
+
+    async def replace_schedule(
+        self, windows: Sequence[commands.Co2Window], *, disabled: Sequence[commands.Co2Window] = ()
+    ) -> None:
+        """Replace the complete schedule, explicitly disabling the supplied windows first."""
+        enabled_windows = tuple(windows)
+        disabled_windows = tuple(disabled)
+        commands.validate_schedule_windows(enabled_windows)
+        await self._write_schedule(enabled_windows, disabled_windows)
 
     async def query_status(self) -> None:
         """Do nothing: the controller has no status readback."""
 
-    def _schedule_frames(self, start: datetime.time, end: datetime.time, *, enabled: bool) -> list[bytes | bytearray]:
+    def _schedule_frames(self, windows: Sequence[commands.Co2Window], *, enabled: bool) -> Iterator[bytearray]:
         start_value, end_value = (
             (commands.CO2_SLOT_ON, commands.CO2_SLOT_OFF)
             if enabled
             else (commands.CO2_SLOT_EMPTY, commands.CO2_SLOT_EMPTY)
         )
-        return [
-            commands.create_reset_schedule_command(self.get_next_msg_id()),
-            commands.create_schedule_slot_command(self.get_next_msg_id(), start, start_value),
-            commands.create_schedule_slot_command(self.get_next_msg_id(), end, end_value),
-            commands.create_schedule_window_command(self.get_next_msg_id(), start, end, enabled=enabled),
-        ]
+        for start, end in windows:
+            yield commands.create_schedule_slot_command(self.get_next_msg_id(), start, start_value)
+            yield commands.create_schedule_slot_command(self.get_next_msg_id(), end, end_value)
+            yield commands.create_schedule_window_command(self.get_next_msg_id(), start, end, enabled=enabled)
 
-    async def _clear_partial_schedule(self, start: datetime.time, end: datetime.time) -> bool:
+    async def _clear_partial_schedule(self, windows: Sequence[commands.Co2Window]) -> bool:
         """Best-effort clear a possibly incomplete schedule."""
         try:
-            frames = self._schedule_frames(start, end, enabled=False)
+            frames = [
+                commands.create_reset_schedule_command(self.get_next_msg_id()),
+                *self._schedule_frames(windows, enabled=False),
+            ]
             boundary = WriteBoundary(0, lambda: None, self._connection_prelude, CO2_FRAME_DELAY)
             await self._send_command(frames, 3, notification_wait=0, boundary=boundary)
         except Exception:
@@ -98,9 +107,9 @@ class ChihirosCo2Controller(BaseChihirosDevice):
             return False
         return True
 
-    async def _finish_schedule_cleanup(self, start: datetime.time, end: datetime.time, failure: BaseException) -> None:
+    async def _finish_schedule_cleanup(self, windows: Sequence[commands.Co2Window], failure: BaseException) -> None:
         """Finish cleanup and notify subscribers even if cancellation recurs."""
-        cleanup = asyncio.create_task(self._clear_partial_schedule(start, end))
+        cleanup = asyncio.create_task(self._clear_partial_schedule(windows))
         cancelled = False
         while not cleanup.done():
             try:
@@ -118,7 +127,9 @@ class ChihirosCo2Controller(BaseChihirosDevice):
             except Exception:
                 self._logger.exception("Schedule interruption callback failed for %s", self.name)
 
-    async def _write_schedule(self, start: datetime.time, end: datetime.time, *, enabled: bool) -> None:
+    async def _write_schedule(
+        self, windows: tuple[commands.Co2Window, ...], disabled: tuple[commands.Co2Window, ...]
+    ) -> None:
         async with self._lock:
             started = False
 
@@ -126,13 +137,18 @@ class ChihirosCo2Controller(BaseChihirosDevice):
                 nonlocal started
                 started = True
 
-            frames = [self._clock_frame(), *self._schedule_frames(start, end, enabled=enabled)]
+            frames = [
+                self._clock_frame(),
+                commands.create_reset_schedule_command(self.get_next_msg_id()),
+                *self._schedule_frames(disabled, enabled=False),
+                *self._schedule_frames(windows, enabled=True),
+            ]
             boundary = WriteBoundary(1, before_reset, self._connection_prelude, CO2_FRAME_DELAY)
             try:
                 await self._send_command(frames, 3, notification_wait=0, boundary=boundary)
             except (Exception, asyncio.CancelledError) as ex:
                 if started:
-                    await self._finish_schedule_cleanup(start, end, ex)
+                    await self._finish_schedule_cleanup(disabled + windows, ex)
                 raise
 
 

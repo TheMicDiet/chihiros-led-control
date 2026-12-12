@@ -342,15 +342,20 @@ def co2_schedule(
     device_address: str,
     start: str,
     end: str,
-    disable: Annotated[bool, typer.Option("--disable", help="Clear the two timed slots.")] = False,
+    additional_times: Annotated[list[str] | None, typer.Argument()] = None,
+    disable: Annotated[bool, typer.Option("--disable", help="Clear the controller schedule.")] = False,
 ) -> None:
-    """Set a same-day CO2 window, or clear its supplied HH:MM slots."""
-    start_time = time(*_parse_clock(start))
-    end_time = time(*_parse_clock(end))
+    """Replace the daily CO2 schedule with one or more HH:MM pairs."""
+    if additional_times and len(additional_times) % 2:
+        raise typer.BadParameter("Each CO2 window requires a START and END time")
+    times = iter((start, end, *(additional_times or ())))
+    windows = [
+        (time(*_parse_clock(first)), time(*_parse_clock(last))) for first, last in zip(times, times, strict=True)
+    ]
     if disable:
-        _run_co2_func(device_address, lambda dev: dev.clear_schedule(start_time, end_time))
+        _run_co2_func(device_address, lambda dev: dev.replace_schedule((), disabled=windows))
     else:
-        _run_co2_func(device_address, lambda dev: dev.set_schedule(start_time, end_time))
+        _run_co2_func(device_address, lambda dev: dev.replace_schedule(windows))
 
 
 @co2_app.command("sync-clock")

@@ -1,8 +1,8 @@
 """CO2 controller command codec.
 
 The DYCO2, DYPCO2, and DYAPRCO2 share the official app's Classic CO2 schedule protocol.
-A full replacement clears the schedule, writes two timed points, then sends
-the app's window frame. Slot writes were also captured by chihiros-esphome:
+A full replacement clears the schedule, then writes two timed points and the
+app's window frame for each window. Slot writes were also captured by chihiros-esphome:
 
 * ``5a 01 08 00 <seq> 05 07 ff ff <crc>``: reset the schedule
 * ``5a 01 08 00 <seq> 16 <hour> <minute> <value> <crc>``: one schedule slot,
@@ -15,8 +15,13 @@ the app's window frame. Slot writes were also captured by chihiros-esphome:
 from __future__ import annotations
 
 import datetime
+from collections.abc import Sequence
+from itertools import pairwise
 
 from .frame import create_command_encoding
+
+Co2Window = tuple[datetime.time, datetime.time]
+CO2_MAX_WINDOWS = 40
 
 CO2_COMMAND_ID = 90
 CO2_MODE_COMMAND = 5
@@ -47,7 +52,20 @@ def create_schedule_slot_command(msg_id: tuple[int, int], at: datetime.time, val
 def validate_schedule_window(start: datetime.time, end: datetime.time) -> None:
     """Require the Classic app's start-before-end order at wire precision."""
     if (start.hour, start.minute) >= (end.hour, end.minute):
-        raise ValueError("CO2 on time must be before off time on the same day")
+        raise ValueError("Start Time must be before End Time on the same day")
+
+
+def validate_schedule_windows(windows: Sequence[Co2Window]) -> None:
+    """Validate enabled windows at the minute precision used by the controller."""
+    if len(windows) > CO2_MAX_WINDOWS:
+        raise ValueError(f"At most {CO2_MAX_WINDOWS} CO2 windows are allowed")
+    intervals = []
+    for start, end in windows:
+        validate_schedule_window(start, end)
+        intervals.append((start.hour * 60 + start.minute, end.hour * 60 + end.minute))
+    intervals.sort()
+    if any(start <= previous_end for (_, previous_end), (start, _) in pairwise(intervals)):
+        raise ValueError("CO2 windows must not overlap or share endpoints")
 
 
 def create_schedule_window_command(
@@ -59,11 +77,14 @@ def create_schedule_window_command(
 
 
 __all__ = [
+    "CO2_MAX_WINDOWS",
     "CO2_SLOT_EMPTY",
     "CO2_SLOT_OFF",
     "CO2_SLOT_ON",
+    "Co2Window",
     "create_reset_schedule_command",
     "create_schedule_slot_command",
     "create_schedule_window_command",
     "validate_schedule_window",
+    "validate_schedule_windows",
 ]

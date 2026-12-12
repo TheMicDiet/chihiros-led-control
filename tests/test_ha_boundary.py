@@ -737,10 +737,9 @@ async def test_fake_co2_schedule_through_device_picker(tmp_path: Path, address: 
             assert hass.states.is_state(switch, "unknown")
 
             await _call(hass, "time", "set_value", entity_id=start, time="12:30:00")
-            await _call(hass, "time", "set_value", entity_id=end, time="19:00:00")
+            await _call(hass, "time", "set_value", entity_id=end, time="18:45:00")
             await _call(hass, "switch", "turn_on", entity_id=switch)
             assert hass.states.is_state(switch, "on")
-            await _call(hass, "time", "set_value", entity_id=end, time="18:45:00")
 
             assert await hass.config_entries.async_reload(entry.entry_id)
             await hass.async_block_till_done()
@@ -780,7 +779,22 @@ async def test_co2_schedule_switch_writes_restores_and_resyncs(
     assert ha.states.is_state(switch, "on")
 
     ble.writes.clear()
+    for entity_id, value in ((start, "13:15:00"), (end, "18:45:00")):
+        with pytest.raises(HomeAssistantError, match="Turn off this CO2 schedule"):
+            await _call(ha, "time", "set_value", entity_id=entity_id, time=value)
+    assert ha.states.is_state(switch, "on")
+    assert ha.states.is_state(start, "12:30:00")
+    assert ha.states.is_state(end, "19:00:00")
+    assert ble.writes == []
+
+    await _call(ha, "switch", "turn_off", entity_id=switch)
+    assert _payloads(ble, 22) == ["0c 1e 6f", "13 00 6f"]
+    ble.writes.clear()
     await _call(ha, "time", "set_value", entity_id=end, time="18:45:00")
+    assert ha.states.is_state(switch, "off")
+    assert ha.states.is_state(end, "18:45:00")
+    assert ble.writes == []
+    await _call(ha, "switch", "turn_on", entity_id=switch)
     assert _payloads(ble, 22) == ["0c 1e 64", "12 2d 00"]
     assert _payloads(ble, 1) == ["0c 1e 12 2d 01"]
 
@@ -806,10 +820,79 @@ async def test_co2_schedule_switch_writes_restores_and_resyncs(
     assert ha.states.is_state(switch, "off")
     ble.writes.clear()
     for invalid_start in ("18:45:00", "21:00:00"):
-        with pytest.raises(HomeAssistantError, match="before off time"):
+        with pytest.raises(HomeAssistantError, match="Start Time must be before End Time"):
             await _call(ha, "time", "set_value", entity_id=start, time=invalid_start)
     assert ha.states.is_state(start, "12:30:00")
     assert ble.writes == []
+
+
+async def _co2_options_form(ha: HomeAssistant, entry: ConfigEntry, step: str) -> str:
+    options = ha.config_entries.options
+    menu = await options.async_init(entry.entry_id)
+    assert menu["type"] is FlowResultType.MENU
+    form = await options.async_configure(menu["flow_id"], {"next_step_id": step})
+    assert form["type"] is FlowResultType.FORM
+    assert form["step_id"] == step
+    return form["flow_id"]
+
+
+async def _add_co2_window(ha: HomeAssistant, entry: ConfigEntry, start: str, end: str) -> None:
+    flow_id = await _co2_options_form(ha, entry, "co2_add_schedule")
+    result = await ha.config_entries.options.async_configure(flow_id, {"start": start, "end": end})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await ha.async_block_till_done()
+
+
+async def test_co2_manage_multiple_schedule_rows(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Migrate a single window, add nonoverlapping rows, and remove one without losing another."""
+    ble = ScriptedResponder()
+    proxy.advertise(CO2, "DYPCO2-test", ble)
+    entry = await _add_device(ha, CO2)
+    first = _entity(ha, entry, "switch", "co2_schedule")
+    saved = Store(ha, 1, f"{DOMAIN}.co2_schedule.{entry.entry_id}", atomic_writes=True)
+    await saved.async_save({"enabled": True, "start": "09:00", "end": "11:00", "needs_clear": False})
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert ha.states.is_state(first, "on")
+    assert _payloads(ble, 22) == ["09 00 64", "0b 00 00"]
+
+    ble.writes.clear()
+    await _add_co2_window(ha, entry, "11:00:00", "14:00:00")
+    second = _entity(ha, entry, "switch", "co2_schedule_2")
+    second_start = _entity(ha, entry, "time", "co2_start_2")
+    second_end = _entity(ha, entry, "time", "co2_end_2")
+    assert ha.states.is_state(second, "off")
+    assert ha.states.is_state(second_start, "11:00:00")
+    assert ha.states.is_state(second_end, "14:00:00")
+    with pytest.raises(HomeAssistantError, match="must not overlap or share endpoints"):
+        await _call(ha, "switch", "turn_on", entity_id=second)
+    assert ha.states.is_state(second, "off")
+    assert ble.writes == []
+
+    await _call(ha, "time", "set_value", entity_id=second_start, time="13:00:00")
+    await _call(ha, "switch", "turn_on", entity_id=second)
+    assert _payloads(ble, 5) == ["07 ff ff"]
+    assert _payloads(ble, 22) == ["09 00 64", "0b 00 00", "0d 00 64", "0e 00 00"]
+    assert ha.states.is_state(second, "on")
+
+    ble.writes.clear()
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert ha.states.is_state(first, "on")
+    assert ha.states.is_state(second, "on")
+    assert _payloads(ble, 5) == ["07 ff ff"]
+    assert _payloads(ble, 22) == ["09 00 64", "0b 00 00", "0d 00 64", "0e 00 00"]
+
+    ble.writes.clear()
+    flow_id = await _co2_options_form(ha, entry, "co2_remove_schedule")
+    result = await ha.config_entries.options.async_configure(flow_id, {"row_id": "1"})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert ha.states.get(first) is None
+    assert er.async_get(ha).async_get_entity_id("switch", DOMAIN, f"{entry.unique_id}_co2_schedule") is None
+    assert ha.states.is_state(second, "on")
+    assert _payloads(ble, 5) == ["07 ff ff"]
+    assert _payloads(ble, 22) == ["09 00 6f", "0b 00 6f", "0d 00 64", "0e 00 00"]
 
 
 @pytest.mark.parametrize(("prefix", "replays"), [("DYPCO2", True), ("DYCO2", False)])
@@ -903,12 +986,15 @@ async def test_co2_unload_cancels_inflight_startup_replay(ha: HomeAssistant, pro
 
 
 async def test_co2_interrupted_replay_restores_pending_clear(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """If replay and cleanup both fail, clear across reload instead of replaying again."""
+    """A failed second window and failed cleanup disarm both rows and retry only clearing."""
     ble = ScriptedResponder()
     proxy.advertise(CO2, "DYPCO2-test", ble)
     entry = await _add_device(ha, CO2)
     switch = _entity(ha, entry, "switch", "co2_schedule")
     await _call(ha, "switch", "turn_on", entity_id=switch)
+    await _add_co2_window(ha, entry, "19:00:00", "21:15:00")
+    second = _entity(ha, entry, "switch", "co2_schedule_2")
+    await _call(ha, "switch", "turn_on", entity_id=second)
     ble.writes.clear()
     clear_available = False
 
@@ -917,11 +1003,12 @@ async def test_co2_interrupted_replay_restores_pending_clear(ha: HomeAssistant, 
             raise BleakError("cleanup unavailable")
         return []
 
-    ble.expect(90, 22, [17, 0, 0x00], fail=True)
-    ble.expect(90, 22, [9, 0, 0x6F], respond=write_empty)
+    ble.expect(90, 22, [21, 15, 0x00], fail=True)
+    ble.expect(90, 22, [19, 0, 0x6F], respond=write_empty)
     assert await ha.config_entries.async_reload(entry.entry_id)
     await ha.async_block_till_done(wait_background_tasks=True)
     assert ha.states.is_state(switch, "unknown")
+    assert ha.states.is_state(second, "unknown")
     assert "09 00 64" in _payloads(ble, 22)
 
     clear_available = True
@@ -929,8 +1016,9 @@ async def test_co2_interrupted_replay_restores_pending_clear(ha: HomeAssistant, 
     assert await ha.config_entries.async_reload(entry.entry_id)
     await ha.async_block_till_done(wait_background_tasks=True)
     assert ha.states.is_state(switch, "off")
-    assert _payloads(ble, 22) == ["09 00 6f", "11 00 6f"]
-    assert _payloads(ble, 1) == ["09 00 11 00 00"]
+    assert ha.states.is_state(second, "off")
+    assert _payloads(ble, 22) == ["09 00 6f", "11 00 6f", "13 00 6f", "15 0f 6f"]
+    assert _payloads(ble, 1) == ["09 00 11 00 00", "13 00 15 0f 00"]
 
 
 async def test_co2_failed_clock_write_preserves_enabled_schedule(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
@@ -954,8 +1042,8 @@ async def test_co2_failed_clock_write_preserves_enabled_schedule(ha: HomeAssista
 
     ble.expect(90, 9, respond=fail_clock)
     ble.writes.clear()
-    with pytest.raises(HomeAssistantError):
-        await _call(ha, "time", "set_value", entity_id=end, time="18:45:00")
+    with pytest.raises(HomeAssistantError, match="clock unavailable"):
+        await _call(ha, "switch", "turn_off", entity_id=switch)
     assert ha.states.is_state(switch, "on")
     assert ha.states.is_state(start, "12:30:00")
     assert ha.states.is_state(end, "19:00:00")

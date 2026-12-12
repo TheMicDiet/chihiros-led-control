@@ -13,7 +13,11 @@ from homeassistant.components.bluetooth import (
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlowWithReload
 from homeassistant.const import CONF_ADDRESS, CONF_NAME
 from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import selector
 
+from .co2 import co2_schedule_name
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .discovery import ChihirosDiscovery, discovery_title
 from .dosing import (
@@ -29,7 +33,7 @@ from .dosing import (
 )
 from .fake import iter_enabled_fake_devices
 from .master_slave_services import async_mirror_pump_to_stirrer
-from .models import DosingChihirosData, StirrerChihirosData
+from .models import Co2ChihirosData, DosingChihirosData, StirrerChihirosData
 from .stirrer import is_stirrer_capable, set_stirrer_pre_run_entities_enabled
 from .vendor.chihiros_led_control import (
     ChihirosDevice,
@@ -282,11 +286,76 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
         data = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id)
         if data is None:
             return self.async_abort(reason="not_loaded")
+        if isinstance(data, Co2ChihirosData):
+            return await self.async_step_co2()
         if isinstance(data, DosingChihirosData):
             return self._pump_count_step(data, user_input)
         if isinstance(data, StirrerChihirosData):
             return await self._async_stirrer_step(data, user_input)
         return self.async_abort(reason="no_options")
+
+    async def async_step_co2(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Choose a CO2 schedule operation."""
+        data = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id)
+        if not isinstance(data, Co2ChihirosData):
+            return self.async_abort(reason="not_loaded")
+        options = ["co2_add_schedule"]
+        if data.co2_schedule.rows:
+            options.append("co2_remove_schedule")
+        return self.async_show_menu(step_id="co2", menu_options=options)
+
+    async def async_step_co2_add_schedule(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Add a disabled CO2 schedule."""
+        data = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id)
+        if not isinstance(data, Co2ChihirosData):
+            return self.async_abort(reason="not_loaded")
+        errors = {}
+        placeholders = None
+        if user_input is not None:
+            try:
+                await data.co2_schedule.async_add_schedule(cv.time(user_input["start"]), cv.time(user_input["end"]))
+            except HomeAssistantError as err:
+                errors["base"] = "schedule_error"
+                placeholders = {"error": str(err)}
+            else:
+                return self.async_create_entry(title="", data=self.config_entry.options)
+        return self.async_show_form(
+            step_id="co2_add_schedule",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("start"): selector.TimeSelector(),
+                    vol.Required("end"): selector.TimeSelector(),
+                }
+            ),
+            errors=errors,
+            description_placeholders=placeholders,
+        )
+
+    async def async_step_co2_remove_schedule(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Remove the selected CO2 schedule and its controls."""
+        data = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id)
+        if not isinstance(data, Co2ChihirosData):
+            return self.async_abort(reason="not_loaded")
+        errors = {}
+        placeholders = None
+        if user_input is not None:
+            try:
+                await data.co2_schedule.async_remove_schedule(int(user_input["row_id"]))
+            except HomeAssistantError as err:
+                errors["base"] = "schedule_error"
+                placeholders = {"error": str(err)}
+            else:
+                return self.async_create_entry(title="", data=self.config_entry.options)
+        choices = {
+            str(row_id): f"{co2_schedule_name(row_id)} ({row.start:%H:%M}–{row.end:%H:%M})"
+            for row_id, row in data.co2_schedule.rows.items()
+        }
+        return self.async_show_form(
+            step_id="co2_remove_schedule",
+            data_schema=vol.Schema({vol.Required("row_id"): vol.In(choices)}),
+            errors=errors,
+            description_placeholders=placeholders,
+        )
 
     def _pump_count_step(self, data: DosingChihirosData, user_input: dict[str, Any] | None) -> ConfigFlowResult:
         """Handle the dosing-pump channel-count form.

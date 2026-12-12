@@ -130,6 +130,35 @@ def test_co2_schedule_writes_daily_slots(
     assert not peripheral.ble.is_connected
 
 
+@pytest.mark.parametrize(
+    ("extra", "start_value", "end_value", "enabled"),
+    [([], 100, 0, 1), (["--disable"], 111, 111, 0)],
+)
+def test_co2_schedule_multiple_windows(extra: list[str], start_value: int, end_value: int, enabled: int) -> None:
+    """A CLI replacement clears the table once and encodes both windows."""
+    peripheral = BluetoothPeripheral("DYPCO2-test")
+    result = RUNNER.invoke(
+        app, ["co2", "schedule", ADDRESS, "08:00", "09:00", "12:00", "13:00", *extra], obj=peripheral.access
+    )
+    assert result.exit_code == 0, result.output or result.exception
+    assert [(frame[5], list(frame[6:-1])) for frame in peripheral.ble.writes[2:]] == [
+        (5, [7, 255, 255]),
+        (22, [8, 0, start_value]),
+        (22, [9, 0, end_value]),
+        (1, [8, 0, 9, 0, enabled]),
+        (22, [12, 0, start_value]),
+        (22, [13, 0, end_value]),
+        (1, [12, 0, 13, 0, enabled]),
+    ]
+
+
+def test_co2_schedule_rejects_unpaired_time() -> None:
+    """Reject an incomplete window without needing a Bluetooth device."""
+    result = RUNNER.invoke(app, ["co2", "schedule", ADDRESS, "08:00", "09:00", "12:00"])
+    assert result.exit_code == 2
+    assert "START and END" in unstyle(result.output)
+
+
 def test_co2_sync_clock_does_not_change_schedule() -> None:
     """Clock synchronization writes no schedule frames."""
     peripheral = BluetoothPeripheral("DYPCO2-test")
@@ -145,7 +174,7 @@ def test_co2_schedule_rejects_invalid_times(start: str, end: str) -> None:
     peripheral = BluetoothPeripheral("DYPCO2-test")
     result = RUNNER.invoke(app, ["co2", "schedule", ADDRESS, start, end], obj=peripheral.access)
     assert result.exit_code == 2
-    assert "before off time on the same day" in unstyle(result.output)
+    assert "Start Time must be before End Time on the same day" in unstyle(result.output)
     assert peripheral.ble.writes == []
     assert not peripheral.ble.is_connected
 

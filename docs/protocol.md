@@ -901,11 +901,13 @@ commands; no `DYCO2` firmware or physical unit was tested.
 
 The btsnoop-derived [chihiros-esphome bridge](https://github.com/BartdeJonge/chihiros-esphome)
 reports that a replacement can actuate the valve. A replacement writes the
-clock, clears the slots, writes both points, and sends the Classic window
-frame. Disabling clears the slots and sends the disabled window frame.
-An interrupted replacement is retried as a batch; if it still fails after
-reset may have reached the device, cleanup clears both slots and sends
-the disabled window frame. Failed cleanup leaves the schedule uncertain.
+clock and clears the table once, then writes both points and the Classic
+window frame for every enabled window. When disabling a window, the
+replacement also sends its disabled points and window frame before
+reprogramming the remaining windows. An interrupted replacement is retried
+as a batch. If it still fails after the reset may have reached the device,
+cleanup clears the table and disables every attempted window. Failed
+cleanup leaves the schedule uncertain.
 
 **Version-3 firmware:** The DYPCO2 and DYAPRCO2 application images differ
 only in Bluetooth name setup. Their BLE receiver accepts `5A` and `A5`
@@ -921,10 +923,11 @@ or valve test.
 
 **App parity scope:** My Chihiros Android 2.8.59 emits `5F/01` after the two
 points and requires start to precede end on the same day. Home Assistant
-and the CLI also enforce that order and replace a single window; the app
-can edit multiple windows. Both version-3 images support midnight wrap
-and accept `A5/14` temporary open, close, and cancel, but the app maps
-DYPCO2 to the Classic screen and does not expose the APRO override there.
+and the CLI enforce the same rule and reject overlaps or shared endpoints
+between enabled windows. The implementation caps the schedule at 40 windows.
+Both version-3 images support midnight wrap and accept `A5/14` temporary
+open, close, and cancel. The app maps DYPCO2 to the Classic screen, which
+does not expose the APRO override.
 The integration and CLI support daily schedules, not temporary overrides.
 `DYNCO2` and `DYNSCO2` use a different linked-light protocol and are not
 supported.

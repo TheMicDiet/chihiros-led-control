@@ -143,10 +143,11 @@ Other entities still have legacy behavior:
 - LED mode changes, incremental schedule edits, and full replacements share a
   device lock. Only successful full replacements retain reconnect replay
   authority; an incremental edit relinquishes it before writing.
-- CO2 stores the assumed schedule per config entry. The entry serializes
-  recovery with user writes: first or renewed Bluetooth availability replays
-  an enabled schedule only for profiles with known volatile slots. Pending
-  clears take precedence, and daily clock sync never changes the slots.
+- CO2 stores all windows per config entry. Time edits are local and require
+  the window to be off. Enabling or disabling a window replaces the complete
+  enabled set under the same lock used for recovery. First or renewed
+  availability replays that set only on profiles with known volatile slots.
+  Pending clears take precedence; routine clock sync never changes slots.
 - Heater and stirrer controls commit local setpoints after successful writes.
   Start/stop and paired stirrer settings share the same channel lock. A failed
   or cancelled BLE batch can still have partially changed physical state.
