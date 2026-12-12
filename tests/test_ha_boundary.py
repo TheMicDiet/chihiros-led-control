@@ -7,8 +7,10 @@ import json
 import os
 import socket
 from collections.abc import AsyncIterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
+from threading import Event as ThreadEvent
 
 import pytest
 
@@ -21,12 +23,13 @@ from homeassistant.components.bluetooth import async_register_scanner  # noqa: E
 from homeassistant.components.repairs import repairs_flow_manager  # noqa: E402
 from homeassistant.config_entries import SOURCE_USER, ConfigEntries, ConfigEntry, ConfigEntryState  # noqa: E402
 from homeassistant.const import CONF_ADDRESS  # noqa: E402
-from homeassistant.core import HomeAssistant  # noqa: E402
+from homeassistant.core import HomeAssistant, callback  # noqa: E402
 from homeassistant.core_config import async_process_ha_core_config  # noqa: E402
 from homeassistant.data_entry_flow import FlowResultType, InvalidData  # noqa: E402
 from homeassistant.exceptions import HomeAssistantError  # noqa: E402
 from homeassistant.helpers import entity_registry as er  # noqa: E402
 from homeassistant.helpers import issue_registry as ir  # noqa: E402
+from homeassistant.helpers.event import async_track_state_change_event  # noqa: E402
 from homeassistant.helpers.storage import Store  # noqa: E402
 from homeassistant.loader import async_setup as setup_loader  # noqa: E402
 from homeassistant.setup import async_setup_component  # noqa: E402
@@ -1136,6 +1139,151 @@ async def test_co2_failed_journal_save_keeps_existing_schedule(ha: HomeAssistant
     await _call(ha, "switch", "turn_off", entity_id=switch)
     assert ha.states.is_state(switch, "off")
     assert _payloads(ble, 22) == ["09 00 6f", "11 00 6f"]
+
+
+@pytest.mark.parametrize("unreadable", [None, "{", '{"version": 1, "data": {}}'], ids=["read-error", "json", "schema"])
+async def test_co2_unreadable_journal_keeps_entry_unloaded(
+    ha: HomeAssistant, proxy: PeripheralProxy, unreadable: str | None
+) -> None:
+    """Do not publish editable defaults or replace a journal that cannot be read."""
+    ble = ScriptedResponder()
+    proxy.advertise(CO2, "DYPCO2-test", ble)
+    entry = await _add_device(ha, CO2)
+    key = f"{DOMAIN}.co2_schedule.{entry.entry_id}"
+    await Store(ha, 1, key, atomic_writes=True).async_save(
+        {
+            "rows": {"1": {"enabled": False, "start": "09:00", "end": "11:00"}},
+            "next_row": 2,
+            "pending_clear": [("09:00", "11:00")],
+        }
+    )
+    path = Path(ha.config.path(".storage", key))
+    backup = path.with_suffix(".backup")
+    path.rename(backup)
+    if unreadable is None:
+        path.mkdir()
+    else:
+        path.write_text(unreadable)
+
+    await ha.config_entries.async_reload(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert ble.writes == []
+    menu = await ha.config_entries.options.async_init(entry.entry_id)
+    assert menu["type"] is FlowResultType.ABORT
+    assert menu["reason"] == "not_loaded"
+    if unreadable is None:
+        path.rmdir()
+    else:
+        assert path.read_text() == unreadable
+    backup.replace(path)
+
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert ha.states.is_state(_entity(ha, entry, "switch", "co2_schedule"), "off")
+    assert _payloads(ble, 22) == ["09 00 6f", "0b 00 6f"]
+
+
+async def test_co2_failed_final_save_does_not_publish_enabled(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """If the hardware write cannot be committed, automations see unknown, never on."""
+    ble = ScriptedResponder()
+    proxy.advertise(CO2, "DYPCO2-test", ble)
+    entry = await _add_device(ha, CO2)
+    switch = _entity(ha, entry, "switch", "co2_schedule")
+    await _call(ha, "switch", "turn_off", entity_id=switch)
+    states = []
+
+    @callback
+    def track_state(event) -> None:
+        states.append(event.data["new_state"].state)
+
+    unsubscribe = async_track_state_change_event(ha, switch, track_state)
+    pause = proxy.pause_write(CO2, 1)
+    write = asyncio.create_task(ha.services.async_call("switch", "turn_on", {"entity_id": switch}, blocking=True))
+    path = Path(ha.config.path(".storage", f"{DOMAIN}.co2_schedule.{entry.entry_id}"))
+    backup = path.with_suffix(".backup")
+    try:
+        try:
+            await pause.wait(timeout=2)
+            path.rename(backup)
+            path.mkdir()
+        finally:
+            pause.release.set()
+        with pytest.raises(HomeAssistantError, match="Could not save the CO2 schedule"):
+            await write
+        await ha.async_block_till_done()
+        assert states == ["unknown"]
+        assert ha.states.is_state(switch, "unknown")
+    finally:
+        unsubscribe()
+        if path.is_dir():
+            path.rmdir()
+            backup.rename(path)
+
+
+class _PauseFirstExecutorJob(ThreadPoolExecutor):
+    """Gate one disk job while letting other executor work proceed."""
+
+    def __init__(self) -> None:
+        """Create a one-shot gate for the first job."""
+        super().__init__()
+        self.submitted = asyncio.Event()
+        self.release = ThreadEvent()
+
+    def submit(self, fn, /, *args, **kwargs):
+        """Signal that the real job has been queued."""
+        if self.submitted.is_set():
+            return super().submit(fn, *args, **kwargs)
+        self.submitted.set()
+
+        def run():
+            if not self.release.wait(5):
+                raise TimeoutError("Disk write was not released")
+            return fn(*args, **kwargs)
+
+        return super().submit(run)
+
+
+async def test_co2_add_row_during_unload_registers_it_only_on_next_setup(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Persist an in-flight addition without adding entities to unloaded platforms."""
+    proxy.advertise(CO2, "DYCO2-test", ScriptedResponder())
+    entry = await _add_device(ha, CO2)
+    first = _entity(ha, entry, "switch", "co2_schedule")
+    flow_id = await _co2_options_form(ha, entry, "co2_add_schedule")
+    await ha.async_block_till_done()
+    unloaded = asyncio.Event()
+
+    @callback
+    def track_unload(event) -> None:
+        state = event.data["new_state"]
+        if state is None or state.state == "unavailable":
+            unloaded.set()
+
+    # Each HA test owns its event loop, which shuts down this executor.
+    executor = _PauseFirstExecutorJob()
+    ha.loop.set_default_executor(executor)
+    unsubscribe = async_track_state_change_event(ha, first, track_unload)
+    async with asyncio.TaskGroup() as tasks:
+        add = tasks.create_task(
+            ha.config_entries.options.async_configure(flow_id, {"start": "19:00:00", "end": "21:00:00"})
+        )
+        try:
+            await asyncio.wait_for(executor.submitted.wait(), timeout=2)
+            unload = tasks.create_task(ha.config_entries.async_unload(entry.entry_id))
+            await asyncio.wait_for(unloaded.wait(), timeout=2)
+        finally:
+            executor.release.set()
+            unsubscribe()
+    assert add.result()["type"] is FlowResultType.CREATE_ENTRY
+    assert unload.result()
+    await ha.async_block_till_done()
+    assert er.async_get(ha).async_get_entity_id("switch", DOMAIN, f"{entry.unique_id}_co2_schedule_2") is None
+
+    assert await ha.config_entries.async_setup(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.is_state(_entity(ha, entry, "switch", "co2_schedule_2"), "off")
+    assert ha.states.is_state(_entity(ha, entry, "time", "co2_start_2"), "19:00:00")
 
 
 async def test_co2_failed_clock_write_preserves_enabled_schedule(ha: HomeAssistant, proxy: PeripheralProxy) -> None:

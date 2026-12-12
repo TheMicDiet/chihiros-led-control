@@ -444,8 +444,10 @@ every 15 minutes.
 
 If Home Assistant stops or loses Bluetooth during a schedule replacement,
 it clears an uncertain schedule rather than replaying it. The switches are
-unknown while clearing is pending. Re-enable the desired windows after
-clearing completes.
+ unknown while clearing is pending. Re-enable the desired windows after
+ clearing completes. If Home Assistant cannot read the saved schedule, it
+ leaves the controller untouched and retries loading the entry instead of
+ offering editable defaults.
 
 Home Assistant cannot see schedules written in the vendor app and replaces
 them when it writes a schedule. If the controller loses its schedule and
