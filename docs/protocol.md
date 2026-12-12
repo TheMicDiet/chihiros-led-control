@@ -885,22 +885,24 @@ display unit and protection limit remain locally tracked settings.
 
 ### CO2 Controller (DYPCO2)
 
-The CO2 Controller PRO uses standard `0x5a` framing. It runs two timed
-output changes and has no known schedule readback. The original slot writes
-were verified on a physical `DYPCO2`: the valve closed and reopened at the
-written times. The evidence below is for `DYPCO2` only.
+An authenticated My Chihiros `device/info` lookup for `DYPCO2` returned
+`device_type: Co2Generator`. The app maps that type to `ChihirosCo2`, its
+Classic CO2 controller. The original `0x5a` slot writes were verified on a
+physical Pro: the valve closed and reopened at the written times.
 
 | Command ID | Mode | Parameters | Meaning |
 | ---: | ---: | --- | --- |
 | `90` | `5` | `[7, 255, 255]` | Clear the existing schedule slots |
 | `90` | `22` / `0x16` | `[hour, minute, value]` | Schedule a valve opening (`0x64`) or closing (`0x00`); `0x6f` marks the slot unused |
+| `95` / `0x5f` | `1` | `[start_hour, start_minute, end_hour, end_minute, enabled]` | Set the window state after both slot writes: `1` enabled, `0` disabled |
 
 The btsnoop-derived [chihiros-esphome bridge](https://github.com/BartdeJonge/chihiros-esphome)
 reports that a replacement can actuate the valve. A replacement writes the
-clock, clears the slots, then writes both points. Disabling writes `0x6f` in
-both slots. An interrupted replacement is retried as a batch; if it still
-fails after reset may have reached the device, the driver attempts to clear
-both slots. Failed cleanup leaves the device schedule uncertain.
+clock, clears the slots, writes both points, and sends the Classic window
+frame. Disabling clears the slots and sends the disabled window frame.
+An interrupted replacement is retried as a batch; if it still fails after
+reset may have reached the device, cleanup clears both slots and sends
+the disabled window frame. Failed cleanup leaves the schedule uncertain.
 
 The controller can lose its clock on a power cut. The bridge's RTC-only
 sequence uses the normal `5A/04 [01]` connection request and a `5A/09` clock
@@ -909,15 +911,13 @@ a full connect-and-program sequence; the original Pro hardware check used
 one clock write and verified the timed transitions. Neither that check nor
 the bridge establishes slot retention across a power cut.
 
-**App parity scope:** My Chihiros Android 2.8.59 has offline or selection
-entries for `DYCO2`, `DYAPRCO2`, `DYNCO2`, and `DYNSCO2`. No `DYPCO2`
-mapping was found in the recovered device tables or object pool. The
-Legacy/APRO controller page writes an extra `5F/01` window frame; APRO
-also has timed overrides. The New/Smart models have a separate linked-master
-protocol. None of those paths establishes that the Pro needs those commands,
-rejects overnight times, or supports schedule readback. The Pro implementation
-keeps to the single schedule pair and RTC operations supported by the evidence
-above.
+**App parity scope:** My Chihiros Android 2.8.59 emits `5F/01` after the
+two points and requires start to precede end on the same day. The window
+frame is not a poll; its effect on Pro firmware has not been tested on
+hardware. Home Assistant and the CLI replace a single window and may
+reset it; the app can also edit a list of windows and toggle one without
+resetting the whole schedule. The Pro does not use the APRO override or
+the New/Smart linked-master protocol.
 
 ## Decompiler Notes
 

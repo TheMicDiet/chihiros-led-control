@@ -25,6 +25,7 @@ from .entity import chihiros_device_info, chihiros_entity_name, chihiros_unique_
 from .models import Co2ChihirosData
 from .runtime import Co2ChihirosClient
 from .vendor.chihiros_led_control.exceptions import CharacteristicMissingError
+from .vendor.chihiros_led_control.protocol.co2 import validate_schedule_window
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -88,7 +89,6 @@ class Co2Schedule:
     def _restore(self, saved: _StoredCo2Schedule) -> None:
         start = datetime.time.fromisoformat(saved["start"])
         end = datetime.time.fromisoformat(saved["end"])
-        self._validate_times(start, end)
         self._enabled = saved["enabled"]
         self.start, self.end = start, end
         self._needs_clear = saved["needs_clear"]
@@ -122,13 +122,17 @@ class Co2Schedule:
 
     @staticmethod
     def _validate_times(start: datetime.time, end: datetime.time) -> None:
-        if start == end:
-            raise HomeAssistantError("CO2 on and off time must differ")
+        try:
+            validate_schedule_window(start, end)
+        except ValueError as ex:
+            raise HomeAssistantError(str(ex)) from ex
 
     async def async_set_enabled(self, enabled: bool) -> None:
         """Apply the latest pair while holding the same lock as time edits."""
         async with self._lock:
             self._check_open()
+            if enabled:
+                self._validate_times(self.start, self.end)
             await self._async_write(enabled, self.start, self.end)
 
     async def async_set_time(self, value: datetime.time, *, is_start: bool) -> None:

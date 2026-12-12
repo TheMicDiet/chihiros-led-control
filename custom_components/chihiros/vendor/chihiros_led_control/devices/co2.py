@@ -63,31 +63,34 @@ class ChihirosCo2Controller(BaseChihirosDevice):
             await self._send_command(self._clock_frame(), 3, notification_wait=0)
 
     async def set_schedule(self, start: datetime.time, end: datetime.time) -> None:
-        """Open the valve daily at ``start`` and close it at ``end``."""
-        if start.replace(second=0, microsecond=0) == end.replace(second=0, microsecond=0):
-            raise ValueError("CO2 start and end time must differ")
-        await self._write_slots(start, commands.CO2_SLOT_ON, end, commands.CO2_SLOT_OFF)
+        """Open the valve daily at ``start`` and close it later the same day at ``end``."""
+        commands.validate_schedule_window(start, end)
+        await self._write_schedule(start, end, enabled=True)
 
     async def clear_schedule(self, start: datetime.time, end: datetime.time) -> None:
-        """Clear both timed output changes."""
-        await self._write_slots(start, commands.CO2_SLOT_EMPTY, end, commands.CO2_SLOT_EMPTY)
+        """Clear both timed output changes and disable the window."""
+        await self._write_schedule(start, end, enabled=False)
 
     async def query_status(self) -> None:
         """Do nothing: the controller has no status readback."""
 
-    def _slot_frames(
-        self, start: datetime.time, start_value: int, end: datetime.time, end_value: int
-    ) -> list[bytes | bytearray]:
+    def _schedule_frames(self, start: datetime.time, end: datetime.time, *, enabled: bool) -> list[bytes | bytearray]:
+        start_value, end_value = (
+            (commands.CO2_SLOT_ON, commands.CO2_SLOT_OFF)
+            if enabled
+            else (commands.CO2_SLOT_EMPTY, commands.CO2_SLOT_EMPTY)
+        )
         return [
             commands.create_reset_schedule_command(self.get_next_msg_id()),
             commands.create_schedule_slot_command(self.get_next_msg_id(), start, start_value),
             commands.create_schedule_slot_command(self.get_next_msg_id(), end, end_value),
+            commands.create_schedule_window_command(self.get_next_msg_id(), start, end, enabled=enabled),
         ]
 
     async def _clear_partial_schedule(self, start: datetime.time, end: datetime.time) -> bool:
         """Best-effort clear a possibly incomplete schedule."""
         try:
-            frames = self._slot_frames(start, commands.CO2_SLOT_EMPTY, end, commands.CO2_SLOT_EMPTY)
+            frames = self._schedule_frames(start, end, enabled=False)
             boundary = WriteBoundary(0, lambda: None, self._connection_prelude, CO2_FRAME_DELAY)
             await self._send_command(frames, 3, notification_wait=0, boundary=boundary)
         except Exception:
@@ -115,7 +118,7 @@ class ChihirosCo2Controller(BaseChihirosDevice):
             except Exception:
                 self._logger.exception("Schedule interruption callback failed for %s", self.name)
 
-    async def _write_slots(self, start: datetime.time, start_value: int, end: datetime.time, end_value: int) -> None:
+    async def _write_schedule(self, start: datetime.time, end: datetime.time, *, enabled: bool) -> None:
         async with self._lock:
             started = False
 
@@ -123,7 +126,7 @@ class ChihirosCo2Controller(BaseChihirosDevice):
                 nonlocal started
                 started = True
 
-            frames = [self._clock_frame(), *self._slot_frames(start, start_value, end, end_value)]
+            frames = [self._clock_frame(), *self._schedule_frames(start, end, enabled=enabled)]
             boundary = WriteBoundary(1, before_reset, self._connection_prelude, CO2_FRAME_DELAY)
             try:
                 await self._send_command(frames, 3, notification_wait=0, boundary=boundary)

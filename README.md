@@ -410,8 +410,9 @@ alarms (`insufficient_water`, `power_too_low`, `water_overheat`,
 
 ### CO2 controller (DYPCO2)
 
-The CO2 controller opens its solenoid from a daily schedule stored on the
-device. Home Assistant drives it by rewriting that schedule:
+The CO2 Controller Pro opens its solenoid from a daily schedule stored on the
+device. Home Assistant manages one same-day window: the on time must be
+before the off time, as in the official app.
 
 - **CO2** (switch) — on writes the daily schedule; off clears both timed
   slots.

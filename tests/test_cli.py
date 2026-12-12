@@ -109,18 +109,19 @@ def test_cli_rejects_wrong_family() -> None:
 
 
 @pytest.mark.parametrize(
-    ("extra_args", "values"),
-    [([], (0x64, 0x00)), (["--disable"], (0x6F, 0x6F))],
+    ("extra_args", "values", "enabled"),
+    [([], (0x64, 0x00), 1), (["--disable"], (0x6F, 0x6F), 0)],
 )
-def test_co2_schedule_writes_daily_slots(extra_args: list[str], values: tuple[int, int]) -> None:
+def test_co2_schedule_writes_daily_slots(extra_args: list[str], values: tuple[int, int], enabled: int) -> None:
     """Both setting and disabling preserve the supplied slot times."""
     peripheral = BluetoothPeripheral("DYPCO2-test")
     result = RUNNER.invoke(app, ["co2", "schedule", ADDRESS, "08:45", "17:15", *extra_args], obj=peripheral.access)
     assert result.exit_code == 0, result.output or result.exception
-    assert [(frame[5], list(frame[6:-1])) for frame in peripheral.ble.writes if frame[5] not in (4, 9)] == [
-        (5, [7, 255, 255]),
-        (22, [8, 45, values[0]]),
-        (22, [17, 15, values[1]]),
+    assert [(frame[0], frame[5], list(frame[6:-1])) for frame in peripheral.ble.writes[2:]] == [
+        (0x5A, 5, [7, 255, 255]),
+        (0x5A, 22, [8, 45, values[0]]),
+        (0x5A, 22, [17, 15, values[1]]),
+        (0x5F, 1, [8, 45, 17, 15, enabled]),
     ]
     assert [frame[5] for frame in peripheral.ble.writes[:2]] == [4, 9]
     assert not peripheral.ble.is_connected
@@ -135,12 +136,13 @@ def test_co2_sync_clock_does_not_change_schedule() -> None:
     assert not peripheral.ble.is_connected
 
 
-def test_co2_schedule_rejects_equal_times() -> None:
+@pytest.mark.parametrize(("start", "end"), [("09:00", "09:00"), ("21:00", "06:00")])
+def test_co2_schedule_rejects_invalid_times(start: str, end: str) -> None:
     """The driver validation becomes a CLI parameter error without writes."""
     peripheral = BluetoothPeripheral("DYPCO2-test")
-    result = RUNNER.invoke(app, ["co2", "schedule", ADDRESS, "09:00", "09:00"], obj=peripheral.access)
+    result = RUNNER.invoke(app, ["co2", "schedule", ADDRESS, start, end], obj=peripheral.access)
     assert result.exit_code == 2
-    assert "start and end time must differ" in unstyle(result.output)
+    assert "before off time on the same day" in unstyle(result.output)
     assert peripheral.ble.writes == []
     assert not peripheral.ble.is_connected
 

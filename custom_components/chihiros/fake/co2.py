@@ -9,6 +9,7 @@ import asyncio
 import datetime
 from collections.abc import Callable
 
+from ..vendor.chihiros_led_control.protocol.co2 import validate_schedule_window
 from .base import FakeBaseDevice
 
 
@@ -29,12 +30,9 @@ class FakeCo2Device(FakeBaseDevice):
         self.last_clock_sync = datetime.datetime.now()
 
     async def set_schedule(self, start: datetime.time, end: datetime.time) -> None:
-        start = start.replace(second=0, microsecond=0)
-        end = end.replace(second=0, microsecond=0)
-        if start == end:
-            raise ValueError("CO2 start and end time must differ")
+        validate_schedule_window(start, end)
         await self.sync_clock()
-        self.schedule = start, end
+        self.schedule = start.replace(second=0, microsecond=0), end.replace(second=0, microsecond=0)
 
     async def clear_schedule(self, start: datetime.time, end: datetime.time) -> None:
         await self.sync_clock()

@@ -15,6 +15,7 @@ from chihiros_led_control.protocol.co2 import (
     CO2_SLOT_ON,
     create_reset_schedule_command,
     create_schedule_slot_command,
+    create_schedule_window_command,
 )
 from chihiros_led_control.registry import CO2_CONTROLLER
 from chihiros_led_control.testing import ScriptedBLEDevice, ScriptedTransport
@@ -50,6 +51,14 @@ def test_co2_frames_match_reference_implementation() -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(("enabled", "suffix"), [(True, "01 0d"), (False, "00 0c")])
+def test_co2_window_frame_matches_app(enabled: bool, suffix: str) -> None:
+    """The Classic window frame uses its own header and carries both times."""
+    frame = create_schedule_window_command((0, 4), datetime.time(8), datetime.time(10), enabled=enabled)
+    assert frame == bytes.fromhex(f"5f 01 0a 00 04 01 08 00 0a 00 {suffix}")
+
+
+@pytest.mark.unit
 def test_co2_rejects_unknown_slot_value() -> None:
     """Only the on, off and empty slot values are encoded."""
     with pytest.raises(ValueError):
@@ -66,43 +75,61 @@ def _payloads(transport: ScriptedTransport) -> list[tuple[int, list[int]]]:
 
 
 @pytest.mark.component
-async def test_co2_set_schedule_writes_reset_then_on_and_off_slots() -> None:
-    """A schedule write authenticates, syncs the clock and writes both slots."""
+async def test_co2_set_schedule_writes_window_after_both_slots() -> None:
+    """A schedule write sends the enabled window after the timed points."""
     transport = ScriptedTransport(name="DYPCO2-test", realtime=False)
     controller = _make_controller(transport)
     try:
         await controller.set_schedule(datetime.time(8, 45), datetime.time(17, 15))
         assert [frame[5] for frame in transport.writes[:2]] == [4, 9]
-        assert _payloads(transport) == [(5, [7, 255, 255]), (22, [8, 45, 0x64]), (22, [17, 15, 0x00])]
+        assert _payloads(transport) == [
+            (5, [7, 255, 255]),
+            (22, [8, 45, 0x64]),
+            (22, [17, 15, 0x00]),
+            (1, [8, 45, 17, 15, 1]),
+        ]
     finally:
         await controller.disconnect()
 
 
 @pytest.mark.component
 async def test_co2_clear_schedule_marks_slots_unused() -> None:
-    """Disabling keeps the slot times but marks both slots empty."""
+    """Disabling clears both timed points and sends the disabled window."""
     transport = ScriptedTransport(name="DYPCO2-test", realtime=False)
     controller = _make_controller(transport)
     try:
         await controller.clear_schedule(datetime.time(8, 45), datetime.time(17, 15))
-        assert _payloads(transport) == [(5, [7, 255, 255]), (22, [8, 45, 0x6F]), (22, [17, 15, 0x6F])]
+        assert _payloads(transport) == [
+            (5, [7, 255, 255]),
+            (22, [8, 45, 0x6F]),
+            (22, [17, 15, 0x6F]),
+            (1, [8, 45, 17, 15, 0]),
+        ]
     finally:
         await controller.disconnect()
 
 
 @pytest.mark.unit
-async def test_co2_schedule_requires_distinct_times() -> None:
-    """Equal on and off times are rejected before anything is sent."""
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        (datetime.time(9), datetime.time(9, 0, 59)),
+        (datetime.time(21), datetime.time(6)),
+    ],
+)
+async def test_co2_schedule_requires_same_day_order(start: datetime.time, end: datetime.time) -> None:
+    """Equal wire minutes and overnight windows are rejected before Bluetooth I/O."""
     transport = ScriptedTransport(name="DYPCO2-test", realtime=False)
     controller = _make_controller(transport)
-    with pytest.raises(ValueError):
-        await controller.set_schedule(datetime.time(9, 0), datetime.time(9, 0))
+    with pytest.raises(ValueError, match="before off time"):
+        await controller.set_schedule(start, end)
     assert transport.writes == []
 
 
 @pytest.mark.component
-async def test_co2_retries_entire_batch_after_off_slot_failure() -> None:
-    """An incomplete ON/OFF pair is retried from clock and reset."""
+@pytest.mark.parametrize(("header", "mode", "payload"), [(0x5A, 22, [17, 15, 0]), (0x5F, 1, [8, 45, 17, 15, 1])])
+async def test_co2_retries_entire_batch_after_write_failure(header: int, mode: int, payload: list[int]) -> None:
+    """Failure in either the OFF point or the final window frame retries the entire schedule."""
     transport = ScriptedTransport(name="DYPCO2-test", realtime=False)
     controller = _make_controller(transport)
     failures = 0
@@ -111,23 +138,20 @@ async def test_co2_retries_entire_batch_after_off_slot_failure() -> None:
         nonlocal failures
         failures += 1
         if failures == 1:
-            raise BleakError("OFF failed")
+            raise BleakError("schedule write failed")
         return ()
 
-    transport.expect(0x5A, 0x16, [17, 15, 0], respond=fail_once)
+    transport.expect(header, mode, payload, respond=fail_once)
     interruptions: list[bool] = []
     controller.add_schedule_interruption_callback(interruptions.append)
     try:
         await controller.set_schedule(datetime.time(8, 45), datetime.time(17, 15))
-        assert [frame[5] for frame in transport.writes] == [4, 9, 5, 22, 22, 4, 9, 5, 22, 22]
-        assert _payloads(transport) == [
-            (5, [7, 255, 255]),
-            (22, [8, 45, 100]),
-            (22, [17, 15, 0]),
-            (5, [7, 255, 255]),
-            (22, [8, 45, 100]),
-            (22, [17, 15, 0]),
-        ]
+        schedule = [(5, [7, 255, 255]), (22, [8, 45, 100]), (22, [17, 15, 0]), (1, [8, 45, 17, 15, 1])]
+        partial = schedule if mode == 1 else schedule[:-1]
+        assert _payloads(transport) == partial + schedule
+        first_attempt = [4, 9, *(cmd for cmd, _ in partial)]
+        second_attempt = [4, 9, *(cmd for cmd, _ in schedule)]
+        assert [frame[5] for frame in transport.writes] == first_attempt + second_attempt
         assert interruptions == []
     finally:
         await controller.disconnect()
@@ -135,16 +159,21 @@ async def test_co2_retries_entire_batch_after_off_slot_failure() -> None:
 
 @pytest.mark.component
 async def test_co2_exhausted_failure_clears_partial_schedule() -> None:
-    """Exhaustion after reset sends a fresh reset and two EMPTY slots."""
+    """Exhaustion on the final window frame clears and disables the incomplete schedule."""
     transport = ScriptedTransport(name="DYPCO2-test", realtime=False)
-    transport.expect(0x5A, 0x16, [17, 15, 0], fail=True)
+    transport.expect(0x5F, 1, [8, 45, 17, 15, 1], fail=True)
     controller = _make_controller(transport)
     interruptions: list[bool] = []
     controller.add_schedule_interruption_callback(interruptions.append)
     try:
         with pytest.raises(BleakError):
             await controller.set_schedule(datetime.time(8, 45), datetime.time(17, 15))
-        assert _payloads(transport)[-3:] == [(5, [7, 255, 255]), (22, [8, 45, 111]), (22, [17, 15, 111])]
+        assert _payloads(transport)[-4:] == [
+            (5, [7, 255, 255]),
+            (22, [8, 45, 111]),
+            (22, [17, 15, 111]),
+            (1, [8, 45, 17, 15, 0]),
+        ]
         assert interruptions == [True]
     finally:
         await controller.disconnect()
@@ -244,7 +273,12 @@ async def test_co2_cancelled_replacement_shields_cleanup() -> None:
         reset_pause.release.set()
         with pytest.raises(asyncio.CancelledError):
             await task
-        assert _payloads(transport)[-3:] == [(5, [7, 255, 255]), (22, [8, 45, 111]), (22, [17, 15, 111])]
+        assert _payloads(transport)[-4:] == [
+            (5, [7, 255, 255]),
+            (22, [8, 45, 111]),
+            (22, [17, 15, 111]),
+            (1, [8, 45, 17, 15, 0]),
+        ]
         assert interruptions == [True]
     finally:
         await controller.disconnect()

@@ -344,7 +344,7 @@ def co2_schedule(
     end: str,
     disable: Annotated[bool, typer.Option("--disable", help="Clear the two timed slots.")] = False,
 ) -> None:
-    """Set a daily CO2 schedule, or clear its supplied HH:MM slots."""
+    """Set a same-day CO2 window, or clear its supplied HH:MM slots."""
     start_time = time(*_parse_clock(start))
     end_time = time(*_parse_clock(end))
     if disable:

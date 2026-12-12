@@ -770,11 +770,13 @@ async def test_co2_schedule_switch_writes_restores_and_resyncs(ha: HomeAssistant
     await _call(ha, "switch", "turn_on", entity_id=switch)
     assert _payloads(ble, 5) == ["07 ff ff"]
     assert _payloads(ble, 22) == ["0c 1e 64", "13 00 00"]
+    assert _payloads(ble, 1) == ["0c 1e 13 00 01"]
     assert ha.states.is_state(switch, "on")
 
     ble.writes.clear()
     await _call(ha, "time", "set_value", entity_id=end, time="18:45:00")
     assert _payloads(ble, 22) == ["0c 1e 64", "12 2d 00"]
+    assert _payloads(ble, 1) == ["0c 1e 12 2d 01"]
 
     ble.writes.clear()
     assert await ha.config_entries.async_reload(entry.entry_id)
@@ -791,13 +793,19 @@ async def test_co2_schedule_switch_writes_restores_and_resyncs(ha: HomeAssistant
     assert len(_payloads(ble, 9)) == 1
     assert _payloads(ble, 5) == []
     assert _payloads(ble, 22) == []
+    assert _payloads(ble, 1) == []
 
     ble.writes.clear()
     await _call(ha, "switch", "turn_off", entity_id=switch)
     assert _payloads(ble, 22) == ["0c 1e 6f", "12 2d 6f"]
+    assert _payloads(ble, 1) == ["0c 1e 12 2d 00"]
     assert ha.states.is_state(switch, "off")
-    with pytest.raises(HomeAssistantError, match="must differ"):
-        await _call(ha, "time", "set_value", entity_id=start, time="18:45:00")
+    ble.writes.clear()
+    for invalid_start in ("18:45:00", "21:00:00"):
+        with pytest.raises(HomeAssistantError, match="before off time"):
+            await _call(ha, "time", "set_value", entity_id=start, time=invalid_start)
+    assert ha.states.is_state(start, "12:30:00")
+    assert ble.writes == []
 
 
 async def test_co2_time_edit_during_turn_off_stays_off(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
@@ -881,6 +889,7 @@ async def test_co2_interrupted_write_restores_pending_clear(ha: HomeAssistant, p
         await asyncio.sleep(0.1)
     assert ha.states.is_state(switch, "off")
     assert _payloads(ble, 22) == ["09 00 6f", "11 00 6f"]
+    assert _payloads(ble, 1) == ["09 00 11 00 00"]
 
 
 async def test_co2_failed_clock_write_preserves_enabled_schedule(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
