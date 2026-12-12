@@ -54,13 +54,17 @@ class ChihirosCo2Controller(BaseChihirosDevice):
         """Authenticate without implicitly writing the clock."""
         return [create_command_encoding(90, 4, self.get_next_msg_id(), [1])]
 
-    def _clock_frame(self) -> bytearray:
-        return create_command_encoding(90, 9, self.get_next_msg_id(), self._encode_device_timestamp())
+    def _clock_frame(self, message_id: tuple[int, int]) -> bytes:
+        return bytes(create_command_encoding(90, 9, message_id, self._encode_device_timestamp()))
 
     async def sync_clock(self) -> None:
         """Synchronize the controller clock without modifying its schedule."""
         async with self._lock:
-            await self._send_command(self._clock_frame(), 3, notification_wait=0)
+            message_id = self.get_next_msg_id()
+            boundary = WriteBoundary(
+                0, lambda: None, self._connection_prelude, CO2_FRAME_DELAY, lambda: self._clock_frame(message_id)
+            )
+            await self._send_command([], 3, notification_wait=0, boundary=boundary)
 
     async def set_schedule(self, start: datetime.time, end: datetime.time) -> None:
         """Open the valve daily at ``start`` and close it later the same day at ``end``."""
@@ -137,13 +141,15 @@ class ChihirosCo2Controller(BaseChihirosDevice):
                 nonlocal started
                 started = True
 
+            clock_id = self.get_next_msg_id()
             frames = [
-                self._clock_frame(),
                 commands.create_reset_schedule_command(self.get_next_msg_id()),
                 *self._schedule_frames(disabled, enabled=False),
                 *self._schedule_frames(windows, enabled=True),
             ]
-            boundary = WriteBoundary(1, before_reset, self._connection_prelude, CO2_FRAME_DELAY)
+            boundary = WriteBoundary(
+                0, before_reset, self._connection_prelude, CO2_FRAME_DELAY, lambda: self._clock_frame(clock_id)
+            )
             try:
                 await self._send_command(frames, 3, notification_wait=0, boundary=boundary)
             except (Exception, asyncio.CancelledError) as ex:

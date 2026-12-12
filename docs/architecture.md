@@ -97,10 +97,12 @@ Lite replay batches, CO2 schedule writes, and mode uncertainty tracking,
 implement `ScheduleTransport.send` (see `chihiros_led_control.transport`): accept the
 optional `boundary=None` keyword.
 When provided, use `boundary.prelude` instead of the usual prelude on every new
-connection for this batch. After local checks, call `boundary.before_write()`
-synchronously just before submitting `frames[boundary.index]` on each attempt.
-The zero-based index excludes prelude frames. Apply `boundary.write_delay`
-when set for the batch. Do not notify while queued or connecting. This
+connection for this batch. If `boundary.attempt_prefix` is set, call it once per
+attempt after connecting and write its frame before the batch, even if the
+batch is otherwise empty. Apply `boundary.write_delay` when set. After local
+checks, call `boundary.before_write()` synchronously just before submitting
+`frames[boundary.index]` on each attempt. The zero-based index excludes
+prelude and prefix frames. Do not notify while queued or connecting. This
 preserves replay for unrelated operations and lets the driver
 distinguish a pre-submission error from an ambiguous write. The built-in BLE and
 scripted transports implement this contract.
@@ -145,9 +147,11 @@ Other entities still have legacy behavior:
   authority; an incremental edit relinquishes it before writing.
 - CO2 stores all windows per config entry. Time edits are local and require
   the window to be off. Enabling or disabling a window replaces the complete
-  enabled set under the same lock used for recovery. First or renewed
-  availability replays that set only on profiles with known volatile slots.
-  Pending clears take precedence; routine clock sync never changes slots.
+  enabled set under the same lock used for recovery. Before writing, Home
+  Assistant records which windows may need clearing if it stops mid-update.
+  First or renewed availability replays the enabled set only on profiles
+  with known volatile slots. Pending clears take precedence; routine clock
+  sync never changes slots.
 - Heater and stirrer controls commit local setpoints after successful writes.
   Start/stop and paired stirrer settings share the same channel lock. A failed
   or cancelled BLE batch can still have partially changed physical state.

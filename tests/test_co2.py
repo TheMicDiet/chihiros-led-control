@@ -77,14 +77,16 @@ def _payloads(transport: ScriptedTransport) -> list[tuple[int, list[int]]]:
 
 @pytest.mark.unit
 def test_co2_window_validation_checks_overlap_and_limit_at_wire_precision() -> None:
-    """Forty windows fit, but nested windows and shared endpoint minutes do not."""
+    """The maximum fits, but one more, nested windows and shared endpoints do not."""
     windows = [
         (datetime.time(minute // 60, minute % 60), datetime.time((minute + 1) // 60, (minute + 1) % 60))
-        for minute in range(0, 80, 2)
+        for minute in range(0, 2 * CO2_MAX_WINDOWS, 2)
     ]
     validate_schedule_windows(windows)
+    minute = 2 * CO2_MAX_WINDOWS
+    extra = (datetime.time(minute // 60, minute % 60), datetime.time((minute + 1) // 60, (minute + 1) % 60))
     with pytest.raises(ValueError, match=str(CO2_MAX_WINDOWS)):
-        validate_schedule_windows([*windows, (datetime.time(2), datetime.time(3))])
+        validate_schedule_windows([*windows, extra])
     with pytest.raises(ValueError, match="overlap"):
         validate_schedule_windows(
             [(datetime.time(10), datetime.time(11)), (datetime.time(9), datetime.time(10, 0, 59))]
@@ -388,13 +390,87 @@ async def test_co2_cancelled_replacement_shields_cleanup() -> None:
 
 @pytest.mark.component
 async def test_co2_clock_sync_on_cold_and_reused_connection() -> None:
-    """Every clock sync writes an RTC frame without resetting the schedule."""
+    """Every clock sync writes the current RTC without resetting the schedule."""
     transport = ScriptedTransport(name="DYPCO2-test", realtime=False)
-    controller = _make_controller(transport)
+    now = datetime.datetime(2026, 1, 5, 12, 0, 1)
+    device = ScriptedBLEDevice(transport.name, transport.address)
+    controller = ChihirosCo2Controller(
+        device,
+        CO2_CONTROLLER,
+        transport=transport,
+        clock=lambda: now,  # type: ignore[arg-type]
+    )
     try:
         await controller.sync_clock()
+        now += datetime.timedelta(seconds=30)
         await controller.sync_clock()
         assert [frame[5] for frame in transport.writes] == [4, 9, 9]
+        assert [frame[6:-1] for frame in transport.writes[1:]] == [
+            bytes([26, 1, 1, 12, 0, 1]),
+            bytes([26, 1, 1, 12, 0, 31]),
+        ]
         assert transport.connections == 1
+    finally:
+        await controller.disconnect()
+
+
+@pytest.mark.component
+async def test_co2_schedule_refreshes_clock_on_reused_connection() -> None:
+    """Schedule writes use the current time even when already connected."""
+    transport = ScriptedTransport(name="DYPCO2-test", realtime=False)
+    now = datetime.datetime(2026, 1, 5, 12, 0, 0)
+    device = ScriptedBLEDevice(transport.name, transport.address)
+    controller = ChihirosCo2Controller(
+        device,
+        CO2_CONTROLLER,
+        transport=transport,
+        clock=lambda: now,  # type: ignore[arg-type]
+    )
+    try:
+        await controller.sync_clock()
+        now += datetime.timedelta(minutes=1)
+        await controller.set_schedule(datetime.time(8), datetime.time(9))
+        clocks = [frame[6:-1] for frame in transport.writes if frame[5] == 9]
+        assert clocks == [bytes([26, 1, 1, 12, 0, 0]), bytes([26, 1, 1, 12, 1, 0])]
+        assert transport.connections == 1
+    finally:
+        await controller.disconnect()
+
+
+@pytest.mark.component
+@pytest.mark.parametrize("schedule", [False, True])
+async def test_co2_clock_is_created_after_connection_and_on_retry(schedule: bool) -> None:
+    """A connection delay and a failed write cannot leave an RTC frame stale."""
+    transport = ScriptedTransport(name="DYPCO2-test", realtime=False)
+    now = datetime.datetime(2026, 1, 5, 12, 0, 0)
+    device = ScriptedBLEDevice(transport.name, transport.address)
+    controller = ChihirosCo2Controller(
+        device,
+        CO2_CONTROLLER,
+        transport=transport,
+        clock=lambda: now,  # type: ignore[arg-type]
+    )
+    pause = transport.pause("connect")
+    failures = 0
+
+    def fail_once(_frame: bytes) -> tuple[bytes, ...]:
+        nonlocal failures, now
+        failures += 1
+        if failures == 1:
+            now += datetime.timedelta(seconds=20)
+            raise BleakError("write failed")
+        return ()
+
+    transport.expect(0x5A, 5 if schedule else 9, respond=fail_once)
+    operation = controller.set_schedule(datetime.time(8), datetime.time(9)) if schedule else controller.sync_clock()
+    task = asyncio.create_task(operation)
+    try:
+        await pause.wait()
+        now += datetime.timedelta(seconds=10)
+        pause.release.set()
+        await task
+        clocks = [frame[6:-1] for frame in transport.writes if frame[5] == 9]
+        assert clocks == [bytes([26, 1, 1, 12, 0, 10]), bytes([26, 1, 1, 12, 0, 30])]
+        assert transport.connections == 2
     finally:
         await controller.disconnect()

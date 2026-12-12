@@ -168,15 +168,27 @@ def test_co2_sync_clock_does_not_change_schedule() -> None:
     assert not peripheral.ble.is_connected
 
 
+@pytest.mark.parametrize("extra", [[], ["--disable"]])
 @pytest.mark.parametrize(("start", "end"), [("09:00", "09:00"), ("21:00", "06:00")])
-def test_co2_schedule_rejects_invalid_times(start: str, end: str) -> None:
-    """The driver validation becomes a CLI parameter error without writes."""
+def test_co2_schedule_rejects_invalid_times(start: str, end: str, extra: list[str]) -> None:
+    """Invalid times must not replace or clear an existing schedule."""
     peripheral = BluetoothPeripheral("DYPCO2-test")
-    result = RUNNER.invoke(app, ["co2", "schedule", ADDRESS, start, end], obj=peripheral.access)
+    result = RUNNER.invoke(app, ["co2", "schedule", ADDRESS, start, end, *extra], obj=peripheral.access)
     assert result.exit_code == 2
     assert "Start Time must be before End Time on the same day" in unstyle(result.output)
     assert peripheral.ble.writes == []
     assert not peripheral.ble.is_connected
+
+
+@pytest.mark.parametrize("extra", [[], ["--disable"]])
+def test_co2_schedule_rejects_six_windows(extra: list[str]) -> None:
+    """An oversized list is rejected before sending a reset."""
+    peripheral = BluetoothPeripheral("DYPCO2-test")
+    times = [f"{hour:02d}:00" for hour in range(12)]
+    result = RUNNER.invoke(app, ["co2", "schedule", ADDRESS, *times, *extra], obj=peripheral.access)
+    assert result.exit_code == 2
+    assert "At most 5 CO2 windows are allowed" in unstyle(result.output)
+    assert peripheral.ble.writes == []
 
 
 @pytest.mark.parametrize("command", [["sync-clock"], ["schedule", "08:45", "17:15"]])

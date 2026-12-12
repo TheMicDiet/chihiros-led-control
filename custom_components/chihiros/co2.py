@@ -16,13 +16,13 @@ from homeassistant.components.bluetooth.passive_update_coordinator import (
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.components.time import TimeEntity
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later, async_track_time_change
-from homeassistant.helpers.storage import Store
+from homeassistant.helpers.storage import Store, get_internal_store_manager
 
 from .const import DOMAIN
 from .coordinator import ChihirosDataUpdateCoordinator
@@ -31,7 +31,12 @@ from .models import Co2ChihirosData
 from .runtime import Co2ChihirosClient
 from .vendor.chihiros_led_control.exceptions import CharacteristicMissingError
 from .vendor.chihiros_led_control.models import Co2ControllerSpec
-from .vendor.chihiros_led_control.protocol.co2 import CO2_MAX_WINDOWS, Co2Window, validate_schedule_window
+from .vendor.chihiros_led_control.protocol.co2 import (
+    CO2_MAX_WINDOWS,
+    Co2Window,
+    validate_schedule_window,
+    validate_schedule_windows,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -101,6 +106,18 @@ def _active_windows(rows: Mapping[int, Co2ScheduleRow]) -> tuple[Co2Window, ...]
     return tuple(row.window for row in rows.values() if row.enabled)
 
 
+async def _async_finish_save(task: asyncio.Task[None]) -> bool:
+    """Wait for disk I/O and report any cancellation of its caller."""
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+    task.result()
+    return cancelled
+
+
 class Co2Schedule:
     """Serialize schedule commands and own recovery for one config entry."""
 
@@ -151,6 +168,10 @@ class Co2Schedule:
         try:
             if (saved := await self._store.async_load()) is not None:
                 self._restore(saved)
+                if len(active := _active_windows(self._rows)) > CO2_MAX_WINDOWS:
+                    self._rows = {row_id: replace(row, enabled=False) for row_id, row in self._rows.items()}
+                    self._pending_clear = (*active, *(self._pending_clear or ()))
+                    await self._async_save_state()
         except (HomeAssistantError, KeyError, TypeError, ValueError):
             _LOGGER.warning("%s: Could not restore the CO2 schedule", self._coordinator.address, exc_info=True)
 
@@ -222,11 +243,15 @@ class Co2Schedule:
             if len(self._rows) >= CO2_MAX_WINDOWS:
                 raise HomeAssistantError(f"At most {CO2_MAX_WINDOWS} CO2 schedules can be configured")
             row_id = self._next_row
-            self._next_row += 1
-            self._rows[row_id] = Co2ScheduleRow(start, end, False)
-            await self._async_save_state()
-            for listener in tuple(self._row_listeners):
-                listener(row_id)
+            rows = {**self._rows, row_id: Co2ScheduleRow(start, end, False)}
+            await self._async_update_rows(
+                rows, next_row=row_id + 1, after_save=lambda: self._async_notify_new_row(row_id)
+            )
+
+    @callback
+    def _async_notify_new_row(self, row_id: int) -> None:
+        for listener in tuple(self._row_listeners):
+            listener(row_id)
 
     async def async_remove_schedule(self, row_id: int) -> None:
         """Remove a row, clearing its hardware window if it was enabled."""
@@ -234,11 +259,11 @@ class Co2Schedule:
             row = self._get_row(row_id)
             rows = {key: value for key, value in self._rows.items() if key != row_id}
             if row.enabled:
-                await self._async_write(rows, disabled=(row.window,))
+                await self._async_write(
+                    rows, disabled=(row.window,), after_save=lambda: self._async_remove_row_entities(row_id)
+                )
             else:
-                self._rows = rows
-                await self._async_save_state()
-            self._async_remove_row_entities(row_id)
+                await self._async_update_rows(rows, after_save=lambda: self._async_remove_row_entities(row_id))
 
     @callback
     def _async_remove_row_entities(self, row_id: int) -> None:
@@ -269,43 +294,117 @@ class Co2Schedule:
                 raise HomeAssistantError("Turn off this CO2 schedule before changing its times")
             updated = replace(row, start=value) if is_start else replace(row, end=value)
             self._validate_times(*updated.window)
-            self._rows[row_id] = updated
-            await self._async_save_state()
+            await self._async_update_rows({**self._rows, row_id: updated})
 
-    async def _async_write(self, rows: dict[int, Co2ScheduleRow], *, disabled: tuple[Co2Window, ...] = ()) -> None:
-        """Replace hardware windows and record success or cleanup while locked."""
-        previous_rows, previous_clear = self._rows, self._pending_clear
+    async def _async_write(
+        self,
+        rows: dict[int, Co2ScheduleRow],
+        *,
+        disabled: tuple[Co2Window, ...] = (),
+        after_save: Callable[[], None] | None = None,
+    ) -> None:
+        """Journal all possibly installed windows before replacing the schedule."""
+        if self._hass.state is CoreState.stopping:
+            raise HomeAssistantError("Cannot update the CO2 schedule while Home Assistant is stopping")
         active = _active_windows(rows)
+        try:
+            validate_schedule_windows(active)
+        except ValueError as ex:
+            raise HomeAssistantError(f"Could not update the CO2 schedule of {self._client.name}: {ex}") from ex
+
+        previous_rows, previous_clear = self._rows, self._pending_clear
+        journal_rows = {row_id: replace(row, enabled=False) for row_id, row in previous_rows.items()}
+        journal_clear = tuple(
+            dict.fromkeys((*_active_windows(previous_rows), *active, *disabled, *(previous_clear or ())))
+        )
         self._interrupted = None
+        try:
+            await self._async_save_state(state=self._stored_state(journal_rows, journal_clear))
+        except asyncio.CancelledError:
+            # The journal was saved, but nothing was sent. Keep the prior intent.
+            await self._async_finish_write(rows, journal_rows, journal_clear, None)
+            raise
+
+        await self._async_replace(rows, active, disabled, journal_rows, journal_clear, after_save)
+
+    async def _async_replace(
+        self,
+        rows: dict[int, Co2ScheduleRow],
+        active: tuple[Co2Window, ...],
+        disabled: tuple[Co2Window, ...],
+        journal_rows: dict[int, Co2ScheduleRow],
+        journal_clear: tuple[Co2Window, ...],
+        after_save: Callable[[], None] | None,
+    ) -> None:
         try:
             await self._client.replace_schedule(active, disabled=disabled)
         except (ValueError, *_CO2_WRITE_ERRORS) as ex:
             raise HomeAssistantError(f"Could not update the CO2 schedule of {self._client.name}: {ex}") from ex
         else:
-            self._rows = rows
-            self._pending_clear = None
+            self._rows, self._pending_clear = rows, None
             self._needs_replay = False
             self._async_reset_retry()
         finally:
-            if self._interrupted is not None:
-                self._record_interruption(active, disabled)
-            if previous_rows != self._rows or previous_clear != self._pending_clear:
-                await self._async_save_state()
+            await self._async_finish_write(rows, journal_rows, journal_clear, after_save)
+
+    async def _async_finish_write(
+        self,
+        rows: dict[int, Co2ScheduleRow],
+        journal_rows: dict[int, Co2ScheduleRow],
+        journal_clear: tuple[Co2Window, ...],
+        after_save: Callable[[], None] | None,
+    ) -> None:
+        if self._interrupted is not None:
+            self._record_interruption(journal_clear)
+        try:
+            await self._async_save_state(after_save=after_save if self._rows is rows else None)
+        except HomeAssistantError:
+            self._rows, self._pending_clear = journal_rows, journal_clear
+            self._needs_replay = False
+            self._coordinator.async_update_listeners()
+            self._async_schedule_retry()
+            raise
 
     @callback
     def _async_interrupted(self, cleared: bool) -> None:
         self._interrupted = cleared
 
-    def _record_interruption(self, active: tuple[Co2Window, ...], disabled: tuple[Co2Window, ...]) -> None:
+    def _record_interruption(self, windows: tuple[Co2Window, ...]) -> None:
         """Disarm every row after a failed destructive write; never replay a partial set."""
         self._rows = {row_id: replace(row, enabled=False) for row_id, row in self._rows.items()}
         self._needs_replay = False
-        self._pending_clear = None if self._interrupted else (*active, *disabled)
+        self._pending_clear = None if self._interrupted else windows
         if self._pending_clear is not None:
             self._async_schedule_retry()
 
-    def _stored_state(self) -> _StoredCo2Schedule:
-        pending = self._pending_clear
+    async def _async_update_rows(
+        self,
+        rows: dict[int, Co2ScheduleRow],
+        *,
+        next_row: int | None = None,
+        after_save: Callable[[], None] | None = None,
+    ) -> None:
+        """Publish local row edits only after they are saved."""
+        next_row = self._next_row if next_row is None else next_row
+
+        def commit() -> None:
+            self._rows, self._next_row = rows, next_row
+            if after_save is not None:
+                after_save()
+
+        await self._async_save_state(
+            state=self._stored_state(rows, self._pending_clear, next_row=next_row), after_save=commit
+        )
+
+    def _stored_state(
+        self,
+        rows: Mapping[int, Co2ScheduleRow] | None = None,
+        pending: tuple[Co2Window, ...] | None = None,
+        *,
+        next_row: int | None = None,
+    ) -> _StoredCo2Schedule:
+        if rows is None:
+            rows, pending = self._rows, self._pending_clear
         return {
             "rows": {
                 str(row_id): {
@@ -313,9 +412,9 @@ class Co2Schedule:
                     "start": row.start.isoformat(timespec="minutes"),
                     "end": row.end.isoformat(timespec="minutes"),
                 }
-                for row_id, row in self._rows.items()
+                for row_id, row in rows.items()
             },
-            "next_row": self._next_row,
+            "next_row": self._next_row if next_row is None else next_row,
             "pending_clear": (
                 None
                 if pending is None
@@ -325,9 +424,30 @@ class Co2Schedule:
             ),
         }
 
-    async def _async_save_state(self) -> None:
+    async def _async_save_state(
+        self, *, state: _StoredCo2Schedule | None = None, after_save: Callable[[], None] | None = None
+    ) -> None:
+        """Complete an atomic Store-format write even if the caller is cancelled."""
+        store = self._store
+        data = {
+            "version": store.version,
+            "minor_version": store.minor_version,
+            "key": store.key,
+            "data": self._stored_state() if state is None else state,
+        }
+        # Store.async_save defers during shutdown and swallows write failures.
+        # Its underlying atomic writer preserves the Store format but reports both.
+        get_internal_store_manager(self._hass).async_invalidate(store.key)
+        task = asyncio.create_task(store._async_write_data(data))
         try:
-            await self._store.async_save(self._stored_state())
+            cancelled = await _async_finish_save(task)
+        except (HomeAssistantError, OSError) as ex:
+            raise HomeAssistantError("Could not save the CO2 schedule") from ex
+        else:
+            if after_save is not None:
+                after_save()
+            if cancelled:
+                raise asyncio.CancelledError
         finally:
             self._coordinator.async_update_listeners()
 

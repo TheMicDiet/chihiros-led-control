@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import socket
 from collections.abc import AsyncIterator
@@ -1019,6 +1020,122 @@ async def test_co2_interrupted_replay_restores_pending_clear(ha: HomeAssistant, 
     assert ha.states.is_state(second, "off")
     assert _payloads(ble, 22) == ["09 00 6f", "11 00 6f", "13 00 6f", "15 0f 6f"]
     assert _payloads(ble, 1) == ["09 00 11 00 00", "13 00 15 0f 00"]
+
+
+async def test_co2_crash_snapshot_clears_previous_and_attempted_windows(tmp_path: Path) -> None:
+    """A crash during replacement recovers the durable journal, never the active intent."""
+    ble = ScriptedResponder()
+    async with _running_ha(tmp_path) as hass:
+        adapter = PeripheralProxy()
+        cancel = async_register_scanner(hass, adapter)
+        try:
+            adapter.advertise(CO2, "DYPCO2-test", ble)
+            entry = await _add_device(hass, CO2)
+            first = _entity(hass, entry, "switch", "co2_schedule")
+            await _call(hass, "switch", "turn_on", entity_id=first)
+            await _add_co2_window(hass, entry, "19:00:00", "21:00:00")
+            second = _entity(hass, entry, "switch", "co2_schedule_2")
+            pause = adapter.pause_write(CO2, 5)
+            write = asyncio.create_task(
+                hass.services.async_call("switch", "turn_on", {"entity_id": second}, blocking=True)
+            )
+            try:
+                await pause.wait(timeout=2)
+                path = tmp_path / ".storage" / f"{DOMAIN}.co2_schedule.{entry.entry_id}"
+                snapshot = await hass.async_add_executor_job(path.read_text)
+                journal = json.loads(snapshot)["data"]
+                assert all(not row["enabled"] for row in journal["rows"].values())
+                assert {tuple(window) for window in journal["pending_clear"]} == {
+                    ("09:00", "17:00"),
+                    ("19:00", "21:00"),
+                }
+            finally:
+                pause.release.set()
+            await write
+        finally:
+            cancel()
+
+    # Restore the exact disk image visible at the interrupted BLE boundary.
+    path.write_text(snapshot)
+    ble.writes.clear()
+    async with _running_ha(tmp_path, (CO2, "DYPCO2-test", ble)) as hass:
+        await hass.async_block_till_done(wait_background_tasks=True)
+        entry = hass.config_entries.async_entries(DOMAIN)[0]
+        assert hass.states.is_state(_entity(hass, entry, "switch", "co2_schedule"), "off")
+        assert hass.states.is_state(_entity(hass, entry, "switch", "co2_schedule_2"), "off")
+        assert _payloads(ble, 22) == ["09 00 6f", "11 00 6f", "13 00 6f", "15 00 6f"]
+        assert _payloads(ble, 1) == ["09 00 11 00 00", "13 00 15 00 00"]
+
+
+async def test_co2_five_row_limit_and_legacy_six_active_recovery(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Reject new rows at the cap, but retain and clear all older active rows."""
+    ble = ScriptedResponder()
+    proxy.advertise(CO2, "DYPCO2-test", ble)
+    entry = await _add_device(ha, CO2)
+    for hour in range(1, 5):
+        await _add_co2_window(ha, entry, f"{hour:02}:00:00", f"{hour:02}:30:00")
+    flow_id = await _co2_options_form(ha, entry, "co2_add_schedule")
+    result = await ha.config_entries.options.async_configure(flow_id, {"start": "06:00:00", "end": "06:30:00"})
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"]["base"] == "schedule_error"
+    assert "5" in result["description_placeholders"]["error"]
+
+    store = Store(ha, 1, f"{DOMAIN}.co2_schedule.{entry.entry_id}", atomic_writes=True)
+    rows = {str(row): {"enabled": True, "start": f"{row:02}:00", "end": f"{row:02}:30"} for row in range(1, 7)}
+    await store.async_save({"rows": rows, "next_row": 7, "pending_clear": None})
+    clear_available = False
+
+    def clear_first(_frame: bytes) -> list[bytes]:
+        if not clear_available:
+            raise BleakError("cleanup unavailable")
+        return []
+
+    ble.expect(90, 22, [1, 0, 0x6F], respond=clear_first)
+    ble.writes.clear()
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    saved = await store.async_load()
+    assert set(saved["rows"]) == set(rows)
+    assert all(not row["enabled"] for row in saved["rows"].values())
+    assert len(saved["pending_clear"]) == 6
+
+    clear_available = True
+    ble.writes.clear()
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    for row in range(1, 7):
+        suffix = "co2_schedule" if row == 1 else f"co2_schedule_{row}"
+        assert ha.states.is_state(_entity(ha, entry, "switch", suffix), "off")
+    assert _payloads(ble, 1) == [f"{row:02x} 00 {row:02x} 1e 00" for row in range(1, 7)]
+    saved = await store.async_load()
+    assert set(saved["rows"]) == set(rows)
+    assert saved["pending_clear"] is None
+
+
+async def test_co2_failed_journal_save_keeps_existing_schedule(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """A storage write failure must not reset or disarm a known schedule."""
+    ble = ScriptedResponder()
+    proxy.advertise(CO2, "DYPCO2-test", ble)
+    entry = await _add_device(ha, CO2)
+    switch = _entity(ha, entry, "switch", "co2_schedule")
+    await _call(ha, "switch", "turn_on", entity_id=switch)
+    path = Path(ha.config.path(".storage", f"{DOMAIN}.co2_schedule.{entry.entry_id}"))
+    backup = path.with_suffix(".backup")
+    path.rename(backup)
+    path.mkdir()
+    ble.writes.clear()
+    try:
+        with pytest.raises(HomeAssistantError, match="Could not save the CO2 schedule"):
+            await _call(ha, "switch", "turn_off", entity_id=switch)
+        assert ha.states.is_state(switch, "on")
+        assert ble.writes == []
+    finally:
+        path.rmdir()
+        backup.rename(path)
+
+    await _call(ha, "switch", "turn_off", entity_id=switch)
+    assert ha.states.is_state(switch, "off")
+    assert _payloads(ble, 22) == ["09 00 6f", "11 00 6f"]
 
 
 async def test_co2_failed_clock_write_preserves_enabled_schedule(ha: HomeAssistant, proxy: PeripheralProxy) -> None:

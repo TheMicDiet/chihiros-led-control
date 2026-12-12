@@ -924,7 +924,8 @@ or valve test.
 **App parity scope:** My Chihiros Android 2.8.59 emits `5F/01` after the two
 points and requires start to precede end on the same day. Home Assistant
 and the CLI enforce the same rule and reject overlaps or shared endpoints
-between enabled windows. The implementation caps the schedule at 40 windows.
+between enabled windows. The integration and CLI limit scheduling to five
+windows; the 40-entry table describes the analyzed firmware, not the software limit.
 Both version-3 images support midnight wrap and accept `A5/14` temporary
 open, close, and cancel. The app maps DYPCO2 to the Classic screen, which
 does not expose the APRO override.

@@ -420,8 +420,13 @@ New windows start disabled.
 - Like My Chihiros, turn a window off before editing its times, then turn it
   back on to apply them. Edits made while it is off only save the times.
 - Windows repeat every day, with no names or weekday selection. You can
-  configure up to 40 windows. Each must start before it ends on the same
-  day, and enabled windows cannot overlap or share an endpoint.
+  configure up to five windows per controller, including disabled ones.
+  Each must start before it ends on the same day. Enabled windows cannot
+  overlap or share an endpoint.
+
+Existing schedules above the five-window limit keep their times and entity
+IDs. If more than five were enabled, Home Assistant clears the controller
+and leaves all windows off. Remove excess windows before adding more.
 
 The APRO's temporary override is not exposed. `DYNCO2` and `DYNSCO2`
 are not supported.
@@ -437,8 +442,8 @@ reconnect only sync the clock. The daily 03:17 sync is clock-only for every
 model. Failed recovery or clock sync is retried after one minute and then
 every 15 minutes.
 
-If an interrupted write may have left an incomplete schedule, Home Assistant
-disarms all windows and tries to clear the controller. The switches are
+If Home Assistant stops or loses Bluetooth during a schedule replacement,
+it clears an uncertain schedule rather than replaying it. The switches are
 unknown while clearing is pending. Re-enable the desired windows after
 clearing completes.
 
@@ -633,9 +638,10 @@ uv run chihirosctl co2 schedule <device-address> 08:00 10:00 12:30 19:00 --disab
 uv run chihirosctl co2 sync-clock <device-address>
 ```
 
-The CO2 CLI writes directly to the controller using the computer's local wall
-clock. It cannot read the schedule or valve position. CLI schedule changes are
-not reflected in Home Assistant's remembered settings.
+The CO2 CLI accepts up to five same-day time pairs, including with
+`--disable`. It writes directly to the controller using the computer's local
+wall clock. It cannot read the schedule or valve position. CLI schedule
+changes are not reflected in Home Assistant's remembered settings.
 
 On legacy dosing pumps, CLI `schedule` replaces the old slots without changing
 the saved weekday mask or daily volume; it turns off interrupt compensation.

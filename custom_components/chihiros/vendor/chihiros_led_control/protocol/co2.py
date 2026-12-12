@@ -21,7 +21,7 @@ from itertools import pairwise
 from .frame import create_command_encoding
 
 Co2Window = tuple[datetime.time, datetime.time]
-CO2_MAX_WINDOWS = 40
+CO2_MAX_WINDOWS = 5
 
 CO2_COMMAND_ID = 90
 CO2_MODE_COMMAND = 5
