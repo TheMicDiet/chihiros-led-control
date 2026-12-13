@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import date, datetime
 from typing import Any, cast
 
@@ -12,11 +14,10 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .const import DOMAIN
 from .coordinator import MODE_AUTO
-from .models import ChihirosData
-from .runtime import is_device_kind
+from .models import ChihirosData, LedChihirosData
 from .service_utils import DEVICE_SELECTOR_SCHEMA, resolve_service_device
 from .vendor.chihiros_led_control.devices.led import LedSchedule
-from .vendor.chihiros_led_control.models import DeviceKind, LedSpec, supports_weekdays
+from .vendor.chihiros_led_control.models import LedControllerMode, LedSpec, supports_weekdays
 from .vendor.chihiros_led_control.protocol.led import AUTO_POINT_MAX_MINUTES
 from .vendor.chihiros_led_control.schedule_validation import (
     find_duplicate_schedule_weekdays,
@@ -76,47 +77,95 @@ SET_AUTO_CURVE_SCHEMA = vol.Schema(
 )
 
 
+@asynccontextmanager
+async def _explicit_schedule(data: LedChihirosData, *, replacement: bool = False) -> AsyncIterator[None]:
+    """Never let an older plan overwrite a newer or partially written schedule."""
+    store = data.light_schedule
+    async with data.coordinator.async_device_command():
+        if not replacement and store.temporary.active:
+            raise HomeAssistantError("End Temporary light before editing individual scenes or resetting the schedule")
+        store.managed_periods = None
+        store.auto_controller = None
+        store.acclimation.cancel()
+        try:
+            yield
+            store.auto_controller = data.device.controller_mode
+            if replacement:
+                store.temporary.cancel()
+                store.manual_levels.clear()
+                data.coordinator.async_record_mode(MODE_AUTO)
+        finally:
+            store.async_changed()
+            data.coordinator.async_update_listeners()
+
+
 async def _async_add_schedule_service(call: ServiceCall) -> None:
     """Add one schedule period to the selected light."""
-    data = resolve_service_device(call.hass, call.data)
-    ensure_light_device(data)
-    validate_schedule_period(data, call.data)
-    await async_add_schedule_period(data, call.data)
+    data = _resolve_light(call)
+    period = call.data
+    validate_schedule_period(data, period)
+    async with _explicit_schedule(data):
+        await data.device.add_setting(
+            parse_schedule_time(period[ATTR_START]),
+            parse_schedule_time(period[ATTR_END]),
+            max_brightness=model_brightness_from_service_data(data, period),
+            ramp_up_in_minutes=period[ATTR_RAMP_UP_MINUTES],
+            weekdays=parse_weekdays(period.get(ATTR_WEEKDAYS)),
+        )
+        _record_write(data, SERVICE_ADD_SCHEDULE, period=_period_details(period))
     await async_refresh_status(data)
 
 
 async def _async_remove_schedule_service(call: ServiceCall) -> None:
     """Remove one schedule period from the selected light."""
-    data = resolve_service_device(call.hass, call.data)
-    ensure_light_device(data)
-    start = parse_schedule_time(call.data[ATTR_START])
-    end = parse_schedule_time(call.data[ATTR_END])
+    data = _resolve_light(call)
+    period = call.data
+    start = parse_schedule_time(period[ATTR_START])
+    end = parse_schedule_time(period[ATTR_END])
     validate_time_range(start, end)
-    await data.device.remove_setting(
-        start,
-        end,
-        ramp_up_in_minutes=call.data[ATTR_RAMP_UP_MINUTES],
-        weekdays=parse_weekdays(call.data.get(ATTR_WEEKDAYS)),
-    )
+    async with _explicit_schedule(data):
+        await data.device.remove_setting(
+            start,
+            end,
+            ramp_up_in_minutes=period[ATTR_RAMP_UP_MINUTES],
+            weekdays=parse_weekdays(period.get(ATTR_WEEKDAYS)),
+        )
+        _record_write(data, SERVICE_REMOVE_SCHEDULE, period=_period_details(period, include_brightness=False))
     await async_refresh_status(data)
 
 
 async def _async_reset_schedule_service(call: ServiceCall) -> None:
     """Remove all schedule periods from the selected light."""
-    data = resolve_service_device(call.hass, call.data)
-    ensure_light_device(data)
-    await data.device.reset_settings()
+    data = _resolve_light(call)
+    async with _explicit_schedule(data):
+        await data.device.reset_settings()
+        _record_write(data, SERVICE_RESET_SCHEDULE)
     await async_refresh_status(data)
 
 
 async def _async_set_schedule_service(call: ServiceCall) -> None:
     """Replace the full schedule of the selected light."""
-    data = resolve_service_device(call.hass, call.data)
-    ensure_light_device(data)
-    validate_schedule_periods(data, call.data[ATTR_PERIODS])
-    async with data.coordinator.async_mode_command(MODE_AUTO):
-        await async_replace_schedule(data, call.data[ATTR_PERIODS])
+    await async_apply_schedule(_resolve_light(call), call.data[ATTR_PERIODS])
+
+
+async def async_apply_schedule(data: LedChihirosData, periods: list[dict[str, Any]]) -> None:
+    """Validate and replace the schedule from an action or an explicit editor save."""
+    validate_schedule_periods(data, periods)
+    async with _explicit_schedule(data, replacement=True):
+        await _async_replace_schedule(data, periods)
+        accepted = [_period_details(period) for period in periods]
+        data.light_schedule.managed_periods = accepted
+        _record_write(data, SERVICE_SET_SCHEDULE, periods=accepted)
     await async_refresh_status(data)
+
+
+async def async_write_managed_schedule(data: LedChihirosData, periods: list[dict[str, Any]]) -> None:
+    """Apply one acclimatization step while holding the caller's command lock."""
+    validate_schedule_periods(data, periods)
+    await _async_replace_schedule(data, periods)
+    data.light_schedule.auto_controller = LedControllerMode.SCENE
+    data.coordinator.async_record_mode(MODE_AUTO)
+    _record_write(data, SERVICE_SET_SCHEDULE, periods=periods)
 
 
 async def _async_write_auto_curve(data: ChihirosData, points: list[tuple[int, int, int]]) -> None:
@@ -134,8 +183,7 @@ async def _async_write_auto_curve(data: ChihirosData, points: list[tuple[int, in
 
 async def _async_set_auto_curve_service(call: ServiceCall) -> None:
     """Replace the device's auto curve with 0x5A/0x06 points (app format)."""
-    data = resolve_service_device(call.hass, call.data)
-    ensure_light_device(data)
+    data = _resolve_light(call)
     curve = call.data[ATTR_CURVE]
     validate_auto_curve(data, curve)
     points = [
@@ -143,8 +191,9 @@ async def _async_set_auto_curve_service(call: ServiceCall) -> None:
         for channel, channel_points in curve.items()
         for minutes, level in channel_points
     ]
-    async with data.coordinator.async_mode_command(MODE_AUTO):
+    async with _explicit_schedule(data, replacement=True):
         await _async_write_auto_curve(data, points)
+        _record_write(data, SERVICE_SET_AUTO_CURVE, curve={str(channel): points for channel, points in curve.items()})
     await async_refresh_status(data)
 
 
@@ -177,10 +226,28 @@ def async_remove_schedule_services(hass: HomeAssistant) -> None:
             hass.services.async_remove(DOMAIN, service)
 
 
-def ensure_light_device(chihiros_data: ChihirosData) -> None:
-    """Validate that the selected service target is a light."""
-    if not is_device_kind(chihiros_data.device, DeviceKind.LED):
-        raise HomeAssistantError(f"{chihiros_data.device.name} is not a light")
+def _resolve_light(call: ServiceCall) -> LedChihirosData:
+    data = resolve_service_device(call.hass, call.data)
+    if not isinstance(data, LedChihirosData):
+        raise HomeAssistantError(f"{data.device.name} is not a light")
+    return data
+
+
+def _record_write(data: LedChihirosData, operation: str, **details: Any) -> None:
+    data.light_schedule.async_record_write(operation, **details)
+    data.coordinator.async_update_listeners()
+
+
+def _period_details(period: dict[str, Any], *, include_brightness: bool = True) -> dict[str, Any]:
+    details = {
+        ATTR_START: period[ATTR_START],
+        ATTR_END: period[ATTR_END],
+        ATTR_RAMP_UP_MINUTES: period[ATTR_RAMP_UP_MINUTES],
+        ATTR_WEEKDAYS: period.get(ATTR_WEEKDAYS) or [WeekdaySelect.everyday.value],
+    }
+    if include_brightness:
+        details[ATTR_BRIGHTNESS] = brightness_from_service_data(period)
+    return details
 
 
 def validate_schedule_periods(chihiros_data: ChihirosData, periods: list[dict[str, Any]]) -> None:
@@ -241,18 +308,7 @@ def validate_schedule_brightness(chihiros_data: ChihirosData, data: dict[str, An
         )
 
 
-async def async_add_schedule_period(chihiros_data: ChihirosData, data: dict[str, Any]) -> None:
-    """Add one auto schedule period."""
-    await chihiros_data.device.add_setting(
-        parse_schedule_time(data[ATTR_START]),
-        parse_schedule_time(data[ATTR_END]),
-        max_brightness=model_brightness_from_service_data(chihiros_data, data),
-        ramp_up_in_minutes=data[ATTR_RAMP_UP_MINUTES],
-        weekdays=parse_weekdays(data.get(ATTR_WEEKDAYS)),
-    )
-
-
-async def async_replace_schedule(chihiros_data: ChihirosData, periods: list[dict[str, Any]]) -> None:
+async def _async_replace_schedule(chihiros_data: LedChihirosData, periods: list[dict[str, Any]]) -> None:
     """Replace a schedule and clear any partial replacement after failure."""
     settings = [
         LedSchedule(

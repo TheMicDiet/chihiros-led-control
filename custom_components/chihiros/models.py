@@ -8,14 +8,14 @@ from typing import TYPE_CHECKING
 
 from .coordinator import ChihirosDataUpdateCoordinator
 from .dosing import DosingCalibrationTracker, DosingDailyTotals, DosingProgrammingTracker
-from .runtime import BaseChihirosClient, DosingChihirosClient, StirrerChihirosClient
+from .runtime import BaseChihirosClient, DosingChihirosClient, LedChihirosClient, StirrerChihirosClient
 from .vendor.chihiros_led_control.protocol.stirrer import STIRRER_SPEED_DEFAULT
 
 if TYPE_CHECKING:
     from .co2 import Co2Schedule
     from .container import DosingContainerTracker
     from .heater_schedule import HeaterScheduleStore
-    from .led_controls import LightControls
+    from .led_controls import LightScheduleStore
 
 
 @dataclass
@@ -76,11 +76,5 @@ class HeaterChihirosData(ChihirosData):
 class LedChihirosData(ChihirosData):
     """Data held for an LED entry."""
 
-    fade_tasks: set[asyncio.Task[None]] = field(default_factory=set)
-    light_controls: LightControls | None = None
-
-    def cancel_fades(self) -> None:
-        """Stop running brightness transitions before another command takes over."""
-        for task in self.fade_tasks:
-            task.cancel()
-        self.fade_tasks.clear()
+    device: LedChihirosClient
+    light_schedule: LightScheduleStore

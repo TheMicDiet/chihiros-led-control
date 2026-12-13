@@ -1,11 +1,4 @@
-"""Heater schedule: an on/off switch and up to five timed target temperatures.
-
-The heater runs stored "scenes" in its automatic mode, like the vendor app's
-heater automation: each scene holds a period and a target temperature. Outside
-every scene the heater keeps the shared target. Home Assistant is the source of
-truth: turning the schedule on deletes the scenes stored by the app and writes
-the ones set here; with no scene set it only selects automatic mode.
-"""
+"""Draft and explicitly save up to five timed heater target temperatures."""
 
 from __future__ import annotations
 
@@ -13,22 +6,19 @@ import datetime
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from homeassistant.components.button import ButtonEntity
 from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberMode
-from homeassistant.components.switch import SwitchEntity
 from homeassistant.components.time import TimeEntity
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN
-from .coordinator import MODE_AUTO, MODE_MANUAL, ChihirosDataUpdateCoordinator
-from .entity import chihiros_unique_id
+from .coordinator import MODE_AUTO, ChihirosDataUpdateCoordinator
 from .heater import ChihirosHeaterEntity, heater_client, is_heater_capable
 from .runtime import HeaterChihirosClient
-from .vendor.chihiros_led_control.protocol.heater import HEATER_MAX_SCENES, HeaterScene
+from .vendor.chihiros_led_control.protocol.heater import HEATER_MAX_SCENES, HeaterScene, validate_heater_scenes
 
 STORAGE_VERSION = 1
 STORAGE_KEY = "chihiros_heater_schedule"
@@ -36,7 +26,6 @@ STORAGE_KEY = "chihiros_heater_schedule"
 SCENE_MIN_TEMPERATURE_C = 10.0
 SCENE_MAX_TEMPERATURE_C = 35.0
 SCENE_DEFAULT_TEMPERATURE_C = 25.0
-REPLACED_ENTITIES = (("select", "heater_mode"),)
 
 
 @dataclass
@@ -92,33 +81,26 @@ class HeaterScheduleStore:
 
     @callback
     def async_save(self) -> None:
-        """Save the schedule shortly."""
+        """Save the draft shortly."""
         self._store.async_delay_save(lambda: asdict(self.schedule), 1)
 
-
-@callback
-def async_remove_replaced_heater_entities(hass: HomeAssistant, address: str) -> None:
-    """Drop the registry entries the schedule switch replaces."""
-    registry = er.async_get(hass)
-    for platform, suffix in REPLACED_ENTITIES:
-        if entity_id := registry.async_get_entity_id(platform, DOMAIN, chihiros_unique_id(address, suffix)):
-            registry.async_remove(entity_id)
+    async def async_flush(self) -> None:
+        """Persist pending draft edits before unloading."""
+        await self._store.async_save(asdict(self.schedule))
 
 
 async def async_write_heater_schedule(
     coordinator: ChihirosDataUpdateCoordinator, client: HeaterChihirosClient, schedule: HeaterSchedule
 ) -> None:
-    """Write the used scenes and select automatic mode, or only select it when none is set."""
+    """Replace all stored scenes, including an empty schedule, and select auto."""
     try:
         scenes = schedule.to_device()
+        validate_heater_scenes(scenes)
     except ValueError as ex:
         raise HomeAssistantError(str(ex)) from ex
     try:
         async with coordinator.async_mode_command(MODE_AUTO):
-            if scenes:
-                await client.replace_scenes(scenes)
-            else:
-                await client.set_auto_mode()
+            await client.replace_scenes(scenes)
     except Exception as ex:
         raise HomeAssistantError(f"Could not write the heater schedule of {client.name}: {ex}") from ex
 
@@ -130,57 +112,33 @@ class _HeaterScheduleEntity(ChihirosHeaterEntity):
         device: HeaterChihirosClient,
         store: HeaterScheduleStore,
         unique_id_suffix: str,
-        name_suffix: str,
+        translation_key: str,
     ) -> None:
-        super().__init__(coordinator, device, unique_id_suffix, name_suffix)
+        super().__init__(coordinator, device, unique_id_suffix, translation_key)
         self._store = store
 
-    @property
-    def _schedule_on(self) -> bool:
-        return self.coordinator.commanded_mode == MODE_AUTO
-
-    async def _async_changed(self) -> None:
-        """Save, and rewrite the scenes while the schedule runs."""
+    @callback
+    def _async_changed(self) -> None:
+        """Persist draft edits without changing the heater."""
         self._store.async_save()
-        if self._schedule_on:
-            await async_write_heater_schedule(self.coordinator, self._client, self._store.schedule)
         self.coordinator.async_update_listeners()
 
 
-class ChihirosHeaterScheduleSwitch(_HeaterScheduleEntity, SwitchEntity):
-    """Run the scenes in automatic mode, or keep the target in manual mode.
+class ChihirosHeaterScheduleSaveButton(_HeaterScheduleEntity, ButtonEntity):
+    """Replace the heater's stored scenes with the current draft."""
 
-    The heater does not report its mode, so this shows the last mode Home
-    Assistant commanded, restored across restarts.
-    """
-
-    # A plain on/off toggle in the UI instead of separate on and off buttons.
-    _attr_assumed_state = False
-    _attr_icon = "mdi:calendar-clock"
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_icon = "mdi:content-save"
 
     def __init__(
         self, coordinator: ChihirosDataUpdateCoordinator, device: HeaterChihirosClient, store: HeaterScheduleStore
     ) -> None:
-        """Initialize the switch."""
-        super().__init__(coordinator, device, store, "heater_schedule", "Schedule")
+        """Initialize the save button."""
+        super().__init__(coordinator, device, store, "heater_schedule_save", "heater_schedule_save")
 
-    @property
-    def is_on(self) -> bool | None:
-        """Return the last commanded mode, or None if unknown."""
-        mode = self.coordinator.commanded_mode
-        return None if mode is None else mode == MODE_AUTO
-
-    async def async_turn_on(self, **kwargs: Any) -> None:
-        """Write the scenes and select automatic mode."""
+    async def async_press(self) -> None:
+        """Explicitly replace the stored scenes and select automatic mode."""
         await async_write_heater_schedule(self.coordinator, self._client, self._store.schedule)
-
-    async def async_turn_off(self, **kwargs: Any) -> None:
-        """Select manual mode with the shared target."""
-        try:
-            async with self.coordinator.async_mode_command(MODE_MANUAL):
-                await self._client.set_manual_mode()
-        except Exception as ex:
-            raise HomeAssistantError(f"Could not stop the heater schedule of {self._client.name}: {ex}") from ex
 
 
 class ChihirosHeaterSceneTime(_HeaterScheduleEntity, TimeEntity):
@@ -199,10 +157,14 @@ class ChihirosHeaterSceneTime(_HeaterScheduleEntity, TimeEntity):
     ) -> None:
         """Initialize the scene time."""
         which = "start" if is_start else "end"
-        label = "on" if is_start else "off"
         super().__init__(
-            coordinator, device, store, f"heater_scene_{index + 1}_{which}", f"Heater scene {index + 1} {label} time"
+            coordinator,
+            device,
+            store,
+            f"heater_scene_{index + 1}_{which}",
+            "heater_scene_on" if is_start else "heater_scene_off",
         )
+        self._attr_translation_placeholders = {"scene": str(index + 1)}
         self._index = index
         self._field = which
         self._attr_icon = "mdi:clock-start" if is_start else "mdi:clock-end"
@@ -215,7 +177,7 @@ class ChihirosHeaterSceneTime(_HeaterScheduleEntity, TimeEntity):
     async def async_set_value(self, value: datetime.time) -> None:
         """Change the scene time."""
         setattr(self._store.schedule.scenes[self._index], self._field, value.strftime("%H:%M"))
-        await self._async_changed()
+        self._async_changed()
 
 
 class ChihirosHeaterSceneTemperature(_HeaterScheduleEntity, NumberEntity):
@@ -238,8 +200,9 @@ class ChihirosHeaterSceneTemperature(_HeaterScheduleEntity, NumberEntity):
     ) -> None:
         """Initialize the scene temperature."""
         super().__init__(
-            coordinator, device, store, f"heater_scene_{index + 1}_temperature", f"Heater scene {index + 1} temperature"
+            coordinator, device, store, f"heater_scene_{index + 1}_temperature", "heater_scene_temperature"
         )
+        self._attr_translation_placeholders = {"scene": str(index + 1)}
         self._index = index
 
     @property
@@ -250,7 +213,7 @@ class ChihirosHeaterSceneTemperature(_HeaterScheduleEntity, NumberEntity):
     async def async_set_native_value(self, value: float) -> None:
         """Change the scene target."""
         self._store.schedule.scenes[self._index].temperature = round(float(value), 1)
-        await self._async_changed()
+        self._async_changed()
 
 
 def heater_schedule_entities(data: object, platform: str) -> list[Any]:
@@ -260,8 +223,8 @@ def heater_schedule_entities(data: object, platform: str) -> list[Any]:
         return []
     coordinator = data.coordinator  # type: ignore[attr-defined]
     device = heater_client(data.device)  # type: ignore[attr-defined]
-    if platform == "switch":
-        return [ChihirosHeaterScheduleSwitch(coordinator, device, store)]
+    if platform == "button":
+        return [ChihirosHeaterScheduleSaveButton(coordinator, device, store)]
     if platform == "time":
         return [
             ChihirosHeaterSceneTime(coordinator, device, store, index, is_start=is_start)
@@ -274,8 +237,7 @@ def heater_schedule_entities(data: object, platform: str) -> list[Any]:
 
 
 async def async_create_heater_schedule(hass: HomeAssistant, address: str) -> HeaterScheduleStore:
-    """Load the schedule and drop the entities it replaces."""
-    async_remove_replaced_heater_entities(hass, address)
+    """Load the local schedule draft."""
     store = HeaterScheduleStore(hass, address)
     await store.async_load()
     return store

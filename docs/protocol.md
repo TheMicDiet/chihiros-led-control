@@ -838,9 +838,9 @@ waits, selects auto mode, writes the tracked shared target and power with
 flag `1`, then writes each scene using `0xa5 / 0x19` with
 `[start_hour, start_minute, end_hour, end_minute, 0, weekdays, temp_whole,
 temp_hundredths, 255 padding...]`. Home Assistant uses all days (`127`).
-When no Home Assistant scenes are configured it selects auto mode without
-deleting existing scenes. Scene effects on hardware are not established by
-the command construction alone.
+Saving an empty replacement clears the installed scenes. Selecting auto mode
+without saving only changes the mode. Scene effects on hardware are not
+established by the command construction alone.
 
 Before a paired write or temperature walk, the client completes one status
 refresh under its state lock. Temperature-only writes then resend the device's

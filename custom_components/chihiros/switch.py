@@ -2,7 +2,7 @@
 
 import logging
 from collections.abc import Awaitable, Callable
-from typing import Any, cast
+from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
@@ -22,14 +22,12 @@ from .heater import (
     heater_client,
     is_heater_capable,
 )
-from .heater_schedule import heater_schedule_entities
 from .led_controls import light_control_entities
-from .led_schedule import led_schedule_entities
-from .models import ChihirosData, Co2ChihirosData, StirrerChihirosData
-from .names import set_entity_name
-from .runtime import LedChihirosClient, has_led_feature, is_device_kind
+from .led_schedule import ChihirosAutoManualSwitch
+from .models import ChihirosData, Co2ChihirosData, LedChihirosData, StirrerChihirosData
+from .runtime import LedChihirosClient, has_led_feature
 from .stirrer import ChihirosStirSwitch
-from .vendor.chihiros_led_control.models import DeviceKind, LedFeature
+from .vendor.chihiros_led_control.models import LedFeature
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,18 +43,14 @@ async def async_setup_entry(
         async_setup_co2_entities(chihiros_data, entry, async_add_entities, co2_switches)
         return
     entities = _accessory_switches(chihiros_data)
-    entities.extend(light_control_entities(chihiros_data, "switch"))
-    entities.extend(led_schedule_entities(chihiros_data))
     entities.extend(container_entities(chihiros_data, "switch"))
-    entities.extend(heater_schedule_entities(chihiros_data, "switch"))
-    if not is_device_kind(chihiros_data.device, DeviceKind.LED):
-        if entities:
-            async_add_entities(entities)
-        return
-    device = cast(LedChihirosClient, chihiros_data.device)
-    if has_led_feature(device, LedFeature.TEMPERATURE_PROTECTION):
-        entities.extend(_vivid3_switches(device))
-    async_add_entities(entities)
+    if isinstance(chihiros_data, LedChihirosData):
+        entities.append(ChihirosAutoManualSwitch(chihiros_data))
+        entities.extend(light_control_entities(chihiros_data, "switch"))
+        if has_led_feature(chihiros_data.device, LedFeature.TEMPERATURE_PROTECTION):
+            entities.extend(_vivid3_switches(chihiros_data.device))
+    if entities:
+        async_add_entities(entities)
 
 
 def _accessory_switches(chihiros_data: ChihirosData) -> list[SwitchEntity]:
@@ -81,19 +75,19 @@ def _accessory_switches(chihiros_data: ChihirosData) -> list[SwitchEntity]:
 def _vivid3_switches(device: LedChihirosClient) -> list[SwitchEntity]:
     """Build the VIVID III temperature-protection and indicator-LED switches."""
     return [
-        ChihirosVivid3Switch(device, "temp_protect", device.set_temp_protect, "Temperature Protection"),
-        ChihirosVivid3Switch(device, "bluetooth_led", device.set_bluetooth_led, "Indicator LED"),
+        ChihirosVivid3Switch(device, "temp_protect", device.set_temp_protect, "temperature_protection"),
+        ChihirosVivid3Switch(device, "bluetooth_led", device.set_bluetooth_led, "indicator_led"),
     ]
 
 
 class ChihirosVivid3Switch(SwitchEntity, RestoreEntity):
     """Optimistic VIVID III switch (temperature protection / indicator LED).
 
-    The device sends no notification for these settings. A known value is restored
-    without being re-sent; otherwise the switch stays unknown until a successful write.
+    Restore the last command or display an off toggle without writing a default.
     """
 
-    _attr_assumed_state = False  # one on/off toggle in the UI instead of two buttons
+    _attr_has_entity_name = True
+    _attr_is_on = False
     _attr_should_poll = False
     _attr_entity_category = EntityCategory.CONFIG
 
@@ -102,11 +96,11 @@ class ChihirosVivid3Switch(SwitchEntity, RestoreEntity):
         device: LedChihirosClient,
         unique_id_suffix: str,
         setter: Callable[[bool], Awaitable[None]],
-        name_suffix: str,
+        translation_key: str,
     ) -> None:
         """Initialize the switch."""
         self._setter = setter
-        set_entity_name(self, name_suffix)
+        self._attr_translation_key = translation_key
         self._attr_unique_id = chihiros_unique_id(device.address, unique_id_suffix)
         self._attr_device_info = chihiros_device_info(device, device.address)
 

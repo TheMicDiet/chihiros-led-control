@@ -1,10 +1,8 @@
 """Pump channel schedules: an on/off switch and the app's four schedule types per channel.
 
-Home Assistant is the source of truth: turning a channel's schedule on writes
-the schedule set here (replacing one set in the vendor app), off deactivates the
-channel. While on, any change is written at once. Writes go through
-``chihiros.set_dosing_schedule``, so they are recorded and mirrored to linked
-stirrers like the action.
+Edits are local drafts until saved. Turning a channel on only resumes its
+accepted schedule. Writes use the shared programming path, so they are
+recorded and mirrored to linked stirrers.
 
 Schedule types, as in the app (``dosing_mode_*``):
 
@@ -17,8 +15,10 @@ Schedule types, as in the app (``dosing_mode_*``):
 from __future__ import annotations
 
 import datetime
+from operator import itemgetter
 from typing import Any
 
+from homeassistant.components.button import ButtonEntity
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.components.select import SelectEntity
 from homeassistant.components.switch import SwitchEntity
@@ -29,14 +29,17 @@ from homeassistant.helpers.entity import EntityCategory
 
 from .const import DOMAIN
 from .container import (
-    PUMP_DAY_PRESETS,
     PUMP_FREE_WINDOWS,
     PUMP_SCHEDULE_TYPES,
     PUMP_TIMER_SLOTS,
-    SERVICE_SET_DOSING_SCHEDULE,
     ChihirosContainerEntity,
     PumpScheduleConfig,
+    PumpScheduleDraft,
 )
+from .dosing import serialize_points
+from .master_slave_services import SERVICE_SET_CHANNEL_ACTIVE, async_apply_dosing_draft, build_work_points
+from .pump_weekdays import PUMP_DAY_OPTIONS
+from .service_utils import frequency_from_service_data
 from .vendor.chihiros_led_control.protocol.dosing import MANUAL_DOSE_VOLUME_MAX_ML
 
 # The app's limits (``dosing_warning_*``): at least 0.2 mL per dose, at most 24 doses a day,
@@ -59,7 +62,7 @@ def _single(config: PumpScheduleConfig, dose_time: str, daily_ml: float) -> tupl
 
 def _hourly(config: PumpScheduleConfig, dose_time: str, daily_ml: float) -> tuple[list[dict[str, Any]], float]:
     hourly = round(daily_ml / 24, 2)
-    if hourly < MIN_DOSE_ML:
+    if round(daily_ml * 10) < 2 * 24:
         raise HomeAssistantError(
             f"24-hour mode doses a 24th of the daily volume each hour; set at least {MIN_DOSE_ML * 24:.1f} mL a day"
         )
@@ -87,7 +90,7 @@ def _free(config: PumpScheduleConfig, dose_time: str, daily_ml: float) -> tuple[
     total = sum(point["count"] for point in points)
     if total > MAX_DOSES_PER_DAY:
         raise HomeAssistantError(f"At most {MAX_DOSES_PER_DAY} doses a day")
-    if daily_ml / total < MIN_DOSE_ML:
+    if round(daily_ml * 10) < 2 * total:
         raise HomeAssistantError(f"A dose must be at least {MIN_DOSE_ML} mL; raise the daily volume or lower the count")
     return points, daily_ml
 
@@ -98,7 +101,62 @@ _BUILDERS = {"single": _single, "auto": _hourly, "timer": _timer, "free": _free}
 def schedule_service_data(config: PumpScheduleConfig, dose_time: str, daily_ml: float) -> dict[str, Any]:
     """Return ``set_dosing_schedule`` data for a channel's settings, or raise when they are invalid."""
     points, total = _BUILDERS[config.type](config, dose_time, daily_ml)
-    return {"mode": config.type, "points": points, "daily_ml": total, "weekdays": PUMP_DAY_PRESETS[config.days]}
+    return {"mode": config.type, "points": points, "daily_ml": total, "weekdays": PUMP_DAY_OPTIONS[config.days].days}
+
+
+def _seed_draft(draft: PumpScheduleDraft, record: dict[str, Any]) -> None:
+    """Import representable accepted programs without dropping service-only data."""
+    draft.initialized = True
+    mode = record.get("mode")
+    points = record.get("points", [])
+    frequency = record.get("frequency")
+    days = next(
+        (
+            name
+            for name, option in PUMP_DAY_OPTIONS.items()
+            if frequency_from_service_data({"weekdays": option.days}) == frequency
+        ),
+        None,
+    )
+    if mode not in PUMP_SCHEDULE_TYPES or not points or days is None or record.get("dose_per_day_ml") is None:
+        draft.unsupported = True
+        return
+    draft.schedule.type = mode
+    draft.schedule.days = days
+    draft.daily_ml = record["dose_per_day_ml"]
+    try:
+        _seed_work_points(draft, points)
+        built = schedule_service_data(draft.schedule, draft.dose_time, draft.daily_ml)
+        rebuilt = serialize_points(build_work_points(mode, built["points"]))
+    except (HomeAssistantError, ValueError):
+        draft.unsupported = True
+        return
+    order = itemgetter("start_hour", "start_minute")
+    draft.unsupported = sorted(points, key=order) != sorted(rebuilt, key=order) or built["daily_ml"] != draft.daily_ml
+
+
+def _seed_work_points(draft: PumpScheduleDraft, points: list[dict[str, Any]]) -> None:
+    config = draft.schedule
+    starts = [f"{point['start_hour']:02d}:{point['start_minute']:02d}" for point in points]
+    if config.type == "single" and len(points) == 1:
+        draft.dose_time = starts[0]
+    elif config.type == "auto" and len(points) == 1:
+        config.minute = points[0]["start_minute"]
+    elif config.type == "timer" and len(points) <= PUMP_TIMER_SLOTS:
+        config.timer[: len(points)] = [[start, point["volume_ml"]] for start, point in zip(starts, points, strict=True)]
+    elif config.type == "free" and len(points) <= PUMP_FREE_WINDOWS:
+        config.windows[: len(points)] = [
+            _decode_window(start, point) for start, point in zip(starts, points, strict=True)
+        ]
+    else:
+        raise ValueError("Too many work points for the editor")
+
+
+def _decode_window(start: str, point: dict[str, Any]) -> list[Any]:
+    end = _minutes(start) + point["duration_minutes"]
+    if end >= 24 * 60:
+        raise ValueError("The schedule extends past midnight")
+    return [start, f"{end // 60:02d}:{end % 60:02d}", point["number"]]
 
 
 class _PumpScheduleEntity(ChihirosContainerEntity):
@@ -106,33 +164,32 @@ class _PumpScheduleEntity(ChihirosContainerEntity):
 
     @property
     def _config(self) -> PumpScheduleConfig:
-        return self._tracker.channel(self._pump_idx).schedule
+        return self._draft.schedule
+
+    @property
+    def _draft(self) -> PumpScheduleDraft:
+        draft = self._tracker.draft(self._pump_idx)
+        record = self._record()
+        if not draft.initialized and record.get("mode"):
+            _seed_draft(draft, record)
+            self._tracker.async_update_channel(self._pump_idx)
+        return draft
 
     def _record(self) -> dict[str, Any]:
         return self._data.dosing_programming.channels.get(self._pump_idx, {})
 
-    @property
-    def _schedule_on(self) -> bool:
-        return bool(self._record().get("active"))
-
-    async def _async_write(self, *, active: bool) -> None:
-        channel = self._tracker.channel(self._pump_idx)
+    async def _async_write(self) -> None:
+        channel = self._draft
+        if channel.unsupported:
+            raise HomeAssistantError("The recorded schedule cannot be edited here; use set_dosing_schedule")
         data = schedule_service_data(channel.schedule, channel.dose_time, channel.daily_ml)
-        await self.hass.services.async_call(
-            DOMAIN,
-            SERVICE_SET_DOSING_SCHEDULE,
-            {"address": self._data.coordinator.address, "channel": self._pump_idx + 1, "active": active, **data},
-            blocking=True,
-        )
-        self._async_changed()
+        await async_apply_dosing_draft(self.hass, self._data, self._pump_idx, data)
 
     async def _async_changed_setting(self) -> None:
-        """Save the setting and rewrite the schedule while it runs."""
+        """Persist the draft without changing the pump."""
+        self._draft.initialized = True
         self._tracker.async_update_channel(self._pump_idx)
-        if self._schedule_on:
-            await self._async_write(active=True)
-        else:
-            self._async_changed()
+        self._async_changed()
 
 
 class ChihirosPumpScheduleSwitch(_PumpScheduleEntity, SwitchEntity):
@@ -141,12 +198,12 @@ class ChihirosPumpScheduleSwitch(_PumpScheduleEntity, SwitchEntity):
     _attr_entity_category = None
     _attr_icon = "mdi:calendar-clock"
     _key = "schedule"
-    _label = "schedule"
+    _attr_translation_key = "pump_schedule"
 
     @property
     def is_on(self) -> bool | None:
-        """Return whether Home Assistant runs this channel's schedule (off until first written)."""
-        return bool(self._record().get("active", False))
+        """Show off until a schedule has been enabled through HA."""
+        return self._record().get("active", False)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -154,12 +211,40 @@ class ChihirosPumpScheduleSwitch(_PumpScheduleEntity, SwitchEntity):
         return {"schedule_type": self._record().get("mode")}
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        """Write and run the schedule."""
-        await self._async_write(active=True)
+        """Resume an accepted schedule without programming a draft."""
+        if not self._record().get("mode"):
+            raise HomeAssistantError("Save the pump schedule before turning it on")
+        await self._async_set_active(True)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        """Deactivate the channel."""
-        await self._async_write(active=False)
+        """Deactivate without validating or writing the draft."""
+        await self._async_set_active(False)
+
+    async def _async_set_active(self, active: bool) -> None:
+        await self.hass.services.async_call(
+            DOMAIN,
+            SERVICE_SET_CHANNEL_ACTIVE,
+            {
+                "address": self._data.coordinator.address,
+                "channel": self._pump_idx + 1,
+                "enable": active,
+                "compensate": self._record().get("compensate", False),
+            },
+            blocking=True,
+        )
+        self._async_changed()
+
+
+class ChihirosPumpScheduleSave(_PumpScheduleEntity, ButtonEntity):
+    """Apply the draft to the pump."""
+
+    _attr_icon = "mdi:content-save"
+    _key = "schedule_save"
+    _attr_translation_key = "pump_schedule_save"
+
+    async def async_press(self) -> None:
+        """Apply changes while leaving the channel active or paused."""
+        await self._async_write()
 
 
 class _PumpSelect(_PumpScheduleEntity, SelectEntity):
@@ -173,6 +258,8 @@ class _PumpSelect(_PumpScheduleEntity, SelectEntity):
     async def async_select_option(self, option: str) -> None:
         """Change the setting."""
         setattr(self._config, self._field, option)
+        if self._field == "type":
+            self._draft.unsupported = False
         await self._async_changed_setting()
 
 
@@ -182,7 +269,7 @@ class ChihirosPumpScheduleType(_PumpSelect):
     _attr_icon = "mdi:format-list-bulleted-type"
     _attr_options = list(PUMP_SCHEDULE_TYPES)
     _key = "schedule_type"
-    _label = "schedule type"
+    _attr_translation_key = "pump_schedule_type"
     _field = "type"
 
 
@@ -190,9 +277,9 @@ class ChihirosPumpScheduleDays(_PumpSelect):
     """Days the schedule runs."""
 
     _attr_icon = "mdi:calendar-week"
-    _attr_options = list(PUMP_DAY_PRESETS)
+    _attr_options = list(PUMP_DAY_OPTIONS)
     _key = "schedule_days"
-    _label = "days"
+    _attr_translation_key = "pump_schedule_days"
     _field = "days"
 
 
@@ -201,16 +288,16 @@ class ChihirosPumpDoseTime(_PumpScheduleEntity, TimeEntity):
 
     _attr_icon = "mdi:clock-outline"
     _key = "dose_time"
-    _label = "dose time"
+    _attr_translation_key = "pump_dose_time"
 
     @property
     def native_value(self) -> datetime.time:
         """Return the dose time."""
-        return datetime.time.fromisoformat(self._tracker.channel(self._pump_idx).dose_time)
+        return datetime.time.fromisoformat(self._draft.dose_time)
 
     async def async_set_value(self, value: datetime.time) -> None:
         """Change the dose time."""
-        self._tracker.channel(self._pump_idx).dose_time = value.strftime("%H:%M")
+        self._draft.dose_time = value.strftime("%H:%M")
         await self._async_changed_setting()
 
 
@@ -224,16 +311,16 @@ class ChihirosPumpDailyDose(_PumpScheduleEntity, NumberEntity):
     _attr_native_unit_of_measurement = UnitOfVolume.MILLILITERS
     _attr_icon = "mdi:water-plus-outline"
     _key = "daily_dose"
-    _label = "daily dose"
+    _attr_translation_key = "pump_daily_dose"
 
     @property
     def native_value(self) -> float:
         """Return the daily volume."""
-        return self._tracker.channel(self._pump_idx).daily_ml
+        return self._draft.daily_ml
 
     async def async_set_native_value(self, value: float) -> None:
         """Change the daily volume."""
-        self._tracker.channel(self._pump_idx).daily_ml = round(float(value), 1)
+        self._draft.daily_ml = round(float(value), 1)
         await self._async_changed_setting()
 
 
@@ -246,7 +333,7 @@ class ChihirosPumpHourlyMinute(_PumpScheduleEntity, NumberEntity):
     _attr_native_step = 1
     _attr_icon = "mdi:timer-sand"
     _key = "hourly_minute"
-    _label = "hourly minute"
+    _attr_translation_key = "pump_hourly_minute"
 
     @property
     def native_value(self) -> int:
@@ -261,9 +348,11 @@ class ChihirosPumpHourlyMinute(_PumpScheduleEntity, NumberEntity):
 
 def _slot_time(index: int) -> type[_PumpScheduleEntity]:
     class _SlotTime(_PumpScheduleEntity, TimeEntity):
+        _attr_entity_registry_enabled_default = False
         _attr_icon = "mdi:clock-outline"
         _key = f"timer_{index + 1}_time"
-        _label = f"time {index + 1}"
+        _attr_translation_key = "pump_timer_time"
+        _row_placeholders = {"slot": str(index + 1)}
 
         @property
         def native_value(self) -> datetime.time:
@@ -279,6 +368,7 @@ def _slot_time(index: int) -> type[_PumpScheduleEntity]:
 
 def _slot_volume(index: int) -> type[_PumpScheduleEntity]:
     class _SlotVolume(_PumpScheduleEntity, NumberEntity):
+        _attr_entity_registry_enabled_default = False
         _attr_mode = NumberMode.BOX
         _attr_native_min_value = 0
         _attr_native_max_value = MANUAL_DOSE_VOLUME_MAX_ML
@@ -286,7 +376,8 @@ def _slot_volume(index: int) -> type[_PumpScheduleEntity]:
         _attr_native_unit_of_measurement = UnitOfVolume.MILLILITERS
         _attr_icon = "mdi:water-plus-outline"
         _key = f"timer_{index + 1}_ml"
-        _label = f"time {index + 1} dose"
+        _attr_translation_key = "pump_timer_volume"
+        _row_placeholders = {"slot": str(index + 1)}
 
         @property
         def native_value(self) -> float:
@@ -304,9 +395,11 @@ def _window_time(index: int, position: int) -> type[_PumpScheduleEntity]:
     which = ("start", "end")[position]
 
     class _WindowTime(_PumpScheduleEntity, TimeEntity):
+        _attr_entity_registry_enabled_default = False
         _attr_icon = "mdi:clock-start" if position == 0 else "mdi:clock-end"
         _key = f"window_{index + 1}_{which}"
-        _label = f"window {index + 1} {which}"
+        _attr_translation_key = "pump_window_start" if position == 0 else "pump_window_end"
+        _row_placeholders = {"window": str(index + 1)}
 
         @property
         def native_value(self) -> datetime.time:
@@ -322,13 +415,15 @@ def _window_time(index: int, position: int) -> type[_PumpScheduleEntity]:
 
 def _window_count(index: int) -> type[_PumpScheduleEntity]:
     class _WindowCount(_PumpScheduleEntity, NumberEntity):
+        _attr_entity_registry_enabled_default = False
         _attr_mode = NumberMode.BOX
         _attr_native_min_value = 0
         _attr_native_max_value = MAX_DOSES_PER_DAY
         _attr_native_step = 1
         _attr_icon = "mdi:counter"
         _key = f"window_{index + 1}_count"
-        _label = f"window {index + 1} doses"
+        _attr_translation_key = "pump_window_count"
+        _row_placeholders = {"window": str(index + 1)}
 
         @property
         def native_value(self) -> int:
@@ -344,6 +439,7 @@ def _window_count(index: int) -> type[_PumpScheduleEntity]:
 
 _ENTITIES: dict[str, tuple[type[_PumpScheduleEntity], ...]] = {
     "switch": (ChihirosPumpScheduleSwitch,),
+    "button": (ChihirosPumpScheduleSave,),
     "select": (ChihirosPumpScheduleType, ChihirosPumpScheduleDays),
     "time": (
         ChihirosPumpDoseTime,

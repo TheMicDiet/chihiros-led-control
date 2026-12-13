@@ -28,7 +28,6 @@ from .const import DOMAIN
 from .coordinator import ChihirosDataUpdateCoordinator
 from .entity import chihiros_device_info, chihiros_unique_id
 from .models import StirrerChannelState, StirrerChihirosData
-from .names import set_entity_name
 from .runtime import StirrerChihirosClient
 from .vendor.chihiros_led_control.models import DeviceKind
 from .vendor.chihiros_led_control.protocol.stirrer import STIRRER_MAX_SPEED
@@ -100,6 +99,8 @@ class ChihirosStirSwitch(
     bluetooth reachability so automations can react to the device going away.
     """
 
+    _attr_has_entity_name = True
+    _attr_translation_key = "stir_channel"
     _attr_should_poll = False
 
     def __init__(self, device: StirrerChihirosClient, chihiros_data: StirrerChihirosData, channel: int) -> None:
@@ -110,7 +111,7 @@ class ChihirosStirSwitch(
         self._state = _channel_states(chihiros_data)[channel]
         self._channel = channel
         channel_number = channel + 1
-        set_entity_name(self, f"Stir channel {channel_number}")
+        self._attr_translation_placeholders = {"channel": str(channel_number)}
         self._attr_unique_id = chihiros_unique_id(device.address, f"stir_channel_{channel_number}")
         self._attr_device_info = chihiros_device_info(device, device.address)
 
@@ -147,7 +148,7 @@ class ChihirosStirSwitch(
             try:
                 await client.stir(self._channel, on)
             except Exception as ex:
-                raise HomeAssistantError(f"Failed to {'start' if on else 'stop'} {self.chihiros_label}") from ex
+                raise HomeAssistantError(f"Failed to {'start' if on else 'stop'} {self.name}") from ex
             self._state.running = on
             self.async_write_ha_state()
 
@@ -164,6 +165,7 @@ class ChihirosStirNumberBase(
     and restored across restarts without re-sending (§6.5).
     """
 
+    _attr_has_entity_name = True
     _attr_should_poll = False
     _attr_mode = NumberMode.BOX
     _attr_native_min_value = 0
@@ -180,16 +182,11 @@ class ChihirosStirNumberBase(
         self._state = _channel_states(chihiros_data)[channel]
         self._channel = channel
         channel_number = channel + 1
-        set_entity_name(self, f"Stir channel {channel_number} {self._label}")
+        self._attr_translation_placeholders = {"channel": str(channel_number)}
         self._attr_unique_id = chihiros_unique_id(
             device.address, f"stir_channel_{channel_number}_{self._unique_id_suffix}"
         )
         self._attr_device_info = chihiros_device_info(device, device.address)
-
-    @property
-    def _label(self) -> str:
-        """Return the human-readable label for this number."""
-        raise NotImplementedError
 
     def _read_state(self) -> int:
         """Return this number's value from the shared channel state."""
@@ -240,7 +237,7 @@ class ChihirosStirNumberBase(
                 else:
                     await client.set_pre_second(self._channel, seconds, speed)
             except Exception as ex:
-                raise HomeAssistantError(f"Failed to set {self.chihiros_label}") from ex
+                raise HomeAssistantError(f"Failed to set {self.name}") from ex
             # A failed/cancelled call may have sent a prefix; it is not a local commit.
             self._write_state(clamped)
         self.async_write_ha_state()
@@ -252,7 +249,7 @@ class ChihirosStirSpeedNumber(ChihirosStirNumberBase):
     _attr_native_max_value = STIRRER_MAX_SPEED
     _restart_when_running = True
     _unique_id_suffix = "speed"
-    _label = "speed"
+    _attr_translation_key = "stir_speed"
 
     def _read_state(self) -> int:
         """Return the channel's stir speed."""
@@ -279,7 +276,7 @@ class ChihirosStirPreRunNumber(ChihirosStirNumberBase):
     _attr_native_unit_of_measurement = UnitOfTime.SECONDS
     _attr_entity_registry_enabled_default = False
     _unique_id_suffix = "pre_run"
-    _label = "pre-run"
+    _attr_translation_key = "stir_pre_run"
 
     def _read_state(self) -> int:
         """Return the channel's pre-stir seconds."""

@@ -210,9 +210,12 @@ class ChihirosHeater(BaseChihirosDevice):
         the shared target and power (flag ``1``, keeping the mode) and then each
         scene. The tracked target and power are written unchanged.
         """
-        if len(scenes) > commands.HEATER_MAX_SCENES:
-            raise ValueError(f"The heater stores at most {commands.HEATER_MAX_SCENES} scenes")
+        scenes = tuple(scenes)
+        commands.validate_heater_scenes(scenes)
+        for scene in scenes:
+            commands.create_heater_scene_command((0, 0), scene)
         async with self._state_lock:
+            await self.query_status()
             reset = commands.create_heater_reset_scenes_command(self.get_next_msg_id())
             auto = commands.create_heater_auto_mode_command(self.get_next_msg_id())
             shared = commands.create_heater_set_command(

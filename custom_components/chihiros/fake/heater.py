@@ -14,6 +14,7 @@ from ..vendor.chihiros_led_control.protocol.heater import (
     HEATER_DEFAULT_TEMPERATURE_C,
     HeaterScene,
     heater_alarm_names,
+    validate_heater_scenes,
 )
 from ..vendor.chihiros_led_control.protocol.notifications import (
     HeaterPowerNotification,
@@ -95,6 +96,7 @@ class FakeHeaterDevice(FakeBaseDevice):
         await asyncio.sleep(0)
 
     async def replace_scenes(self, scenes: Sequence[HeaterScene]) -> None:
+        validate_heater_scenes(scenes)
         await self.set_auto_mode()
         self._heater_scenes = tuple(scenes)
 

@@ -13,8 +13,9 @@ from .container import container_entities
 from .dosing_services import async_trigger_dose_ml
 from .entity import chihiros_device_info, chihiros_unique_id
 from .heater import ChihirosHeaterResetWorkTimeButton, heater_client
+from .heater_schedule import heater_schedule_entities
+from .led_controls import light_control_entities
 from .models import ChihirosData, DosingChihirosData
-from .names import set_entity_name
 from .runtime import DosingChihirosClient, is_device_kind
 from .vendor.chihiros_led_control.models import DeviceKind
 
@@ -41,6 +42,8 @@ async def async_setup_entry(
                 heater_client(chihiros_data.device),
             )
         )
+    entities.extend(heater_schedule_entities(chihiros_data, "button"))
+    entities.extend(light_control_entities(chihiros_data, "button"))
     if entities:
         async_add_entities(entities)
 
@@ -49,6 +52,8 @@ class ChihirosDosingButton(ButtonEntity):
     """Button entity for a one-shot manual dose."""
 
     _attr_should_poll = False
+    _attr_has_entity_name = True
+    _attr_translation_key = "pump_dose"
 
     def __init__(self, device: DosingChihirosClient, chihiros_data: DosingChihirosData, pump_idx: int) -> None:
         """Initialize the dosing button."""
@@ -56,7 +61,7 @@ class ChihirosDosingButton(ButtonEntity):
         self._chihiros_data = chihiros_data
         self._pump_idx = pump_idx
         pump_number = pump_idx + 1
-        set_entity_name(self, f"Pump {pump_number} dose")
+        self._attr_translation_placeholders = {"pump": str(pump_number)}
         self._attr_unique_id = chihiros_unique_id(device.address, f"dosing_pump_{pump_number}_dose")
         self._attr_device_info = chihiros_device_info(device, device.address)
 
@@ -76,7 +81,8 @@ class ChihirosCalibrationButton(ButtonEntity):
     def __init__(self, chihiros_data: DosingChihirosData) -> None:
         """Initialize the calibration wizard button."""
         self._chihiros_data = chihiros_data
-        set_entity_name(self, "Calibrate pump")
+        self._attr_has_entity_name = True
+        self._attr_translation_key = "calibrate_pump"
         self._attr_unique_id = chihiros_unique_id(chihiros_data.device.address, "dosing_pump_calibrate")
         self._attr_device_info = chihiros_device_info(chihiros_data.device, chihiros_data.device.address)
 

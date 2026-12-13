@@ -29,9 +29,9 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .coordinator import ATTR_DOSING_LIFETIME_UL, ChihirosDataUpdateCoordinator
+from .coordinator import ChihirosDataUpdateCoordinator
 from .entity import chihiros_device_info, chihiros_unique_id
-from .names import set_entity_name
+from .pump_weekdays import PUMP_DAY_OPTIONS
 
 if TYPE_CHECKING:
     from .models import DosingChihirosData
@@ -40,7 +40,6 @@ STORAGE_VERSION = 1
 STORAGE_KEY = "chihiros_dosing_containers"
 SAVE_DELAY = 10
 CONTAINER_MAX_ML = 10000
-SERVICE_SET_DOSING_SCHEDULE = "set_dosing_schedule"
 # Days-left estimates need at least this much history since the last refill.
 MIN_RATE_PERIOD = datetime.timedelta(days=1)
 ATTR_PERCENT = "percent"
@@ -50,13 +49,6 @@ ATTR_REFILLED = "refilled"
 PUMP_TIMER_SLOTS = 4
 PUMP_FREE_WINDOWS = 2
 PUMP_SCHEDULE_TYPES = ("single", "auto", "timer", "free")
-PUMP_DAY_PRESETS = {
-    "everyday": ["everyday"],
-    "weekdays": ["monday", "tuesday", "wednesday", "thursday", "friday"],
-    "weekend": ["saturday", "sunday"],
-    "mon_wed_fri": ["monday", "wednesday", "friday"],
-    "tue_thu_sat": ["tuesday", "thursday", "saturday"],
-}
 
 
 @dataclass
@@ -89,7 +81,7 @@ class PumpScheduleConfig:
             return config
         if data.get("type") in PUMP_SCHEDULE_TYPES:
             config.type = data["type"]
-        if data.get("days") in PUMP_DAY_PRESETS:
+        if data.get("days") in PUMP_DAY_OPTIONS:
             config.days = data["days"]
         minute = data.get("minute")
         config.minute = minute if isinstance(minute, int) and 0 <= minute <= 59 else 0
@@ -122,9 +114,6 @@ class _Container:
     last_counter_ul: int | None = None
     refilled: str | None = None
     liquid: str | None = None
-    dose_time: str = "09:00"
-    daily_ml: float = 1.0
-    schedule: PumpScheduleConfig = field(default_factory=lambda: PumpScheduleConfig())
 
     def observe(self, counter_ul: int) -> bool:
         """Add the dosed volume since the last reading; a lower reading means the counter restarted."""
@@ -144,9 +133,6 @@ class _Container:
             "last_counter_ul": self.last_counter_ul,
             "refilled": self.refilled,
             "liquid": self.liquid,
-            "dose_time": self.dose_time,
-            "daily_ml": self.daily_ml,
-            "schedule": self.schedule.as_dict(),
         }
 
     @classmethod
@@ -160,9 +146,6 @@ class _Container:
             last_counter_ul=_int_or_none(data.get("last_counter_ul")),
             refilled=data.get("refilled") if isinstance(data.get("refilled"), str) else None,
             liquid=data.get("liquid") if isinstance(data.get("liquid"), str) else None,
-            dose_time=data.get("dose_time") if isinstance(data.get("dose_time"), str) else "09:00",
-            daily_ml=_float_or_none(data.get("daily_ml")) or 1.0,
-            schedule=PumpScheduleConfig.from_dict(data.get("schedule")),
         )
 
 
@@ -172,6 +155,40 @@ def _float_or_none(value: object) -> float | None:
 
 def _int_or_none(value: object) -> int | None:
     return int(value) if isinstance(value, int | float) else None
+
+
+@dataclass
+class PumpScheduleDraft:
+    """Independently persisted schedule draft."""
+
+    dose_time: str = "09:00"
+    daily_ml: float = 1.0
+    schedule: PumpScheduleConfig = field(default_factory=PumpScheduleConfig)
+    initialized: bool = False
+    unsupported: bool = False
+
+    @classmethod
+    def from_dict(cls, data: object) -> PumpScheduleDraft:
+        """Load a persisted draft, including the former per-container format."""
+        if not isinstance(data, dict):
+            return cls()
+        return cls(
+            dose_time=data.get("dose_time", "09:00"),
+            daily_ml=_float_or_none(data.get("daily_ml")) or 1.0,
+            schedule=PumpScheduleConfig.from_dict(data.get("schedule")),
+            initialized=bool(data.get("initialized", False)),
+            unsupported=bool(data.get("unsupported", False)),
+        )
+
+    def as_dict(self) -> dict[str, Any]:
+        """Serialize the draft independently of the container."""
+        return {
+            "dose_time": self.dose_time,
+            "daily_ml": self.daily_ml,
+            "schedule": self.schedule.as_dict(),
+            "initialized": self.initialized,
+            "unsupported": self.unsupported,
+        }
 
 
 class DosingContainerTracker:
@@ -184,6 +201,7 @@ class DosingContainerTracker:
             hass, STORAGE_VERSION, f"{STORAGE_KEY}_{address.lower().replace(':', '_')}"
         )
         self._containers = [_Container() for _ in range(pump_count)]
+        self._drafts = [PumpScheduleDraft() for _ in range(pump_count)]
 
     @property
     def pump_count(self) -> int:
@@ -197,9 +215,27 @@ class DosingContainerTracker:
         if isinstance(channels, list):
             for idx, data in enumerate(channels[: len(self._containers)]):
                 self._containers[idx] = _Container.from_dict(data)
+                self._drafts[idx] = PumpScheduleDraft.from_dict(data)
+        drafts = stored.get("drafts") if isinstance(stored, dict) else None
+        if isinstance(drafts, list):
+            for idx, data in enumerate(drafts[: len(self._drafts)]):
+                self._drafts[idx] = PumpScheduleDraft.from_dict(data)
 
     def _data(self) -> dict[str, Any]:
-        return {"channels": [container.as_dict() for container in self._containers]}
+        return {
+            "channels": [container.as_dict() for container in self._containers],
+            "drafts": [draft.as_dict() for draft in self._drafts],
+        }
+
+    def draft(self, pump_idx: int) -> PumpScheduleDraft:
+        """Return the editable draft for one channel."""
+        return self._drafts[pump_idx]
+
+    @callback
+    def async_reset_draft(self, pump_idx: int) -> None:
+        """Forget the local draft after an explicit service replacement or reset."""
+        self._drafts[pump_idx] = PumpScheduleDraft()
+        self._async_save()
 
     @callback
     def _async_save(self) -> None:
@@ -253,6 +289,7 @@ class DosingContainerTracker:
     def _async_reset(container: _Container, filled_ml: float) -> None:
         container.filled_ml = filled_ml
         container.consumed_ul = 0
+        container.last_counter_ul = None
         container.refilled = dt_util.utcnow().isoformat()
 
     def channel(self, pump_idx: int) -> _Container:
@@ -261,14 +298,10 @@ class DosingContainerTracker:
 
     @callback
     def async_update_channel(self, pump_idx: int, **changes: Any) -> None:
-        """Change stored channel settings (liquid name or schedule draft)."""
+        """Persist a channel's liquid name or schedule draft."""
         for key, value in changes.items():
             setattr(self._containers[pump_idx], key, value)
         self._async_save()
-
-    def pump_label(self, pump_idx: int) -> str:
-        """Return ``Pump N``; the liquid name lives in its own entity's state."""
-        return f"Pump {pump_idx + 1}"
 
     def remaining_ml(self, pump_idx: int) -> float | None:
         """Return the remaining content, or ``None`` before a size is set."""
@@ -305,12 +338,12 @@ class DosingContainerTracker:
 
 
 class ChihirosContainerEntity(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator]):
-    """Shared naming and counter observation for one pump channel."""
+    """Shared naming for one pump channel."""
 
     _attr_should_poll = False
     _attr_has_entity_name = True
     _key = ""
-    _label = ""
+    _row_placeholders: dict[str, str] = {}
 
     def __init__(self, data: DosingChihirosData, tracker: DosingContainerTracker, pump_idx: int) -> None:
         """Initialize the pump channel entity."""
@@ -321,16 +354,12 @@ class ChihirosContainerEntity(PassiveBluetoothCoordinatorEntity[ChihirosDataUpda
         pump_number = pump_idx + 1
         self._attr_unique_id = chihiros_unique_id(data.coordinator.address, f"dosing_pump_{pump_number}_{self._key}")
         self._attr_device_info = chihiros_device_info(data.device, data.coordinator.address)
-        set_entity_name(self, f"{tracker.pump_label(pump_idx)} {self._label}".rstrip())
+        self._attr_translation_placeholders = {"pump": str(pump_number), **self._row_placeholders}
 
     @property
     def available(self) -> bool:
         """Stay available: the level is Home Assistant's own bookkeeping."""
         return True
-
-    @callback
-    def _observe(self) -> None:
-        self._tracker.async_observe(self.coordinator.data.get(ATTR_DOSING_LIFETIME_UL))
 
     @callback
     def _async_changed(self) -> None:
@@ -350,7 +379,7 @@ class ChihirosContainerSizeNumber(ChihirosContainerEntity, NumberEntity):
     _attr_entity_category = EntityCategory.CONFIG
 
     _key = "container_size"
-    _label = "container size"
+    _attr_translation_key = "pump_container_size"
 
     @property
     def native_value(self) -> float | None:
@@ -369,15 +398,14 @@ class ChihirosContainerRefilledButton(ChihirosContainerEntity, ButtonEntity):
     _attr_icon = "mdi:cup-water"
 
     _key = "container_refilled"
-    _label = "container refilled"
+    _attr_translation_key = "pump_container_refilled"
 
     async def async_press(self) -> None:
         """Start counting down from the full container."""
-        self._observe()
         try:
             self._tracker.async_refill(self._pump_idx)
         except ValueError as ex:
-            raise HomeAssistantError(f"{self.chihiros_label}: {ex}") from ex
+            raise HomeAssistantError(f"{self.name}: {ex}") from ex
         self._async_changed()
 
 
@@ -393,17 +421,15 @@ class ChihirosContainerRemainingNumber(ChihirosContainerEntity, NumberEntity):
     _attr_icon = "mdi:bottle-tonic"
 
     _key = "container_remaining"
-    _label = "container remaining"
+    _attr_translation_key = "pump_container_remaining"
 
     @property
     def native_value(self) -> float | None:
         """Return the remaining content after counting the latest doses."""
-        self._observe()
         return self._tracker.remaining_ml(self._pump_idx)
 
     async def async_set_native_value(self, value: float) -> None:
         """Set the current content by hand, e.g. after a partial refill."""
-        self._observe()
         self._tracker.async_set_remaining(self._pump_idx, float(value))
         self._async_changed()
 
@@ -426,12 +452,11 @@ class ChihirosContainerDaysLeftSensor(ChihirosContainerEntity, SensorEntity):
     _attr_icon = "mdi:calendar-clock"
 
     _key = "container_days_left"
-    _label = "container lasts"
+    _attr_translation_key = "pump_container_lasts"
 
     @property
     def native_value(self) -> float | None:
         """Return the estimate, or unknown during the first day after a refill."""
-        self._observe()
         return self._tracker.days_left(self._pump_idx)
 
 
@@ -460,7 +485,7 @@ class ChihirosPumpLiquidText(ChihirosContainerEntity, TextEntity):
     _attr_icon = "mdi:flask-outline"
     _attr_native_max = 40
     _key = "liquid"
-    _label = ""
+    _attr_translation_key = "pump_liquid"
 
     @property
     def native_value(self) -> str:

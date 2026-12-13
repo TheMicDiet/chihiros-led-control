@@ -1,0 +1,209 @@
+"""Opt-in, locally tracked acclimation of a managed lamp schedule."""
+
+from __future__ import annotations
+
+import logging
+from datetime import date, datetime, timedelta
+from typing import TYPE_CHECKING, Any
+
+from homeassistant.core import CALLBACK_TYPE, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.event import async_call_later, async_track_point_in_time
+from homeassistant.util import dt as dt_util
+
+from . import schedule_services
+from .coordinator import MODE_AUTO
+
+if TYPE_CHECKING:
+    from .models import LedChihirosData
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def _scale_periods(periods: list[dict[str, Any]], percent: int) -> list[dict[str, Any]]:
+    """Scale percentages from the original schedule, never from a previous step."""
+    if percent == 100:
+        return periods
+    result = []
+    for period in periods:
+        brightness = period["brightness"]
+        if isinstance(brightness, dict):
+            scaled = {channel: (level * percent + 50) // 100 for channel, level in brightness.items()}
+        else:
+            scaled = (brightness * percent + 50) // 100
+        result.append({**period, "brightness": scaled})
+    return result
+
+
+class Acclimation:
+    """Manage a gradual schedule change without treating it as device readback."""
+
+    def __init__(self) -> None:
+        """Initialize an idle plan."""
+        self._started: str | None = None
+        self._start_percent = 0
+        self._days = 0
+        self._percent: int | None = None
+        self._error: str | None = None
+        self._unsub: CALLBACK_TYPE | None = None
+        self._generation = 0
+
+    @property
+    def active(self) -> bool:
+        """Whether the plan is still running or awaiting an explicit retry."""
+        return self._started is not None
+
+    @property
+    def attributes(self) -> dict[str, Any]:
+        """Expose the locally assumed plan and any uncertain write."""
+        return {
+            "started": self._started,
+            "start_percent": self._start_percent if self._started else None,
+            "duration_days": self._days if self._started else None,
+            "percent": self._percent,
+            "error": self._error,
+        }
+
+    def load(self, saved: dict[str, Any]) -> None:
+        """Restore our snapshot without issuing device commands."""
+        snapshot = saved.get("acclimation") or {}
+        self._started = snapshot.get("started")
+        self._start_percent = snapshot.get("start_percent", 0)
+        self._days = snapshot.get("days", 0)
+        self._percent = snapshot.get("percent")
+        self._error = snapshot.get("error")
+
+    def dump(self) -> dict[str, Any]:
+        """Keep progress separate from the managed baseline and write history."""
+        if not self.active:
+            return {}
+        return {
+            "started": self._started,
+            "start_percent": self._start_percent,
+            "days": self._days,
+            "percent": self._percent,
+            "error": self._error,
+        }
+
+    def start(self, data: LedChihirosData) -> None:
+        """Arm a catch-up callback after platforms have started."""
+        self.resume(data)
+
+    def close(self) -> None:
+        """Cancel callbacks without changing the saved plan."""
+        self._cancel_timer()
+
+    def cancel(self) -> None:
+        """Supersede the plan without writing to the lamp or notifying listeners."""
+        self._cancel_timer()
+        self._started = None
+        self._percent = None
+        self._error = None
+
+    def resume(self, data: LedChihirosData) -> None:
+        """Rearm catch-up after a temporary override, if the plan is safe to run."""
+        self._cancel_timer()
+        if self.active and not self._error and not data.light_schedule.temporary.active:
+            generation = self._generation
+            self._unsub = async_call_later(data.coordinator.hass, 0, self._timer_callback(data, generation))
+
+    async def async_turn_on(self, data: LedChihirosData) -> None:
+        """Start a plan, or explicitly retry a plan stopped by an uncertain write."""
+        async with data.coordinator.async_device_command():
+            self._require_auto(data)
+            if self.active and not self._error:
+                return
+            if not self.active:
+                self._create_plan(data)
+            await self._apply(data)
+
+    async def async_turn_off(self, data: LedChihirosData) -> None:
+        """Restore the original managed program when stopping early."""
+        async with data.coordinator.async_device_command():
+            if not self.active:
+                return
+            self._require_auto(data)
+            await self._apply(data, restore=True)
+
+    def _require_auto(self, data: LedChihirosData) -> None:
+        if data.light_schedule.temporary.active:
+            raise HomeAssistantError("Cannot change acclimation during a temporary light override")
+        mode = data.coordinator.commanded_mode
+        if mode != MODE_AUTO and not (mode is None and self.active and self._error):
+            raise HomeAssistantError("Acclimation requires the light to be in auto mode")
+
+    def _create_plan(self, data: LedChihirosData) -> None:
+        baseline = data.light_schedule.managed_periods
+        if not baseline:
+            raise HomeAssistantError("Acclimation requires an accepted full light schedule")
+        self._started = dt_util.now().date().isoformat()
+        self._start_percent = data.light_schedule.draft.acclim_start
+        self._days = data.light_schedule.draft.acclim_weeks * 7
+        self._percent = None
+
+    def _current_percent(self) -> int:
+        elapsed = max(0, (dt_util.now().date() - date.fromisoformat(self._started)).days)
+        return self._start_percent + (100 - self._start_percent) * min(elapsed, self._days) // self._days
+
+    async def _apply(self, data: LedChihirosData, *, restore: bool = False) -> None:
+        percent = 100 if restore else self._current_percent()
+        store = data.light_schedule
+        periods = _scale_periods(store.managed_periods, percent)
+        try:
+            if self._error or periods != store.last_sent.attributes["periods"]:
+                await schedule_services.async_write_managed_schedule(data, periods)
+        except Exception as err:
+            self._failed(data, err)
+            raise
+        self._percent = percent
+        self._error = None
+        if percent == 100:
+            self.cancel()
+        else:
+            self._arm_midnight(data)
+        self._changed(data)
+
+    def _arm_midnight(self, data: LedChihirosData) -> None:
+        self._cancel_timer()
+        next_midnight = dt_util.start_of_local_day(dt_util.now() + timedelta(days=1))
+        self._unsub = async_track_point_in_time(
+            data.coordinator.hass, self._timer_callback(data, self._generation), next_midnight
+        )
+
+    def _timer_callback(self, data: LedChihirosData, generation: int):
+        async def run(_now: datetime) -> None:
+            try:
+                async with data.coordinator.async_device_command():
+                    await self._advance(data, generation)
+            except Exception:
+                _LOGGER.warning("Could not advance light acclimation", exc_info=True)
+
+        return run
+
+    async def _advance(self, data: LedChihirosData, generation: int) -> None:
+        if generation != self._generation or not self.active or self._error:
+            return
+        if data.light_schedule.temporary.active:
+            return
+        try:
+            self._require_auto(data)
+        except HomeAssistantError as err:
+            self._failed(data, err)
+            raise
+        await self._apply(data)
+
+    def _cancel_timer(self) -> None:
+        self._generation += 1
+        if self._unsub is not None:
+            self._unsub()
+            self._unsub = None
+
+    def _failed(self, data: LedChihirosData, err: Exception) -> None:
+        self._cancel_timer()
+        self._error = str(err) or type(err).__name__
+        self._changed(data)
+
+    @callback
+    def _changed(self, data: LedChihirosData) -> None:
+        data.light_schedule.async_changed()
+        data.coordinator.async_update_listeners()

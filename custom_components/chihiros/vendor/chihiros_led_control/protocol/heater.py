@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import datetime
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from types import MappingProxyType
 
 from .frame import create_command_encoding
@@ -63,6 +65,31 @@ class HeaterScene:
         split_heater_temperature(self.temperature_c)
         if type(self.weekdays) is not int or not 1 <= self.weekdays <= 127:
             raise ValueError("Heater scene weekdays must be a mask between 1 and 127")
+
+
+def validate_heater_scenes(scenes: Sequence[HeaterScene]) -> None:
+    """Reject overlapping scene intervals, including overnight weekday rollover."""
+    if len(scenes) > HEATER_MAX_SCENES:
+        raise ValueError(f"The heater stores at most {HEATER_MAX_SCENES} scenes")
+    intervals = sorted(interval for scene in scenes for interval in _weekly_scene_intervals(scene))
+    for (_, end), (start, _) in pairwise(intervals):
+        if start < end:
+            raise ValueError("Heater scenes overlap")
+
+
+def _weekly_scene_intervals(scene: HeaterScene) -> Iterator[tuple[int, int]]:
+    day_minutes = 24 * 60
+    week_minutes = 7 * day_minutes
+    start = scene.start.hour * 60 + scene.start.minute
+    end = scene.end.hour * 60 + scene.end.minute
+    duration = (end - start) % day_minutes
+    for day in range(7):
+        if scene.weekdays & (0x40 >> day):
+            begin = day * day_minutes + start
+            finish = begin + duration
+            yield begin, min(finish, week_minutes)
+            if finish > week_minutes:
+                yield 0, finish - week_minutes
 
 
 @dataclass(frozen=True, slots=True)
@@ -257,6 +284,7 @@ def parse_notification(data: bytes | bytearray):
 __all__ = [
     "HEATER_MAX_SCENES",
     "HeaterScene",
+    "validate_heater_scenes",
     "create_heater_reset_scenes_command",
     "create_heater_scene_command",
     "HEATER_MAX_POWER_WATTS",

@@ -154,14 +154,11 @@
             }
         },
         "switch": {
-            "schedule": {
+            "auto_mode": {
                 "name": "Schedule"
             },
-            "feeding_light": {
-                "name": "Feeding light"
-            },
-            "schedule_sun": {
-                "name": "Schedule follows sun"
+            "temporary_light": {
+                "name": "Temporary light"
             },
             "acclimatization": {
                 "name": "Acclimatization"
@@ -192,20 +189,23 @@
             }
         },
         "number": {
-            "feeding_light_duration": {
-                "name": "Feeding light duration"
+            "temporary_brightness": {
+                "name": "Brightness for temporary light"
+            },
+            "temporary_minutes": {
+                "name": "Duration of temporary light"
+            },
+            "acclim_start": {
+                "name": "Starting level for acclimatization"
+            },
+            "acclim_weeks": {
+                "name": "Weeks to full brightness"
             },
             "schedule_brightness": {
                 "name": "Schedule brightness"
             },
             "schedule_ramp": {
                 "name": "Schedule ramp"
-            },
-            "acclimatization_start": {
-                "name": "Acclimatization start"
-            },
-            "acclimatization_weeks": {
-                "name": "Acclimatization weeks"
             },
             "fan_start_temperature": {
                 "name": "Fan start temperature"
@@ -256,6 +256,29 @@
                 "name": "Stir channel {channel} pre-run"
             }
         },
+        "button": {
+            "replace_light_schedule": {
+                "name": "Replace light schedule"
+            },
+            "heater_schedule_save": {
+                "name": "Save heater schedule"
+            },
+            "heater_reset_runtime": {
+                "name": "Reset runtime"
+            },
+            "calibrate_pump": {
+                "name": "Calibrate pump"
+            },
+            "pump_dose": {
+                "name": "Pump {pump} dose now"
+            },
+            "pump_schedule_save": {
+                "name": "Pump {pump} save schedule"
+            },
+            "pump_container_refilled": {
+                "name": "Pump {pump} container refilled"
+            }
+        },
         "time": {
             "schedule_on_time": {
                 "name": "Schedule on time"
@@ -299,7 +322,10 @@
                 "name": "Firmware version"
             },
             "schedule": {
-                "name": "Schedule"
+                "name": "Reported schedule"
+            },
+            "last_schedule_sent": {
+                "name": "Last sent by HA"
             },
             "last_notification": {
                 "name": "Last notification"
@@ -366,6 +392,13 @@
             "heater_temperature_unit": {
                 "name": "Temperature unit"
             },
+            "heater_mode": {
+                "name": "Mode",
+                "state": {
+                    "auto": "Auto",
+                    "manual": "Manual"
+                }
+            },
             "pump_schedule_type": {
                 "name": "Pump {pump} schedule type",
                 "state": {
@@ -382,22 +415,130 @@
                     "weekdays": "Weekdays",
                     "weekend": "Weekend",
                     "mon_wed_fri": "Mon, Wed, Fri",
-                    "tue_thu_sat": "Tue, Thu, Sat"
+                    "tue_thu_sat": "Tue, Thu, Sat",
+                    "monday": "Monday",
+                    "tuesday": "Tuesday",
+                    "wednesday": "Wednesday",
+                    "thursday": "Thursday",
+                    "friday": "Friday",
+                    "saturday": "Saturday",
+                    "sunday": "Sunday",
+                    "monday_tuesday": "Mon, Tue",
+                    "monday_wednesday": "Mon, Wed",
+                    "monday_thursday": "Mon, Thu",
+                    "monday_friday": "Mon, Fri",
+                    "monday_saturday": "Mon, Sat",
+                    "monday_sunday": "Mon, Sun",
+                    "tuesday_wednesday": "Tue, Wed",
+                    "tuesday_thursday": "Tue, Thu",
+                    "tuesday_friday": "Tue, Fri",
+                    "tuesday_saturday": "Tue, Sat",
+                    "tuesday_sunday": "Tue, Sun",
+                    "wednesday_thursday": "Wed, Thu",
+                    "wednesday_friday": "Wed, Fri",
+                    "wednesday_saturday": "Wed, Sat",
+                    "wednesday_sunday": "Wed, Sun",
+                    "thursday_friday": "Thu, Fri",
+                    "thursday_saturday": "Thu, Sat",
+                    "thursday_sunday": "Thu, Sun",
+                    "friday_saturday": "Fri, Sat",
+                    "friday_sunday": "Fri, Sun",
+                    "monday_tuesday_wednesday": "Mon, Tue, Wed",
+                    "monday_tuesday_thursday": "Mon, Tue, Thu",
+                    "monday_tuesday_friday": "Mon, Tue, Fri",
+                    "monday_tuesday_saturday": "Mon, Tue, Sat",
+                    "monday_tuesday_sunday": "Mon, Tue, Sun",
+                    "monday_wednesday_thursday": "Mon, Wed, Thu",
+                    "monday_wednesday_saturday": "Mon, Wed, Sat",
+                    "monday_wednesday_sunday": "Mon, Wed, Sun",
+                    "monday_thursday_friday": "Mon, Thu, Fri",
+                    "monday_thursday_saturday": "Mon, Thu, Sat",
+                    "monday_thursday_sunday": "Mon, Thu, Sun",
+                    "monday_friday_saturday": "Mon, Fri, Sat",
+                    "monday_friday_sunday": "Mon, Fri, Sun",
+                    "monday_saturday_sunday": "Mon, Sat, Sun",
+                    "tuesday_wednesday_thursday": "Tue, Wed, Thu",
+                    "tuesday_wednesday_friday": "Tue, Wed, Fri",
+                    "tuesday_wednesday_saturday": "Tue, Wed, Sat",
+                    "tuesday_wednesday_sunday": "Tue, Wed, Sun",
+                    "tuesday_thursday_friday": "Tue, Thu, Fri",
+                    "tuesday_thursday_sunday": "Tue, Thu, Sun",
+                    "tuesday_friday_saturday": "Tue, Fri, Sat",
+                    "tuesday_friday_sunday": "Tue, Fri, Sun",
+                    "tuesday_saturday_sunday": "Tue, Sat, Sun",
+                    "wednesday_thursday_friday": "Wed, Thu, Fri",
+                    "wednesday_thursday_saturday": "Wed, Thu, Sat",
+                    "wednesday_thursday_sunday": "Wed, Thu, Sun",
+                    "wednesday_friday_saturday": "Wed, Fri, Sat",
+                    "wednesday_friday_sunday": "Wed, Fri, Sun",
+                    "wednesday_saturday_sunday": "Wed, Sat, Sun",
+                    "thursday_friday_saturday": "Thu, Fri, Sat",
+                    "thursday_friday_sunday": "Thu, Fri, Sun",
+                    "thursday_saturday_sunday": "Thu, Sat, Sun",
+                    "friday_saturday_sunday": "Fri, Sat, Sun",
+                    "monday_tuesday_wednesday_thursday": "Mon, Tue, Wed, Thu",
+                    "monday_tuesday_wednesday_friday": "Mon, Tue, Wed, Fri",
+                    "monday_tuesday_wednesday_saturday": "Mon, Tue, Wed, Sat",
+                    "monday_tuesday_wednesday_sunday": "Mon, Tue, Wed, Sun",
+                    "monday_tuesday_thursday_friday": "Mon, Tue, Thu, Fri",
+                    "monday_tuesday_thursday_saturday": "Mon, Tue, Thu, Sat",
+                    "monday_tuesday_thursday_sunday": "Mon, Tue, Thu, Sun",
+                    "monday_tuesday_friday_saturday": "Mon, Tue, Fri, Sat",
+                    "monday_tuesday_friday_sunday": "Mon, Tue, Fri, Sun",
+                    "monday_tuesday_saturday_sunday": "Mon, Tue, Sat, Sun",
+                    "monday_wednesday_thursday_friday": "Mon, Wed, Thu, Fri",
+                    "monday_wednesday_thursday_saturday": "Mon, Wed, Thu, Sat",
+                    "monday_wednesday_thursday_sunday": "Mon, Wed, Thu, Sun",
+                    "monday_wednesday_friday_saturday": "Mon, Wed, Fri, Sat",
+                    "monday_wednesday_friday_sunday": "Mon, Wed, Fri, Sun",
+                    "monday_wednesday_saturday_sunday": "Mon, Wed, Sat, Sun",
+                    "monday_thursday_friday_saturday": "Mon, Thu, Fri, Sat",
+                    "monday_thursday_friday_sunday": "Mon, Thu, Fri, Sun",
+                    "monday_thursday_saturday_sunday": "Mon, Thu, Sat, Sun",
+                    "monday_friday_saturday_sunday": "Mon, Fri, Sat, Sun",
+                    "tuesday_wednesday_thursday_friday": "Tue, Wed, Thu, Fri",
+                    "tuesday_wednesday_thursday_saturday": "Tue, Wed, Thu, Sat",
+                    "tuesday_wednesday_thursday_sunday": "Tue, Wed, Thu, Sun",
+                    "tuesday_wednesday_friday_saturday": "Tue, Wed, Fri, Sat",
+                    "tuesday_wednesday_friday_sunday": "Tue, Wed, Fri, Sun",
+                    "tuesday_wednesday_saturday_sunday": "Tue, Wed, Sat, Sun",
+                    "tuesday_thursday_friday_saturday": "Tue, Thu, Fri, Sat",
+                    "tuesday_thursday_friday_sunday": "Tue, Thu, Fri, Sun",
+                    "tuesday_thursday_saturday_sunday": "Tue, Thu, Sat, Sun",
+                    "tuesday_friday_saturday_sunday": "Tue, Fri, Sat, Sun",
+                    "wednesday_thursday_friday_saturday": "Wed, Thu, Fri, Sat",
+                    "wednesday_thursday_friday_sunday": "Wed, Thu, Fri, Sun",
+                    "wednesday_thursday_saturday_sunday": "Wed, Thu, Sat, Sun",
+                    "wednesday_friday_saturday_sunday": "Wed, Fri, Sat, Sun",
+                    "thursday_friday_saturday_sunday": "Thu, Fri, Sat, Sun",
+                    "monday_tuesday_wednesday_thursday_saturday": "Mon, Tue, Wed, Thu, Sat",
+                    "monday_tuesday_wednesday_thursday_sunday": "Mon, Tue, Wed, Thu, Sun",
+                    "monday_tuesday_wednesday_friday_saturday": "Mon, Tue, Wed, Fri, Sat",
+                    "monday_tuesday_wednesday_friday_sunday": "Mon, Tue, Wed, Fri, Sun",
+                    "monday_tuesday_wednesday_saturday_sunday": "Mon, Tue, Wed, Sat, Sun",
+                    "monday_tuesday_thursday_friday_saturday": "Mon, Tue, Thu, Fri, Sat",
+                    "monday_tuesday_thursday_friday_sunday": "Mon, Tue, Thu, Fri, Sun",
+                    "monday_tuesday_thursday_saturday_sunday": "Mon, Tue, Thu, Sat, Sun",
+                    "monday_tuesday_friday_saturday_sunday": "Mon, Tue, Fri, Sat, Sun",
+                    "monday_wednesday_thursday_friday_saturday": "Mon, Wed, Thu, Fri, Sat",
+                    "monday_wednesday_thursday_friday_sunday": "Mon, Wed, Thu, Fri, Sun",
+                    "monday_wednesday_thursday_saturday_sunday": "Mon, Wed, Thu, Sat, Sun",
+                    "monday_wednesday_friday_saturday_sunday": "Mon, Wed, Fri, Sat, Sun",
+                    "monday_thursday_friday_saturday_sunday": "Mon, Thu, Fri, Sat, Sun",
+                    "tuesday_wednesday_thursday_friday_saturday": "Tue, Wed, Thu, Fri, Sat",
+                    "tuesday_wednesday_thursday_friday_sunday": "Tue, Wed, Thu, Fri, Sun",
+                    "tuesday_wednesday_thursday_saturday_sunday": "Tue, Wed, Thu, Sat, Sun",
+                    "tuesday_wednesday_friday_saturday_sunday": "Tue, Wed, Fri, Sat, Sun",
+                    "tuesday_thursday_friday_saturday_sunday": "Tue, Thu, Fri, Sat, Sun",
+                    "wednesday_thursday_friday_saturday_sunday": "Wed, Thu, Fri, Sat, Sun",
+                    "monday_tuesday_wednesday_thursday_friday_saturday": "Mon, Tue, Wed, Thu, Fri, Sat",
+                    "monday_tuesday_wednesday_thursday_friday_sunday": "Mon, Tue, Wed, Thu, Fri, Sun",
+                    "monday_tuesday_wednesday_thursday_saturday_sunday": "Mon, Tue, Wed, Thu, Sat, Sun",
+                    "monday_tuesday_wednesday_friday_saturday_sunday": "Mon, Tue, Wed, Fri, Sat, Sun",
+                    "monday_tuesday_thursday_friday_saturday_sunday": "Mon, Tue, Thu, Fri, Sat, Sun",
+                    "monday_wednesday_thursday_friday_saturday_sunday": "Mon, Wed, Thu, Fri, Sat, Sun",
+                    "tuesday_wednesday_thursday_friday_saturday_sunday": "Tue, Wed, Thu, Fri, Sat, Sun"
                 }
-            }
-        },
-        "button": {
-            "heater_reset_runtime": {
-                "name": "Reset runtime"
-            },
-            "calibrate_pump": {
-                "name": "Calibrate pump"
-            },
-            "pump_dose": {
-                "name": "Pump {pump} dose now"
-            },
-            "pump_container_refilled": {
-                "name": "Pump {pump} container refilled"
             }
         },
         "text": {

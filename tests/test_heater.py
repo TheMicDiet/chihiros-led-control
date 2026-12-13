@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 
 import pytest
 from bleak.exc import BleakError
@@ -11,6 +12,7 @@ from chihiros_led_control.devices import ChihirosHeater
 from chihiros_led_control.factory import create_device, detect_model
 from chihiros_led_control.protocol.heater import (
     HeaterBacklightSchedule,
+    HeaterScene,
     create_heater_backlight_command,
     create_heater_backlight_schedule_command,
     create_heater_calibrate_command,
@@ -19,6 +21,7 @@ from chihiros_led_control.protocol.heater import (
     encode_heater_power_watts,
     heater_alarm_names,
     split_heater_temperature,
+    validate_heater_scenes,
 )
 from chihiros_led_control.protocol.heater import (
     parse_notification as parse_heater_notification,
@@ -665,6 +668,47 @@ def test_cold_heater_mutations_preserve_actual_configured_power(
             await device.disconnect()
 
     asyncio.run(run())
+
+
+@pytest.mark.component
+async def test_heater_scene_replacement_refreshes_power_and_clears_empty_schedule() -> None:
+    """The paired shared write uses fresh readback and empty replacement still resets."""
+    transport = ScriptedTransport(name="DYHET-test", realtime=False)
+    transport.expect(90, 4, [1], respond=[_heater_power_frame(600, 734032)])
+    device = _make_heater(transport)
+    try:
+        await device.replace_scenes([])
+        assert _sent_frames(transport) == [
+            (5, [40, 255, 255]),
+            (5, [18, 255, 255]),
+            (43, [1, 25, 0, 60]),
+        ]
+    finally:
+        await device.disconnect()
+
+
+@pytest.mark.unit
+def test_heater_scene_adjacent_and_different_weekdays_do_not_conflict() -> None:
+    """Adjacent windows and unrelated weekdays are valid."""
+    scenes = [
+        HeaterScene(datetime.time(23), datetime.time(1), 25, weekdays=1),
+        HeaterScene(datetime.time(1), datetime.time(2), 26, weekdays=64),
+        HeaterScene(datetime.time(0, 30), datetime.time(2), 26, weekdays=32),
+    ]
+    validate_heater_scenes(scenes)
+
+
+@pytest.mark.component
+async def test_heater_scene_conflicts_rejected_before_connection() -> None:
+    """Overnight overlap respects the next weekday, including the Sunday wrap."""
+    transport = ScriptedTransport(name="DYHET-test", realtime=False)
+    device = _make_heater(transport)
+    overnight = HeaterScene(datetime.time(23), datetime.time(1), 25, weekdays=1)
+    conflict = HeaterScene(datetime.time(0, 30), datetime.time(2), 26, weekdays=64)
+    with pytest.raises(ValueError, match="overlap"):
+        await device.replace_scenes([overnight, conflict])
+    assert not transport.writes
+    assert transport.connections == 0
 
 
 @pytest.mark.unit

@@ -10,7 +10,6 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .const import DOMAIN
 from .container import CONTAINER_MAX_ML
-from .coordinator import ATTR_DOSING_LIFETIME_UL
 from .models import DosingChihirosData
 from .service_utils import DEVICE_SELECTOR_SCHEMA, resolve_service_device
 from .vendor.chihiros_led_control.protocol.dosing import MANUAL_DOSE_VOLUME_MAX_ML, MANUAL_DOSE_VOLUME_MIN_ML
@@ -66,7 +65,6 @@ def async_register_dosing_service(hass: HomeAssistant) -> None:
         data, pump_idx = _dosing_target(hass, call)
         if data.containers is None:
             raise HomeAssistantError(f"{data.device.name} does not track container levels")
-        data.containers.async_observe(data.coordinator.data.get(ATTR_DOSING_LIFETIME_UL))
         data.containers.async_set_remaining(pump_idx, float(call.data[ATTR_ML]))
         data.coordinator.async_update_listeners()
 

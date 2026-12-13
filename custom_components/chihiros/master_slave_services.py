@@ -436,6 +436,7 @@ async def _record_and_mirror(
         functools.partial(_mirror_to_linked_stirrers, hass, data, channel, setup),
         "programming",
     )
+    data.coordinator.async_update_listeners()
 
 
 async def _mirror_dose_delay(hass: HomeAssistant, address: str, enabled: bool) -> None:
@@ -472,6 +473,7 @@ async def _async_reset_dosing_channel(hass: HomeAssistant, call: ServiceCall) ->
     _validate_pump_channel(data, channel)
     async with data.dosing_programming.channel_lock(channel):
         frame = await data.device.reset_channel(channel)
+        _async_discard_dosing_draft(data, channel)
         await _record_and_propagate(
             functools.partial(data.dosing_programming.async_clear_channel, channel),
             functools.partial(
@@ -479,6 +481,7 @@ async def _async_reset_dosing_channel(hass: HomeAssistant, call: ServiceCall) ->
             ),
             "channel reset",
         )
+        data.coordinator.async_update_listeners()
 
 
 def _pump_schedule_frequency(data: dict[str, Any], daily_ml: float | None) -> int | None:
@@ -532,45 +535,93 @@ async def _async_set_dosing_schedule(hass: HomeAssistant, call: ServiceCall) -> 
     _ensure_programmable(data)
     channel = int(call.data[ATTR_CHANNEL]) - 1
     _validate_pump_channel(data, channel)
-    mode = call.data[ATTR_MODE]
-    points = build_work_points(mode, call.data[ATTR_POINTS])
-    daily_ml = call.data.get(ATTR_DAILY_ML)
-    frequency = _pump_schedule_frequency(call.data, daily_ml)
-    active = bool(call.data[ATTR_ACTIVE])
     async with data.dosing_programming.channel_lock(channel):
-        if active and daily_ml is None and is_legacy_dosing_pump(data.device):
-            if not _has_monday_first_settings(data.dosing_programming.channels.get(channel, {})):
-                raise _weekday_mask_required(channel)
-        # Only successful writes are committed locally and propagated.
-        try:
-            first_setting = await data.device.program_channel(
-                channel,
-                active=active,
-                compensate=False,
-                dose_per_day_ml=daily_ml,
-                frequency=frequency,
-                is_first_setting=call.data.get(ATTR_FIRST_SETTING),
-                mode=DosingMode[mode.upper()],
-                points=points,
-            )
-        except ValueError as ex:
-            raise HomeAssistantError(str(ex)) from ex
-        setup: dict[str, Any] = {
-            "active": active,
-            "compensate": False,
-            "mode": mode,
-            "points": serialize_points(points),
-        }
-        if first_setting is not None:
-            setup.update(
-                {
-                    "dose_per_day_ml": daily_ml,
-                    "frequency": frequency,
-                    MONDAY_FIRST_SETTINGS_WRITTEN: True,
-                    "first_setting": first_setting,
-                }
-            )
-        await _record_and_mirror(hass, data, channel, setup)
+        await _async_program_dosing_schedule(hass, data, channel, call.data, active=call.data[ATTR_ACTIVE])
+
+
+async def async_apply_dosing_draft(
+    hass: HomeAssistant, data: DosingChihirosData, channel: int, draft: dict[str, Any]
+) -> None:
+    """Save local edits without changing active state or rewriting an identical program."""
+    async with data.dosing_programming.channel_lock(channel):
+        record = data.dosing_programming.channels.get(channel, {})
+        await _async_program_dosing_schedule(
+            hass, data, channel, draft, active=bool(record.get("active")), from_editor=True
+        )
+
+
+def _same_dosing_program(record: dict[str, Any], setup: dict[str, Any]) -> bool:
+    def point_time(point: dict[str, Any]) -> tuple[int, int]:
+        return point["start_hour"], point["start_minute"]
+
+    return all(record.get(key) == setup[key] for key in ("active", "mode", "dose_per_day_ml", "frequency")) and sorted(
+        record.get("points", ()), key=point_time
+    ) == sorted(setup["points"], key=point_time)
+
+
+async def _async_program_dosing_schedule(
+    hass: HomeAssistant,
+    data: DosingChihirosData,
+    channel: int,
+    request: dict[str, Any],
+    *,
+    active: bool,
+    from_editor: bool = False,
+) -> None:
+    """Program, record and mirror one replacement with the channel lock held."""
+    mode = request[ATTR_MODE]
+    points = build_work_points(mode, request[ATTR_POINTS])
+    daily_ml = request.get(ATTR_DAILY_ML)
+    frequency = _pump_schedule_frequency(request, daily_ml)
+    record = data.dosing_programming.channels.get(channel, {})
+    if active and daily_ml is None and is_legacy_dosing_pump(data.device) and not _has_monday_first_settings(record):
+        raise _weekday_mask_required(channel)
+    setup: dict[str, Any] = {
+        "active": active,
+        "compensate": False,
+        "mode": mode,
+        "points": serialize_points(points),
+        "dose_per_day_ml": daily_ml,
+        "frequency": frequency,
+    }
+    if from_editor and _has_current_dosing_draft(data, record, setup):
+        return
+    try:
+        first_setting = await data.device.program_channel(
+            channel,
+            active=active,
+            compensate=False,
+            dose_per_day_ml=daily_ml,
+            frequency=frequency,
+            is_first_setting=request.get(ATTR_FIRST_SETTING),
+            mode=DosingMode[mode.upper()],
+            points=points,
+        )
+    except ValueError as ex:
+        raise HomeAssistantError(str(ex)) from ex
+    _update_dosing_daily_record(setup, first_setting)
+    if not from_editor:
+        _async_discard_dosing_draft(data, channel)
+    await _record_and_mirror(hass, data, channel, setup)
+
+
+def _update_dosing_daily_record(setup: dict[str, Any], first_setting: bool | None) -> None:
+    if first_setting is None:
+        del setup["dose_per_day_ml"], setup["frequency"]
+    else:
+        setup.update({MONDAY_FIRST_SETTINGS_WRITTEN: True, "first_setting": first_setting})
+
+
+def _has_current_dosing_draft(data: DosingChihirosData, record: dict[str, Any], setup: dict[str, Any]) -> bool:
+    """Only skip a legacy rewrite when its recorded weekdays use the current encoding."""
+    return _same_dosing_program(record, setup) and (
+        not is_legacy_dosing_pump(data.device) or _has_monday_first_settings(record)
+    )
+
+
+def _async_discard_dosing_draft(data: DosingChihirosData, channel: int) -> None:
+    if data.containers is not None:
+        data.containers.async_reset_draft(channel)
 
 
 def async_register_pump_services(hass: HomeAssistant) -> None:

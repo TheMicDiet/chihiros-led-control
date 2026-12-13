@@ -1,14 +1,7 @@
-"""The lamp's schedule as one switch: on runs the schedule, off keeps manual levels.
-
-On lamps that store scene schedules, Home Assistant writes the schedule from the
-``Schedule …`` settings and rewrites it every night; other lamps run the schedule
-they already store. Home Assistant is the source of truth: turning the switch on
-replaces a schedule set in the vendor app.
-"""
+"""Lamp Auto Mode runs the stored program without replacing it."""
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from homeassistant.components.bluetooth.passive_update_coordinator import PassiveBluetoothCoordinatorEntity
@@ -22,109 +15,72 @@ from homeassistant.util import dt as dt_util
 from .const import DOMAIN
 from .coordinator import MODE_AUTO, MODE_MANUAL, ChihirosDataUpdateCoordinator
 from .entity import chihiros_device_info, chihiros_unique_id
-from .led_controls import LightControls, daily_schedule
 from .models import LedChihirosData
-from .names import set_entity_name
-from .runtime import LedChihirosClient
-
-_LOGGER = logging.getLogger(__name__)
-
-# Entities the schedule switch replaces: (platform, unique id suffix).
-REPLACED_ENTITIES = (("switch", "auto_mode"), ("switch", "light_schedule"), ("select", "led_mode"))
 
 
 @callback
-def async_remove_replaced_mode_entities(hass: HomeAssistant, entry: ConfigEntry, address: str) -> None:
-    """Drop the registry entries of the mode entities the schedule switch replaces."""
+def async_remove_obsolete_light_entities(hass: HomeAssistant, entry: ConfigEntry, address: str) -> None:
+    """Remove superseded lamp controls without touching the original Auto Mode entity."""
     registry = er.async_get(hass)
-    for platform, suffix in REPLACED_ENTITIES:
-        if entity_id := registry.async_get_entity_id(platform, DOMAIN, chihiros_unique_id(address, suffix)):
+    obsolete = (
+        ("switch", "led_schedule"),
+        ("switch", "light_schedule"),
+        ("select", "led_mode"),
+        ("switch", "light_feeding"),
+        ("number", "light_feeding_minutes"),
+        ("switch", "light_sun_cycle"),
+    )
+    for platform, suffix in obsolete:
+        entity_id = registry.async_get_entity_id(platform, DOMAIN, chihiros_unique_id(address, suffix))
+        if entity_id is not None and registry.async_get(entity_id).config_entry_id == entry.entry_id:
             registry.async_remove(entity_id)
 
 
-def led_schedule_entities(data: object) -> list[SwitchEntity]:
-    """Build the schedule switch of an LED entry."""
-    if not isinstance(data, LedChihirosData):
-        return []
-    return [ChihirosLedScheduleSwitch(data)]
+class ChihirosAutoManualSwitch(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator], SwitchEntity):
+    """Select automatic or manual mode; the device does not report its mode."""
 
-
-class ChihirosLedScheduleSwitch(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator], SwitchEntity):
-    """Run the lamp's schedule, or keep its manual levels.
-
-    The lamp does not report its mode, so this shows the last mode Home Assistant
-    commanded, restored across restarts.
-    """
-
+    _attr_has_entity_name = True
+    _attr_translation_key = "auto_mode"
     _attr_should_poll = False
-    # A plain on/off toggle in the UI instead of separate on and off buttons.
-    _attr_assumed_state = False
     _attr_icon = "mdi:calendar-clock"
 
     def __init__(self, data: LedChihirosData) -> None:
-        """Initialize the switch."""
-        coordinator = data.coordinator
-        super().__init__(coordinator)
-        self._device: LedChihirosClient = data.device
-        self._cancel_fades = data.cancel_fades
-        self._controls: LightControls | None = data.light_controls
-        set_entity_name(self, "Schedule")
-        self._attr_unique_id = chihiros_unique_id(coordinator.address, "led_schedule")
-        self._attr_device_info = chihiros_device_info(self._device, coordinator.address)
+        """Keep the original Auto Mode identity."""
+        super().__init__(data.coordinator)
+        self._device = data.device
+        self._data = data
+        self._attr_unique_id = chihiros_unique_id(data.coordinator.address, "auto_mode")
+        self._attr_device_info = chihiros_device_info(data.device, data.coordinator.address)
 
     @property
     def available(self) -> bool:
-        """Return whether the lamp is reachable (or faked)."""
-        if self.coordinator.always_available:
-            return True
-        return super().available
+        """Allow commands when the lamp is reachable or simulated."""
+        return self.coordinator.always_available or super().available
 
     @property
     def is_on(self) -> bool | None:
-        """Return whether the schedule runs, or None if never commanded."""
-        mode = self.coordinator.commanded_mode
-        return None if mode is None else mode == MODE_AUTO
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Show today's schedule written by Home Assistant."""
-        if self._controls is None or not self._controls.settings.schedule:
+        """Start the toggle off, but don't claim Off after an interrupted mode write."""
+        if self.coordinator.mode_uncertain:
             return None
-        plan = daily_schedule(self.hass, self._controls.settings, dt_util.now().date())
-        return {
-            "on_today": plan.on.isoformat(timespec="minutes"),
-            "off_today": plan.off.isoformat(timespec="minutes"),
-            "brightness_today": plan.brightness,
-            "ramp_minutes_today": plan.ramp_minutes,
-        }
-
-    def _prepare(self) -> None:
-        self._cancel_fades()
-        if self._controls is not None and self._controls.feeding_until is not None:
-            self._controls.discard_feeding()
+        return self.coordinator.commanded_mode == MODE_AUTO
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        """Write and run the schedule."""
-        self._prepare()
-        if self._controls is not None:
-            await self._controls.async_set("schedule", True)
-            return
+        """Run the stored schedule without programming scenes."""
         await self._async_command(MODE_AUTO)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        """Keep the current levels in manual mode."""
-        self._prepare()
+        """Select manual mode without changing the saved schedule."""
         await self._async_command(MODE_MANUAL)
-        if self._controls is not None and self._controls.settings.schedule:
-            await self._controls.async_set("schedule", False)
 
     async def _async_command(self, mode: str) -> None:
         try:
             async with self.coordinator.async_mode_command(mode):
-                if mode == MODE_MANUAL:
-                    await self._device.set_manual_mode()
+                if mode == MODE_AUTO:
+                    controller = self._data.light_schedule.auto_controller or self._device.controller_mode
+                    await self._device.enable_auto_mode(dt_util.now(), controller_mode=controller)
+                    self._data.light_schedule.auto_controller = controller
                 else:
-                    await self._device.enable_auto_mode(dt_util.now())
+                    await self._device.set_manual_mode()
+                self._data.light_schedule.supersede(self._data)
         except Exception as ex:
             raise HomeAssistantError(f"Failed to switch the schedule of {self._device.name}") from ex
-        _LOGGER.debug("Switched %s to %s", self._device.name, mode)

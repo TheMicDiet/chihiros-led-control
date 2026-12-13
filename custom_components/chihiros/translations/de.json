@@ -1,0 +1,938 @@
+{
+    "config": {
+        "abort": {
+            "already_configured": "Dieses Gerät ist bereits eingerichtet.",
+            "already_in_progress": "Die Einrichtung läuft bereits.",
+            "no_devices_found": "Keine Geräte gefunden.",
+            "not_supported": "Dieses Gerät wird nicht unterstützt."
+        },
+        "error": {
+            "cannot_connect": "Verbindung fehlgeschlagen.",
+            "invalid_auth": "Authentifizierung fehlgeschlagen.",
+            "unknown": "Unerwarteter Fehler."
+        },
+        "flow_title": "{name}",
+        "step": {
+            "bluetooth_confirm": {
+                "description": "Möchtest du {name} einrichten?"
+            },
+            "fallback_config": {
+                "data": {
+                    "device_type": "Gerätetyp",
+                    "name": "Name"
+                },
+                "description": "Wie möchtest du dieses Chihiros-kompatible Gerät steuern?"
+            },
+            "dosing_config": {
+                "data": {
+                    "pump_count": "Pumpenkanäle"
+                },
+                "description": "Wie viele Kanäle hat diese Dosierpumpe?"
+            },
+            "stirrer_config": {
+                "data": {
+                    "stirrer_channel_count": "Rührkanäle"
+                },
+                "description": "Wie viele Kanäle dieses Magnetrührers möchtest du verwenden?"
+            },
+            "user": {
+                "data": {
+                    "device": "Gerät",
+                    "address": "Gerät"
+                },
+                "description": "Wähle das Chihiros-Gerät aus, mit dem du dich verbinden möchtest."
+            }
+        }
+    },
+    "options": {
+        "error": {
+            "schedule_error": "{error}"
+        },
+        "abort": {
+            "no_options": "Für dieses Gerät gibt es keine weiteren Einstellungen.",
+            "not_loaded": "Das Gerät wurde noch nicht geladen."
+        },
+        "step": {
+            "co2": {
+                "title": "CO₂-Zeitpläne",
+                "description": "Die Zeitpläne wiederholen sich täglich. Schalte einen Zeitplan aus, bevor du seine Zeiten änderst.",
+                "menu_options": {
+                    "co2_add_schedule": "Zeitplan hinzufügen",
+                    "co2_remove_schedule": "Zeitplan entfernen"
+                }
+            },
+            "co2_add_schedule": {
+                "title": "CO₂-Zeitplan hinzufügen",
+                "description": "Wähle einen Zeitraum innerhalb eines Tages. Der neue Zeitplan ist zunächst ausgeschaltet.",
+                "data": {
+                    "start": "Startzeit",
+                    "end": "Endzeit"
+                }
+            },
+            "co2_remove_schedule": {
+                "title": "CO₂-Zeitplan entfernen",
+                "description": "Wähle den Zeitplan aus, den du entfernen möchtest. Der zugehörige Schalter und die Zeiteinstellungen werden ebenfalls entfernt.",
+                "data": {
+                    "row_id": "Zeitplan"
+                }
+            },
+            "init": {
+                "title": "Chihiros-Einstellungen",
+                "description": "Wähle aus, wie viele Kanäle dieses Geräts du verwenden möchtest.",
+                "data": {
+                    "master_address": "Hauptpumpe",
+                    "pump_count": "Pumpenkanäle",
+                    "stirrer_channel_count": "Rührkanäle"
+                }
+            }
+        }
+    },
+    "issues": {
+        "calibrate_pump": {
+            "title": "Pumpenkanal von {name} kalibrieren",
+            "fix_flow": {
+                "step": {
+                    "calibrate_pump": {
+                        "description": "Wähle den Pumpenkanal aus, den du kalibrieren möchtest.",
+                        "data": {
+                            "pump": "Pumpe"
+                        }
+                    },
+                    "calibrate_run": {
+                        "description": "Stelle den Messzylinder unter den Schlauchauslass. Bestätige, um die Kalibrierung zu starten. Die Pumpe dosiert innerhalb von bis zu 5 Sekunden 2 bis 4 ml."
+                    },
+                    "calibrate_measure": {
+                        "description": "Stelle den Messzylinder auf eine waagerechte Fläche. Lies das Volumen auf Augenhöhe am tiefsten Punkt der gewölbten Wasseroberfläche ab und gib es auf 0,05 ml genau ein.",
+                        "data": {
+                            "volume_ml": "Gemessenes Volumen (ml)"
+                        }
+                    },
+                    "calibrate_test": {
+                        "description": "Der Messzylinder muss leer und vollständig trocken sein. Bestätige, um eine Testdosis von 4 ml abzugeben."
+                    },
+                    "calibrate_accuracy": {
+                        "description": "Lag die Testdosis zwischen 3,95 und 4,05 ml? Bei „Nein“ beginnt die Kalibrierung von vorn.",
+                        "data": {
+                            "accurate": "War die Testdosis von 4 ml genau genug?"
+                        }
+                    },
+                    "calibrate_dose_unclear": {
+                        "description": "Die Verbindung wurde unterbrochen, bevor die Pumpe den Befehl ({dose}) bestätigen konnte. Möglicherweise hat sie bereits dosiert. Bei einer Wiederholung kann es zu einer doppelten Dosis kommen. Wähle „Weiter“, um ohne erneute Dosierung fortzufahren.",
+                        "data": {
+                            "dose_choice": "Dosierung wiederholen oder fortfahren"
+                        }
+                    }
+                },
+                "abort": {
+                    "not_dosing_pump": "Dieses Gerät ist keine Dosierpumpe.",
+                    "calibration_complete": "Pumpe {pump} ist kalibriert. Die Testdosis von 4 ml war genau genug."
+                }
+            }
+        }
+    },
+    "services": {
+        "add_schedule": {
+            "name": "Zeitraum hinzufügen",
+            "description": "Fügt dem Beleuchtungsplan einen Zeitraum hinzu.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "start": {
+                    "name": "Startzeit"
+                },
+                "end": {
+                    "name": "Endzeit",
+                    "description": "Mitternacht (00:00) wird als 23:59 gespeichert."
+                },
+                "ramp_up_minutes": {
+                    "name": "Dimmzeit",
+                    "description": "Dauer des Aufblendens in Minuten."
+                },
+                "weekdays": {
+                    "name": "Wochentage",
+                    "description": "Leer lassen für alle Tage. Lite-Geräte unterstützen nur tägliche Zeitpläne."
+                },
+                "brightness": {
+                    "name": "Helligkeit",
+                    "description": "Prozentwert für den Hauptkanal oder Kanalwerte im YAML-Modus."
+                },
+                "levels": {
+                    "name": "Kanalhelligkeit",
+                    "description": "Optionale Prozentwerte pro Kanal (0–100), bezogen auf das jeweilige Maximum. Verwende den YAML-Modus."
+                }
+            }
+        },
+        "remove_schedule": {
+            "name": "Zeitraum entfernen",
+            "description": "Entfernt einen Zeitraum aus dem Beleuchtungsplan.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "start": {
+                    "name": "Startzeit"
+                },
+                "end": {
+                    "name": "Endzeit",
+                    "description": "Mitternacht (00:00) wird als 23:59 gespeichert."
+                },
+                "ramp_up_minutes": {
+                    "name": "Dimmzeit",
+                    "description": "Dauer des Aufblendens in Minuten."
+                },
+                "weekdays": {
+                    "name": "Wochentage",
+                    "description": "Leer lassen für alle Tage. Lite-Geräte unterstützen nur tägliche Zeitpläne."
+                }
+            }
+        },
+        "reset_schedule": {
+            "name": "Beleuchtungsplan löschen",
+            "description": "Entfernt alle Zeiträume aus dem Beleuchtungsplan.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                }
+            }
+        },
+        "dose_ml": {
+            "name": "Manuell dosieren",
+            "description": "Löst eine einzelne Dosierung aus und addiert sie zur heutigen Menge in Home Assistant.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "pump": {
+                    "name": "Pumpe"
+                },
+                "ml": {
+                    "name": "Volumen"
+                }
+            }
+        },
+        "set_container_remaining": {
+            "name": "Restmenge festlegen",
+            "description": "Legt die verbleibende Menge im Behälter fest, etwa nach dem Nachfüllen. Home Assistant zieht weitere Dosierungen davon ab.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "pump": {
+                    "name": "Pumpe"
+                },
+                "ml": {
+                    "name": "Restmenge"
+                }
+            }
+        },
+        "set_schedule": {
+            "name": "Beleuchtungsplan ersetzen",
+            "description": "Ersetzt den gespeicherten Beleuchtungsplan. Pro Wochentag ist nur ein Zeitraum möglich.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "periods": {
+                    "name": "Zeiträume",
+                    "description": "Gib Helligkeit und Kanalwerte in Prozent (0–100) im YAML-Modus ein."
+                }
+            }
+        },
+        "set_auto_curve": {
+            "name": "Lichtkurve ersetzen",
+            "description": "Löscht die bisherige Kurve und aktiviert den Kurvenmodus vor dem Schreiben. Lichtkurven sind auch ab Firmware 20 von Sonnenaufgangs- und Sonnenuntergangsszenen getrennt. Verwende den YAML-Modus.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "curve": {
+                    "name": "Lichtkurve",
+                    "description": "Liste je Kanal-ID: [[Minuten seit Mitternacht, Prozentwert], …]. Minuten: 0–1439, bei tagesübergreifenden Kurven bis 2880. Helligkeit: 0–100 %."
+                }
+            }
+        },
+        "set_stir_schedule": {
+            "name": "Rührzeitplan ersetzen",
+            "description": "Ersetzt den Zeitplan eines Rührkanals (DYMIXR). Doppelte oder überlappende Intervalle sind nicht zulässig. Verwende den YAML-Modus.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "channel": {
+                    "name": "Rührkanal",
+                    "description": "Nummer des Rührkanals (1–8)."
+                },
+                "points": {
+                    "name": "Rührzeiten",
+                    "description": "Pro Eintrag: start (HH:MM) und minutes (Laufzeit von 1 bis 999 Minuten)."
+                },
+                "weekdays": {
+                    "name": "Wochentage",
+                    "description": "Leer lassen für alle Tage."
+                },
+                "active": {
+                    "name": "Kanal nach dem Speichern aktivieren"
+                }
+            }
+        },
+        "set_dosing_schedule": {
+            "name": "Dosierzeitplan ersetzen",
+            "description": "Ersetzt den Zeitplan eines Pumpenkanals und überträgt ihn auf einen verknüpften Magnetrührer. Bei älteren DYDOSE-Pumpen speichert Home Assistant inaktive Zeitpläne nur lokal. Speichere vor dem Aktivieren die Tagesdosis und die Wochentage. Verwende den YAML-Modus.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "channel": {
+                    "name": "Pumpenkanal",
+                    "description": "Nummer des Pumpenkanals (1–8)."
+                },
+                "mode": {
+                    "name": "Dosiermodus"
+                },
+                "points": {
+                    "name": "Dosierzeiten",
+                    "description": "Bei single, auto und timer: start (HH:MM) und ml. Bei free: start und end (HH:MM) sowie count (Anzahl pro Zeitfenster)."
+                },
+                "weekdays": {
+                    "name": "Wochentage",
+                    "description": "Erfordert eine Tagesdosis. Mit Tagesdosis bedeutet eine leere Auswahl täglich. Ohne Tagesdosis das Feld weglassen, um die Wiederholung beizubehalten."
+                },
+                "active": {
+                    "name": "Kanal aktivieren"
+                },
+                "daily_ml": {
+                    "name": "Tagesdosis",
+                    "description": "Tägliche Dosiermenge in ml. Erforderlich für die Auswahl der Wochentage."
+                }
+            }
+        },
+        "set_channel_active": {
+            "name": "Pumpenkanal schalten",
+            "description": "Schaltet den Pumpenkanal und den verknüpften Rührkanal. Ältere DYDOSE-Pumpen benötigen zum Aktivieren einen mit chihiros.set_dosing_schedule gespeicherten Zeitplan mit Tagesdosis und Wochentagen ab Montag.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "channel": {
+                    "name": "Pumpenkanal",
+                    "description": "Nummer des Pumpenkanals (1–8)."
+                },
+                "enable": {
+                    "name": "Aktivieren"
+                },
+                "compensate": {
+                    "name": "Unterbrechungen ausgleichen",
+                    "description": "Ausgefallene Dosierungen nachholen."
+                }
+            }
+        },
+        "set_stirrer_master": {
+            "name": "Magnetrührer verknüpfen",
+            "description": "Verknüpft den Magnetrührer mit einer Dosierpumpe. Spätere Änderungen werden automatisch übertragen. Lasse alle Angaben zur Hauptpumpe weg, um die Verknüpfung aufzuheben.",
+            "fields": {
+                "device_id": {
+                    "name": "Magnetrührer",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "master_device_id": {
+                    "name": "Hauptpumpe"
+                },
+                "master_address": {
+                    "name": "Bluetooth-Adresse der Hauptpumpe"
+                },
+                "master_entry_id": {
+                    "name": "ID des Konfigurationseintrags der Hauptpumpe"
+                },
+                "mirror": {
+                    "name": "Einstellungen sofort übertragen"
+                },
+                "delay": {
+                    "name": "Dosierverzögerung",
+                    "description": "Leer lassen, um die gespeicherte Einstellung der Pumpe zu übernehmen."
+                }
+            }
+        },
+        "mirror_stirrer": {
+            "name": "Einstellungen auf Magnetrührer übertragen",
+            "description": "Überträgt die gespeicherten Kanaleinstellungen der verknüpften Hauptpumpe einschließlich der Dosierverzögerung erneut auf den Magnetrührer.",
+            "fields": {
+                "device_id": {
+                    "name": "Magnetrührer",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "delay": {
+                    "name": "Dosierverzögerung",
+                    "description": "Leer lassen, um die gespeicherte Einstellung der Pumpe zu übernehmen."
+                }
+            }
+        },
+        "set_dose_delay": {
+            "name": "Dosierverzögerung einstellen",
+            "description": "Die Pumpe wartet vor jeder Dosierung 30 Sekunden, damit der verknüpfte Magnetrührer zuerst starten kann. Die Einstellung wird auch auf den Magnetrührer übertragen.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "enabled": {
+                    "name": "Verzögerung aktivieren"
+                }
+            }
+        },
+        "reset_dosing_channel": {
+            "name": "Pumpenkanal zurücksetzen",
+            "description": "Löscht die Programmierung des Pumpenkanals und den in Home Assistant gespeicherten Zeitplan. Verknüpfte Rührkanäle werden ebenfalls zurückgesetzt.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "channel": {
+                    "name": "Pumpenkanal",
+                    "description": "Nummer des Pumpenkanals (1–8)."
+                }
+            }
+        }
+    },
+    "entity": {
+        "light": {
+            "white": {
+                "name": "Weiß"
+            },
+            "red": {
+                "name": "Rot"
+            },
+            "green": {
+                "name": "Grün"
+            },
+            "blue": {
+                "name": "Blau"
+            },
+            "warm": {
+                "name": "Warmweiß"
+            },
+            "rgb": {
+                "name": "RGB"
+            },
+            "rgbw": {
+                "name": "RGBW"
+            }
+        },
+        "switch": {
+            "auto_mode": {
+                "name": "Beleuchtungsplan"
+            },
+            "temporary_light": {
+                "name": "Temporäres Licht"
+            },
+            "acclimatization": {
+                "name": "Akklimatisierung"
+            },
+            "temperature_protection": {
+                "name": "Überhitzungsschutz"
+            },
+            "indicator_led": {
+                "name": "Status-LED"
+            },
+            "co2_schedule": {
+                "name": "CO₂-Zeitplan"
+            },
+            "co2_schedule_row": {
+                "name": "Zeitplan {period}"
+            },
+            "heater_automatic_power": {
+                "name": "Automatische Leistungserhöhung"
+            },
+            "heater_backlight": {
+                "name": "Hintergrundbeleuchtung"
+            },
+            "pump_schedule": {
+                "name": "Pumpe {pump}: Zeitplan"
+            },
+            "stir_channel": {
+                "name": "Rührkanal {channel}"
+            }
+        },
+        "number": {
+            "temporary_brightness": {
+                "name": "Helligkeit für temporäres Licht"
+            },
+            "temporary_minutes": {
+                "name": "Dauer des temporären Lichts"
+            },
+            "acclim_start": {
+                "name": "Starthelligkeit für die Akklimatisierung"
+            },
+            "acclim_weeks": {
+                "name": "Wochen bis zur vollen Helligkeit"
+            },
+            "schedule_brightness": {
+                "name": "Helligkeit im Beleuchtungsplan"
+            },
+            "schedule_ramp": {
+                "name": "Dimmzeit im Beleuchtungsplan"
+            },
+            "fan_start_temperature": {
+                "name": "Einschalttemperatur des Lüfters"
+            },
+            "fan_stop_temperature": {
+                "name": "Ausschalttemperatur des Lüfters"
+            },
+            "heater_temperature": {
+                "name": "Solltemperatur"
+            },
+            "heater_power": {
+                "name": "Leistung"
+            },
+            "heater_protection_temperature": {
+                "name": "Schutztemperatur"
+            },
+            "heater_calibration_temperature": {
+                "name": "Kalibriertemperatur"
+            },
+            "heater_scene_temperature": {
+                "name": "Zeitplan {scene}: Temperatur"
+            },
+            "pump_dose_volume": {
+                "name": "Pumpe {pump}: Dosiermenge"
+            },
+            "pump_hourly_minute": {
+                "name": "Pumpe {pump}: Minute im 24-Stunden-Modus"
+            },
+            "pump_timer_volume": {
+                "name": "Pumpe {pump}: Dosiermenge zum Zeitpunkt {slot}"
+            },
+            "pump_window_count": {
+                "name": "Pumpe {pump}: Zeitfenster {window} – Dosierungen"
+            },
+            "pump_daily_dose": {
+                "name": "Pumpe {pump}: Tagesdosis"
+            },
+            "pump_container_size": {
+                "name": "Pumpe {pump}: Behältervolumen"
+            },
+            "pump_container_remaining": {
+                "name": "Pumpe {pump}: Restmenge im Behälter"
+            },
+            "stir_speed": {
+                "name": "Rührkanal {channel}: Drehzahl"
+            },
+            "stir_pre_run": {
+                "name": "Rührkanal {channel}: Vorlaufzeit"
+            }
+        },
+        "button": {
+            "replace_light_schedule": {
+                "name": "Beleuchtungsplan ersetzen"
+            },
+            "heater_schedule_save": {
+                "name": "Heizzeitplan speichern"
+            },
+            "heater_reset_runtime": {
+                "name": "Betriebszeit zurücksetzen"
+            },
+            "calibrate_pump": {
+                "name": "Pumpe kalibrieren"
+            },
+            "pump_dose": {
+                "name": "Pumpe {pump}: Jetzt dosieren"
+            },
+            "pump_schedule_save": {
+                "name": "Pumpe {pump}: Zeitplan speichern"
+            },
+            "pump_container_refilled": {
+                "name": "Pumpe {pump}: Behälter aufgefüllt"
+            }
+        },
+        "time": {
+            "schedule_on_time": {
+                "name": "Einschaltzeit im Beleuchtungsplan"
+            },
+            "schedule_off_time": {
+                "name": "Ausschaltzeit im Beleuchtungsplan"
+            },
+            "co2_start": {
+                "name": "Startzeit"
+            },
+            "co2_end": {
+                "name": "Endzeit"
+            },
+            "co2_start_row": {
+                "name": "Zeitplan {period}: Start"
+            },
+            "co2_end_row": {
+                "name": "Zeitplan {period}: Ende"
+            },
+            "heater_scene_on": {
+                "name": "Zeitplan {scene}: Einschaltzeit"
+            },
+            "heater_scene_off": {
+                "name": "Zeitplan {scene}: Ausschaltzeit"
+            },
+            "pump_timer_time": {
+                "name": "Pumpe {pump}: Zeitpunkt {slot}"
+            },
+            "pump_window_start": {
+                "name": "Pumpe {pump}: Zeitfenster {window} – Beginn"
+            },
+            "pump_window_end": {
+                "name": "Pumpe {pump}: Zeitfenster {window} – Ende"
+            },
+            "pump_dose_time": {
+                "name": "Pumpe {pump}: Dosierzeit"
+            }
+        },
+        "sensor": {
+            "firmware_version": {
+                "name": "Firmware-Version"
+            },
+            "schedule": {
+                "name": "Gemeldeter Beleuchtungsplan"
+            },
+            "last_schedule_sent": {
+                "name": "Zuletzt von HA gesendet"
+            },
+            "last_notification": {
+                "name": "Letzte Meldung"
+            },
+            "fan_speed": {
+                "name": "Lüfterdrehzahl"
+            },
+            "fan_temperature": {
+                "name": "Temperatur"
+            },
+            "heater_alarms": {
+                "name": "Alarme"
+            },
+            "heater_current_temperature": {
+                "name": "Wassertemperatur"
+            },
+            "heater_measured_power": {
+                "name": "Gemessene Leistung"
+            },
+            "heater_configured_power": {
+                "name": "Eingestellte Leistung"
+            },
+            "heater_runtime": {
+                "name": "Heizdauer"
+            },
+            "pump_container_lasts": {
+                "name": "Pumpe {pump}: Vorrat reicht noch"
+            },
+            "pump_dosed_today": {
+                "name": "Pumpe {pump}: Heute dosiert"
+            },
+            "pump_total": {
+                "name": "Pumpe {pump}: Insgesamt dosiert"
+            },
+            "pump_schedule_mode": {
+                "name": "Pumpe {pump}: Dosiermodus",
+                "state": {
+                    "single": "Einmalig",
+                    "auto": "Automatisch",
+                    "timer": "Zeitschaltuhr",
+                    "free": "Frei",
+                    "inactive": "Inaktiv"
+                }
+            },
+            "pump_ha_doses_today": {
+                "name": "Pumpe {pump}: Heute manuell über HA dosiert"
+            },
+            "pump_ha_dose_total": {
+                "name": "Pumpe {pump}: Insgesamt manuell über HA dosiert"
+            },
+            "pump_ha_dose_cycles": {
+                "name": "Pumpe {pump}: Manuelle Dosiervorgänge über HA"
+            },
+            "pump_last_calibration": {
+                "name": "Pumpe {pump}: Letzte Kalibrierung"
+            }
+        },
+        "fan": {
+            "fan": {
+                "name": "Lüfter"
+            }
+        },
+        "select": {
+            "heater_temperature_unit": {
+                "name": "Temperatureinheit"
+            },
+            "heater_mode": {
+                "name": "Modus",
+                "state": {
+                    "auto": "Automatisch",
+                    "manual": "Manuell"
+                }
+            },
+            "pump_schedule_type": {
+                "name": "Pumpe {pump}: Zeitplantyp",
+                "state": {
+                    "single": "Einmalig",
+                    "auto": "24 Stunden",
+                    "timer": "Zeitschaltuhr",
+                    "free": "Benutzerdefiniert"
+                }
+            },
+            "pump_schedule_days": {
+                "name": "Pumpe {pump}: Wochentage",
+                "state": {
+                    "everyday": "Täglich",
+                    "weekdays": "Montag bis Freitag",
+                    "weekend": "Wochenende",
+                    "mon_wed_fri": "Mo, Mi, Fr",
+                    "tue_thu_sat": "Di, Do, Sa",
+                    "monday": "Montag",
+                    "tuesday": "Dienstag",
+                    "wednesday": "Mittwoch",
+                    "thursday": "Donnerstag",
+                    "friday": "Freitag",
+                    "saturday": "Samstag",
+                    "sunday": "Sonntag",
+                    "monday_tuesday": "Mo, Di",
+                    "monday_wednesday": "Mo, Mi",
+                    "monday_thursday": "Mo, Do",
+                    "monday_friday": "Mo, Fr",
+                    "monday_saturday": "Mo, Sa",
+                    "monday_sunday": "Mo, So",
+                    "tuesday_wednesday": "Di, Mi",
+                    "tuesday_thursday": "Di, Do",
+                    "tuesday_friday": "Di, Fr",
+                    "tuesday_saturday": "Di, Sa",
+                    "tuesday_sunday": "Di, So",
+                    "wednesday_thursday": "Mi, Do",
+                    "wednesday_friday": "Mi, Fr",
+                    "wednesday_saturday": "Mi, Sa",
+                    "wednesday_sunday": "Mi, So",
+                    "thursday_friday": "Do, Fr",
+                    "thursday_saturday": "Do, Sa",
+                    "thursday_sunday": "Do, So",
+                    "friday_saturday": "Fr, Sa",
+                    "friday_sunday": "Fr, So",
+                    "monday_tuesday_wednesday": "Mo, Di, Mi",
+                    "monday_tuesday_thursday": "Mo, Di, Do",
+                    "monday_tuesday_friday": "Mo, Di, Fr",
+                    "monday_tuesday_saturday": "Mo, Di, Sa",
+                    "monday_tuesday_sunday": "Mo, Di, So",
+                    "monday_wednesday_thursday": "Mo, Mi, Do",
+                    "monday_wednesday_saturday": "Mo, Mi, Sa",
+                    "monday_wednesday_sunday": "Mo, Mi, So",
+                    "monday_thursday_friday": "Mo, Do, Fr",
+                    "monday_thursday_saturday": "Mo, Do, Sa",
+                    "monday_thursday_sunday": "Mo, Do, So",
+                    "monday_friday_saturday": "Mo, Fr, Sa",
+                    "monday_friday_sunday": "Mo, Fr, So",
+                    "monday_saturday_sunday": "Mo, Sa, So",
+                    "tuesday_wednesday_thursday": "Di, Mi, Do",
+                    "tuesday_wednesday_friday": "Di, Mi, Fr",
+                    "tuesday_wednesday_saturday": "Di, Mi, Sa",
+                    "tuesday_wednesday_sunday": "Di, Mi, So",
+                    "tuesday_thursday_friday": "Di, Do, Fr",
+                    "tuesday_thursday_sunday": "Di, Do, So",
+                    "tuesday_friday_saturday": "Di, Fr, Sa",
+                    "tuesday_friday_sunday": "Di, Fr, So",
+                    "tuesday_saturday_sunday": "Di, Sa, So",
+                    "wednesday_thursday_friday": "Mi, Do, Fr",
+                    "wednesday_thursday_saturday": "Mi, Do, Sa",
+                    "wednesday_thursday_sunday": "Mi, Do, So",
+                    "wednesday_friday_saturday": "Mi, Fr, Sa",
+                    "wednesday_friday_sunday": "Mi, Fr, So",
+                    "wednesday_saturday_sunday": "Mi, Sa, So",
+                    "thursday_friday_saturday": "Do, Fr, Sa",
+                    "thursday_friday_sunday": "Do, Fr, So",
+                    "thursday_saturday_sunday": "Do, Sa, So",
+                    "friday_saturday_sunday": "Fr, Sa, So",
+                    "monday_tuesday_wednesday_thursday": "Mo, Di, Mi, Do",
+                    "monday_tuesday_wednesday_friday": "Mo, Di, Mi, Fr",
+                    "monday_tuesday_wednesday_saturday": "Mo, Di, Mi, Sa",
+                    "monday_tuesday_wednesday_sunday": "Mo, Di, Mi, So",
+                    "monday_tuesday_thursday_friday": "Mo, Di, Do, Fr",
+                    "monday_tuesday_thursday_saturday": "Mo, Di, Do, Sa",
+                    "monday_tuesday_thursday_sunday": "Mo, Di, Do, So",
+                    "monday_tuesday_friday_saturday": "Mo, Di, Fr, Sa",
+                    "monday_tuesday_friday_sunday": "Mo, Di, Fr, So",
+                    "monday_tuesday_saturday_sunday": "Mo, Di, Sa, So",
+                    "monday_wednesday_thursday_friday": "Mo, Mi, Do, Fr",
+                    "monday_wednesday_thursday_saturday": "Mo, Mi, Do, Sa",
+                    "monday_wednesday_thursday_sunday": "Mo, Mi, Do, So",
+                    "monday_wednesday_friday_saturday": "Mo, Mi, Fr, Sa",
+                    "monday_wednesday_friday_sunday": "Mo, Mi, Fr, So",
+                    "monday_wednesday_saturday_sunday": "Mo, Mi, Sa, So",
+                    "monday_thursday_friday_saturday": "Mo, Do, Fr, Sa",
+                    "monday_thursday_friday_sunday": "Mo, Do, Fr, So",
+                    "monday_thursday_saturday_sunday": "Mo, Do, Sa, So",
+                    "monday_friday_saturday_sunday": "Mo, Fr, Sa, So",
+                    "tuesday_wednesday_thursday_friday": "Di, Mi, Do, Fr",
+                    "tuesday_wednesday_thursday_saturday": "Di, Mi, Do, Sa",
+                    "tuesday_wednesday_thursday_sunday": "Di, Mi, Do, So",
+                    "tuesday_wednesday_friday_saturday": "Di, Mi, Fr, Sa",
+                    "tuesday_wednesday_friday_sunday": "Di, Mi, Fr, So",
+                    "tuesday_wednesday_saturday_sunday": "Di, Mi, Sa, So",
+                    "tuesday_thursday_friday_saturday": "Di, Do, Fr, Sa",
+                    "tuesday_thursday_friday_sunday": "Di, Do, Fr, So",
+                    "tuesday_thursday_saturday_sunday": "Di, Do, Sa, So",
+                    "tuesday_friday_saturday_sunday": "Di, Fr, Sa, So",
+                    "wednesday_thursday_friday_saturday": "Mi, Do, Fr, Sa",
+                    "wednesday_thursday_friday_sunday": "Mi, Do, Fr, So",
+                    "wednesday_thursday_saturday_sunday": "Mi, Do, Sa, So",
+                    "wednesday_friday_saturday_sunday": "Mi, Fr, Sa, So",
+                    "thursday_friday_saturday_sunday": "Do, Fr, Sa, So",
+                    "monday_tuesday_wednesday_thursday_saturday": "Mo, Di, Mi, Do, Sa",
+                    "monday_tuesday_wednesday_thursday_sunday": "Mo, Di, Mi, Do, So",
+                    "monday_tuesday_wednesday_friday_saturday": "Mo, Di, Mi, Fr, Sa",
+                    "monday_tuesday_wednesday_friday_sunday": "Mo, Di, Mi, Fr, So",
+                    "monday_tuesday_wednesday_saturday_sunday": "Mo, Di, Mi, Sa, So",
+                    "monday_tuesday_thursday_friday_saturday": "Mo, Di, Do, Fr, Sa",
+                    "monday_tuesday_thursday_friday_sunday": "Mo, Di, Do, Fr, So",
+                    "monday_tuesday_thursday_saturday_sunday": "Mo, Di, Do, Sa, So",
+                    "monday_tuesday_friday_saturday_sunday": "Mo, Di, Fr, Sa, So",
+                    "monday_wednesday_thursday_friday_saturday": "Mo, Mi, Do, Fr, Sa",
+                    "monday_wednesday_thursday_friday_sunday": "Mo, Mi, Do, Fr, So",
+                    "monday_wednesday_thursday_saturday_sunday": "Mo, Mi, Do, Sa, So",
+                    "monday_wednesday_friday_saturday_sunday": "Mo, Mi, Fr, Sa, So",
+                    "monday_thursday_friday_saturday_sunday": "Mo, Do, Fr, Sa, So",
+                    "tuesday_wednesday_thursday_friday_saturday": "Di, Mi, Do, Fr, Sa",
+                    "tuesday_wednesday_thursday_friday_sunday": "Di, Mi, Do, Fr, So",
+                    "tuesday_wednesday_thursday_saturday_sunday": "Di, Mi, Do, Sa, So",
+                    "tuesday_wednesday_friday_saturday_sunday": "Di, Mi, Fr, Sa, So",
+                    "tuesday_thursday_friday_saturday_sunday": "Di, Do, Fr, Sa, So",
+                    "wednesday_thursday_friday_saturday_sunday": "Mi, Do, Fr, Sa, So",
+                    "monday_tuesday_wednesday_thursday_friday_saturday": "Mo, Di, Mi, Do, Fr, Sa",
+                    "monday_tuesday_wednesday_thursday_friday_sunday": "Mo, Di, Mi, Do, Fr, So",
+                    "monday_tuesday_wednesday_thursday_saturday_sunday": "Mo, Di, Mi, Do, Sa, So",
+                    "monday_tuesday_wednesday_friday_saturday_sunday": "Mo, Di, Mi, Fr, Sa, So",
+                    "monday_tuesday_thursday_friday_saturday_sunday": "Mo, Di, Do, Fr, Sa, So",
+                    "monday_wednesday_thursday_friday_saturday_sunday": "Mo, Mi, Do, Fr, Sa, So",
+                    "tuesday_wednesday_thursday_friday_saturday_sunday": "Di, Mi, Do, Fr, Sa, So"
+                }
+            }
+        },
+        "text": {
+            "pump_liquid": {
+                "name": "Pumpe {pump}"
+            }
+        }
+    }
+}

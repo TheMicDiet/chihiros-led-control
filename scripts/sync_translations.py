@@ -8,13 +8,15 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
+from types import ModuleType
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = REPO_ROOT / "custom_components" / "chihiros"
 
 
-def _load_names():  # noqa: ANN202
-    spec = importlib.util.spec_from_file_location("chihiros_names", COMPONENT / "names.py")
+def _load_data(name: str) -> ModuleType:
+    """Load a standalone data module without importing the Home Assistant integration."""
+    spec = importlib.util.spec_from_file_location(f"chihiros_{name}", COMPONENT / f"{name}.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -24,18 +26,18 @@ def _load_names():  # noqa: ANN202
 
 def expected_files() -> dict[Path, str]:
     """Return each translation file's expected content."""
-    names = _load_names()
+    names = _load_data("names")
+    day_options = _load_data("pump_weekdays").PUMP_DAY_OPTIONS
+    day_labels = {key: option.labels for key, option in day_options.items()}
     files: dict[Path, str] = {}
-    # (language, indent, sort keys) as each file has always been formatted.
     targets = {
-        COMPONENT / "strings.json": ("en", 2, False),
-        COMPONENT / "translations" / "en.json": ("en", 4, False),
-        COMPONENT / "translations" / "hu.json": ("hu", 4, False),
+        COMPONENT / "strings.json": ("en", 2),
+        **{COMPONENT / "translations" / f"{language}.json": (language, 4) for language in names.LANGUAGES},
     }
-    for path, (language, indent, sort_keys) in targets.items():
+    for path, (language, indent) in targets.items():
         data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        data["entity"] = names.translation_entities(language)
-        files[path] = json.dumps(data, ensure_ascii=False, indent=indent, sort_keys=sort_keys) + "\n"
+        data["entity"] = names.translation_entities(language, day_labels)
+        files[path] = json.dumps(data, ensure_ascii=False, indent=indent) + "\n"
     return files
 
 

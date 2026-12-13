@@ -23,8 +23,8 @@ from .dosing import (
 )
 from .dosing_services import async_register_dosing_service, async_remove_dosing_service
 from .heater_schedule import async_create_heater_schedule
-from .led_controls import LightControls, supports_light_controls
-from .led_schedule import async_remove_replaced_mode_entities
+from .led_controls import LightScheduleStore
+from .led_schedule import async_remove_obsolete_light_entities
 from .master_slave_services import (
     async_register_pump_services,
     async_register_stirrer_link_services,
@@ -40,7 +40,7 @@ from .models import (
     StirrerChannelState,
     StirrerChihirosData,
 )
-from .runtime import Co2ChihirosClient, is_device_kind, resolve_chihiros_runtime
+from .runtime import Co2ChihirosClient, LedChihirosClient, is_device_kind, resolve_chihiros_runtime
 from .schedule_services import async_register_schedule_services, async_remove_schedule_services
 from .stirrer import set_stirrer_pre_run_entities_enabled
 from .stirrer_services import async_register_stirrer_service, async_remove_stirrer_service
@@ -79,14 +79,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _async_update_services(hass)
         cleanup.push_async_callback(hass.config_entries.async_unload_platforms, entry, PLATFORMS)
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-        if isinstance(data, DosingChihirosData):
-            coordinator.async_start_dosing_refresh()
-        if isinstance(data, StirrerChihirosData) and entry.data.get(CONF_MASTER_ADDRESS):
-            set_stirrer_pre_run_entities_enabled(hass, runtime.address, len(data.stirrer_states), enabled=True)
-        if isinstance(data, Co2ChihirosData):
-            data.co2_schedule.async_start()
+        _async_start_family_data(hass, entry, data)
         cleanup.pop_all()
     return True
+
+
+def _async_start_family_data(hass: HomeAssistant, entry: ConfigEntry, data: ChihirosData) -> None:
+    """Arm timers only after all platforms have loaded."""
+    if isinstance(data, LedChihirosData):
+        data.light_schedule.temporary.start(data)
+        data.light_schedule.acclimation.start(data)
+    elif isinstance(data, DosingChihirosData):
+        data.coordinator.async_start_dosing_refresh()
+    elif isinstance(data, StirrerChihirosData) and entry.data.get(CONF_MASTER_ADDRESS):
+        set_stirrer_pre_run_entities_enabled(hass, data.coordinator.address, len(data.stirrer_states), enabled=True)
+    elif isinstance(data, Co2ChihirosData):
+        data.co2_schedule.async_start()
 
 
 async def _async_create_entry_data(
@@ -114,6 +122,7 @@ async def _async_create_entry_data(
         await calibration.async_load()
         containers = DosingContainerTracker(hass, address, totals.pump_count)
         await containers.async_load()
+        coordinator.dosing_counter_observer = containers.async_observe
         return DosingChihirosData(
             entry.title, client, coordinator, totals, [1.0] * totals.pump_count, programming, calibration, containers
         )
@@ -137,26 +146,18 @@ async def _async_create_other_data(
         store = await async_create_heater_schedule(hass, coordinator.address)
         return HeaterChihirosData(entry.title, client, coordinator, heater_schedule=store)
     if is_device_kind(client, DeviceKind.LED):
-        return await _async_create_led_data(hass, entry, coordinator, cleanup)
+        return await _async_create_led_data(hass, entry, coordinator)
     return ChihirosData(entry.title, client, coordinator)
 
 
 async def _async_create_led_data(
-    hass: HomeAssistant,
-    entry: ConfigEntry,
-    coordinator: ChihirosDataUpdateCoordinator,
-    cleanup: AsyncExitStack,
+    hass: HomeAssistant, entry: ConfigEntry, coordinator: ChihirosDataUpdateCoordinator
 ) -> LedChihirosData:
-    """Attach the Home Assistant-side light controls to lamps that store scene schedules."""
-    client = coordinator.api
-    async_remove_replaced_mode_entities(hass, entry, coordinator.address)
-    data = LedChihirosData(entry.title, client, coordinator)
-    if supports_light_controls(client):
-        controls = LightControls(hass, coordinator, client, data.cancel_fades)
-        cleanup.push_async_callback(controls.async_close)
-        await controls.async_load()
-        data.light_controls = controls
-    return data
+    """Load the lamp's draft and write history without sending device commands."""
+    async_remove_obsolete_light_entities(hass, entry, coordinator.address)
+    store = LightScheduleStore(hass, coordinator.address)
+    await store.async_load()
+    return LedChihirosData(entry.title, cast(LedChihirosClient, coordinator.api), coordinator, store)
 
 
 def _async_remove_entry_data(hass: HomeAssistant, entry_id: str) -> None:
@@ -179,12 +180,14 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def _async_close_family_data(chihiros_data: ChihirosData) -> None:
-    """Stop the family's Home Assistant-side features and write their pending state."""
+    """Stop family trackers and flush pending settings before reload."""
     if isinstance(chihiros_data, LedChihirosData):
-        chihiros_data.cancel_fades()
-        if chihiros_data.light_controls is not None:
-            await chihiros_data.light_controls.async_close()
-    if isinstance(chihiros_data, DosingChihirosData):
+        chihiros_data.light_schedule.temporary.close()
+        chihiros_data.light_schedule.acclimation.close()
+        await chihiros_data.light_schedule.async_flush()
+    elif isinstance(chihiros_data, HeaterChihirosData):
+        await chihiros_data.heater_schedule.async_flush()
+    elif isinstance(chihiros_data, DosingChihirosData):
         chihiros_data.dosing_totals.async_close()
         if chihiros_data.containers is not None:
             await chihiros_data.containers.async_flush()

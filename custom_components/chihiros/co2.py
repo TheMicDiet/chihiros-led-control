@@ -30,7 +30,6 @@ from .const import DOMAIN
 from .coordinator import ChihirosDataUpdateCoordinator
 from .entity import chihiros_device_info, chihiros_unique_id
 from .models import Co2ChihirosData
-from .names import set_entity_name
 from .runtime import Co2ChihirosClient
 from .vendor.chihiros_led_control.exceptions import CharacteristicMissingError
 from .vendor.chihiros_led_control.models import Co2ControllerSpec
@@ -172,7 +171,7 @@ class Co2Schedule:
     def is_on(self, row_id: int) -> bool | None:
         """Report the last known write, not the current valve position."""
         row = self._rows.get(row_id)
-        return None if row is None or self._pending_clear is not None else row.enabled
+        return None if row is None or self._pending_clear is not None else bool(row.enabled)
 
     @callback
     def async_listen_rows(self, listener: Callable[[int], None]) -> Callable[[], None]:
@@ -563,14 +562,16 @@ class ChihirosCo2Entity(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoor
     """Shared naming, availability and schedule access."""
 
     _attr_should_poll = False
-    _attr_assumed_state = True
+    _attr_has_entity_name = True
 
-    def __init__(self, data: Co2ChihirosData, row_id: int, unique_id_suffix: str, name_suffix: str) -> None:
+    def __init__(self, data: Co2ChihirosData, row_id: int, unique_id_suffix: str) -> None:
         """Initialize the CO2 entity."""
         super().__init__(data.coordinator)
         self._schedule = data.co2_schedule
         self._row_id = row_id
-        set_entity_name(self, name_suffix)
+        self._attr_translation_key = unique_id_suffix if row_id == _PRIMARY_ROW else f"{unique_id_suffix}_row"
+        if row_id != _PRIMARY_ROW:
+            self._attr_translation_placeholders = {"period": str(row_id)}
         self._attr_unique_id = _row_unique_id(data.coordinator.address, unique_id_suffix, row_id)
         self._attr_device_info = chihiros_device_info(data.device, data.coordinator.address)
 
@@ -593,7 +594,7 @@ class ChihirosCo2ScheduleSwitch(ChihirosCo2Entity, SwitchEntity):
 
     def __init__(self, data: Co2ChihirosData, row_id: int) -> None:
         """Initialize the schedule switch."""
-        super().__init__(data, row_id, "co2_schedule", co2_schedule_name(row_id))
+        super().__init__(data, row_id, "co2_schedule")
 
     @property
     def is_on(self) -> bool | None:
@@ -622,12 +623,11 @@ class ChihirosCo2ScheduleSwitch(ChihirosCo2Entity, SwitchEntity):
 class ChihirosCo2Time(ChihirosCo2Entity, TimeEntity):
     """Daily valve opening or closing time."""
 
+    _attr_assumed_state = True
+
     def __init__(self, data: Co2ChihirosData, row_id: int, *, is_start: bool) -> None:
         """Initialize the schedule time."""
-        label = "Start Time" if is_start else "End Time"
-        if row_id != _PRIMARY_ROW:
-            label = f"{co2_schedule_name(row_id)} {label}"
-        super().__init__(data, row_id, "co2_start" if is_start else "co2_end", label)
+        super().__init__(data, row_id, "co2_start" if is_start else "co2_end")
         self._attr_icon = "mdi:clock-start" if is_start else "mdi:clock-end"
         self._is_start = is_start
 
