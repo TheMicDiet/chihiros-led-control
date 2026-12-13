@@ -9,7 +9,7 @@ import socket
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from datetime import date, timedelta
+from datetime import timedelta
 from pathlib import Path
 from threading import Event as ThreadEvent
 from zoneinfo import ZoneInfo
@@ -1054,9 +1054,6 @@ async def test_entity_names_follow_the_user_language(ha: HomeAssistant, proxy: P
     proxy.advertise(PUMP, "DYTDOS-test", ScriptedResponder())
     entry = await _add_device(ha, PUMP, pump_count=2)
     slot = _entity(ha, entry, "time", "dosing_pump_2_timer_3_time")
-    er.async_get(ha).async_update_entity(slot, disabled_by=None)
-    assert await ha.config_entries.async_reload(entry.entry_id)
-    await ha.async_block_till_done()
     names = {
         suffix: ha.states.get(_entity(ha, entry, domain, suffix)).attributes["friendly_name"]
         for domain, suffix in (
@@ -1068,12 +1065,12 @@ async def test_entity_names_follow_the_user_language(ha: HomeAssistant, proxy: P
     assert names["dosing_pump_1_liquid"].endswith(" 1. pumpa")
     assert names["dosing_pump_2_container_remaining"].endswith(" 2. pumpa: tartály maradék")
     assert names["dosing_pump_1_dose"].endswith(" 1. pumpa: adagolás most")
-    assert ha.states.get(slot).attributes["friendly_name"].endswith(" 2. pumpa: időpont 3")
+    assert ha.states.get(slot).attributes["friendly_name"].endswith(" 2. pumpa: d) időpont 3")
 
     days = _entity(ha, entry, "select", "dosing_pump_1_schedule_days")
     labels = await async_get_translations(ha, "hu", "entity", [DOMAIN])
     prefix = "component.chihiros.entity.select.pump_schedule_days.state."
-    assert ha.states.get(days).attributes["friendly_name"].endswith(" 1. pumpa: napok")
+    assert ha.states.get(days).attributes["friendly_name"].endswith(" 1. pumpa: b) napok")
     assert set(ha.states.get(days).attributes["options"]) == {
         key.removeprefix(prefix) for key in labels if key.startswith(prefix)
     }
@@ -1802,68 +1799,137 @@ async def test_container_level_counts_down_without_resetting_the_pump(
     assert not [frame for frame in ble.writes if frame[5] == 5], "the pump's counters are never reset"
 
 
-async def test_pump_counts_scheduled_and_manual_doses(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """Without pump counters, Home Assistant counts its saved schedule's and its manual doses."""
-    from custom_components.chihiros.dose_estimate import due_doses
+def _pump_store(hass: HomeAssistant, key: str) -> Store:
+    """Open one pump storage record for a restart snapshot."""
+    return Store(hass, 1, f"chihiros_dosing_{key}_{PUMP.lower().replace(':', '_')}")
 
-    ble = ScriptedResponder()
-    proxy.advertise(PUMP, "DYTDOS-test", ble)
+
+def _midnight_program(volume_ml: float, frequency: int = 127, *, active: bool = True) -> dict:
+    """Build an accepted single-dose program at midnight."""
+    return {
+        "active": active,
+        "mode": "single",
+        "frequency": frequency,
+        "dose_per_day_ml": volume_ml,
+        "points": [{"start_hour": 0, "start_minute": 0, "volume_ml": volume_ml}],
+    }
+
+
+async def test_pump_counts_only_programs_active_when_doses_were_due(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """A replacement, a resume and a reset must preserve only releases from active intervals."""
+    proxy.advertise(PUMP, "DYTDOS-test", ScriptedResponder())
+    yesterday = dt_util.start_of_local_day() - timedelta(days=1)
+    since = yesterday - timedelta(minutes=1)
+    frequency = 64 >> yesterday.weekday()
+    await _pump_store(ha, "programming").async_save(
+        {
+            "channels": {
+                "0": _midnight_program(2.5, frequency),
+                "1": _midnight_program(3.0, frequency, active=False),
+                "2": _midnight_program(4.0, frequency),
+            },
+            "schedule_started": {"0": since.timestamp(), "2": since.timestamp()},
+        }
+    )
+    totals_store = _pump_store(ha, "daily_totals")
+    await totals_store.async_save({"estimated_until": dt_util.utcnow().isoformat()})
+    entry = await _add_device(ha, PUMP, pump_count=4)
+
+    await _call(
+        ha,
+        DOMAIN,
+        "set_dosing_schedule",
+        entry_id=entry.entry_id,
+        channel=1,
+        mode="single",
+        active=True,
+        points=[{"start": "00:00", "ml": 9}],
+        daily_ml=9,
+        frequency=frequency,
+        first_setting=True,
+    )
+    await _call(ha, "switch", "turn_on", entity_id=_entity(ha, entry, "switch", "dosing_pump_2_schedule"))
+    await _call(ha, DOMAIN, "reset_dosing_channel", entry_id=entry.entry_id, channel=3)
+    assert await ha.config_entries.async_unload(entry.entry_id)
+    # Replay from a checkpoint predating all three accepted changes.
+    await totals_store.async_save({"estimated_until": since.isoformat()})
+    assert await ha.config_entries.async_setup(entry.entry_id)
+    await ha.async_block_till_done(wait_background_tasks=True)
+
+    for pump, expected in ((1, "2.5"), (2, "0.0"), (3, "4.0")):
+        total = _entity(ha, entry, "sensor", f"dosing_pump_{pump}_estimated_total")
+        today = _entity(ha, entry, "sensor", f"dosing_pump_{pump}_dosing_daily_ul")
+        assert ha.states.is_state(total, expected)
+        assert ha.states.is_state(today, "0.0")
+
+
+async def test_pump_catch_up_separates_dates_and_keeps_container_progress(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Recover both dates in the estimate, only today's dose in the refilled container, and neither twice."""
+    proxy.advertise(PUMP, "DYTDOS-test", ScriptedResponder())
+    yesterday = dt_util.start_of_local_day() - timedelta(days=1)
+    since = yesterday - timedelta(minutes=1)
+    await _pump_store(ha, "programming").async_save(
+        {"channels": {"0": _midnight_program(2.5)}, "schedule_started": {"0": since.timestamp()}}
+    )
+    await _pump_store(ha, "daily_totals").async_save({"estimated_until": since.isoformat()})
+    container_store = _pump_store(ha, "containers")
+    refill = {
+        "channels": [{"size_ml": 100, "filled_ml": 100, "refilled": (yesterday + timedelta(hours=1)).isoformat()}]
+    }
+    await container_store.async_save(refill)
+
     entry = await _add_device(ha, PUMP, pump_count=2)
-    data = ha.data[DOMAIN][entry.entry_id]
-    dose_time = _entity(ha, entry, "time", "dosing_pump_1_dose_time")
-    await _call(ha, "time", "set_value", entity_id=dose_time, time="08:30:00")
-    await _call(
-        ha, "number", "set_value", entity_id=_entity(ha, entry, "number", "dosing_pump_1_daily_dose"), value=2.5
-    )
-    save = _entity(ha, entry, "button", "dosing_pump_1_schedule_save")
-    await _call(ha, "button", "press", entity_id=save)
-    await _call(ha, "switch", "turn_on", entity_id=_entity(ha, entry, "switch", "dosing_pump_1_schedule"))
-
-    monday = dt_util.start_of_local_day(date(2026, 12, 7))
-
-    def at(hour: int):
-        return monday + timedelta(hours=hour)
-
-    assert due_doses(data, at(8), at(9)) == {0: 2.5}
-    assert due_doses(data, at(9), at(10)) == {}
-    assert due_doses(data, at(8), at(24 * 7 + 9)) == {0: 2.5 * 8}
-    await _call(
-        ha,
-        "select",
-        "select_option",
-        entity_id=_entity(ha, entry, "select", "dosing_pump_1_schedule_days"),
-        option="weekend",
-    )
-    assert due_doses(data, at(8), at(24 * 7 + 9)) == {0: 2.5 * 8}  # still the saved program
-    await _call(ha, "button", "press", entity_id=save)
-    assert due_doses(data, at(8), at(24 * 7 + 9)) == {0: 5.0}  # one Saturday and one Sunday
-    await _call(
-        ha,
-        "select",
-        "select_option",
-        entity_id=_entity(ha, entry, "select", "dosing_pump_1_schedule_days"),
-        option="everyday",
-    )
-    await _call(ha, "button", "press", entity_id=save)
-
-    # The pump reports nothing, so the sensors show Home Assistant's count.
+    await ha.async_block_till_done(wait_background_tasks=True)
     today = _entity(ha, entry, "sensor", "dosing_pump_1_dosing_daily_ul")
-    total = _entity(ha, entry, "sensor", "dosing_pump_1_dosing_lifetime_ul")
-    assert ha.states.is_state(today, "0.0")
-    assert ha.states.get(today).attributes["source"] == "home_assistant"
-    await data.dosing_totals.async_add_scheduled({0: 2.5}, dt_util.now())
-    await ha.async_block_till_done()
+    total = _entity(ha, entry, "sensor", "dosing_pump_1_estimated_total")
+    remaining = _entity(ha, entry, "number", "dosing_pump_1_container_remaining")
+    days_left = _entity(ha, entry, "sensor", "dosing_pump_1_container_days_left")
     assert ha.states.is_state(today, "2.5")
-    assert ha.states.is_state(total, "2.5")
+    assert ha.states.is_state(total, "5.0")
+    assert ha.states.is_state(remaining, "97.5")
+    assert ha.states.is_state(days_left, "39.0")
 
-    # A manual dose counts too, and so does the container level; the days left follow the plan.
-    await _call(
-        ha, "number", "set_value", entity_id=_entity(ha, entry, "number", "dosing_pump_1_container_size"), value=100
-    )
+    assert await ha.config_entries.async_unload(entry.entry_id)
+    # Simulate the disk image if HA crashed after saving the checkpoint but before a delayed container write.
+    await container_store.async_save(refill)
+    assert await ha.config_entries.async_setup(entry.entry_id)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert ha.states.is_state(today, "2.5")
+    assert ha.states.is_state(total, "5.0")
+    assert ha.states.is_state(remaining, "97.5")
+
+    await _call(ha, "button", "press", entity_id=_entity(ha, entry, "button", "dosing_pump_1_container_refilled"))
     await _call(ha, DOMAIN, "dose_ml", entry_id=entry.entry_id, pump=1, ml=1)
     assert ha.states.is_state(today, "3.5")
-    assert ha.states.is_state(_entity(ha, entry, "number", "dosing_pump_1_container_remaining"), "99.0")
-    assert ha.states.is_state(_entity(ha, entry, "sensor", "dosing_pump_1_container_days_left"), "39.6")
+    assert ha.states.is_state(total, "6.0")
+    assert ha.states.is_state(remaining, "99.0")
+    assert ha.states.is_state(days_left, "39.6")
+
+
+async def test_pump_lifetime_counters_never_switch_sources(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """The first hardware report starts a separate series without moving HA's estimate."""
+    replies: list[bytes] = []
+    ble = ScriptedResponder()
+    ble.expect(165, 4, [4], respond=lambda _frame: replies)
+    proxy.advertise(PUMP, "DYTDOS-test", ble)
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    today = _entity(ha, entry, "sensor", "dosing_pump_1_dosing_daily_ul")
+    reported = _entity(ha, entry, "sensor", "dosing_pump_1_dosing_lifetime_ul")
+    estimated = _entity(ha, entry, "sensor", "dosing_pump_1_estimated_total")
+    await _call(ha, DOMAIN, "dose_ml", entry_id=entry.entry_id, pump=1, ml=1)
+    assert ha.states.is_state(today, "1.0")
+    assert ha.states.get(today).attributes["source"] == "home_assistant"
+    assert ha.states.is_state(reported, "unknown")
+    assert ha.states.is_state(estimated, "1.0")
+
+    replies.append(_totals_frame(1000, 0))
+    await ha.data[DOMAIN][entry.entry_id].coordinator.async_request_status()
+    await ha.async_block_till_done()
+    assert ha.states.is_state(reported, "100.0")
+    assert ha.states.get(reported).attributes["source"] == "pump"
+    assert ha.states.is_state(estimated, "1.0")
 
 
 def _schedule_payloads(ble: ScriptedResponder) -> list[str]:

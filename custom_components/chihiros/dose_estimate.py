@@ -3,7 +3,7 @@
 Many pumps never report how much they dosed. While a channel's schedule runs
 from Home Assistant, the schedule itself says when and how much the pump doses,
 so Home Assistant counts each dose as it falls due. The counts feed the dosed
-today and dosed in total sensors and the container level of channels whose pump
+today and estimated total sensors and the container level of channels whose pump
 gives no counters. Doses that fell due while Home Assistant was stopped are
 counted after it starts, up to two days back.
 """
@@ -12,19 +12,18 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.util import dt as dt_util
 
-from .dosing import deserialize_points
+from .dosing import MAX_DOSE_CATCH_UP, DosingSchedulePeriod, ScheduledDose, deserialize_points
 from .vendor.chihiros_led_control.protocol.dosing import DosingWorkPoint
 
 if TYPE_CHECKING:
     from .models import DosingChihirosData
-
-MAX_CATCH_UP = datetime.timedelta(days=2)
 
 
 def _start_minute(point: DosingWorkPoint) -> int:
@@ -59,50 +58,44 @@ def planned_daily_ml(record: dict[str, Any]) -> float | None:
     frequency = record.get("frequency")
     if not record.get("active") or frequency is None:
         return None
-    return sum(volume for _, volume in _dose_events(record)) * frequency.bit_count() / 7
+    return sum(volume for _, volume in _dose_events(record)) * (frequency & 127).bit_count() / 7
 
 
-def _channel_doses(record: dict[str, Any], start: datetime.datetime, end: datetime.datetime) -> float:
-    """Return the mL one channel's schedule doses after ``start`` up to and including ``end``."""
-    frequency = record.get("frequency")
-    if not record.get("active") or not frequency:
-        return 0.0
-    events = _dose_events(record)
-    total = 0.0
-    day = dt_util.as_local(start).date()
-    last_day = dt_util.as_local(end).date()
+def _period_doses(period: DosingSchedulePeriod, start: float, end: float) -> Iterator[ScheduledDose]:
+    """Enumerate one accepted program only while it was active."""
+    start, end = max(start, period.start), min(end, period.end)
+    frequency = period.record["frequency"]
+    events = _dose_events(period.record)
+    day = datetime.datetime.fromtimestamp(start, dt_util.DEFAULT_TIME_ZONE).date()
+    last_day = datetime.datetime.fromtimestamp(end, dt_util.DEFAULT_TIME_ZONE).date()
     while day <= last_day:
-        midnight = dt_util.start_of_local_day(day)
         if frequency & (64 >> day.weekday()):
-            total += sum(
-                volume for minute, volume in events if start < midnight + datetime.timedelta(minutes=minute) <= end
-            )
+            midnight = dt_util.start_of_local_day(day)
+            for minute, volume in events:
+                at = midnight + datetime.timedelta(minutes=minute)
+                if volume and start < at.timestamp() <= end:
+                    yield ScheduledDose(period.channel, at, volume)
         day += datetime.timedelta(days=1)
-    return total
 
 
-def due_doses(data: DosingChihirosData, start: datetime.datetime, end: datetime.datetime) -> dict[int, float]:
-    """Return the mL each running channel doses after ``start`` up to and including ``end``."""
-    return {
-        pump_idx: volume
-        for pump_idx, record in data.dosing_programming.channels.items()
-        if 0 <= pump_idx < data.dosing_totals.pump_count and (volume := _channel_doses(record, start, end))
-    }
+def _due_doses(data: DosingChihirosData, start: datetime.datetime, end: datetime.datetime) -> Iterator[ScheduledDose]:
+    """Yield doses after ``start`` up to and including ``end``, with their local times."""
+    since, until = start.timestamp(), end.timestamp()
+    for period in data.dosing_programming.schedule_periods(since, until):
+        if 0 <= period.channel < data.dosing_totals.pump_count:
+            yield from _period_doses(period, since, until)
 
 
 async def _async_count(data: DosingChihirosData) -> None:
     """Count the doses that fell due since the last count."""
-    end = dt_util.now()
+    end = dt_util.utcnow()
     stored = data.dosing_totals.estimated_until
-    start = stored if stored is not None and stored <= end else end
-    doses = due_doses(data, max(start, end - MAX_CATCH_UP), end)
+    start = stored if stored is not None else end
+    doses = list(_due_doses(data, max(start, end - MAX_DOSE_CATCH_UP), end))
     if not doses and stored is not None:
-        # Nothing to store; the next count starts from the stored time and finds nothing either.
         return
-    if data.containers is not None:
-        for pump_idx, volume in doses.items():
-            data.containers.async_add_estimated(pump_idx, volume)
-    await data.dosing_totals.async_add_scheduled(doses, end)
+    uses_estimate = data.containers.uses_estimate if data.containers is not None else None
+    await data.dosing_totals.async_add_scheduled(doses, end, uses_estimate)
     if doses:
         data.coordinator.async_update_listeners()
 

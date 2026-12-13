@@ -35,6 +35,7 @@ from .entity import chihiros_device_info, chihiros_unique_id
 from .pump_weekdays import PUMP_DAY_OPTIONS
 
 if TYPE_CHECKING:
+    from .dosing import DosingDailyTotals
     from .models import DosingChihirosData
 
 STORAGE_VERSION = 1
@@ -112,6 +113,7 @@ class _Container:
     size_ml: float | None = None
     filled_ml: float | None = None
     consumed_ul: int = 0
+    estimate_baseline_ul: int = 0
     last_counter_ul: int | None = None
     refilled: str | None = None
     liquid: str | None = None
@@ -131,6 +133,7 @@ class _Container:
             "size_ml": self.size_ml,
             "filled_ml": self.filled_ml,
             "consumed_ul": self.consumed_ul,
+            "estimate_baseline_ul": self.estimate_baseline_ul,
             "last_counter_ul": self.last_counter_ul,
             "refilled": self.refilled,
             "liquid": self.liquid,
@@ -144,6 +147,7 @@ class _Container:
             size_ml=_float_or_none(data.get("size_ml")),
             filled_ml=_float_or_none(data.get("filled_ml")),
             consumed_ul=int(data.get("consumed_ul") or 0),
+            estimate_baseline_ul=int(data.get("estimate_baseline_ul") or 0),
             last_counter_ul=_int_or_none(data.get("last_counter_ul")),
             refilled=data.get("refilled") if isinstance(data.get("refilled"), str) else None,
             liquid=data.get("liquid") if isinstance(data.get("liquid"), str) else None,
@@ -195,15 +199,15 @@ class PumpScheduleDraft:
 class DosingContainerTracker:
     """Persisted container levels of one pump's channels."""
 
-    def __init__(self, hass: HomeAssistant, address: str, pump_count: int) -> None:
-        """Create a tracker for ``pump_count`` channels."""
-        self._hass = hass
+    def __init__(self, hass: HomeAssistant, address: str, totals: DosingDailyTotals) -> None:
+        """Create a tracker for the pump's configured channels."""
         self._store: Store[dict[str, Any]] = Store(
-            hass, STORAGE_VERSION, f"{STORAGE_KEY}_{address.lower().replace(':', '_')}"
+            hass, STORAGE_VERSION, f"{STORAGE_KEY}_{address.lower().replace(':', '_')}", atomic_writes=True
         )
-        self._pump_count = pump_count
-        self._containers = [_Container() for _ in range(pump_count)]
-        self._drafts = [PumpScheduleDraft() for _ in range(pump_count)]
+        self._totals = totals
+        self._pump_count = totals.pump_count
+        self._containers = [_Container() for _ in range(self._pump_count)]
+        self._drafts = [PumpScheduleDraft() for _ in range(self._pump_count)]
 
     @property
     def pump_count(self) -> int:
@@ -263,48 +267,48 @@ class DosingContainerTracker:
         """Return the configured container size."""
         return self._containers[pump_idx].size_ml
 
-    @callback
-    def async_set_size(self, pump_idx: int, size_ml: float) -> None:
+    async def async_set_size(self, pump_idx: int, size_ml: float) -> None:
         """Set the container size; a first size also marks the container full."""
         container = self._containers[pump_idx]
         container.size_ml = size_ml
         if container.filled_ml is None:
-            self._async_reset(container, size_ml)
-        self._async_save()
+            self._reset(pump_idx, size_ml)
+        await self.async_flush()
 
-    @callback
-    def async_refill(self, pump_idx: int) -> None:
+    async def async_refill(self, pump_idx: int) -> None:
         """Mark the container as refilled to its configured size."""
-        container = self._containers[pump_idx]
-        if container.size_ml is None:
+        size = self._containers[pump_idx].size_ml
+        if size is None:
             raise ValueError("Set the container size first")
-        self._async_reset(container, container.size_ml)
-        self._async_save()
+        self._reset(pump_idx, size)
+        await self.async_flush()
 
-    @callback
-    def async_add_estimated(self, pump_idx: int, volume_ml: float) -> None:
-        """Count a dose Home Assistant knows of, for channels whose pump never reported a counter."""
+    def uses_estimate(self, pump_idx: int, at: datetime.datetime) -> bool:
+        """Use an HA dose only after the refill and before a hardware counter baseline."""
         container = self._containers[pump_idx]
-        if container.last_counter_ul is not None or container.filled_ml is None:
-            return
-        container.consumed_ul += round(volume_ml * 1000)
-        self._async_save()
+        refilled = self.refilled(pump_idx)
+        return container.last_counter_ul is None and refilled is not None and at > refilled
 
-    @callback
-    def async_set_remaining(self, pump_idx: int, remaining_ml: float) -> None:
+    async def async_set_remaining(self, pump_idx: int, remaining_ml: float) -> None:
         """Set the current content directly, e.g. after a partial refill."""
         container = self._containers[pump_idx]
-        self._async_reset(container, remaining_ml)
+        self._reset(pump_idx, remaining_ml)
         if remaining_ml >= 1 and (container.size_ml is None or remaining_ml > container.size_ml):
             container.size_ml = remaining_ml
-        self._async_save()
+        await self.async_flush()
 
-    @staticmethod
-    def _async_reset(container: _Container, filled_ml: float) -> None:
+    def _reset(self, pump_idx: int, filled_ml: float) -> None:
+        container = self._containers[pump_idx]
         container.filled_ml = filled_ml
         container.consumed_ul = 0
+        container.estimate_baseline_ul = self._totals.container_estimated_ul(pump_idx)
         container.last_counter_ul = None
         container.refilled = dt_util.utcnow().isoformat()
+
+    def _consumed_ul(self, pump_idx: int) -> int:
+        container = self._containers[pump_idx]
+        estimated_ul = self._totals.container_estimated_ul(pump_idx) - container.estimate_baseline_ul
+        return container.consumed_ul + max(0, estimated_ul)
 
     def channel(self, pump_idx: int) -> _Container:
         """Return one channel's stored settings."""
@@ -322,7 +326,7 @@ class DosingContainerTracker:
         container = self._containers[pump_idx]
         if container.filled_ml is None:
             return None
-        return round(max(0.0, container.filled_ml - container.consumed_ul / 1000), 1)
+        return round(max(0.0, container.filled_ml - self._consumed_ul(pump_idx) / 1000), 1)
 
     def percent(self, pump_idx: int) -> int | None:
         """Return the remaining content as a percentage of the container size."""
@@ -339,17 +343,17 @@ class DosingContainerTracker:
 
     def days_left(self, pump_idx: int, planned_daily_ml: float | None = None) -> float | None:
         """Estimate the days left from the planned daily use, else the average use since the last refill."""
-        container = self._containers[pump_idx]
         remaining = self.remaining_ml(pump_idx)
         if remaining is not None and planned_daily_ml:
             return round(remaining / planned_daily_ml, 1)
         refilled = self.refilled(pump_idx)
-        if remaining is None or refilled is None or container.consumed_ul <= 0:
+        consumed_ul = self._consumed_ul(pump_idx)
+        if remaining is None or refilled is None or consumed_ul <= 0:
             return None
         elapsed = dt_util.utcnow() - refilled
         if elapsed < MIN_RATE_PERIOD:
             return None
-        per_day_ml = container.consumed_ul / 1000 / (elapsed / datetime.timedelta(days=1))
+        per_day_ml = consumed_ul / 1000 / (elapsed / datetime.timedelta(days=1))
         return round(remaining / per_day_ml, 1)
 
 
@@ -404,7 +408,7 @@ class ChihirosContainerSizeNumber(ChihirosContainerEntity, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         """Store the size without touching the pump."""
-        self._tracker.async_set_size(self._pump_idx, float(value))
+        await self._tracker.async_set_size(self._pump_idx, float(value))
         self._async_changed()
 
 
@@ -419,7 +423,7 @@ class ChihirosContainerRefilledButton(ChihirosContainerEntity, ButtonEntity):
     async def async_press(self) -> None:
         """Start counting down from the full container."""
         try:
-            self._tracker.async_refill(self._pump_idx)
+            await self._tracker.async_refill(self._pump_idx)
         except ValueError as ex:
             raise HomeAssistantError(f"{self.name}: {ex}") from ex
         self._async_changed()
@@ -446,7 +450,7 @@ class ChihirosContainerRemainingNumber(ChihirosContainerEntity, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         """Set the current content by hand, e.g. after a partial refill."""
-        self._tracker.async_set_remaining(self._pump_idx, float(value))
+        await self._tracker.async_set_remaining(self._pump_idx, float(value))
         self._async_changed()
 
     @property

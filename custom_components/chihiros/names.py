@@ -304,6 +304,13 @@ ENTITY_NAMES: tuple[EntityName, ...] = (
     ),
     _n(
         "sensor",
+        "pump_estimated_total",
+        "Pump {pump} estimated dose total",
+        "{pump}. pumpa: becsült adag összesen",
+        "Pumpe {pump}: Geschätzte Gesamtdosiermenge",
+    ),
+    _n(
+        "sensor",
         "pump_schedule_mode",
         "Pump {pump} schedule mode",
         "{pump}. pumpa: ütemezés módja",

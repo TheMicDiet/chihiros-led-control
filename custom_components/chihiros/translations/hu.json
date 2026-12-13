@@ -230,6 +230,9 @@
             "pump_total": {
                 "name": "{pump}. pumpa: összesen adagolva"
             },
+            "pump_estimated_total": {
+                "name": "{pump}. pumpa: becsült adag összesen"
+            },
             "pump_schedule_mode": {
                 "name": "{pump}. pumpa: ütemezés módja",
                 "state": {

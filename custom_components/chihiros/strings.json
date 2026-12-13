@@ -360,6 +360,9 @@
       "pump_total": {
         "name": "Pump {pump} dosed in total"
       },
+      "pump_estimated_total": {
+        "name": "Pump {pump} estimated dose total"
+      },
       "pump_schedule_mode": {
         "name": "Pump {pump} schedule mode",
         "state": {

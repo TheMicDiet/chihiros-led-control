@@ -748,6 +748,9 @@
             "pump_total": {
                 "name": "Pumpe {pump}: Insgesamt dosiert"
             },
+            "pump_estimated_total": {
+                "name": "Pumpe {pump}: Geschätzte Gesamtdosiermenge"
+            },
             "pump_schedule_mode": {
                 "name": "Pumpe {pump}: Dosiermodus",
                 "state": {

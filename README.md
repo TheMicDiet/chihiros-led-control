@@ -331,12 +331,14 @@ regardless of the draft. Save the first draft before enabling the channel.
 Validation requires at least 0.2 mL per dose, at most 24 doses a day, and
 windows of at least 30 minutes.
 
-Home Assistant counts the doses of saved schedules as they fall due (and doses
-missed while it was stopped, up to two days back), together with its manual
-doses. **Dosed today** and **Dosed in total** show this count while the pump
-reports no counters (attribute `source`: `home_assistant` or `pump`); the
-container level counts down from it for such pumps, and **Container lasts**
-divides the remaining volume by the schedule's average daily volume.
+Home Assistant estimates doses from programs active at the time, including up
+to two days of catch-up after a restart. **Dosed today** falls back to HA's
+scheduled and manual dose count if the pump has not reported its own
+(attribute `source`: `home_assistant` or `pump`). **Estimated dose total**
+tracks HA's count separately from **Dosed in total**, which only shows the
+pump's counter. Without a pump counter, the container level counts down from
+HA's doses since the last refill. **Container lasts** uses the saved
+schedule's average daily volume when available.
 
 #### Reprogramming a dosing pump
 

@@ -212,8 +212,17 @@ def _async_setup_dosing_sensors(
         entities.append(
             ChihirosDosingLifetimeTotalSensor(chihiros_data.coordinator, chihiros_data.device, totals, pump_idx)
         )
+        entities.append(
+            ChihirosDosingEstimatedTotalSensor(chihiros_data.coordinator, chihiros_data.device, totals, pump_idx)
+        )
         entities.extend(
-            ChihirosDosingDeviceSensor(chihiros_data.coordinator, chihiros_data.device, pump_idx, description, totals)
+            ChihirosDosingDeviceSensor(
+                chihiros_data.coordinator,
+                chihiros_data.device,
+                pump_idx,
+                description,
+                totals if description.key == ATTR_DOSING_DAILY_UL else None,
+            )
             for description in descriptions
         )
         entities.append(
@@ -497,15 +506,43 @@ class ChihirosDosingLifetimeTotalSensor(ChihirosDosingSensorBase):
         return {"device_total_ml": device_value}
 
 
+class ChihirosDosingEstimatedTotalSensor(ChihirosDosingSensorBase):
+    """HA's own lifetime series; never combined with hardware counter readings."""
+
+    _attr_entity_category = None
+    _attr_device_class = SensorDeviceClass.VOLUME
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_native_unit_of_measurement = UnitOfVolume.MILLILITERS
+    _attr_suggested_display_precision = 1
+
+    def __init__(
+        self,
+        coordinator: ChihirosDataUpdateCoordinator,
+        device: DosingChihirosClient,
+        totals: DosingDailyTotals,
+        pump_idx: int,
+    ) -> None:
+        """Initialize the independent estimate for this channel."""
+        super().__init__(
+            coordinator,
+            device,
+            totals,
+            pump_idx,
+            f"dosing_pump_{pump_idx + 1}_estimated_total",
+            "pump_estimated_total",
+        )
+
+    @property
+    def native_value(self) -> float:
+        """Return the sum of HA manual and scheduled doses."""
+        return round(self._totals.lifetime_ml(self._pump_idx) + self._totals.scheduled_lifetime_ml(self._pump_idx), 1)
+
+
 class ChihirosDosingDeviceSensor(
     PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator],
     SensorEntity,
 ):
-    """Per-channel value the pump reports; without a report, Home Assistant's own count.
-
-    Home Assistant counts its manual doses and the doses of its schedules, so the
-    dosed today and dosed in total values are known for pumps that never report them.
-    """
+    """Per-channel value reported by the pump, with an HA fallback for today's volume."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False
@@ -540,38 +577,37 @@ class ChihirosDosingDeviceSensor(
     def _reported(self) -> float | None:
         return _dosing_ul_value(self.coordinator.data.get(self.entity_description.key), self._pump_idx)
 
-    def _counted(self) -> float | None:
-        """Return Home Assistant's own count of this volume."""
+    def _counted_today(self) -> float | None:
         if self._totals is None:
             return None
-        if self.entity_description.key == ATTR_DOSING_DAILY_UL:
-            return round(self._totals.total_ml(self._pump_idx) + self._totals.scheduled_ml(self._pump_idx), 1)
-        return round(self._totals.lifetime_ml(self._pump_idx) + self._totals.scheduled_lifetime_ml(self._pump_idx), 1)
+        return round(self._totals.total_ml(self._pump_idx) + self._totals.scheduled_ml(self._pump_idx), 1)
 
     @property
     def available(self) -> bool:
         """Retain lifetime readouts through Bluetooth gaps; daily counters stay live unless counted here."""
         if self.entity_description.key == ATTR_DOSING_LIFETIME_UL or self.coordinator.always_available:
             return True
-        if self.entity_description.key == ATTR_DOSING_DAILY_UL and self._reported() is None and self._totals:
+        if self._totals is not None and self._reported() is None:
             return True
         return super().available
 
     @property
     def native_value(self) -> str | float | None:
-        """Return the reported mode or volume; for volumes not reported, Home Assistant's count."""
+        """Return the reported value, or HA's estimate for a missing daily volume."""
         if self.entity_description.key == ATTR_DOSING_SCHEDULE_MODE:
             values = self.coordinator.data.get(self.entity_description.key)
             return values[self._pump_idx] if values is not None else None
         reported = self._reported()
-        return reported if reported is not None else self._counted()
+        return reported if reported is not None else self._counted_today()
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
         """Say whether the pump reported the volume or Home Assistant counted it."""
         if self.entity_description.key == ATTR_DOSING_SCHEDULE_MODE:
             return None
-        return {"source": "pump" if self._reported() is not None else "home_assistant"}
+        if self._reported() is not None:
+            return {"source": "pump"}
+        return {"source": "home_assistant"} if self._totals is not None else None
 
 
 class ChihirosDosingLifetimeCyclesSensor(ChihirosDosingSensorBase):

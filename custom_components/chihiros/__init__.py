@@ -122,7 +122,7 @@ async def _async_create_entry_data(
         await programming.async_load()
         calibration = DosingCalibrationTracker(hass, address)
         await calibration.async_load()
-        containers = DosingContainerTracker(hass, address, totals.pump_count)
+        containers = DosingContainerTracker(hass, address, totals)
         await containers.async_load()
         coordinator.dosing_counter_observer = containers.async_observe
         return DosingChihirosData(
