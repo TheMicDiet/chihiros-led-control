@@ -21,6 +21,7 @@ from .dosing import (
     async_remove_excess_pump_entities,
     entry_pump_count,
     entry_stirrer_channel_count,
+    is_legacy_dosing_pump,
 )
 from .dosing_services import async_register_dosing_service, async_remove_dosing_service
 from .heater_schedule import async_create_heater_schedule
@@ -119,7 +120,7 @@ async def _async_create_entry_data(
         cleanup.callback(totals.async_close)
         await totals.async_load()
         programming = DosingProgrammingTracker(hass, address)
-        await programming.async_load()
+        await programming.async_load(legacy_pump=is_legacy_dosing_pump(client))
         calibration = DosingCalibrationTracker(hass, address)
         await calibration.async_load()
         containers = DosingContainerTracker(hass, address, totals)

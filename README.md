@@ -347,6 +347,9 @@ waits 700 ms and sends `first_setting: true` if the channel's cached counter
 is zero. Like the app, it uses the last known value if no reply arrives, or
 zero if no value has been seen. On DYDOSE-8, `false` inhibits scheduled doses
 through the next midnight slot. HA excludes those doses from its estimates.
+When upgrading from a version that did not record the write date, HA assumes
+a saved `first_setting: false` on DYDOSE-8 still applies through the next
+midnight slot. This can undercount the first day if the latch already cleared.
 Slot-only edits skip the query and leave the latch alone.
 
 Supply `first_setting` in YAML (or `--first-setting` / `--not-first-setting` in

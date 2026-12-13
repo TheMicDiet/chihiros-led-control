@@ -1913,6 +1913,81 @@ def _midnight_program(volume_ml: float, frequency: int = 127, *, active: bool = 
     }
 
 
+@pytest.mark.parametrize("name", ["DYDOSE-test", "DYTDOS-test"])
+async def test_upgrade_with_undated_daily_write(
+    ha: HomeAssistant, proxy: PeripheralProxy, local_midnight: datetime, name: str
+) -> None:
+    """Only legacy pumps may still be inhibited through the next midnight slot."""
+    from custom_components.chihiros.dose_estimate import scheduled_doses
+
+    proxy.advertise(PUMP, name, ScriptedResponder())
+    record = _midnight_program(1)
+    record.update(first_setting=False, monday_first_settings_written=True, mode="timer")
+    record["points"].append({"start_hour": 20, "start_minute": 0, "volume_ml": 2})
+    await _pump_store(ha, "programming").async_save({"channels": {"0": record}})
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    tomorrow = local_midnight + timedelta(days=1)
+    end = tomorrow + timedelta(hours=20)
+    doses = scheduled_doses(ha.data[DOMAIN][entry.entry_id], local_midnight, end)
+    expected = [end] if name == "DYDOSE-test" else [local_midnight + timedelta(hours=20), tomorrow, end]
+    assert [dose.at for dose in doses] == expected
+
+
+async def test_fractional_custom_doses_survive_reload(
+    ha: HomeAssistant, proxy: PeripheralProxy, local_midnight: datetime
+) -> None:
+    """Splitting 5.1 mL into 24 releases must not lose volume at each slot."""
+    proxy.advertise(PUMP, "DYTDOS-test", ScriptedResponder())
+    since = local_midnight - timedelta(minutes=1)
+    record = _midnight_program(5.1)
+    record.update(
+        mode="free",
+        points=[{"start_hour": 0, "start_minute": 0, "duration_minutes": 240, "number": 24}],
+    )
+    await _pump_store(ha, "programming").async_save(
+        {"channels": {"0": record}, "schedule_started": {"0": since.timestamp()}}
+    )
+    await _pump_store(ha, "daily_totals").async_save({"estimated_until": since.isoformat()})
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    for suffix in ("dosing_daily_ul", "estimated_total"):
+        assert ha.states.is_state(_entity(ha, entry, "sensor", f"dosing_pump_1_{suffix}"), "5.1")
+
+
+async def test_refill_saved_ahead_of_totals_recovers_before_catch_up(
+    ha: HomeAssistant, proxy: PeripheralProxy, local_midnight: datetime
+) -> None:
+    """An interrupted pre-refill write must not hide the first post-refill dose."""
+    proxy.advertise(PUMP, "DYTDOS-test", ScriptedResponder())
+    since = local_midnight - timedelta(hours=2)
+    await _pump_store(ha, "programming").async_save(
+        {"channels": {"0": _midnight_program(2.5)}, "schedule_started": {"0": since.timestamp()}}
+    )
+    await _pump_store(ha, "daily_totals").async_save({"estimated_until": since.isoformat()})
+    await _pump_store(ha, "containers").async_save(
+        {
+            "channels": [
+                {
+                    "size_ml": 100,
+                    "filled_ml": 100,
+                    "estimate_baseline_ul": 2500,
+                    "refilled": (since + timedelta(hours=1)).isoformat(),
+                }
+            ]
+        }
+    )
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    remaining = _entity(ha, entry, "number", "dosing_pump_1_container_remaining")
+    assert ha.states.is_state(remaining, "97.5")
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert ha.states.is_state(remaining, "97.5")
+
+
 async def test_pump_counts_only_programs_active_when_doses_were_due(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
     """A replacement, a resume and a reset must preserve only releases from active intervals."""
     proxy.advertise(PUMP, "DYTDOS-test", ScriptedResponder())
@@ -1962,11 +2037,11 @@ async def test_pump_counts_only_programs_active_when_doses_were_due(ha: HomeAssi
 
 
 async def test_pump_catch_up_separates_dates_and_keeps_container_progress(
-    ha: HomeAssistant, proxy: PeripheralProxy
+    ha: HomeAssistant, proxy: PeripheralProxy, local_midnight: datetime
 ) -> None:
     """Recover both dates in the estimate, only today's dose in the refilled container, and neither twice."""
     proxy.advertise(PUMP, "DYTDOS-test", ScriptedResponder())
-    yesterday = dt_util.start_of_local_day() - timedelta(days=1)
+    yesterday = local_midnight - timedelta(days=1)
     since = yesterday - timedelta(minutes=1)
     await _pump_store(ha, "programming").async_save(
         {"channels": {"0": _midnight_program(2.5)}, "schedule_started": {"0": since.timestamp()}}

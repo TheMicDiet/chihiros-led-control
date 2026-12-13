@@ -113,7 +113,7 @@ class _Container:
     size_ml: float | None = None
     filled_ml: float | None = None
     consumed_ul: int = 0
-    estimate_baseline_ul: int = 0
+    estimate_baseline_ul: float = 0.0
     last_counter_ul: int | None = None
     refilled: str | None = None
     liquid: str | None = None
@@ -147,7 +147,7 @@ class _Container:
             size_ml=_float_or_none(data.get("size_ml")),
             filled_ml=_float_or_none(data.get("filled_ml")),
             consumed_ul=int(data.get("consumed_ul") or 0),
-            estimate_baseline_ul=int(data.get("estimate_baseline_ul") or 0),
+            estimate_baseline_ul=float(data.get("estimate_baseline_ul") or 0),
             last_counter_ul=_int_or_none(data.get("last_counter_ul")),
             refilled=data.get("refilled") if isinstance(data.get("refilled"), str) else None,
             liquid=data.get("liquid") if isinstance(data.get("liquid"), str) else None,
@@ -228,6 +228,20 @@ class DosingContainerTracker:
             drafts = channels  # Older versions stored the draft alongside the container.
         if isinstance(drafts, list):
             self._drafts[: len(drafts)] = map(PumpScheduleDraft.from_dict, drafts)
+        await self._async_reconcile_baselines()
+
+    async def _async_reconcile_baselines(self) -> None:
+        # A crash can persist a refill before the pre-refill totals write. Repair
+        # the baseline before catch-up, which excludes doses preceding the refill.
+        changed = False
+        for pump_idx in range(self._pump_count):
+            container = self._containers[pump_idx]
+            saved = self._totals.container_estimated_ul(pump_idx)
+            if container.estimate_baseline_ul > saved:
+                container.estimate_baseline_ul = saved
+                changed = True
+        if changed:
+            await self.async_flush()
 
     def _data(self) -> dict[str, Any]:
         return {
@@ -305,10 +319,10 @@ class DosingContainerTracker:
         container.last_counter_ul = None
         container.refilled = dt_util.utcnow().isoformat()
 
-    def _consumed_ul(self, pump_idx: int) -> int:
+    def _consumed_ul(self, pump_idx: int) -> float:
         container = self._containers[pump_idx]
         estimated_ul = self._totals.container_estimated_ul(pump_idx) - container.estimate_baseline_ul
-        return container.consumed_ul + max(0, estimated_ul)
+        return container.consumed_ul + estimated_ul
 
     def channel(self, pump_idx: int) -> _Container:
         """Return one channel's stored settings."""
