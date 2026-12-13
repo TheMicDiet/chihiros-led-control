@@ -78,25 +78,32 @@ SET_AUTO_CURVE_SCHEMA = vol.Schema(
 
 
 @asynccontextmanager
-async def _explicit_schedule(data: LedChihirosData, *, replacement: bool = False) -> AsyncIterator[None]:
+async def _explicit_schedule(
+    data: LedChihirosData, *, replacement: bool = False, baseline: list[dict[str, Any]] | None = None
+) -> AsyncIterator[None]:
     """Never let an older plan overwrite a newer or partially written schedule."""
     store = data.light_schedule
     async with data.coordinator.async_device_command():
         if not replacement and store.temporary.active:
             raise HomeAssistantError("End Temporary light before editing individual scenes or resetting the schedule")
-        store.managed_periods = None
-        store.auto_controller = None
-        store.acclimation.cancel()
+        revision = data.device.schedule_revision
+        completed = False
         try:
             yield
-            store.auto_controller = data.device.controller_mode
-            if replacement:
-                store.temporary.cancel()
-                store.manual_levels.clear()
-                data.coordinator.async_record_mode(MODE_AUTO)
+            completed = True
         finally:
-            store.async_changed()
-            data.coordinator.async_update_listeners()
+            # Validation, connection and clock-sync failures precede the destructive write.
+            if data.device.schedule_revision != revision:
+                store.managed_periods = baseline if completed else None
+                store.auto_controller = data.device.controller_mode if completed else None
+                store.acclimation.cancel()
+                if replacement:
+                    store.temporary.cancel()
+                    store.manual_levels.clear()
+                    if completed:
+                        data.coordinator.async_record_mode(MODE_AUTO)
+                store.async_changed()
+                data.coordinator.async_update_listeners()
 
 
 async def _async_add_schedule_service(call: ServiceCall) -> None:
@@ -151,10 +158,9 @@ async def _async_set_schedule_service(call: ServiceCall) -> None:
 async def async_apply_schedule(data: LedChihirosData, periods: list[dict[str, Any]]) -> None:
     """Validate and replace the schedule from an action or an explicit editor save."""
     validate_schedule_periods(data, periods)
-    async with _explicit_schedule(data, replacement=True):
+    accepted = [_period_details(period) for period in periods]
+    async with _explicit_schedule(data, replacement=True, baseline=accepted):
         await _async_replace_schedule(data, periods)
-        accepted = [_period_details(period) for period in periods]
-        data.light_schedule.managed_periods = accepted
         _record_write(data, SERVICE_SET_SCHEDULE, periods=accepted)
     await async_refresh_status(data)
 

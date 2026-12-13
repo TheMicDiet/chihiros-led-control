@@ -81,7 +81,10 @@ def _weekly_scene_intervals(scene: HeaterScene) -> Iterator[tuple[int, int]]:
     day_minutes = 24 * 60
     week_minutes = 7 * day_minutes
     start = scene.start.hour * 60 + scene.start.minute
-    end = scene.end.hour * 60 + scene.end.minute
+    # The shared scene encoder represents a midnight end as 23:59.
+    end = (scene.end.hour * 60 + scene.end.minute) or (day_minutes - 1)
+    if start == end:
+        raise ValueError("Heater scene start and end time must differ after midnight normalization")
     duration = (end - start) % day_minutes
     for day in range(7):
         if scene.weekdays & (0x40 >> day):

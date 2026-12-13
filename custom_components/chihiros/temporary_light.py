@@ -94,16 +94,23 @@ class TemporaryLight:
                 color: spec.percent_to_level(channel, draft.temporary_brightness)
                 for color, channel in data.device.colors.items()
             }
-            self._target = target
-            self._deadline = dt_util.utcnow() + timedelta(minutes=draft.temporary_minutes)
-            self._error = None
-            self._arm(data)
-            self._changed(data)
+            deadline = dt_util.utcnow() + timedelta(minutes=draft.temporary_minutes)
+            extending = self.active
+            if not extending:
+                # The first write may partly succeed. Keep its restore target even on failure.
+                self._target = target
+                self._deadline = deadline
+                self._arm(data)
+                self._changed(data)
             try:
                 await data.device.set_brightness(levels)
             except Exception as ex:
                 self._failed(data, "apply temporary light", ex)
                 raise HomeAssistantError(f"Failed to apply temporary light for {data.device.name}") from ex
+            if extending:
+                self._deadline = deadline
+                self._arm(data)
+            self._error = None
             data.coordinator.async_record_mode(MODE_MANUAL)
             self._changed(data)
 
@@ -146,20 +153,20 @@ class TemporaryLight:
             else:
                 raise ValueError("Invalid temporary light restore target")
         except Exception as ex:
+            self._deadline = dt_util.utcnow() + timedelta(seconds=_RETRY_SECONDS)
+            self._arm(data)
             self._failed(data, "restore temporary light", ex)
-            self._arm(data, _RETRY_SECONDS)
             raise HomeAssistantError(f"Failed to restore light for {data.device.name}") from ex
         data.coordinator.async_record_mode(commanded_mode)
         self.cancel()
         data.light_schedule.acclimation.resume(data)
         self._changed(data)
 
-    def _arm(self, data: LedChihirosData, delay: float | None = None) -> None:
+    def _arm(self, data: LedChihirosData) -> None:
         self._cancel()
         if self._closed or self._deadline is None:
             return
-        if delay is None:
-            delay = max(0.0, (self._deadline - dt_util.utcnow()).total_seconds())
+        delay = max(0.0, (self._deadline - dt_util.utcnow()).total_seconds())
         generation = self._generation
 
         @callback

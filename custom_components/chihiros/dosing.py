@@ -16,6 +16,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
+from .storage import async_write_program
 from .vendor.chihiros_led_control.models import DeviceKind, DosingPumpSpec
 from .vendor.chihiros_led_control.protocol.dosing import DosingWorkPoint
 
@@ -259,6 +260,7 @@ class DosingProgrammingTracker:
     _channels: dict[int, dict[str, Any]] = field(init=False, default_factory=dict)
     _device: dict[str, Any] = field(init=False, default_factory=dict)
     _channel_locks: dict[int, asyncio.Lock] = field(init=False, default_factory=dict)
+    _save_lock: asyncio.Lock = field(init=False, default_factory=asyncio.Lock)
 
     def __post_init__(self) -> None:
         """Create the per-address store."""
@@ -266,6 +268,7 @@ class DosingProgrammingTracker:
             self.hass,
             STORAGE_VERSION,
             f"{PROGRAMMING_STORAGE_KEY}_{self.address.lower().replace(':', '_')}",
+            atomic_writes=True,
         )
 
     async def async_load(self) -> None:
@@ -310,12 +313,14 @@ class DosingProgrammingTracker:
 
     async def _async_save(self) -> None:
         """Persist channels and device settings."""
-        await self._store.async_save(
-            {
-                "channels": {str(channel): record for channel, record in self._channels.items()},
-                "device": self._device,
-            }
-        )
+        async with self._save_lock:
+            await async_write_program(
+                self._store,
+                {
+                    "channels": {str(channel): record for channel, record in self._channels.items()},
+                    "device": self._device.copy(),
+                },
+            )
 
 
 def serialize_points(points: list[DosingWorkPoint]) -> list[dict[str, Any]]:

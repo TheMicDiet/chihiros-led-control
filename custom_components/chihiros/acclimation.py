@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -146,22 +147,28 @@ class Acclimation:
         return self._start_percent + (100 - self._start_percent) * min(elapsed, self._days) // self._days
 
     async def _apply(self, data: LedChihirosData, *, restore: bool = False) -> None:
-        percent = 100 if restore else self._current_percent()
+        while True:
+            percent = 100 if restore else self._current_percent()
+            await self._write_step(data, percent)
+            if percent == 100:
+                self.cancel()
+                break
+            if percent == self._current_percent():
+                self._arm_midnight(data)
+                break
+        self._changed(data)
+
+    async def _write_step(self, data: LedChihirosData, percent: int) -> None:
         store = data.light_schedule
         periods = _scale_periods(store.managed_periods, percent)
         try:
             if self._error or periods != store.last_sent.attributes["periods"]:
                 await schedule_services.async_write_managed_schedule(data, periods)
-        except Exception as err:
+        except (Exception, asyncio.CancelledError) as err:
             self._failed(data, err)
             raise
         self._percent = percent
         self._error = None
-        if percent == 100:
-            self.cancel()
-        else:
-            self._arm_midnight(data)
-        self._changed(data)
 
     def _arm_midnight(self, data: LedChihirosData) -> None:
         self._cancel_timer()
@@ -198,7 +205,7 @@ class Acclimation:
             self._unsub()
             self._unsub = None
 
-    def _failed(self, data: LedChihirosData, err: Exception) -> None:
+    def _failed(self, data: LedChihirosData, err: Exception | asyncio.CancelledError) -> None:
         self._cancel_timer()
         self._error = str(err) or type(err).__name__
         self._changed(data)

@@ -67,9 +67,15 @@ class ChihirosDevice(BaseChihirosDevice):
         self.last_fan_status_notification: FanStatusNotification | None = None
         self.last_schedule_snapshot_notification: ScheduleSnapshotNotification | None = None
         self._controller_mode = LedControllerMode.SCENE
+        self._schedule_revision = 0
         self._auto_mode = False
         self._owned_schedule: tuple[bytes, ...] | None = None
         self._schedule_lock = asyncio.Lock()
+
+    @property
+    def schedule_revision(self) -> int:
+        """Change whenever a write may have invalidated the previous program, even on failure."""
+        return self._schedule_revision
 
     @property
     def controller_mode(self) -> LedControllerMode:
@@ -130,6 +136,7 @@ class ChihirosDevice(BaseChihirosDevice):
 
     def _start_schedule_edit(self, controller_mode: LedControllerMode) -> None:
         """Revoke replay authority when a schedule-changing write may have reached GATT."""
+        self._schedule_revision += 1
         self._owned_schedule = None
         self._controller_mode = controller_mode
 

@@ -81,6 +81,11 @@ class ChihirosAutoManualSwitch(PassiveBluetoothCoordinatorEntity[ChihirosDataUpd
                     self._data.light_schedule.auto_controller = controller
                 else:
                     await self._device.set_manual_mode()
+                    if (
+                        self.coordinator.commanded_mode == MODE_MANUAL
+                        and not self._data.light_schedule.temporary.active
+                    ):
+                        return  # A redundant mode selection did not change known channel levels.
                 self._data.light_schedule.supersede(self._data)
         except Exception as ex:
             raise HomeAssistantError(f"Failed to switch the schedule of {self._device.name}") from ex

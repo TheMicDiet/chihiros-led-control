@@ -32,6 +32,7 @@ class FakeLedDevice(FakeBaseDevice):
         self._auto_mode = False
         self._auto_curve_points: list[tuple[int, int, int]] = []
         self._scene_settings: list[LedSchedule] = []
+        self.schedule_revision = 0
         self._controller_mode = LedControllerMode.SCENE
         self._fan_speed = 0
         self._fan_auto = False
@@ -112,23 +113,27 @@ class FakeLedDevice(FakeBaseDevice):
 
     async def set_auto_point(self, channel: int, minutes: int, level: int) -> None:
         await asyncio.sleep(0)
+        self.schedule_revision += 1
         self._auto_curve_points.append((channel, minutes, level))
 
     async def set_auto_curve(self, points: Sequence[tuple[int, int, int]]) -> None:
         await asyncio.sleep(0)
         if not points:
             raise ValueError("Auto curve must contain at least one point")
+        self.schedule_revision += 1
         self._auto_curve_points = list(points)
         self._scene_settings.clear()
         self._controller_mode = LedControllerMode.CUSTOM_CURVE
         self._auto_mode = True
 
     async def add_setting(self, sunrise, sunset, max_brightness=100, ramp_up_in_minutes=0, weekdays=None) -> None:
+        self.schedule_revision += 1
         self._scene_settings.append(LedSchedule(sunrise, sunset, max_brightness, ramp_up_in_minutes, weekdays))
         self._controller_mode = LedControllerMode.SCENE
         await self.query_status()
 
     async def replace_settings(self, settings: Sequence[LedSchedule]) -> None:
+        self.schedule_revision += 1
         self._scene_settings = list(settings)
         self._auto_curve_points.clear()
         self._controller_mode = LedControllerMode.SCENE
@@ -136,6 +141,7 @@ class FakeLedDevice(FakeBaseDevice):
         await self.query_status()
 
     async def remove_setting(self, sunrise, sunset, ramp_up_in_minutes=0, weekdays=None) -> None:
+        self.schedule_revision += 1
         self._scene_settings = [
             setting
             for setting in self._scene_settings
@@ -145,6 +151,7 @@ class FakeLedDevice(FakeBaseDevice):
         await self.query_status()
 
     async def reset_settings(self, *, controller_mode: LedControllerMode | None = None) -> None:
+        self.schedule_revision += 1
         if controller_mode is not None:
             self._controller_mode = controller_mode
         self._auto_curve_points.clear()

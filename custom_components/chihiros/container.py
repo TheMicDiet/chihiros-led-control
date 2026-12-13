@@ -15,6 +15,7 @@ from __future__ import annotations
 import datetime
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from itertools import islice
 from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.components.bluetooth.passive_update_coordinator import PassiveBluetoothCoordinatorEntity
@@ -200,26 +201,29 @@ class DosingContainerTracker:
         self._store: Store[dict[str, Any]] = Store(
             hass, STORAGE_VERSION, f"{STORAGE_KEY}_{address.lower().replace(':', '_')}"
         )
+        self._pump_count = pump_count
         self._containers = [_Container() for _ in range(pump_count)]
         self._drafts = [PumpScheduleDraft() for _ in range(pump_count)]
 
     @property
     def pump_count(self) -> int:
         """Return the number of tracked channels."""
-        return len(self._containers)
+        return self._pump_count
 
     async def async_load(self) -> None:
         """Load the stored container levels."""
         stored = await self._store.async_load()
-        channels = stored.get("channels") if isinstance(stored, dict) else None
+        if not isinstance(stored, dict):
+            return
+        channels = stored.get("channels")
+        drafts = stored.get("drafts")
+        # A smaller configured count hides channels, but must not delete their records.
         if isinstance(channels, list):
-            for idx, data in enumerate(channels[: len(self._containers)]):
-                self._containers[idx] = _Container.from_dict(data)
-                self._drafts[idx] = PumpScheduleDraft.from_dict(data)
-        drafts = stored.get("drafts") if isinstance(stored, dict) else None
+            self._containers[: len(channels)] = map(_Container.from_dict, channels)
+        if not isinstance(drafts, list):
+            drafts = channels  # Older versions stored the draft alongside the container.
         if isinstance(drafts, list):
-            for idx, data in enumerate(drafts[: len(self._drafts)]):
-                self._drafts[idx] = PumpScheduleDraft.from_dict(data)
+            self._drafts[: len(drafts)] = map(PumpScheduleDraft.from_dict, drafts)
 
     def _data(self) -> dict[str, Any]:
         return {
@@ -249,7 +253,8 @@ class DosingContainerTracker:
     def async_observe(self, counters_ul: Sequence[int] | None) -> None:
         """Count consumption from the pump's lifetime counters; idempotent for repeated readings."""
         changed = [
-            container.observe(counter) for container, counter in zip(self._containers, counters_ul or (), strict=False)
+            container.observe(counter)
+            for container, counter in zip(islice(self._containers, self._pump_count), counters_ul or (), strict=False)
         ]
         if any(changed):
             self._async_save()
@@ -281,7 +286,7 @@ class DosingContainerTracker:
         """Set the current content directly, e.g. after a partial refill."""
         container = self._containers[pump_idx]
         self._async_reset(container, remaining_ml)
-        if container.size_ml is None or remaining_ml > container.size_ml:
+        if remaining_ml >= 1 and (container.size_ml is None or remaining_ml > container.size_ml):
             container.size_ml = remaining_ml
         self._async_save()
 

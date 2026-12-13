@@ -24,13 +24,14 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later, async_track_time_change
-from homeassistant.helpers.storage import Store, get_internal_store_manager
+from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
 from .coordinator import ChihirosDataUpdateCoordinator
 from .entity import chihiros_device_info, chihiros_unique_id
 from .models import Co2ChihirosData
 from .runtime import Co2ChihirosClient
+from .storage import async_write_program
 from .vendor.chihiros_led_control.exceptions import CharacteristicMissingError
 from .vendor.chihiros_led_control.models import Co2ControllerSpec
 from .vendor.chihiros_led_control.protocol.co2 import (
@@ -124,18 +125,6 @@ def _restore_row(saved: _StoredCo2Row) -> Co2ScheduleRow:
 
 def _active_windows(rows: Mapping[int, Co2ScheduleRow]) -> tuple[Co2Window, ...]:
     return tuple(row.window for row in rows.values() if row.enabled)
-
-
-async def _async_finish_save(task: asyncio.Task[None]) -> bool:
-    """Wait for disk I/O and report any cancellation of its caller."""
-    cancelled = False
-    while not task.done():
-        try:
-            await asyncio.shield(task)
-        except asyncio.CancelledError:
-            cancelled = True
-    task.result()
-    return cancelled
 
 
 class Co2Schedule:
@@ -465,25 +454,10 @@ class Co2Schedule:
         self, state: _StoredCo2Schedule, *, after_save: Callable[[], None] | None = None
     ) -> None:
         """Complete an atomic Store-format write even if the caller is cancelled."""
-        store = self._store
-        data = {
-            "version": store.version,
-            "minor_version": store.minor_version,
-            "key": store.key,
-            "data": state,
-        }
-        # Store.async_save defers during shutdown and swallows write failures.
-        # Its underlying atomic writer preserves the Store format but reports both.
-        get_internal_store_manager(self._hass).async_invalidate(store.key)
-        task = asyncio.create_task(store._async_write_data(data))
         try:
-            cancelled = await _async_finish_save(task)
+            await async_write_program(self._store, state, after_save=after_save)
         except (HomeAssistantError, OSError) as ex:
             raise HomeAssistantError("Could not save the CO2 schedule") from ex
-        if after_save is not None:
-            after_save()
-        if cancelled:
-            raise asyncio.CancelledError
 
     @callback
     def _async_availability_changed(self) -> None:

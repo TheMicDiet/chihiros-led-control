@@ -31,7 +31,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .dosing import deserialize_points, is_legacy_dosing_pump, serialize_points
-from .models import DosingChihirosData, StirrerChihirosData
+from .models import DosingChihirosData, PendingDosingWrite, StirrerChihirosData
 from .service_utils import (
     ATTR_ADDRESS,
     ATTR_DEVICE_ID,
@@ -362,8 +362,17 @@ async def async_mirror_pump_to_stirrer(
         )
 
 
+def _channel_stirrers(hass: HomeAssistant, address: str, channel: int) -> dict[str, StirrerChihirosData]:
+    """Only mirror channels exposed by the linked stirrer."""
+    return {
+        slave.device.address: slave
+        for slave in _linked_stirrers(hass, address)
+        if not slave.stirrer_states or channel < len(slave.stirrer_states)
+    }
+
+
 async def _mirror_to_linked_stirrers(
-    hass: HomeAssistant, data: DosingChihirosData, channel: int, setup: dict[str, Any]
+    hass: HomeAssistant, data: DosingChihirosData, channel: int, setup: dict[str, Any], pending: set[str]
 ) -> None:
     """Replay one channel write onto every stirrer linked to this pump.
 
@@ -373,20 +382,18 @@ async def _mirror_to_linked_stirrers(
     """
     failures: list[str] = []
     legacy_pump = is_legacy_dosing_pump(data.device)
-    for slave in _linked_stirrers(hass, data.device.address):
-        configured_channels = len(slave.stirrer_states)
-        if configured_channels and channel >= configured_channels:
-            _LOGGER.debug(
-                "Skipping live mirror of channel %s to %s: only %s stir channels are configured",
-                channel + 1,
-                slave.device.name,
-                configured_channels,
-            )
-            continue
+    if not pending:
+        return
+    slaves = _channel_stirrers(hass, data.device.address, channel)
+    pending.intersection_update(slaves)
+    for address in tuple(pending):
+        slave = slaves[address]
         try:
             await _apply_channel_setup(slave.device, channel, setup, legacy_pump=legacy_pump)
         except Exception as ex:  # noqa: BLE001 — collect every failure for the combined error
             failures.append(f"{slave.device.name}: {ex}")
+            continue
+        pending.remove(address)
     if failures:
         raise HomeAssistantError(f"Pump was programmed, but mirroring channel {channel} failed: " + "; ".join(failures))
 
@@ -430,13 +437,35 @@ async def _record_and_propagate(
 async def _record_and_mirror(
     hass: HomeAssistant, data: DosingChihirosData, channel: int, setup: dict[str, Any]
 ) -> None:
-    """Persist accepted programming and mirror even if local persistence fails."""
-    await _record_and_propagate(
-        functools.partial(data.dosing_programming.async_record, channel, setup),
-        functools.partial(_mirror_to_linked_stirrers, hass, data, channel, setup),
-        "programming",
+    """Persist and mirror an accepted write, retaining unsuccessful steps."""
+    pending = PendingDosingWrite(
+        setup=dict(setup),
+        storage=True,
+        stirrers=set(_channel_stirrers(hass, data.device.address, channel)),
     )
-    data.coordinator.async_update_listeners()
+    data.pending_writes[channel] = pending
+    await _retry_dosing_write(hass, data, channel)
+
+
+async def _retry_dosing_write(hass: HomeAssistant, data: DosingChihirosData, channel: int) -> None:
+    pending = data.pending_writes.get(channel)
+    if pending is None:
+        return
+
+    async def record() -> None:
+        if pending.storage:
+            await data.dosing_programming.async_record(channel, pending.setup)
+            pending.storage = False
+
+    try:
+        await _record_and_propagate(
+            record,
+            functools.partial(_mirror_to_linked_stirrers, hass, data, channel, pending.setup, pending.stirrers),
+            "programming",
+        )
+        del data.pending_writes[channel]
+    finally:
+        data.coordinator.async_update_listeners()
 
 
 async def _mirror_dose_delay(hass: HomeAssistant, address: str, enabled: bool) -> None:
@@ -458,11 +487,14 @@ async def _async_set_dose_delay(hass: HomeAssistant, call: ServiceCall) -> None:
     enabled = bool(call.data[ATTR_ENABLED])
     async with data.dosing_programming.channel_lock(-1):
         await data.device.set_dose_delay(enabled)
-        await _record_and_propagate(
-            functools.partial(data.dosing_programming.async_record_device, {"dose_delay": enabled}),
-            functools.partial(_mirror_dose_delay, hass, data.device.address, enabled),
-            "dose delay",
-        )
+        try:
+            await _record_and_propagate(
+                functools.partial(data.dosing_programming.async_record_device, {"dose_delay": enabled}),
+                functools.partial(_mirror_dose_delay, hass, data.device.address, enabled),
+                "dose delay",
+            )
+        finally:
+            data.coordinator.async_update_listeners()
 
 
 async def _async_reset_dosing_channel(hass: HomeAssistant, call: ServiceCall) -> None:
@@ -474,14 +506,17 @@ async def _async_reset_dosing_channel(hass: HomeAssistant, call: ServiceCall) ->
     async with data.dosing_programming.channel_lock(channel):
         frame = await data.device.reset_channel(channel)
         _async_discard_dosing_draft(data, channel)
-        await _record_and_propagate(
-            functools.partial(data.dosing_programming.async_clear_channel, channel),
-            functools.partial(
-                async_broadcast_frame_to_linked_stirrers, hass, data.device.address, frame, "channel reset"
-            ),
-            "channel reset",
-        )
-        data.coordinator.async_update_listeners()
+        data.pending_writes.pop(channel, None)
+        try:
+            await _record_and_propagate(
+                functools.partial(data.dosing_programming.async_clear_channel, channel),
+                functools.partial(
+                    async_broadcast_frame_to_linked_stirrers, hass, data.device.address, frame, "channel reset"
+                ),
+                "channel reset",
+            )
+        finally:
+            data.coordinator.async_update_listeners()
 
 
 def _pump_schedule_frequency(data: dict[str, Any], daily_ml: float | None) -> int | None:
@@ -576,21 +611,23 @@ async def _async_program_dosing_schedule(
     record = data.dosing_programming.channels.get(channel, {})
     if active and daily_ml is None and is_legacy_dosing_pump(data.device) and not _has_monday_first_settings(record):
         raise _weekday_mask_required(channel)
+    compensate = bool(record.get("compensate", False)) if from_editor else False
     setup: dict[str, Any] = {
         "active": active,
-        "compensate": False,
+        "compensate": compensate,
         "mode": mode,
         "points": serialize_points(points),
         "dose_per_day_ml": daily_ml,
         "frequency": frequency,
     }
     if from_editor and _has_current_dosing_draft(data, record, setup):
+        await _retry_dosing_write(hass, data, channel)
         return
     try:
         first_setting = await data.device.program_channel(
             channel,
             active=active,
-            compensate=False,
+            compensate=compensate,
             dose_per_day_ml=daily_ml,
             frequency=frequency,
             is_first_setting=request.get(ATTR_FIRST_SETTING),

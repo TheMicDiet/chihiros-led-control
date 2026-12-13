@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from .coordinator import ChihirosDataUpdateCoordinator
 from .dosing import DosingCalibrationTracker, DosingDailyTotals, DosingProgrammingTracker
@@ -38,6 +38,15 @@ class ChihirosData:
 
 
 @dataclass
+class PendingDosingWrite:
+    """Post-write work still owed for an accepted channel program."""
+
+    setup: dict[str, Any]
+    storage: bool
+    stirrers: set[str]
+
+
+@dataclass
 class DosingChihirosData(ChihirosData):
     """Data held for a dosing-pump entry."""
 
@@ -47,6 +56,7 @@ class DosingChihirosData(ChihirosData):
     dosing_programming: DosingProgrammingTracker
     dosing_calibration: DosingCalibrationTracker
     containers: DosingContainerTracker | None = None
+    pending_writes: dict[int, PendingDosingWrite] = field(default_factory=dict)
 
 
 @dataclass

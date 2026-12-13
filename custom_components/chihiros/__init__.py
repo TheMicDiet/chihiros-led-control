@@ -23,7 +23,7 @@ from .dosing import (
 )
 from .dosing_services import async_register_dosing_service, async_remove_dosing_service
 from .heater_schedule import async_create_heater_schedule
-from .led_controls import LightScheduleStore
+from .led_controls import LightScheduleStore, light_schedule_store
 from .led_schedule import async_remove_obsolete_light_entities
 from .master_slave_services import (
     async_register_pump_services,
@@ -197,6 +197,8 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Discard command history when the device is removed, not on reload."""
     await commanded_mode_store(hass, entry.entry_id).async_remove()
     await co2_schedule_store(hass, entry.entry_id).async_remove()
+    if entry.unique_id is not None:
+        await light_schedule_store(hass, entry.unique_id).async_remove()
 
 
 def _async_update_services(hass: HomeAssistant) -> None:

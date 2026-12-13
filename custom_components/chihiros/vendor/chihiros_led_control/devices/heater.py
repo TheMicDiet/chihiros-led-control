@@ -218,20 +218,20 @@ class ChihirosHeater(BaseChihirosDevice):
             await self.query_status()
             reset = commands.create_heater_reset_scenes_command(self.get_next_msg_id())
             auto = commands.create_heater_auto_mode_command(self.get_next_msg_id())
-            shared = commands.create_heater_set_command(
-                self.get_next_msg_id(),
-                manual=False,
-                temperature_c=self._setting_temperature,
-                power_watts=self._power_watts,
-            )
-            frames = [
-                bytes(shared),
-                *(bytes(commands.create_heater_scene_command(self.get_next_msg_id(), scene)) for scene in scenes),
-            ]
             with self._observe_mode_write() as mark_submitted:
                 await self._send_command(reset, 3, boundary=self._mode_write_boundary(mark_submitted))
                 await asyncio.sleep(HEATER_SCENE_RESET_DELAY)
                 await self._send_command(auto, 3)
+                shared = commands.create_heater_set_command(
+                    self.get_next_msg_id(),
+                    manual=False,
+                    temperature_c=self._setting_temperature,
+                    power_watts=self._power_watts,
+                )
+                frames = [
+                    bytes(shared),
+                    *(bytes(commands.create_heater_scene_command(self.get_next_msg_id(), scene)) for scene in scenes),
+                ]
                 await self._send_command(frames, 3)
 
     async def set_automatic_power(self, enabled: bool) -> None:

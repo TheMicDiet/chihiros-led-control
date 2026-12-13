@@ -687,6 +687,54 @@ async def test_heater_scene_replacement_refreshes_power_and_clears_empty_schedul
         await device.disconnect()
 
 
+@pytest.mark.component
+@pytest.mark.parametrize("stage", ["reset", "delay", "auto"])
+async def test_heater_scene_replacement_uses_later_power_readback(stage: str) -> None:
+    """A later power readback wins over the status readback before the shared write."""
+    transport = ScriptedTransport(name="DYHET-test", realtime=False)
+    transport.expect(90, 4, [1], respond=[_heater_power_frame(600, 0)])
+    if stage == "delay":
+
+        def report_during_delay(_frame: bytes) -> tuple[()]:
+            asyncio.get_running_loop().call_soon(transport.notify, _heater_power_frame(800, 0))
+            return ()
+
+        transport.expect(90, 5, [40, 255, 255], respond=report_during_delay)
+    else:
+        command = 40 if stage == "reset" else 18
+        transport.expect(90, 5, [command, 255, 255], respond=[_heater_power_frame(800, 0)])
+    device = _make_heater(transport)
+    try:
+        await device.replace_scenes([])
+        assert _sent_frames(transport)[-1] == (43, [1, 25, 0, 80])
+        assert device.power_watts == 800
+    finally:
+        await device.disconnect()
+
+
+@pytest.mark.component
+async def test_heater_scene_midnight_normalization_rejected_before_reset() -> None:
+    """A scene that collapses to zero minutes on the wire cannot erase stored scenes."""
+    transport = ScriptedTransport(name="DYHET-test", realtime=False)
+    device = _make_heater(transport)
+    scene = HeaterScene(datetime.time(23, 59), datetime.time(0), 25)
+    with pytest.raises(ValueError, match="start and end"):
+        await device.replace_scenes([scene])
+    assert not transport.writes
+    assert transport.connections == 0
+
+
+@pytest.mark.unit
+def test_heater_scene_overlap_uses_normalized_midnight_end() -> None:
+    """An end at midnight is encoded as 23:59, making the next minute adjacent."""
+    validate_heater_scenes(
+        [
+            HeaterScene(datetime.time(23), datetime.time(0), 25, weekdays=64),
+            HeaterScene(datetime.time(23, 59), datetime.time(0, 1), 26, weekdays=64),
+        ]
+    )
+
+
 @pytest.mark.unit
 def test_heater_scene_adjacent_and_different_weekdays_do_not_conflict() -> None:
     """Adjacent windows and unrelated weekdays are valid."""

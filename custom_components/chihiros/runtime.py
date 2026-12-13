@@ -101,6 +101,10 @@ class LedChihirosClient(BaseChihirosClient, Protocol):
         """Return supported color channels."""
 
     @property
+    def schedule_revision(self) -> int:
+        """Identify potentially submitted schedule changes, not just successful writes."""
+
+    @property
     def controller_mode(self) -> LedControllerMode:
         """Return the selected scene or custom-curve controller."""
 

@@ -49,6 +49,12 @@ class LightScheduleWrite:
     attributes: dict[str, Any]
 
 
+def light_schedule_store(hass: HomeAssistant, address: str) -> Store[dict[str, Any]]:
+    """Return the lamp's address-scoped control and restore state."""
+    key = f"chihiros_light_controls_{address.lower().replace(':', '_')}"
+    return Store(hass, 1, key)
+
+
 class LightScheduleStore:
     """Persist the local draft separately from the last successful schedule write."""
 
@@ -62,8 +68,7 @@ class LightScheduleStore:
         self.auto_controller: LedControllerMode | None = None
         self.managed_periods: list[dict[str, Any]] | None = None
         self._dirty = False
-        key = f"chihiros_light_controls_{address.lower().replace(':', '_')}"
-        self._store: Store[dict[str, Any]] = Store(hass, 1, key)
+        self._store = light_schedule_store(hass, address)
 
     async def async_load(self) -> None:
         """Load the local record without sending any commands."""
