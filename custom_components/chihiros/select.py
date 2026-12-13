@@ -8,6 +8,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
+from .container import container_entities
 from .heater import ChihirosHeaterModeSelect, ChihirosHeaterTemperatureUnitSelect, heater_client, is_heater_capable
 from .models import ChihirosData
 
@@ -28,5 +29,6 @@ async def async_setup_entry(
                 ChihirosHeaterTemperatureUnitSelect(chihiros_data.coordinator, device),
             )
         )
+    entities.extend(container_entities(chihiros_data, "select"))
     if entities:
         async_add_entities(entities)

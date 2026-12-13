@@ -810,7 +810,7 @@ manual/auto setpoint banks, and an Auto-mode heating-enable switch were wrong.
 | `165` | `56` / `0x38` | `[start_hour, start_minute, end_hour, end_minute, weekmask]` | Scheduled display backlight |
 | `90` | `5` | `[11, 255, 255]` | Select manual mode |
 | `90` | `5` | `[18, 255, 255]` | Select auto mode using the stored scene/schedule |
-| `90` | `5` | `[40, 255, 255]` | Delete the five stored scenes; never send as a routine mode-switch prerequisite |
+| `90` | `5` | `[40, 255, 255]` | Delete the five stored scenes as part of scene replacement, not a routine mode switch |
 | `90` | `5` | `[46\|47, 255, 255]` | Enable / disable automatic configured-power increases, in either mode |
 | `90` | `5` | `[44\|45, 255, 255]` | Display Celsius / Fahrenheit |
 | `90` | `5` | `[58, 255, 255]` | Reset the cleaning-runtime hours/seconds counters |
@@ -832,6 +832,15 @@ use the existing 30 ms write pacing. `set_state` sends flag `1`, updates the
 same tracked pair, and preserves mode. `set_auto_mode` sends `[18, 255, 255]`;
 `[3, 255, 255]` has no handler in DYHET-6. Mode switches neither resend stale
 app presets nor delete the stored schedule.
+
+Scene replacement is distinct from a mode switch: it deletes stored scenes,
+waits, selects auto mode, writes the tracked shared target and power with
+flag `1`, then writes each scene using `0xa5 / 0x19` with
+`[start_hour, start_minute, end_hour, end_minute, 0, weekdays, temp_whole,
+temp_hundredths, 255 padding...]`. Home Assistant uses all days (`127`).
+Saving an empty replacement clears the installed scenes. Selecting auto mode
+without saving only changes the mode. Scene effects on hardware are not
+established by the command construction alone.
 
 Before a paired write or temperature walk, the client completes one status
 refresh under its state lock. Temperature-only writes then resend the device's

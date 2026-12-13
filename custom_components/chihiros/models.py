@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from .coordinator import ChihirosDataUpdateCoordinator
 from .dosing import DosingCalibrationTracker, DosingDailyTotals, DosingProgrammingTracker
-from .runtime import BaseChihirosClient, DosingChihirosClient, StirrerChihirosClient
+from .runtime import BaseChihirosClient, DosingChihirosClient, LedChihirosClient, StirrerChihirosClient
 from .vendor.chihiros_led_control.protocol.stirrer import STIRRER_SPEED_DEFAULT
 
 if TYPE_CHECKING:
     from .co2 import Co2Schedule
+    from .container import DosingContainerTracker
+    from .heater_schedule import HeaterScheduleStore
+    from .led_controls import LightScheduleStore
 
 
 @dataclass
@@ -35,6 +38,15 @@ class ChihirosData:
 
 
 @dataclass
+class PendingDosingWrite:
+    """Post-write work still owed for an accepted channel program."""
+
+    setup: dict[str, Any]
+    storage: bool
+    stirrers: set[str]
+
+
+@dataclass
 class DosingChihirosData(ChihirosData):
     """Data held for a dosing-pump entry."""
 
@@ -43,6 +55,8 @@ class DosingChihirosData(ChihirosData):
     dosing_volumes: list[float]
     dosing_programming: DosingProgrammingTracker
     dosing_calibration: DosingCalibrationTracker
+    containers: DosingContainerTracker | None = None
+    pending_writes: dict[int, PendingDosingWrite] = field(default_factory=dict)
 
 
 @dataclass
@@ -59,3 +73,18 @@ class Co2ChihirosData(ChihirosData):
     """Data held for a CO2 controller entry."""
 
     co2_schedule: Co2Schedule
+
+
+@dataclass
+class HeaterChihirosData(ChihirosData):
+    """Data held for a heater entry."""
+
+    heater_schedule: HeaterScheduleStore
+
+
+@dataclass
+class LedChihirosData(ChihirosData):
+    """Data held for an LED entry."""
+
+    device: LedChihirosClient
+    light_schedule: LightScheduleStore

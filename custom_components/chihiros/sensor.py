@@ -28,6 +28,7 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
+from .container import container_entities
 from .coordinator import (
     ATTR_DOSING_DAILY_UL,
     ATTR_DOSING_LIFETIME_UL,
@@ -44,9 +45,9 @@ from .coordinator import (
     ChihirosDataUpdateCoordinator,
 )
 from .dosing import DosingCalibrationTracker, DosingDailyTotals, is_legacy_dosing_pump
-from .entity import chihiros_device_info, chihiros_entity_name, chihiros_unique_id
+from .entity import chihiros_device_info, chihiros_unique_id
 from .heater import ChihirosHeaterAlarmSensor, heater_client, is_heater_capable
-from .models import ChihirosData, DosingChihirosData
+from .models import ChihirosData, DosingChihirosData, LedChihirosData
 from .runtime import BaseChihirosClient, DosingChihirosClient, has_led_feature, is_device_kind
 from .vendor.chihiros_led_control.models import DeviceKind, LedFeature
 from .vendor.chihiros_led_control.protocol.dosing import DYDOSE_REPORTED_MODES
@@ -59,29 +60,29 @@ MAX_SENSOR_STATE_LENGTH = 255
 SENSOR_DESCRIPTIONS = (
     SensorEntityDescription(
         key=ATTR_FIRMWARE_VERSION,
-        name="Firmware Version",
+        translation_key="firmware_version",
     ),
     SensorEntityDescription(
         key=ATTR_SCHEDULE_POINTS,
-        name="Schedule",
+        translation_key="schedule",
     ),
     SensorEntityDescription(
         key=ATTR_LAST_NOTIFICATION,
-        name="Last Notification",
+        translation_key="last_notification",
     ),
 )
 
 FAN_SENSOR_DESCRIPTIONS = (
     SensorEntityDescription(
         key=ATTR_FAN_RPM,
-        name="Fan Speed",
+        translation_key="fan_speed",
         native_unit_of_measurement=REVOLUTIONS_PER_MINUTE,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=0,
     ),
     SensorEntityDescription(
         key=ATTR_FAN_TEMPERATURE_CELSIUS,
-        name="Temperature",
+        translation_key="fan_temperature",
         device_class=SensorDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         state_class=SensorStateClass.MEASUREMENT,
@@ -92,7 +93,7 @@ FAN_SENSOR_DESCRIPTIONS = (
 HEATER_SENSOR_DESCRIPTIONS = (
     SensorEntityDescription(
         key=ATTR_HEATER_CURRENT_TEMPERATURE_CELSIUS,
-        name="Current temperature",
+        translation_key="heater_current_temperature",
         device_class=SensorDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         state_class=SensorStateClass.MEASUREMENT,
@@ -100,7 +101,7 @@ HEATER_SENSOR_DESCRIPTIONS = (
     ),
     SensorEntityDescription(
         key=ATTR_HEATER_MEASURED_POWER_WATTS,
-        name="Measured power",
+        translation_key="heater_measured_power",
         device_class=SensorDeviceClass.POWER,
         native_unit_of_measurement=UnitOfPower.WATT,
         state_class=SensorStateClass.MEASUREMENT,
@@ -108,7 +109,7 @@ HEATER_SENSOR_DESCRIPTIONS = (
     ),
     SensorEntityDescription(
         key=ATTR_HEATER_POWER_WATTS,
-        name="Configured power",
+        translation_key="heater_configured_power",
         device_class=SensorDeviceClass.POWER,
         native_unit_of_measurement=UnitOfPower.WATT,
         state_class=SensorStateClass.MEASUREMENT,
@@ -116,7 +117,7 @@ HEATER_SENSOR_DESCRIPTIONS = (
     ),
     SensorEntityDescription(
         key=ATTR_HEATER_WORK_TIME_HOURS,
-        name="Heating runtime",
+        translation_key="heater_runtime",
         native_unit_of_measurement=UnitOfTime.HOURS,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=0,
@@ -126,14 +127,14 @@ HEATER_SENSOR_DESCRIPTIONS = (
 DOSING_DEVICE_SENSOR_DESCRIPTIONS = (
     SensorEntityDescription(
         key=ATTR_DOSING_DAILY_UL,
-        name="Dosed today",
+        translation_key="pump_dosed_today",
         device_class=SensorDeviceClass.VOLUME,
         native_unit_of_measurement=UnitOfVolume.MILLILITERS,
         suggested_display_precision=1,
     ),
     SensorEntityDescription(
         key=ATTR_DOSING_LIFETIME_UL,
-        name="Total ml",
+        translation_key="pump_total",
         device_class=SensorDeviceClass.VOLUME,
         native_unit_of_measurement=UnitOfVolume.MILLILITERS,
         suggested_display_precision=1,
@@ -144,7 +145,7 @@ DOSING_DEVICE_SENSOR_DESCRIPTIONS = (
 
 DYDOSE_MODE_DESCRIPTION = SensorEntityDescription(
     key=ATTR_DOSING_SCHEDULE_MODE,
-    name="Schedule mode",
+    translation_key="pump_schedule_mode",
     device_class=SensorDeviceClass.ENUM,
     options=list(DYDOSE_REPORTED_MODES),
     entity_category=EntityCategory.DIAGNOSTIC,
@@ -173,11 +174,7 @@ async def async_setup_entry(
     skipped_keys = HEATER_SKIPPED_SENSOR_KEYS if is_heater_capable(chihiros_data.device) else ()
     _remove_skipped_sensors(hass, entry, chihiros_data.coordinator.address, skipped_keys)
     async_add_entities(
-        ChihirosNotificationSensor(
-            chihiros_data.coordinator,
-            chihiros_data.device,
-            description,
-        )
+        ChihirosNotificationSensor(chihiros_data.coordinator, chihiros_data.device, description)
         for description in SENSOR_DESCRIPTIONS
         if description.key not in skipped_keys
     )
@@ -227,6 +224,7 @@ def _async_setup_dosing_sensors(
                 chihiros_data.coordinator, chihiros_data.device, totals, chihiros_data.dosing_calibration, pump_idx
             )
         )
+    entities.extend(container_entities(chihiros_data, "sensor"))
     async_add_entities(entities)
     hass.async_create_task(_async_request_initial_status(chihiros_data.coordinator))
 
@@ -243,9 +241,11 @@ def _migrate_local_dosing_categories(hass: HomeAssistant, address: str, pump_cou
 
 
 def _accessory_sensors(chihiros_data: ChihirosData) -> list[SensorEntity]:
-    """Build the fan and heater sensors of a device."""
+    """Build the lamp write diagnostic and fan or heater sensors."""
     coordinator = chihiros_data.coordinator
     entities: list[SensorEntity] = []
+    if isinstance(chihiros_data, LedChihirosData):
+        entities.append(ChihirosLastScheduleWriteSensor(chihiros_data))
     if has_led_feature(chihiros_data.device, LedFeature.FAN):
         entities.extend(
             ChihirosNotificationSensor(coordinator, chihiros_data.device, description, entity_category=None)
@@ -269,12 +269,47 @@ async def _async_request_initial_status(coordinator: ChihirosDataUpdateCoordinat
         _LOGGER.debug("Failed to request initial Chihiros status", exc_info=True)
 
 
+class ChihirosLastScheduleWriteSensor(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator], SensorEntity):
+    """Timestamp and details of the last successful HA schedule write, not lamp readback."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "last_schedule_sent"
+    _attr_should_poll = False
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, data: LedChihirosData) -> None:
+        """Initialize the lamp's local schedule diagnostic."""
+        super().__init__(data.coordinator)
+        self._store = data.light_schedule
+        self._attr_unique_id = chihiros_unique_id(data.coordinator.address, "last_schedule_sent")
+        self._attr_device_info = chihiros_device_info(data.device, data.coordinator.address)
+
+    @property
+    def available(self) -> bool:
+        """Keep local write history available when the lamp is offline."""
+        return True
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return when Home Assistant last finished writing a schedule."""
+        last_sent = self._store.last_sent
+        return None if last_sent is None else last_sent.sent_at
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return the action and its requested settings."""
+        last_sent = self._store.last_sent
+        return None if last_sent is None else last_sent.attributes
+
+
 class ChihirosNotificationSensor(
     PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator],
     SensorEntity,
 ):
     """Sensor backed by parsed Chihiros notification data."""
 
+    _attr_has_entity_name = True
     _attr_should_poll = False
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
@@ -289,7 +324,6 @@ class ChihirosNotificationSensor(
         super().__init__(coordinator)
         self.entity_description = description
         self._device = device
-        self._attr_name = chihiros_entity_name(device, description.name)
         self._attr_unique_id = chihiros_unique_id(coordinator.address, description.key)
         self._attr_device_info = chihiros_device_info(device, coordinator.address)
         self._attr_device_class = description.device_class
@@ -312,9 +346,7 @@ class ChihirosNotificationSensor(
             if not isinstance(value, dict):
                 return None
             return value.get("mode") or value.get("parsed_type")
-        if self.entity_description.key == ATTR_SCHEDULE_POINTS:
-            if value is None:
-                return None
+        if self.entity_description.key == ATTR_SCHEDULE_POINTS and value is not None:
             return _format_schedule_state(value)
         return value
 
@@ -347,6 +379,7 @@ class ChihirosDosingSensorBase(
 ):
     """Shared base for locally tracked dosing counters."""
 
+    _attr_has_entity_name = True
     _attr_should_poll = False
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
@@ -357,7 +390,7 @@ class ChihirosDosingSensorBase(
         totals: DosingDailyTotals,
         pump_idx: int,
         unique_id_suffix: str,
-        name_suffix: str,
+        translation_key: str,
     ) -> None:
         """Initialize the dosing counter sensor."""
         super().__init__(coordinator)
@@ -365,7 +398,8 @@ class ChihirosDosingSensorBase(
         self._coordinator = coordinator
         self._totals = totals
         self._pump_idx = pump_idx
-        self._attr_name = chihiros_entity_name(device, name_suffix)
+        self._attr_translation_key = translation_key
+        self._attr_translation_placeholders = {"pump": str(pump_idx + 1)}
         self._attr_unique_id = chihiros_unique_id(coordinator.address, unique_id_suffix)
         self._attr_device_info = chihiros_device_info(device, coordinator.address)
 
@@ -406,7 +440,7 @@ class ChihirosDosingDailyTotalSensor(ChihirosDosingSensorBase):
             totals,
             pump_idx,
             f"dosing_pump_{pump_number}_dosed_today",
-            f"Pump {pump_number} HA manual doses today",
+            "pump_ha_doses_today",
         )
 
     @property
@@ -446,7 +480,7 @@ class ChihirosDosingLifetimeTotalSensor(ChihirosDosingSensorBase):
             totals,
             pump_idx,
             f"dosing_pump_{pump_number}_total_ml",
-            f"Pump {pump_number} HA manual dose total",
+            "pump_ha_dose_total",
         )
 
     @property
@@ -469,6 +503,7 @@ class ChihirosDosingDeviceSensor(
 ):
     """Per-channel value read from a device notification, not HA's local record."""
 
+    _attr_has_entity_name = True
     _attr_should_poll = False
 
     def __init__(
@@ -483,7 +518,7 @@ class ChihirosDosingDeviceSensor(
         self.entity_description = description
         self._pump_idx = pump_idx
         pump_number = pump_idx + 1
-        self._attr_name = chihiros_entity_name(device, f"Pump {pump_number} {description.name.lower()}")
+        self._attr_translation_placeholders = {"pump": str(pump_number)}
         self._attr_unique_id = chihiros_unique_id(coordinator.address, f"dosing_pump_{pump_number}_{description.key}")
         self._attr_device_info = chihiros_device_info(device, coordinator.address)
         self._attr_state_class = description.state_class
@@ -526,7 +561,7 @@ class ChihirosDosingLifetimeCyclesSensor(ChihirosDosingSensorBase):
             totals,
             pump_idx,
             f"dosing_pump_{pump_number}_total_cycles",
-            f"Pump {pump_number} HA manual dose cycles",
+            "pump_ha_dose_cycles",
         )
 
     @property
@@ -557,7 +592,7 @@ class ChihirosDosingLastCalibrationSensor(ChihirosDosingSensorBase):
             totals,
             pump_idx,
             f"dosing_pump_{pump_number}_last_calibration",
-            f"Pump {pump_number} last calibration",
+            "pump_last_calibration",
         )
         self._calibration = calibration
 

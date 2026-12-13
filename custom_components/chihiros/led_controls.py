@@ -1,0 +1,315 @@
+"""Local lamp scene draft and last schedule write."""
+
+from __future__ import annotations
+
+import datetime
+from dataclasses import asdict, dataclass, fields
+from typing import Any
+
+from homeassistant.components.bluetooth.passive_update_coordinator import PassiveBluetoothCoordinatorEntity
+from homeassistant.components.button import ButtonEntity
+from homeassistant.components.number import NumberEntity, NumberMode
+from homeassistant.components.switch import SwitchEntity
+from homeassistant.components.time import TimeEntity
+from homeassistant.const import PERCENTAGE, UnitOfTime
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.entity import EntityCategory
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from .acclimation import Acclimation
+from .coordinator import ChihirosDataUpdateCoordinator
+from .entity import chihiros_device_info, chihiros_unique_id
+from .models import LedChihirosData
+from .schedule_services import async_apply_schedule
+from .temporary_light import TemporaryLight
+from .vendor.chihiros_led_control.models import LedControllerMode, LedSpec
+
+
+@dataclass
+class LightSceneDraft:
+    """Editable settings, never presented as device readback."""
+
+    on_time: str = "00:00"
+    off_time: str = "00:00"
+    brightness: int = 100
+    ramp_minutes: int = 0
+    temporary_minutes: int = 15
+    temporary_brightness: int = 50
+    acclim_start: int = 50
+    acclim_weeks: int = 4
+
+
+@dataclass(frozen=True)
+class LightScheduleWrite:
+    """The last explicit schedule write completed by Home Assistant."""
+
+    sent_at: datetime.datetime
+    attributes: dict[str, Any]
+
+
+def light_schedule_store(hass: HomeAssistant, address: str) -> Store[dict[str, Any]]:
+    """Return the lamp's address-scoped control and restore state."""
+    key = f"chihiros_light_controls_{address.lower().replace(':', '_')}"
+    return Store(hass, 1, key)
+
+
+class LightScheduleStore:
+    """Persist the local draft separately from the last successful schedule write."""
+
+    def __init__(self, hass: HomeAssistant, address: str) -> None:
+        """Keep the scene fields of existing light-control drafts."""
+        self.draft = LightSceneDraft()
+        self.last_sent: LightScheduleWrite | None = None
+        self.temporary = TemporaryLight()
+        self.acclimation = Acclimation()
+        self.manual_levels: dict[str, int] = {}
+        self.auto_controller: LedControllerMode | None = None
+        self.managed_periods: list[dict[str, Any]] | None = None
+        self._dirty = False
+        self._store = light_schedule_store(hass, address)
+
+    async def async_load(self) -> None:
+        """Load the local record without sending any commands."""
+        saved = await self._store.async_load() or {}
+        values = {field.name: saved[field.name] for field in fields(self.draft) if field.name in saved}
+        self.draft = LightSceneDraft(**values)
+        self.manual_levels = saved.get("manual_levels", {})
+        if controller := saved.get("auto_controller"):
+            self.auto_controller = LedControllerMode(controller)
+        self.managed_periods = saved.get("managed_periods")
+        self.temporary.load(saved)
+        self.acclimation.load(saved)
+        if (last_sent := saved.get("last_sent")) and (sent_at := dt_util.parse_datetime(last_sent["sent_at"])):
+            self.last_sent = LightScheduleWrite(sent_at, last_sent["attributes"])
+
+    @callback
+    def supersede(self, data: LedChihirosData, levels: dict[str, int] | None = None) -> None:
+        """Retire pending overrides in the same lock as the newer lamp command."""
+        if self.temporary.active or levels is None:
+            self.manual_levels.clear()
+        self.temporary.cancel()
+        self.acclimation.cancel()
+        if levels is not None:
+            self.manual_levels.update(levels)
+        self.async_changed()
+        data.coordinator.async_update_listeners()
+
+    @callback
+    def async_record_write(self, operation: str, **details: Any) -> None:
+        """Save exactly what the successful schedule action requested, not device readback."""
+        self.last_sent = LightScheduleWrite(dt_util.utcnow(), {"operation": operation, **details})
+        self.async_changed()
+
+    def _storage_data(self) -> dict[str, Any]:
+        data = asdict(self.draft)
+        data.update(
+            temporary=self.temporary.dump(),
+            acclimation=self.acclimation.dump(),
+            manual_levels=self.manual_levels,
+            auto_controller=self.auto_controller,
+            managed_periods=self.managed_periods,
+        )
+        if (last_sent := self.last_sent) is not None:
+            data["last_sent"] = {"sent_at": last_sent.sent_at.isoformat(), "attributes": last_sent.attributes}
+        return data
+
+    @callback
+    def async_changed(self) -> None:
+        """Persist local changes shortly."""
+        self._dirty = True
+        self._store.async_delay_save(self._storage_data, 5)
+
+    async def async_flush(self) -> None:
+        """Persist pending edits before unload."""
+        if self._dirty:
+            await self._store.async_save(self._storage_data())
+
+
+def supports_light_schedule(data: LedChihirosData) -> bool:
+    """Return whether the lamp profile has a scene programming path."""
+    spec = data.device.model.spec
+    return isinstance(spec, LedSpec) and spec.scene_min_firmware is not None and bool(data.device.colors)
+
+
+class LightSceneEntity(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator]):
+    """Shared setup for the native scene editor controls."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, data: LedChihirosData, store: LightScheduleStore, key: str, translation_key: str) -> None:
+        """Initialize a control with a stable unique ID."""
+        super().__init__(data.coordinator)
+        self._store = store
+        self._attr_unique_id = chihiros_unique_id(data.coordinator.address, f"light_{key}")
+        self._attr_device_info = chihiros_device_info(data.device, data.coordinator.address)
+        self._attr_translation_key = translation_key
+
+
+class LightSceneSetting(LightSceneEntity):
+    """An offline-editable field of the scene draft."""
+
+    @property
+    def available(self) -> bool:
+        """Allow editing the draft while the device is unavailable."""
+        return True
+
+    @callback
+    def _async_changed(self) -> None:
+        self._store.async_changed()
+        self.async_write_ha_state()
+
+
+class LightSceneTime(LightSceneSetting, TimeEntity):
+    """Clock time at which the scene starts or ends."""
+
+    def __init__(self, data: LedChihirosData, store: LightScheduleStore, *, start: bool) -> None:
+        """Initialize a start or end field."""
+        self._key = "on_time" if start else "off_time"
+        super().__init__(data, store, self._key, "schedule_on_time" if start else "schedule_off_time")
+
+    @property
+    def native_value(self) -> datetime.time:
+        """Return the draft time."""
+        return datetime.time.fromisoformat(getattr(self._store.draft, self._key))
+
+    async def async_set_value(self, value: datetime.time) -> None:
+        """Stage a time without writing to the lamp."""
+        setattr(self._store.draft, self._key, value.isoformat(timespec="minutes"))
+        self._async_changed()
+
+
+class LightSceneNumber(LightSceneSetting, NumberEntity):
+    """A staged scene or timed lighting setting."""
+
+    _attr_mode = NumberMode.BOX
+    _attr_native_step = 1
+
+    def __init__(self, data: LedChihirosData, key: str, name: str, minimum: int, maximum: int, unit: str) -> None:
+        """Initialize a bounded numeric field."""
+        self._key = key
+        super().__init__(data, data.light_schedule, key, name)
+        self._attr_native_min_value = minimum
+        self._attr_native_max_value = maximum
+        self._attr_native_unit_of_measurement = unit
+        if key.startswith("acclim_"):
+            self._attr_icon = "mdi:sprout"
+        elif key.startswith("temporary_"):
+            self._attr_icon = "mdi:lightbulb-on-outline"
+
+    @property
+    def native_value(self) -> int:
+        """Return the draft setting."""
+        return getattr(self._store.draft, self._key)
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Stage a setting without writing to the lamp."""
+        setattr(self._store.draft, self._key, int(value))
+        self._async_changed()
+
+
+class LightSceneApplyButton(LightSceneEntity, ButtonEntity):
+    """Explicitly replace the stored scene program."""
+
+    _attr_icon = "mdi:content-save"
+
+    def __init__(self, data: LedChihirosData, store: LightScheduleStore) -> None:
+        """Initialize the apply action."""
+        super().__init__(data, store, "schedule_apply", "replace_light_schedule")
+        self._data = data
+
+    @property
+    def available(self) -> bool:
+        """Allow a write when the lamp is reachable or simulated."""
+        return self.coordinator.always_available or super().available
+
+    async def async_press(self) -> None:
+        """Write and enable the staged scene through the schedule action path."""
+        draft = self._store.draft
+        if draft.on_time == draft.off_time:
+            raise HomeAssistantError("Set different start and end times before replacing the light schedule")
+        period = {
+            "start": draft.on_time,
+            "end": draft.off_time,
+            "brightness": draft.brightness,
+            "ramp_up_minutes": draft.ramp_minutes,
+        }
+        await async_apply_schedule(self._data, [period])
+
+
+class LightProgramSwitch(LightSceneEntity, SwitchEntity):
+    """Run or end a local timed lighting program."""
+
+    def __init__(self, data: LedChihirosData, key: str, program: TemporaryLight | Acclimation) -> None:
+        """Expose the timer state, not an assumed lamp reading."""
+        super().__init__(data, data.light_schedule, key, key)
+        self._data = data
+        self._program = program
+        if isinstance(program, TemporaryLight):
+            self._attr_entity_category = None
+            self._attr_icon = "mdi:lightbulb-on-outline"
+        else:
+            self._attr_icon = "mdi:sprout"
+
+    @property
+    def available(self) -> bool:
+        """Keep pending restores visible even when the lamp is offline."""
+        return self._program.active or self.coordinator.always_available or super().available
+
+    @property
+    def is_on(self) -> bool:
+        """Return whether HA is managing this program."""
+        return self._program.active
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Show active settings and any pending recovery."""
+        return self._program.attributes
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Start using the staged settings."""
+        await self._program.async_turn_on(self._data)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """End early and restore the original settings."""
+        await self._program.async_turn_off(self._data)
+
+
+def _program_entities(data: LedChihirosData, platform: str) -> list[Any]:
+    store = data.light_schedule
+    if platform == "switch":
+        switches = [LightProgramSwitch(data, "temporary_light", store.temporary)]
+        if supports_light_schedule(data):
+            switches.append(LightProgramSwitch(data, "acclimatization", store.acclimation))
+        return switches
+    numbers = [
+        LightSceneNumber(data, "temporary_brightness", "temporary_brightness", 1, 100, PERCENTAGE),
+        LightSceneNumber(data, "temporary_minutes", "temporary_minutes", 1, 120, UnitOfTime.MINUTES),
+    ]
+    if supports_light_schedule(data):
+        numbers.extend(
+            (
+                LightSceneNumber(data, "brightness", "schedule_brightness", 0, 100, PERCENTAGE),
+                LightSceneNumber(data, "ramp_minutes", "schedule_ramp", 0, 255, UnitOfTime.MINUTES),
+                LightSceneNumber(data, "acclim_start", "acclim_start", 10, 99, PERCENTAGE),
+                LightSceneNumber(data, "acclim_weeks", "acclim_weeks", 1, 12, UnitOfTime.WEEKS),
+            )
+        )
+    return numbers
+
+
+def light_control_entities(data: object, platform: str) -> list[Any]:
+    """Expose temporary lighting on controllable lamps and scenes where supported."""
+    if not isinstance(data, LedChihirosData) or not data.device.colors:
+        return []
+    if platform in ("number", "switch"):
+        return _program_entities(data, platform)
+    if not supports_light_schedule(data):
+        return []
+    store = data.light_schedule
+    if platform == "time":
+        return [LightSceneTime(data, store, start=start) for start in (True, False)]
+    return [LightSceneApplyButton(data, store)]

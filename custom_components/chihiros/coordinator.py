@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from typing import Any
@@ -79,10 +79,12 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
         """Initialize."""
         self.api: BaseChihirosClient = client
         self.data: dict[str, Any] = {}
+        self.dosing_counter_observer: Callable[[Sequence[int] | None], None] | None = None
         self.commanded_mode: str | None = None
+        self.mode_uncertain = False
         self._mode_store: Store[str | None] | None = None
         self._mode_dirty = False
-        self._mode_lock = asyncio.Lock()
+        self._command_lock = asyncio.Lock()
         self._remove_mode_callback: Callable[[], None] | None = None
         self._closed = False
         self.always_available = always_available
@@ -106,35 +108,44 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
             saved = await self._mode_store.async_load()
         except HomeAssistantError:
             _LOGGER.warning("%s: Could not restore the last commanded mode", self.address, exc_info=True)
+            self.mode_uncertain = True
             return
         if saved in MODES:
             self.commanded_mode = saved
+        self.mode_uncertain = saved == "unknown"
+
+    @asynccontextmanager
+    async def async_device_command(self) -> AsyncIterator[None]:
+        """Keep device writes and their local records ordered through unload."""
+        async with self._command_lock:
+            if self._closed:
+                raise HomeAssistantError("Chihiros device is unloading")
+            yield
 
     @asynccontextmanager
     async def async_mode_command(self, mode: str) -> AsyncIterator[None]:
         """Record a successful command in write order and let the driver flag uncertainty."""
         if mode not in MODES:
             raise ValueError(f"Unknown Chihiros mode: {mode}")
-        async with self._mode_lock:
-            if self._closed:
-                raise HomeAssistantError("Chihiros device is unloading")
+        async with self.async_device_command():
             yield
-            self._async_set_commanded_mode(mode)
+            self.async_record_mode(mode)
 
     @callback
     def _async_invalidate_commanded_mode(self) -> None:
         """Forget the assumed mode if a failed command may have changed it."""
-        self._async_set_commanded_mode(None)
+        self.async_record_mode(None)
 
     @callback
-    def _async_set_commanded_mode(self, mode: str | None) -> None:
-        """Update and persist the assumed mode without writing to the device."""
-        if self.commanded_mode == mode:
+    def async_record_mode(self, mode: str | None) -> None:
+        """Record a completed mode change or uncertainty under the command lock."""
+        if self.commanded_mode == mode and self.mode_uncertain == (mode is None):
             return
         self.commanded_mode = mode
+        self.mode_uncertain = mode is None
         if self._mode_store is not None:
             self._mode_dirty = True
-            self._mode_store.async_delay_save(lambda: self.commanded_mode)
+            self._mode_store.async_delay_save(lambda: self.commanded_mode or "unknown")
         self.async_update_listeners()
 
     async def async_request_status(self) -> None:
@@ -175,11 +186,11 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
             self._remove_bluetooth_callback()
             self._remove_bluetooth_callback = None
         self._remove_notification_callback()
-        async with self._mode_lock:
+        async with self._command_lock:
             if self._remove_mode_callback is not None:
                 self._remove_mode_callback()
             if self._mode_store is not None and self._mode_dirty:
-                await self._mode_store.async_save(self.commanded_mode)
+                await self._mode_store.async_save(self.commanded_mode or "unknown")
 
     def _queue_notification(self, notification: ParsedNotification) -> None:
         """Queue notification handling on the Home Assistant event loop."""
@@ -268,6 +279,8 @@ def _apply_dosing_totals_notification(
 ) -> None:
     """Store dosing totals notification data."""
     coordinator.data[ATTR_DOSING_LIFETIME_UL] = notification.total_dosed_ul
+    if coordinator.dosing_counter_observer is not None:
+        coordinator.dosing_counter_observer(notification.total_dosed_ul)
     coordinator.data[ATTR_LAST_NOTIFICATION] = _notification_to_debug_dict(notification, "dosing_totals")
 
 

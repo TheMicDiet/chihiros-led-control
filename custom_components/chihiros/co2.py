@@ -24,13 +24,14 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later, async_track_time_change
-from homeassistant.helpers.storage import Store, get_internal_store_manager
+from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
 from .coordinator import ChihirosDataUpdateCoordinator
-from .entity import chihiros_device_info, chihiros_entity_name, chihiros_unique_id
+from .entity import chihiros_device_info, chihiros_unique_id
 from .models import Co2ChihirosData
 from .runtime import Co2ChihirosClient
+from .storage import async_write_program
 from .vendor.chihiros_led_control.exceptions import CharacteristicMissingError
 from .vendor.chihiros_led_control.models import Co2ControllerSpec
 from .vendor.chihiros_led_control.protocol.co2 import (
@@ -126,18 +127,6 @@ def _active_windows(rows: Mapping[int, Co2ScheduleRow]) -> tuple[Co2Window, ...]
     return tuple(row.window for row in rows.values() if row.enabled)
 
 
-async def _async_finish_save(task: asyncio.Task[None]) -> bool:
-    """Wait for disk I/O and report any cancellation of its caller."""
-    cancelled = False
-    while not task.done():
-        try:
-            await asyncio.shield(task)
-        except asyncio.CancelledError:
-            cancelled = True
-    task.result()
-    return cancelled
-
-
 class Co2Schedule:
     """Serialize schedule commands and own recovery for one config entry."""
 
@@ -171,7 +160,7 @@ class Co2Schedule:
     def is_on(self, row_id: int) -> bool | None:
         """Report the last known write, not the current valve position."""
         row = self._rows.get(row_id)
-        return None if row is None or self._pending_clear is not None else row.enabled
+        return None if row is None or self._pending_clear is not None else bool(row.enabled)
 
     @callback
     def async_listen_rows(self, listener: Callable[[int], None]) -> Callable[[], None]:
@@ -465,25 +454,10 @@ class Co2Schedule:
         self, state: _StoredCo2Schedule, *, after_save: Callable[[], None] | None = None
     ) -> None:
         """Complete an atomic Store-format write even if the caller is cancelled."""
-        store = self._store
-        data = {
-            "version": store.version,
-            "minor_version": store.minor_version,
-            "key": store.key,
-            "data": state,
-        }
-        # Store.async_save defers during shutdown and swallows write failures.
-        # Its underlying atomic writer preserves the Store format but reports both.
-        get_internal_store_manager(self._hass).async_invalidate(store.key)
-        task = asyncio.create_task(store._async_write_data(data))
         try:
-            cancelled = await _async_finish_save(task)
+            await async_write_program(self._store, state, after_save=after_save)
         except (HomeAssistantError, OSError) as ex:
             raise HomeAssistantError("Could not save the CO2 schedule") from ex
-        if after_save is not None:
-            after_save()
-        if cancelled:
-            raise asyncio.CancelledError
 
     @callback
     def _async_availability_changed(self) -> None:
@@ -562,14 +536,16 @@ class ChihirosCo2Entity(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoor
     """Shared naming, availability and schedule access."""
 
     _attr_should_poll = False
-    _attr_assumed_state = True
+    _attr_has_entity_name = True
 
-    def __init__(self, data: Co2ChihirosData, row_id: int, unique_id_suffix: str, name_suffix: str) -> None:
+    def __init__(self, data: Co2ChihirosData, row_id: int, unique_id_suffix: str) -> None:
         """Initialize the CO2 entity."""
         super().__init__(data.coordinator)
         self._schedule = data.co2_schedule
         self._row_id = row_id
-        self._attr_name = chihiros_entity_name(data.device, name_suffix)
+        self._attr_translation_key = unique_id_suffix if row_id == _PRIMARY_ROW else f"{unique_id_suffix}_row"
+        if row_id != _PRIMARY_ROW:
+            self._attr_translation_placeholders = {"period": str(row_id)}
         self._attr_unique_id = _row_unique_id(data.coordinator.address, unique_id_suffix, row_id)
         self._attr_device_info = chihiros_device_info(data.device, data.coordinator.address)
 
@@ -592,7 +568,7 @@ class ChihirosCo2ScheduleSwitch(ChihirosCo2Entity, SwitchEntity):
 
     def __init__(self, data: Co2ChihirosData, row_id: int) -> None:
         """Initialize the schedule switch."""
-        super().__init__(data, row_id, "co2_schedule", co2_schedule_name(row_id))
+        super().__init__(data, row_id, "co2_schedule")
 
     @property
     def is_on(self) -> bool | None:
@@ -621,12 +597,11 @@ class ChihirosCo2ScheduleSwitch(ChihirosCo2Entity, SwitchEntity):
 class ChihirosCo2Time(ChihirosCo2Entity, TimeEntity):
     """Daily valve opening or closing time."""
 
+    _attr_assumed_state = True
+
     def __init__(self, data: Co2ChihirosData, row_id: int, *, is_start: bool) -> None:
         """Initialize the schedule time."""
-        label = "Start Time" if is_start else "End Time"
-        if row_id != _PRIMARY_ROW:
-            label = f"{co2_schedule_name(row_id)} {label}"
-        super().__init__(data, row_id, "co2_start" if is_start else "co2_end", label)
+        super().__init__(data, row_id, "co2_start" if is_start else "co2_end")
         self._attr_icon = "mdi:clock-start" if is_start else "mdi:clock-end"
         self._is_start = is_start
 

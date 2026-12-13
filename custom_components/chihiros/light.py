@@ -17,7 +17,7 @@ from homeassistant.components.light import (
     LightEntity,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -25,10 +25,10 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import DOMAIN
 from .coordinator import MODE_MANUAL, ChihirosDataUpdateCoordinator
-from .entity import chihiros_device_info, chihiros_entity_name, chihiros_unique_id
-from .models import ChihirosData
-from .runtime import LedChihirosClient, is_device_kind
-from .vendor.chihiros_led_control.models import DeviceKind, LedSpec
+from .entity import chihiros_device_info, chihiros_unique_id
+from .models import ChihirosData, LedChihirosData
+from .runtime import LedChihirosClient
+from .vendor.chihiros_led_control.models import LedSpec
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,9 +45,9 @@ async def async_setup_entry(
 ) -> None:
     """Set up the light platform for LEDBLE."""
     chihiros_data: ChihirosData = hass.data[DOMAIN][entry.entry_id]
-    if not is_device_kind(chihiros_data.device, DeviceKind.LED):
+    if not isinstance(chihiros_data, LedChihirosData):
         return
-    device = cast(LedChihirosClient, chihiros_data.device)
+    device = chihiros_data.device
     _LOGGER.debug("Setup chihiros entry: %s", device.address)
     channels = device.colors
     has_rgb = "red" in channels and "green" in channels and "blue" in channels
@@ -58,26 +58,11 @@ async def async_setup_entry(
     if not has_rgb:
         for color in channels:
             _LOGGER.debug("Setup chihiros light entity: %s - %s", device.address, color)
-            async_add_entities(
-                [
-                    ChihirosLightEntity(
-                        chihiros_data.coordinator,
-                        device,
-                        color=color,
-                    )
-                ]
-            )
+            async_add_entities([ChihirosLightEntity(chihiros_data, color=color)])
 
     if has_rgb:
         _LOGGER.debug("Setup chihiros RGB light entity: %s", device.address)
-        async_add_entities(
-            [
-                ChihirosRGBLightEntity(
-                    chihiros_data.coordinator,
-                    device,
-                )
-            ]
-        )
+        async_add_entities([ChihirosRGBLightEntity(chihiros_data)])
 
 
 class ChihirosLightEntity(
@@ -87,24 +72,25 @@ class ChihirosLightEntity(
 ):
     """Representation of Chihiros device."""
 
-    _attr_assumed_state = True
+    _attr_has_entity_name = True
+    _attr_is_on = False
     _attr_should_poll = False
     _attr_supported_color_modes = {ColorMode.BRIGHTNESS}
     _attr_color_mode = ColorMode.BRIGHTNESS
 
     def __init__(
         self,
-        coordinator: ChihirosDataUpdateCoordinator,
-        chihiros_device: LedChihirosClient,
+        data: LedChihirosData,
         color: str,
     ) -> None:
         """Initialise the entity."""
-        super().__init__(coordinator)
-        self._device = chihiros_device
-        self._address = coordinator.address
+        super().__init__(data.coordinator)
+        self._data = data
+        self._device = data.device
+        self._address = data.coordinator.address
         self._color = color
 
-        self._attr_name = chihiros_entity_name(self._device, self._color)
+        self._attr_translation_key = self._color
         self._attr_unique_id = chihiros_unique_id(self._address, self._color)
         self._attr_color = self._color
         self._attr_extra_state_attributes = {"color": self._color}
@@ -114,7 +100,7 @@ class ChihirosLightEntity(
         """Handle entity about to be added to hass event."""
         _LOGGER.debug("Called async_added_to_hass: %s", self.name)
         await super().async_added_to_hass()
-        if last_state := await self.async_get_last_state():
+        if (last_state := await self.async_get_last_state()) and last_state.state in (STATE_ON, STATE_OFF):
             self._attr_is_on = last_state.state == STATE_ON
             self._attr_brightness = last_state.attributes.get("brightness")
 
@@ -168,7 +154,9 @@ class ChihirosLightEntity(
         """Set brightness and raise on BLE failure."""
         try:
             async with self.coordinator.async_mode_command(MODE_MANUAL):
-                await self._device.set_brightness({self._color: brightness})
+                levels = {self._color: brightness}
+                await self._device.set_brightness(levels)
+                self._data.light_schedule.supersede(self._data, levels)
         except Exception as ex:
             raise HomeAssistantError(f"Failed to set brightness for {self.name}") from ex
 
@@ -185,24 +173,25 @@ class ChihirosRGBLightEntity(
     per-channel entities are triggered in parallel.
     """
 
-    _attr_assumed_state = True
+    _attr_has_entity_name = True
+    _attr_is_on = False
     _attr_should_poll = False
 
     def __init__(
         self,
-        coordinator: ChihirosDataUpdateCoordinator,
-        chihiros_device: LedChihirosClient,
+        data: LedChihirosData,
     ) -> None:
         """Initialise the entity."""
-        super().__init__(coordinator)
-        self._device = chihiros_device
-        self._address = coordinator.address
+        super().__init__(data.coordinator)
+        self._data = data
+        self._device = data.device
+        self._address = data.coordinator.address
         self._has_white = "white" in self._device.colors
         self._color_mode = ColorMode.RGBW if self._has_white else ColorMode.RGB
         self._attr_supported_color_modes = {self._color_mode}
         self._attr_color_mode = self._color_mode
 
-        self._attr_name = chihiros_entity_name(self._device, "RGBW" if self._has_white else "RGB")
+        self._attr_translation_key = "rgbw" if self._has_white else "rgb"
         self._attr_unique_id = chihiros_unique_id(self._address, "rgbw" if self._has_white else "rgb")
         self._attr_device_info = chihiros_device_info(self._device, self._address)
 
@@ -216,7 +205,7 @@ class ChihirosRGBLightEntity(
         """Handle entity about to be added to hass event."""
         _LOGGER.debug("Called async_added_to_hass: %s", self.name)
         await super().async_added_to_hass()
-        if last_state := await self.async_get_last_state():
+        if (last_state := await self.async_get_last_state()) and last_state.state in (STATE_ON, STATE_OFF):
             self._attr_is_on = last_state.state == STATE_ON
             self._attr_brightness = last_state.attributes.get("brightness")
             if rgb := last_state.attributes.get("rgb_color"):
@@ -287,6 +276,7 @@ class ChihirosRGBLightEntity(
         try:
             async with self.coordinator.async_mode_command(MODE_MANUAL):
                 await self._device.set_brightness(channels)
+                self._data.light_schedule.supersede(self._data, channels)
         except Exception as ex:
             raise HomeAssistantError(f"Failed to turn off {self.name}") from ex
         self._attr_is_on = False
@@ -325,5 +315,6 @@ class ChihirosRGBLightEntity(
         try:
             async with self.coordinator.async_mode_command(MODE_MANUAL):
                 await self._device.set_brightness(channels)
+                self._data.light_schedule.supersede(self._data, channels)
         except Exception as ex:
             raise HomeAssistantError(f"Failed to set brightness for {self.name}") from ex

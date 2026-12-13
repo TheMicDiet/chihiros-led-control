@@ -18,7 +18,8 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.restore_state import async_get as async_get_restore_data
 
 from .const import DOMAIN
-from .entity import chihiros_device_info, chihiros_entity_name, chihiros_unique_id
+from .container import container_entities
+from .entity import chihiros_device_info, chihiros_unique_id
 from .heater import (
     ChihirosHeaterCalibrationNumber,
     ChihirosHeaterPowerNumber,
@@ -27,6 +28,8 @@ from .heater import (
     heater_client,
     is_heater_capable,
 )
+from .heater_schedule import heater_schedule_entities
+from .led_controls import light_control_entities
 from .models import ChihirosData, DosingChihirosData, StirrerChihirosData
 from .runtime import DosingChihirosClient, LedChihirosClient, has_led_feature
 from .stirrer import ChihirosStirPreRunNumber, ChihirosStirSpeedNumber
@@ -59,12 +62,15 @@ async def async_setup_entry(
             ChihirosDosingVolumeNumber(chihiros_data.device, chihiros_data, pump_idx)
             for pump_idx in range(chihiros_data.dosing_totals.pump_count)
         )
+        entities.extend(container_entities(chihiros_data, "number"))
     if has_led_feature(chihiros_data.device, LedFeature.FAN):
         device = cast(LedChihirosClient, chihiros_data.device)
         pair = FanTemperaturePair()
         entities.extend((ChihirosFanStartTempNumber(device, pair), ChihirosFanStopTempNumber(device, pair)))
     entities.extend(_stirrer_numbers(chihiros_data))
     entities.extend(_heater_numbers(chihiros_data))
+    entities.extend(light_control_entities(chihiros_data, "number"))
+    entities.extend(heater_schedule_entities(chihiros_data, "number"))
     if entities:
         async_add_entities(entities)
 
@@ -110,6 +116,8 @@ def _stirrer_numbers(chihiros_data: ChihirosData) -> list[NumberEntity]:
 class ChihirosDosingVolumeNumber(NumberEntity, RestoreEntity):
     """Number entity for a pump's manual dose volume."""
 
+    _attr_has_entity_name = True
+    _attr_translation_key = "pump_dose_volume"
     _attr_native_min_value = MANUAL_DOSE_VOLUME_MIN_ML
     _attr_native_max_value = MANUAL_DOSE_VOLUME_MAX_ML
     _attr_native_step = 0.1
@@ -122,7 +130,7 @@ class ChihirosDosingVolumeNumber(NumberEntity, RestoreEntity):
         self._chihiros_data = chihiros_data
         self._pump_idx = pump_idx
         pump_number = pump_idx + 1
-        self._attr_name = chihiros_entity_name(device, f"Pump {pump_number} dose volume")
+        self._attr_translation_placeholders = {"pump": str(pump_number)}
         self._attr_unique_id = chihiros_unique_id(device.address, f"dosing_pump_{pump_number}_dose_volume")
         self._attr_device_info = chihiros_device_info(device, device.address)
         self._attr_native_value = chihiros_data.dosing_volumes[pump_idx]
@@ -293,11 +301,12 @@ class ChihirosFanStartTempNumber(ChihirosFanTempNumberBase):
     """Number entity for the VIVID3 fan auto-mode start temperature."""
 
     _is_start = True
+    _attr_has_entity_name = True
+    _attr_translation_key = "fan_start_temperature"
 
     def __init__(self, device: LedChihirosClient, pair: FanTemperaturePair) -> None:
         """Initialize the fan start temperature number."""
         super().__init__(device, pair)
-        self._attr_name = chihiros_entity_name(device, "Fan start temp")
         self._attr_unique_id = chihiros_unique_id(device.address, "fan_start_temp")
         self._attr_device_info = chihiros_device_info(device, device.address)
         self._partner_unique_id_suffix = "fan_stop_temp"
@@ -317,10 +326,12 @@ class ChihirosFanStartTempNumber(ChihirosFanTempNumberBase):
 class ChihirosFanStopTempNumber(ChihirosFanTempNumberBase):
     """Number entity for the VIVID3 fan auto-mode stop temperature."""
 
+    _attr_has_entity_name = True
+    _attr_translation_key = "fan_stop_temperature"
+
     def __init__(self, device: LedChihirosClient, pair: FanTemperaturePair) -> None:
         """Initialize the fan stop temperature number."""
         super().__init__(device, pair)
-        self._attr_name = chihiros_entity_name(device, "Fan stop temp")
         self._attr_unique_id = chihiros_unique_id(device.address, "fan_stop_temp")
         self._attr_device_info = chihiros_device_info(device, device.address)
         self._partner_unique_id_suffix = "fan_start_temp"

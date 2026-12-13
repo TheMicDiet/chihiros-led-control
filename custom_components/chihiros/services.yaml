@@ -200,6 +200,48 @@ dose_ml:
           mode: box
           unit_of_measurement: mL
 
+set_container_remaining:
+  name: Set container remaining
+  description: Set how much is left in a dosing pump container (for example after a partial refill); Home Assistant counts down from there.
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    entry_id:
+      name: Config entry ID
+      description: Chihiros config entry ID. Required only when more than one Chihiros device is configured.
+      selector:
+        text:
+    address:
+      name: Bluetooth address
+      description: Chihiros Bluetooth address. Required only when more than one Chihiros device is configured.
+      example: AA:BB:CC:DD:EE:FF
+      selector:
+        text:
+    pump:
+      name: Pump
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 8
+          step: 1
+          mode: box
+    ml:
+      name: Remaining
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 10000
+          step: 1
+          mode: box
+          unit_of_measurement: mL
+
 set_schedule:
   name: Set schedule
   description: Replace auto mode schedule periods on a Chihiros light. Only one period per weekday is supported.
