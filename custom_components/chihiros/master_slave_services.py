@@ -28,9 +28,10 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import dt as dt_util
 
 from .const import CONF_MASTER_ADDRESS, DOMAIN
-from .dosing import deserialize_points, is_legacy_dosing_pump, serialize_points
+from .dosing import DOSE_INHIBITED_THROUGH, deserialize_points, is_legacy_dosing_pump, serialize_points
 from .models import DosingChihirosData, PendingDosingWrite, StirrerChihirosData
 from .service_utils import (
     ATTR_ADDRESS,
@@ -438,8 +439,17 @@ async def _record_and_mirror(
     hass: HomeAssistant, data: DosingChihirosData, channel: int, setup: dict[str, Any]
 ) -> None:
     """Persist and mirror an accepted write, retaining unsuccessful steps."""
+    accepted = dict(setup)
+    if is_legacy_dosing_pump(data.device) and "first_setting" in setup:
+        # A slot-only or state-only write leaves the latch alone. At rollover the
+        # firmware checks the midnight slot before it clears the latch.
+        inhibited_through = None
+        if not setup["first_setting"]:
+            tomorrow = dt_util.now().date() + datetime.timedelta(days=1)
+            inhibited_through = dt_util.start_of_local_day(tomorrow).timestamp()
+        accepted[DOSE_INHIBITED_THROUGH] = inhibited_through
     pending = PendingDosingWrite(
-        setup=dict(setup),
+        setup=accepted,
         storage=True,
         stirrers=set(_channel_stirrers(hass, data.device.address, channel)),
     )

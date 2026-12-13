@@ -6,10 +6,10 @@ import asyncio
 import json
 import os
 import socket
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Event as ThreadEvent
 from zoneinfo import ZoneInfo
@@ -1797,6 +1797,104 @@ async def test_container_level_counts_down_without_resetting_the_pump(
     await report(110, 500)
     assert ha.states.is_state(remaining, "299.0")
     assert not [frame for frame in ble.writes if frame[5] == 5], "the pump's counters are never reset"
+
+
+@pytest.fixture
+def local_midnight() -> Iterator[datetime]:
+    """Use a non-UTC timezone where today is already well underway."""
+    original_zone = dt_util.get_default_time_zone()
+    offset = "Etc/GMT-6" if dt_util.utcnow().hour < 12 else "Etc/GMT+6"
+    dt_util.set_default_time_zone(ZoneInfo(offset))
+    try:
+        yield dt_util.start_of_local_day()
+    finally:
+        dt_util.set_default_time_zone(original_zone)
+
+
+@pytest.mark.parametrize("name", ["DYDOSE-test", "DYTDOS-test"])
+async def test_estimated_schedule_respects_legacy_inhibit(
+    ha: HomeAssistant, proxy: PeripheralProxy, local_midnight: datetime, name: str
+) -> None:
+    """Only legacy estimates honor the daily-write latch, including after reload and slot edits."""
+    from custom_components.chihiros.dose_estimate import scheduled_doses
+
+    proxy.advertise(PUMP, name, ScriptedResponder())
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    target = {"entry_id": entry.entry_id, "channel": 1}
+    points = [{"start": "00:00", "ml": 1}, {"start": "20:00", "ml": 2}]
+    await _call(
+        ha, DOMAIN, "set_dosing_schedule", **target, mode="timer", points=points, daily_ml=3, first_setting=False
+    )
+
+    today_evening = local_midnight + timedelta(hours=20)
+    rollover = local_midnight + timedelta(days=1)
+    tomorrow_evening = rollover + timedelta(hours=20)
+
+    def releases() -> list[tuple[datetime, float]]:
+        data = ha.data[DOMAIN][entry.entry_id]
+        return [(dose.at, dose.volume_ml) for dose in scheduled_doses(data, local_midnight, tomorrow_evening)]
+
+    if name == "DYTDOS-test":
+        assert releases() == [(today_evening, 2), (rollover, 1), (tomorrow_evening, 2)]
+        return
+
+    assert releases() == [(tomorrow_evening, 2)]
+    points[1]["ml"] = 3
+    await _call(ha, DOMAIN, "set_dosing_schedule", **target, mode="timer", points=points)
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert releases() == [(tomorrow_evening, 3)]
+
+    await _call(ha, DOMAIN, "set_channel_active", **target, first_setting=True)
+    assert releases() == [(today_evening, 3), (rollover, 1), (tomorrow_evening, 3)]
+
+
+async def test_inhibited_pump_catch_up_does_not_reduce_container(
+    ha: HomeAssistant, proxy: PeripheralProxy, local_midnight: datetime
+) -> None:
+    """A restart across rollover counts the first runnable slot, not the inhibited slots."""
+    from custom_components.chihiros.dose_estimate import scheduled_doses
+
+    proxy.advertise(PUMP, "DYDOSE-test", ScriptedResponder())
+    yesterday = local_midnight - timedelta(days=1)
+    since = yesterday + timedelta(hours=1)
+    await _pump_store(ha, "programming").async_save(
+        {
+            "channels": {
+                "0": {
+                    "active": True,
+                    "mode": "timer",
+                    "frequency": 127,
+                    "dose_per_day_ml": 9,
+                    "monday_first_settings_written": True,
+                    "first_setting": False,
+                    "dose_inhibited_through": local_midnight.timestamp(),
+                    "points": [
+                        {"start_hour": 0, "start_minute": 0, "volume_ml": 2},
+                        {"start_hour": 0, "start_minute": 1, "volume_ml": 3},
+                        {"start_hour": 23, "start_minute": 0, "volume_ml": 4},
+                    ],
+                },
+            },
+            "schedule_started": {"0": since.timestamp()},
+        }
+    )
+    await _pump_store(ha, "daily_totals").async_save({"estimated_until": since.isoformat()})
+    await _pump_store(ha, "containers").async_save(
+        {"channels": [{"size_ml": 100, "filled_ml": 100, "refilled": since.isoformat()}]}
+    )
+
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    total = _entity(ha, entry, "sensor", "dosing_pump_1_estimated_total")
+    remaining = _entity(ha, entry, "number", "dosing_pump_1_container_remaining")
+    assert ha.states.is_state(total, "3.0")
+    assert ha.states.is_state(remaining, "97.0")
+
+    # Clearing the latch must not turn earlier inhibited slots into past doses.
+    await _call(ha, DOMAIN, "set_channel_active", entry_id=entry.entry_id, channel=1, first_setting=True)
+    data = ha.data[DOMAIN][entry.entry_id]
+    assert [dose.volume_ml for dose in scheduled_doses(data, since, dt_util.now())] == [3]
 
 
 def _pump_store(hass: HomeAssistant, key: str) -> Store:

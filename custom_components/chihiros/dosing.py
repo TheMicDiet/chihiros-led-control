@@ -31,6 +31,7 @@ CONF_PUMP_COUNT = "pump_count"
 PUMP_COUNT = 4
 PUMP_COUNT_OPTIONS = (2, 4, 8)
 MAX_DOSE_CATCH_UP = timedelta(days=2)
+DOSE_INHIBITED_THROUGH = "dose_inhibited_through"
 # The stirrer speaks the dosing-pump protocol with up to 8 channels
 # (DOSING_CONTROL.md §2/§6.1); the config flow lets owners of smaller units
 # hide the channels they do not use.
@@ -330,7 +331,13 @@ def _dose_program_key(record: dict[str, Any]) -> tuple[Any, ...]:
     """Only fields that change the schedule's estimated releases."""
     if not record.get("active") or not record.get("mode") or not record.get("frequency"):
         return ()
-    return record["mode"], record["frequency"], record.get("points"), record.get("dose_per_day_ml")
+    return (
+        record["mode"],
+        record["frequency"],
+        record.get("points"),
+        record.get("dose_per_day_ml"),
+        record.get(DOSE_INHIBITED_THROUGH),
+    )
 
 
 @dataclass

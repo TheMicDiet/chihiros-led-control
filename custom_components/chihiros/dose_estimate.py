@@ -19,7 +19,7 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.util import dt as dt_util
 
-from .dosing import MAX_DOSE_CATCH_UP, DosingSchedulePeriod, ScheduledDose, deserialize_points
+from .dosing import DOSE_INHIBITED_THROUGH, MAX_DOSE_CATCH_UP, DosingSchedulePeriod, ScheduledDose, deserialize_points
 from .vendor.chihiros_led_control.protocol.dosing import DosingWorkPoint
 
 if TYPE_CHECKING:
@@ -62,8 +62,7 @@ def planned_daily_ml(record: dict[str, Any]) -> float | None:
 
 
 def _period_doses(period: DosingSchedulePeriod, start: float, end: float) -> Iterator[ScheduledDose]:
-    """Enumerate one accepted program only while it was active."""
-    start, end = max(start, period.start), min(end, period.end)
+    """Enumerate slots within the already clipped program interval."""
     frequency = period.record["frequency"]
     events = _dose_events(period.record)
     day = datetime.datetime.fromtimestamp(start, dt_util.DEFAULT_TIME_ZONE).date()
@@ -78,12 +77,17 @@ def _period_doses(period: DosingSchedulePeriod, start: float, end: float) -> Ite
         day += datetime.timedelta(days=1)
 
 
-def _due_doses(data: DosingChihirosData, start: datetime.datetime, end: datetime.datetime) -> Iterator[ScheduledDose]:
-    """Yield doses after ``start`` up to and including ``end``, with their local times."""
+def scheduled_doses(
+    data: DosingChihirosData, start: datetime.datetime, end: datetime.datetime
+) -> Iterator[ScheduledDose]:
+    """Yield runnable doses after ``start`` up to and including ``end``."""
     since, until = start.timestamp(), end.timestamp()
     for period in data.dosing_programming.schedule_periods(since, until):
-        if 0 <= period.channel < data.dosing_totals.pump_count:
-            yield from _period_doses(period, since, until)
+        inhibited_through = period.record.get(DOSE_INHIBITED_THROUGH)
+        effective_start = max(since, period.start, inhibited_through if inhibited_through is not None else since)
+        effective_end = min(until, period.end)
+        if effective_start < effective_end and 0 <= period.channel < data.dosing_totals.pump_count:
+            yield from _period_doses(period, effective_start, effective_end)
 
 
 async def _async_count(data: DosingChihirosData) -> None:
@@ -91,7 +95,7 @@ async def _async_count(data: DosingChihirosData) -> None:
     end = dt_util.utcnow()
     stored = data.dosing_totals.estimated_until
     start = stored if stored is not None else end
-    doses = list(_due_doses(data, max(start, end - MAX_DOSE_CATCH_UP), end))
+    doses = list(scheduled_doses(data, max(start, end - MAX_DOSE_CATCH_UP), end))
     if not doses and stored is not None:
         return
     uses_estimate = data.containers.uses_estimate if data.containers is not None else None

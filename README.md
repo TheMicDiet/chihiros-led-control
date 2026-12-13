@@ -346,7 +346,8 @@ With `daily_ml`, `chihiros.set_dosing_schedule` requests today's counter,
 waits 700 ms and sends `first_setting: true` if the channel's cached counter
 is zero. Like the app, it uses the last known value if no reply arrives, or
 zero if no value has been seen. On DYDOSE-8, `false` inhibits scheduled doses
-for the rest of the day. Slot-only edits skip the query and leave the latch alone.
+through the next midnight slot. HA excludes those doses from its estimates.
+Slot-only edits skip the query and leave the latch alone.
 
 Supply `first_setting` in YAML (or `--first-setting` / `--not-first-setting` in
 `dosing program`) to bypass the query. If a write may have reached the pump
