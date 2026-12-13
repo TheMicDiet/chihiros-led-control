@@ -1,6 +1,6 @@
 import { html, nothing, type TemplateResult } from 'lit';
 import { repeat } from 'lit/directives/repeat.js';
-import type { PumpLayout } from '../ha';
+import type { EntityId, PumpLayout } from '../ha';
 import { fmt, hhmm, icon, num, type View } from '../ui';
 
 const COLORS = ['#0d9488', '#7c3aed', '#2563eb', '#db2777', '#ca8a04', '#ea580c', '#0891b2', '#65a30d'];
@@ -31,7 +31,29 @@ function plan(view: View, e: Channel['entities']): string {
   return parts.filter(Boolean).join(' · ');
 }
 
-function settings(view: View, ch: Channel): TemplateResult {
+function weekdays(view: View, id: EntityId, options: PumpLayout['day_options']): TemplateResult {
+  const { t } = view;
+  const selected = options?.indexOf(view.value(id)) ?? -1;
+  const disabled = selected <= 0 || !view.available(id);
+  return html`<fieldset>
+    <legend>${t.days}</legend>
+    <div class="weekdays">${t.weekdays.map(([label, name], index) => {
+      const bit = 1 << index;
+      return html`<button type="button" aria-label=${name}
+        aria-pressed=${selected > 0 && (selected & bit) !== 0}
+        aria-disabled=${selected === bit} ?disabled=${disabled}
+        @click=${() => {
+          // A second click can arrive before Home Assistant acknowledges the first.
+          const current = options?.indexOf(view.value(id)) ?? -1;
+          const next = current > 0 ? options?.[current ^ bit] : null;
+          if (next) view.selectOption(id, next);
+        }}>${label}</button>`;
+    })}</div>
+    ${selected > 0 ? html`<p class="hint">${t.atLeastOneDay}</p>` : nothing}
+  </fieldset>`;
+}
+
+function settings(view: View, ch: Channel, dayOptions: PumpLayout['day_options']): TemplateResult {
   const { t } = view;
   const e = ch.entities;
   const type = view.value(e.schedule_type);
@@ -54,7 +76,7 @@ function settings(view: View, ch: Channel): TemplateResult {
   return html`${view.settingsHead(`${liquid} · ${t.pump(ch.channel)}`, t.scheduleDraft)}
     ${view.field(t.liquid, e.liquid, 'text')}
     <fieldset><legend>${t.type}</legend>${view.options(e.schedule_type, 'seg')}</fieldset>
-    <fieldset><legend>${t.days}</legend>${view.options(e.days, 'chips')}</fieldset>
+    ${weekdays(view, e.days, dayOptions)}
     ${fields}
     ${summary ? html`<p class="hint">${summary}</p>` : nothing}
     ${view.pressButton(t.saveSchedule, e.schedule_save)}
@@ -99,7 +121,7 @@ function channelView(view: View, ch: Channel, index: number): TemplateResult {
 
 export function renderPump(view: View, layout: PumpLayout, channel: number | null): TemplateResult {
   const selected = channel === null ? undefined : layout.channels.find((ch) => ch.channel === channel);
-  if (selected) return settings(view, selected);
+  if (selected) return settings(view, selected, layout.day_options);
   const { t } = view;
   const channels = layout.channels;
   const available = channels.some((ch) => view.available(ch.entities.dose));

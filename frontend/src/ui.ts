@@ -31,6 +31,7 @@ export interface View {
   switchControl(label: string, id: EntityId, sub?: string): TemplateResult | typeof nothing;
   pressButton(label: string, id: EntityId): TemplateResult | typeof nothing;
   options(id: EntityId, cls: "seg" | "chips"): TemplateResult;
+  selectOption(id: EntityId, option: string): void;
   head(sub: string, available: boolean): TemplateResult;
   settingsHead(heading?: string, sub?: string): TemplateResult;
   settingsButton(): TemplateResult;

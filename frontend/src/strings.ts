@@ -23,6 +23,11 @@ const TEXT = {
     liquid: "Folyadék neve",
     type: "Ütemezés típusa",
     days: "Napok",
+    weekdays: [
+      ["H", "Hétfő"], ["K", "Kedd"], ["Sze", "Szerda"], ["Cs", "Csütörtök"],
+      ["P", "Péntek"], ["Szo", "Szombat"], ["V", "Vasárnap"],
+    ],
+    atLeastOneDay: "Legalább egy napot válassz.",
     doseTime: "Adagolás ideje",
     dailyDose: "Napi mennyiség (mL)",
     hourlyMinute: "Perc minden órában",
@@ -114,6 +119,11 @@ const TEXT = {
     liquid: "Liquid name",
     type: "Schedule type",
     days: "Days",
+    weekdays: [
+      ["Mon", "Monday"], ["Tue", "Tuesday"], ["Wed", "Wednesday"], ["Thu", "Thursday"],
+      ["Fri", "Friday"], ["Sat", "Saturday"], ["Sun", "Sunday"],
+    ],
+    atLeastOneDay: "Keep at least one day selected.",
     doseTime: "Dose time",
     dailyDose: "Daily dose (mL)",
     hourlyMinute: "Minute of each hour",

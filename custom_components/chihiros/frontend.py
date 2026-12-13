@@ -20,11 +20,26 @@ from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN
 from .models import Co2ChihirosData, DosingChihirosData, HeaterChihirosData, StirrerChihirosData
+from .pump_weekdays import PUMP_DAY_OPTIONS
 
 CARD_URL = f"/{DOMAIN}_static"
 CARD_FILE = "chihiros-card.js"
 CARD_DIR = Path(__file__).parent / "www"
 WS_DEVICE_ENTITIES = f"{DOMAIN}/device_entities"
+
+
+def _pump_day_options_by_mask() -> tuple[str | None, ...]:
+    """Index the existing select options by a Monday-first weekday mask."""
+    weekdays = PUMP_DAY_OPTIONS["weekdays"].days + PUMP_DAY_OPTIONS["weekend"].days
+    bits = {day: 1 << index for index, day in enumerate(weekdays)}
+    options: list[str | None] = [None] * (1 << len(bits))
+    for name, option in PUMP_DAY_OPTIONS.items():
+        mask = len(options) - 1 if name == "everyday" else sum(bits[day] for day in option.days)
+        options[mask] = name
+    return tuple(options)
+
+
+_PUMP_DAY_OPTIONS_BY_MASK = _pump_day_options_by_mask()
 
 # Part of a channel → (platform, unique ID suffix after ``dosing_pump_N_``).
 _CHANNEL_PARTS: dict[str, tuple[str, str]] = {
@@ -111,6 +126,7 @@ def device_entities(hass: HomeAssistant, device_id: str) -> dict[str, Any] | Non
     lights = sorted(entry.entity_id for entry in entries if entry.domain == "light" and entry.disabled_by is None)
     result = {"kind": _kind(data, lights), "name": device.name_by_user or device.name, "parts": parts, "lights": lights}
     if result["kind"] == "pump":
+        result["day_options"] = _PUMP_DAY_OPTIONS_BY_MASK
         result["channels"] = [
             {
                 "channel": pump_number,

@@ -23,6 +23,11 @@ interface Edit<T> {
   submitted?: boolean;
 }
 
+interface SelectEdit {
+  value: string;
+  ackTimer?: number;
+}
+
 const STEP_DELAY = 1200;
 
 class ChihirosCard extends LitElement implements View {
@@ -57,7 +62,8 @@ class ChihirosCard extends LitElement implements View {
   private readonly fieldEdits = new Map<string, string>();
   private readonly numberEdits = new Map<string, Edit<number>>();
   private readonly lightEdits = new Map<string, Edit<number[]>>();
-  private serviceQueue = Promise.resolve();
+  private readonly selectEdits = new Map<string, SelectEdit>();
+  private serviceQueue = Promise.resolve(true);
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -84,6 +90,8 @@ class ChihirosCard extends LitElement implements View {
       this.fieldEdits.clear();
       this.numberEdits.clear();
       this.lightEdits.clear();
+      for (const edit of this.selectEdits.values()) window.clearTimeout(edit.ackTimer);
+      this.selectEdits.clear();
       window.clearTimeout(this.clock);
       this.clock = undefined;
     }
@@ -100,6 +108,9 @@ class ChihirosCard extends LitElement implements View {
     const languageChanged = language !== (previous?.locale?.language || previous?.language);
     if (zoneChanged) this.timeFormat = undefined;
     if (languageChanged) this.strings = messages(language);
+    for (const [id, edit] of this.selectEdits) {
+      if (edit.ackTimer !== undefined && home.states[id]?.state === edit.value) this.finishSelect(id, edit);
+    }
     this.loadLayout();
     if (!previous || zoneChanged || languageChanged || this.tracked.some((id) => previous.states[id] !== home.states[id])) {
       this.requestUpdate();
@@ -190,7 +201,8 @@ class ChihirosCard extends LitElement implements View {
 
   value(id: EntityId): string | null {
     const state = this.state(id)?.state;
-    return state === undefined || state === "unknown" || state === "unavailable" ? null : state;
+    if (state === undefined || state === "unknown" || state === "unavailable") return null;
+    return (id ? this.selectEdits.get(id)?.value : undefined) ?? state;
   }
 
   label(id: EntityId, option?: string | null): string {
@@ -294,11 +306,36 @@ class ChihirosCard extends LitElement implements View {
 
   options(id: EntityId, cls: "seg" | "chips"): TemplateResult {
     const state = this.state(id);
+    const value = this.value(id);
     return html`<div class=${cls}>${state?.attributes.options?.map((option) => {
-      const selected = state.state === option;
+      const selected = value === option;
       return html`<button class="opt ${selected ? "sel" : ""}" aria-pressed=${selected} ?disabled=${!this.available(id)}
-        @click=${() => this.call("select", "select_option", id, { option })}>${this.label(id, option)}</button>`;
+        @click=${() => this.selectOption(id, option)}>${this.label(id, option)}</button>`;
     })}</div>`;
+  }
+
+  selectOption(id: EntityId, option: string): void {
+    if (!id || !this.available(id) || this.value(id) === option) return;
+    window.clearTimeout(this.selectEdits.get(id)?.ackTimer);
+    const edit: SelectEdit = { value: option };
+    this.selectEdits.set(id, edit);
+    this.requestUpdate();
+    void this.call("select", "select_option", id, { option }).then((ok) => {
+      if (this.selectEdits.get(id) !== edit) return;
+      if (!ok || this.state(id)?.state === option) {
+        this.finishSelect(id, edit);
+      } else {
+        // The service result can arrive before the dashboard's state update.
+        edit.ackTimer = window.setTimeout(() => this.finishSelect(id, edit), 1500);
+      }
+    });
+  }
+
+  private finishSelect(id: string, edit: SelectEdit): void {
+    if (this.selectEdits.get(id) !== edit) return;
+    window.clearTimeout(edit.ackTimer);
+    this.selectEdits.delete(id);
+    this.requestUpdate();
   }
 
   timeline(segments: readonly Segment[], color: string): TemplateResult {
@@ -408,16 +445,18 @@ class ChihirosCard extends LitElement implements View {
     });
   }
 
-  private call(domain: string, service: string, id: EntityId, data: ServiceData = {}): Promise<void> {
+  private call(domain: string, service: string, id: EntityId, data: ServiceData = {}): Promise<boolean> {
     const home = this.home;
-    if (!id || !home) return Promise.resolve();
+    if (!id || !home) return Promise.resolve(false);
     // A field's blur write must finish before the following Save or Apply click.
     this.serviceQueue = this.serviceQueue.then(async () => {
       try {
         await home.callService(domain, service, { entity_id: id, ...data });
+        return true;
       } catch (error) {
         const message = error && typeof error === "object" && "message" in error ? String(error.message) : String(error);
         this.dispatchEvent(new CustomEvent("hass-notification", { detail: { message }, bubbles: true, composed: true }));
+        return false;
       }
     });
     return this.serviceQueue;

@@ -376,7 +376,8 @@ The card follows the device it shows; each view has a settings view behind
 its settings button, with only the settings that apply:
 
 - **Dosing pump**: container level, days left, liquid name, saved schedule
-  type, and controls for dosing, refilling, and saving a schedule draft.
+  type, and controls for dosing, refilling, and editing a schedule draft
+  with one toggle per weekday.
 - **Lamp**: power and brightness per colour channel, Auto Mode, a schedule
   draft preview, temporary light, and acclimatization where supported.
 - **Heater**: water temperature, target with − / +, heating power, alarms,

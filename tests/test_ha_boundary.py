@@ -2131,6 +2131,18 @@ async def test_card_is_served_and_finds_each_devices_entities(ha: HomeAssistant,
     assert layout["channels"][0]["entities"]["schedule_save"] == _entity(
         ha, pump, "button", "dosing_pump_1_schedule_save"
     )
+    day_options = layout["day_options"]
+    days = _entity(ha, pump, "select", "dosing_pump_1_schedule_days")
+    assert day_options[0] is None
+    assert set(day_options[1:]) == set(ha.states.get(days).attributes["options"])
+    assert [day_options[mask] for mask in (1, 9, 21, 31, 96, 127)] == [
+        "monday",
+        "monday_thursday",
+        "mon_wed_fri",
+        "weekdays",
+        "weekend",
+        "everyday",
+    ]
 
     heater_mode = _entity(ha, heater, "select", "heater_mode")
     layout = card.device_entities(ha, registry.async_get(heater_mode).device_id)

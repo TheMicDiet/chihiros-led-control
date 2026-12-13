@@ -62,6 +62,12 @@ export const styles = css`
   .chips .opt { min-height: 36px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--divider-color);
     background: var(--card-background-color); font-size: 13px; }
   .chips .opt.sel { border-color: var(--primary-color); color: var(--primary-color); font-weight: 600; }
+  .weekdays { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+  .weekdays button { min-height: 44px; padding: 0; border: 1px solid var(--divider-color);
+    border-radius: 9px; background: var(--card-background-color); font-size: 13px; }
+  .weekdays button[aria-pressed="true"] { border-color: var(--primary-color);
+    background: var(--secondary-background-color); font-weight: 650; }
+  .weekdays button[aria-disabled="true"] { cursor: default; }
   .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .grid3 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 80px; gap: 8px; }
   .slot { display: grid; grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: end; }
