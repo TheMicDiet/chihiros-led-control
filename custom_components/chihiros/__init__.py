@@ -11,8 +11,9 @@ from homeassistant.core import HomeAssistant
 
 from .co2 import Co2Schedule, co2_schedule_store
 from .const import CONF_MASTER_ADDRESS, DOMAIN
-from .container import DosingContainerTracker
 from .coordinator import ChihirosDataUpdateCoordinator, commanded_mode_store
+from .dose_estimate import async_start_dose_counting
+from .dose_history import DoseHistory
 from .dosing import (
     DosingCalibrationTracker,
     DosingDailyTotals,
@@ -20,6 +21,7 @@ from .dosing import (
     async_remove_excess_pump_entities,
     entry_pump_count,
     entry_stirrer_channel_count,
+    is_legacy_dosing_pump,
 )
 from .dosing_services import async_register_dosing_service, async_remove_dosing_service
 from .heater_schedule import async_create_heater_schedule
@@ -91,6 +93,7 @@ def _async_start_family_data(hass: HomeAssistant, entry: ConfigEntry, data: Chih
         data.light_schedule.acclimation.start(data)
     elif isinstance(data, DosingChihirosData):
         data.coordinator.async_start_dosing_refresh()
+        entry.async_on_unload(async_start_dose_counting(hass, data))
     elif isinstance(data, StirrerChihirosData) and entry.data.get(CONF_MASTER_ADDRESS):
         set_stirrer_pre_run_entities_enabled(hass, data.coordinator.address, len(data.stirrer_states), enabled=True)
     elif isinstance(data, Co2ChihirosData):
@@ -116,15 +119,13 @@ async def _async_create_entry_data(
         async_remove_excess_pump_entities(hass, entry, address, totals.pump_count)
         cleanup.callback(totals.async_close)
         await totals.async_load()
-        programming = DosingProgrammingTracker(hass, address)
+        programming = DosingProgrammingTracker(hass, address, DoseHistory(legacy_pump=is_legacy_dosing_pump(client)))
         await programming.async_load()
         calibration = DosingCalibrationTracker(hass, address)
         await calibration.async_load()
-        containers = DosingContainerTracker(hass, address, totals.pump_count)
-        await containers.async_load()
-        coordinator.dosing_counter_observer = containers.async_observe
+        coordinator.dosing_counter_observer = totals.containers.async_observe
         return DosingChihirosData(
-            entry.title, client, coordinator, totals, [1.0] * totals.pump_count, programming, calibration, containers
+            entry.title, client, coordinator, totals, [1.0] * totals.pump_count, programming, calibration
         )
     return await _async_create_other_data(hass, entry, coordinator, cleanup)
 
@@ -189,8 +190,7 @@ async def _async_close_family_data(chihiros_data: ChihirosData) -> None:
         await chihiros_data.heater_schedule.async_flush()
     elif isinstance(chihiros_data, DosingChihirosData):
         chihiros_data.dosing_totals.async_close()
-        if chihiros_data.containers is not None:
-            await chihiros_data.containers.async_flush()
+        await chihiros_data.dosing_totals.async_save()
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

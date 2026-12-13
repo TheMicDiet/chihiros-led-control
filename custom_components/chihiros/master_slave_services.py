@@ -439,7 +439,7 @@ async def _record_and_mirror(
 ) -> None:
     """Persist and mirror an accepted write, retaining unsuccessful steps."""
     pending = PendingDosingWrite(
-        setup=dict(setup),
+        setup=data.dosing_programming.history.accepted(setup),
         storage=True,
         stirrers=set(_channel_stirrers(hass, data.device.address, channel)),
     )
@@ -505,7 +505,7 @@ async def _async_reset_dosing_channel(hass: HomeAssistant, call: ServiceCall) ->
     _validate_pump_channel(data, channel)
     async with data.dosing_programming.channel_lock(channel):
         frame = await data.device.reset_channel(channel)
-        _async_discard_dosing_draft(data, channel)
+        data.containers.async_reset_draft(channel)
         data.pending_writes.pop(channel, None)
         try:
             await _record_and_propagate(
@@ -638,7 +638,7 @@ async def _async_program_dosing_schedule(
         raise HomeAssistantError(str(ex)) from ex
     _update_dosing_daily_record(setup, first_setting)
     if not from_editor:
-        _async_discard_dosing_draft(data, channel)
+        data.containers.async_reset_draft(channel)
     await _record_and_mirror(hass, data, channel, setup)
 
 
@@ -654,11 +654,6 @@ def _has_current_dosing_draft(data: DosingChihirosData, record: dict[str, Any], 
     return _same_dosing_program(record, setup) and (
         not is_legacy_dosing_pump(data.device) or _has_monday_first_settings(record)
     )
-
-
-def _async_discard_dosing_draft(data: DosingChihirosData, channel: int) -> None:
-    if data.containers is not None:
-        data.containers.async_reset_draft(channel)
 
 
 def async_register_pump_services(hass: HomeAssistant) -> None:

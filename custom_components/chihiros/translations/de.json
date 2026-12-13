@@ -620,19 +620,19 @@
                 "name": "Pumpe {pump}: Dosiermenge"
             },
             "pump_hourly_minute": {
-                "name": "Pumpe {pump}: Minute im 24-Stunden-Modus"
+                "name": "Pumpe {pump}: d) Minute im 24-Stunden-Modus"
             },
             "pump_timer_volume": {
-                "name": "Pumpe {pump}: Dosiermenge zum Zeitpunkt {slot}"
+                "name": "Pumpe {pump}: d) Dosiermenge zum Zeitpunkt {slot}"
             },
             "pump_window_count": {
-                "name": "Pumpe {pump}: Zeitfenster {window} – Dosierungen"
+                "name": "Pumpe {pump}: d) Zeitfenster {window} – Dosierungen"
             },
             "pump_daily_dose": {
-                "name": "Pumpe {pump}: Tagesdosis"
+                "name": "Pumpe {pump}: c) Tagesdosis"
             },
             "pump_container_size": {
-                "name": "Pumpe {pump}: Behältervolumen"
+                "name": "Pumpe {pump}: e) Behältervolumen"
             },
             "pump_container_remaining": {
                 "name": "Pumpe {pump}: Restmenge im Behälter"
@@ -693,16 +693,16 @@
                 "name": "Zeitplan {scene}: Ausschaltzeit"
             },
             "pump_timer_time": {
-                "name": "Pumpe {pump}: Zeitpunkt {slot}"
+                "name": "Pumpe {pump}: d) Zeitpunkt {slot}"
             },
             "pump_window_start": {
-                "name": "Pumpe {pump}: Zeitfenster {window} – Beginn"
+                "name": "Pumpe {pump}: d) Zeitfenster {window} – Beginn"
             },
             "pump_window_end": {
-                "name": "Pumpe {pump}: Zeitfenster {window} – Ende"
+                "name": "Pumpe {pump}: d) Zeitfenster {window} – Ende"
             },
             "pump_dose_time": {
-                "name": "Pumpe {pump}: Dosierzeit"
+                "name": "Pumpe {pump}: d) Dosierzeit"
             }
         },
         "sensor": {
@@ -748,6 +748,9 @@
             "pump_total": {
                 "name": "Pumpe {pump}: Insgesamt dosiert"
             },
+            "pump_estimated_total": {
+                "name": "Pumpe {pump}: Geschätzte Gesamtdosiermenge"
+            },
             "pump_schedule_mode": {
                 "name": "Pumpe {pump}: Dosiermodus",
                 "state": {
@@ -788,7 +791,7 @@
                 }
             },
             "pump_schedule_type": {
-                "name": "Pumpe {pump}: Zeitplantyp",
+                "name": "Pumpe {pump}: a) Zeitplantyp",
                 "state": {
                     "single": "Einmalig",
                     "auto": "24 Stunden",
@@ -797,7 +800,7 @@
                 }
             },
             "pump_schedule_days": {
-                "name": "Pumpe {pump}: Wochentage",
+                "name": "Pumpe {pump}: b) Wochentage",
                 "state": {
                     "everyday": "Täglich",
                     "weekdays": "Montag bis Freitag",

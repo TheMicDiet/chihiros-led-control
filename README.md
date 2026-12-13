@@ -318,9 +318,11 @@ types:
 | Timer | **time 1–4** and **time 1–4 dose**; zero volume leaves a slot unused |
 | Custom | **window 1–2 start / end / doses**; zero doses leaves a window unused, and the pump divides **daily dose** among the doses |
 
-**Days** supports any combination of weekdays. Enable the Timer and Custom
-row entities in Home Assistant if you use those modes. Use
-`chihiros.set_dosing_schedule` for programs larger than the editor supports.
+**Days** supports any combination of weekdays. Timer and Custom settings
+are enabled by default for new entities and retain their values when you change
+types. The device page lists settings with letter prefixes: `a) schedule type`,
+`b) days`, `c) daily dose`, `d)` for times and windows, and `e) container size`.
+Use `chihiros.set_dosing_schedule` for programs larger than the editor supports.
 
 Edit the draft, then press **Save schedule** to send it to the pump and any
 linked stirrers. Saving does not enable a paused channel. The **Schedule**
@@ -329,13 +331,26 @@ regardless of the draft. Save the first draft before enabling the channel.
 Validation requires at least 0.2 mL per dose, at most 24 doses a day, and
 windows of at least 30 minutes.
 
+Home Assistant estimates doses from programs active at the time, including up
+to two days of catch-up after a restart. **Dosed today** falls back to HA's
+scheduled and manual dose count if the pump has not reported its own
+(attribute `source`: `home_assistant` or `pump`). **Estimated dose total**
+tracks HA's count separately from **Dosed in total**, which only shows the
+pump's counter. Without a pump counter, the container level counts down from
+HA's doses since the last refill. **Container lasts** uses the saved
+schedule's average daily volume when available.
+
 #### Reprogramming a dosing pump
 
 With `daily_ml`, `chihiros.set_dosing_schedule` requests today's counter,
 waits 700 ms and sends `first_setting: true` if the channel's cached counter
 is zero. Like the app, it uses the last known value if no reply arrives, or
 zero if no value has been seen. On DYDOSE-8, `false` inhibits scheduled doses
-for the rest of the day. Slot-only edits skip the query and leave the latch alone.
+through the next midnight slot. HA excludes those doses from its estimates.
+When upgrading from a version that did not record the write date, HA assumes
+a saved `first_setting: false` on DYDOSE-8 still applies through the next
+midnight slot. This can undercount the first day if the latch already cleared.
+Slot-only edits skip the query and leave the latch alone.
 
 Supply `first_setting` in YAML (or `--first-setting` / `--not-first-setting` in
 `dosing program`) to bypass the query. If a write may have reached the pump
