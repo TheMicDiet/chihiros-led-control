@@ -1,0 +1,16 @@
+{
+  "name": "chihiros-dashboard-card",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node bundle.mjs",
+    "check": "tsc --noEmit && node bundle.mjs --check"
+  },
+  "dependencies": {
+    "lit": "3.3.3"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  }
+}

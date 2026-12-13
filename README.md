@@ -358,8 +358,12 @@ before failing, check its schedule before retrying.
 
 #### Device card
 
-The integration brings its own dashboard card, loaded on every dashboard with
-no separate install. Add it from the card picker (**Chihiros**) or in YAML:
+The integration includes an optional dashboard card. No separate HACS install
+is needed. To enable it, open **Settings → Dashboards → ⋮ → Resources**,
+choose **Add resource**, and add `/chihiros_static/chihiros-card.js` as a
+**JavaScript module**. Enable Advanced Mode in your profile if **Resources**
+is hidden. Reload the page, then add **Chihiros** from the card picker and
+select a device, or use YAML:
 
 ```yaml
 type: custom:chihiros-card # custom:chihiros-pump-card works too

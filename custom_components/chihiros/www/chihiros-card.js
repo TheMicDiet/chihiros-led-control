@@ -1,992 +1,122 @@
-/*
- * Chihiros device card, served by the Chihiros integration.
- *
- *   type: custom:chihiros-card        (custom:chihiros-pump-card is the same card)
- *   device: <device id of a Chihiros dosing pump, lamp, heater or CO2 controller>
- *   title: optional heading (default: the device name)
- *   colors: optional list of channel colors of a pump, e.g. ["#0d9488", "#7c3aed"]
- *
- * The integration tells the card what kind of device it shows and which entity
- * plays which part (websocket command chihiros/device_entities); the card reads
- * their states and calls their services, so it works with any channel count,
- * schedule type and lamp model.
- */
-
-const COLORS = ["#0d9488", "#7c3aed", "#2563eb", "#db2777", "#ca8a04", "#ea580c", "#0891b2", "#65a30d"];
-const LOW = 0.2;
-const STEP_DELAY = 1200;
-const RING = 2 * Math.PI * 26;
-
-const TEXT = {
-  hu: {
-    channels: (n) => `${n} csatorna`,
-    dosedToday: (ml) => `ma ${ml} mL adagolva`,
-    unavailable: "Nem elérhető",
-    available: "Elérhető",
-    unavailableNote: "A pumpa most nem érhető el Bluetooth-on. Az ütemezés a pumpán fut tovább; a gombok újra működnek, amint visszajön.",
-    pump: (n) => `${n}. pumpa`,
-    unnamed: "Nincs megnevezve",
-    noSize: "Tartályméret nincs megadva",
-    lasts: (d) => `elég még ${d} napig`,
-    lastsLow: (d) => `elég még ${d} napig – hamarosan tölteni kell`,
-    off: "Ütemezés kikapcsolva",
-    everyHour: (ml, m) => `óránként ${ml} mL, minden óra ${m}. percében`,
-    perDay: (ml) => `${ml} mL/nap`,
-    doses: (n) => `${n} adag`,
-    between: (a, b, n) => `${a}–${b} között ${n} adag`,
-    draft: (type) => `A(z) „${type}” típus még nincs a pumpára írva. Mentsd az ütemezést a beállításokban.`,
-    doseNow: (ml) => `Adagolás most · ${ml} mL`,
-    refilled: "Feltöltöttem",
-    refillConfirm: (name) => `Feltöltötted a(z) ${name} tartályát? A szint a tartály méretére áll vissza.`,
-    settings: (n) => `${n}. pumpa beállításai`,
-    back: "Vissza",
-    liquid: "Folyadék neve",
-    type: "Ütemezés típusa",
-    days: "Napok",
-    doseTime: "Adagolás ideje",
-    dailyDose: "Napi mennyiség (mL)",
-    hourlyMinute: "Perc minden órában",
-    time: "Időpont",
-    amount: "Mennyiség (mL)",
-    unusedSlot: "0 mL = nem használt időpont.",
-    total: (ml) => `Napi összesen: ${ml} mL`,
-    start: "Kezdete",
-    end: "Vége",
-    count: "Adag",
-    containerSize: "Tartály mérete (mL)",
-    manualDose: "Kézi adag (mL)",
-    saveSchedule: "Ütemezés mentése",
-    applyLightSchedule: "Fényütemezés cseréje",
-    scheduleDraft: "Ütemezéstervezet",
-    mode: "Mód",
-    autoMode: "Automatikus mód",
-    co2Manage: "Az időszakokat az integráció beállításaiban adhatod hozzá vagy törölheted.",
-    switchLabel: (n, on) => `${n}. pumpa ütemezése ${on ? "be" : "ki"}`,
-    noDevice: "Válassz egy Chihiros eszközt a kártya beállításaiban.",
-    notFound: "Ez az eszköz nem Chihiros eszköz, vagy még nem töltődött be.",
-    unsupported: "Ehhez az eszköztípushoz még nincs kártyanézet.",
-    settingsOf: "Beállítások",
-    now: "most",
-    unused: "Azonos kezdés és vég = nem használt időszak.",
-    period: (n) => `${n}. időszak`,
-    heating: (w) => `Fűt · ${w} W`,
-    idle: "Nem fűt",
-    target: "Cél",
-    lower: "Célhőmérséklet le",
-    raise: "Célhőmérséklet fel",
-    alarm: (text) => `Riasztás: ${text}`,
-    power: "Teljesítmény (W)",
-    protection: "Védelmi hőmérséklet",
-    calibration: "Hőmérséklet-kalibráció",
-    autoPower: "Automatikus teljesítménynövelés",
-    backlight: "Háttérvilágítás",
-    unit: "Mértékegység",
-    temp: "Hőmérséklet",
-    lightOn: "Bekapcsolás",
-    lightOff: "Kikapcsolás",
-    ramp: "Felfutás (perc)",
-    level: "Fényerő (%)",
-    temporary: (min) => `Ideiglenes fény · ${min} perc`,
-    temporaryDuration: "Ideiglenes fény időtartama (perc)",
-    temporaryBrightness: "Ideiglenes fény fényereje (%)",
-    acclimatization: "Szoktatás",
-    acclimWeeks: "Szoktatás hetei",
-    acclimStart: "Szoktatás kezdő fényereje (%)",
-    lightPlan: (on, off, level) => `${on}–${off} · ${level}%`,
-    brightness: (name) => `${name} fényereje`,
-    co2Now: (on) => (on ? "CO2 ütemezés szerint: be" : "CO2 ütemezés szerint: ki"),
-    co2Next: (on, at) => (on ? `kikapcsol ${at}-kor` : `bekapcsol ${at}-kor`),
-    noPeriods: "Nincs időszak",
-    remaining: "Tartályban most (mL)",
-    currentPower: "Jelenlegi teljesítmény",
-    lamp: "Lámpa",
-    lampOn: "Bekapcsolva",
-    lampOff: "Kikapcsolva",
-    colors: { R: "Piros", G: "Zöld", B: "Kék", W: "Fehér" },
-    fan: "Ventilátor",
-    channel: (n) => `${n}. csatorna`,
-    speed: "Sebesség",
-    preRun: "Előfutás (mp)",
-    stirChannels: (n) => `${n} keverőcsatorna`,
-  },
-  en: {
-    channels: (n) => `${n} channels`,
-    dosedToday: (ml) => `${ml} mL dosed today`,
-    unavailable: "Unavailable",
-    available: "Available",
-    unavailableNote: "The pump can't be reached over Bluetooth right now. Its schedule keeps running on the pump; the buttons work again once it is back.",
-    pump: (n) => `Pump ${n}`,
-    unnamed: "Unnamed",
-    noSize: "Container size not set",
-    lasts: (d) => `lasts ${d} more days`,
-    lastsLow: (d) => `lasts ${d} more days – refill soon`,
-    off: "Schedule off",
-    everyHour: (ml, m) => `${ml} mL every hour at minute ${m}`,
-    perDay: (ml) => `${ml} mL/day`,
-    doses: (n) => `${n} doses`,
-    between: (a, b, n) => `${n} doses between ${a} and ${b}`,
-    draft: (type) => `The "${type}" type is not on the pump yet. Save the schedule in settings.`,
-    doseNow: (ml) => `Dose now · ${ml} mL`,
-    refilled: "Refilled",
-    refillConfirm: (name) => `Did you refill ${name}? The level resets to the container size.`,
-    settings: (n) => `Pump ${n} settings`,
-    back: "Back",
-    liquid: "Liquid name",
-    type: "Schedule type",
-    days: "Days",
-    doseTime: "Dose time",
-    dailyDose: "Daily dose (mL)",
-    hourlyMinute: "Minute of each hour",
-    time: "Time",
-    amount: "Dose (mL)",
-    unusedSlot: "0 mL = unused time.",
-    total: (ml) => `Daily total: ${ml} mL`,
-    start: "Start",
-    end: "End",
-    count: "Doses",
-    containerSize: "Container size (mL)",
-    manualDose: "Manual dose (mL)",
-    saveSchedule: "Save schedule",
-    applyLightSchedule: "Replace light schedule",
-    scheduleDraft: "Schedule draft",
-    mode: "Mode",
-    autoMode: "Auto Mode",
-    co2Manage: "Add or remove windows in the integration’s Configure dialog.",
-    switchLabel: (n, on) => `Pump ${n} schedule ${on ? "on" : "off"}`,
-    noDevice: "Choose a Chihiros device in the card settings.",
-    notFound: "This device is not a Chihiros device, or it has not loaded yet.",
-    unsupported: "This kind of device has no card view yet.",
-    settingsOf: "Settings",
-    now: "now",
-    unused: "Same start and end = unused period.",
-    period: (n) => `Period ${n}`,
-    heating: (w) => `Heating · ${w} W`,
-    idle: "Not heating",
-    target: "Target",
-    lower: "Lower target temperature",
-    raise: "Raise target temperature",
-    alarm: (text) => `Alarm: ${text}`,
-    power: "Power (W)",
-    protection: "Protection temperature",
-    calibration: "Temperature calibration",
-    autoPower: "Automatic power increase",
-    backlight: "Backlight",
-    unit: "Unit",
-    temp: "Temperature",
-    lightOn: "On",
-    lightOff: "Off",
-    ramp: "Ramp (min)",
-    level: "Brightness (%)",
-    temporary: (min) => `Temporary light · ${min} min`,
-    temporaryDuration: "Temporary light duration (min)",
-    temporaryBrightness: "Temporary light brightness (%)",
-    acclimatization: "Acclimatization",
-    acclimWeeks: "Acclimatization weeks",
-    acclimStart: "Acclimatization start brightness (%)",
-    lightPlan: (on, off, level) => `${on}–${off} · ${level}%`,
-    brightness: (name) => `${name} brightness`,
-    co2Now: (on) => (on ? "CO2 scheduled on" : "CO2 scheduled off"),
-    co2Next: (on, at) => (on ? `turns off at ${at}` : `turns on at ${at}`),
-    noPeriods: "No periods",
-    remaining: "In the container now (mL)",
-    currentPower: "Current power",
-    lamp: "Lamp",
-    lampOn: "On",
-    lampOff: "Off",
-    colors: { R: "Red", G: "Green", B: "Blue", W: "White" },
-    fan: "Fan",
-    channel: (n) => `Channel ${n}`,
-    speed: "Speed",
-    preRun: "Pre-run (s)",
-    stirChannels: (n) => `${n} stirring channels`,
-  },
-};
-
-const esc = (value) =>
-  String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const num = (value) => {
-  const n = parseFloat(value);
-  return Number.isFinite(n) ? n : null;
-};
-const fmt = (value, digits = 1) => {
-  const n = num(value);
-  return n === null ? "–" : String(Math.round(n * 10 ** digits) / 10 ** digits).replace(".", ",");
-};
-const hhmm = (value) => (value && value.length >= 5 ? value.slice(0, 5) : "");
-const minutes = (value) => (value ? Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5)) : null);
-const ICON = {
-  back: '<path d="M15 18l-6-6 6-6"></path>',
-  tune:
-    '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"></path><circle cx="16" cy="6" r="2"></circle><circle cx="10" cy="12" r="2"></circle><circle cx="18" cy="18" r="2"></circle>',
-  minus: '<path d="M5 12h14"></path>',
-  plus: '<path d="M12 5v14M5 12h14"></path>',
-};
-const icon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[name]}</svg>`;
-
-class ChihirosCard extends HTMLElement {
-  static getConfigForm() {
-    return {
-      schema: [
-        { name: "device", required: true, selector: { device: { integration: "chihiros" } } },
-        { name: "title", selector: { text: {} } },
-      ],
-    };
-  }
-
-  static getStubConfig() {
-    return { device: "" };
-  }
-
-  setConfig(config) {
-    this._config = { ...config };
-    this._layout = undefined;
-    this._view = 0;
-    this._render();
-  }
-
-  set hass(hass) {
-    this._hass = hass;
-    if (this._config?.device && this._layout === undefined && !this._loading) this._load();
-    this._render();
-  }
-
-  getCardSize() {
-    return 2 + 3 * (this._layout?.channels?.length ?? 2);
-  }
-
-  getGridOptions() {
-    return { columns: 12, min_columns: 6 };
-  }
-
-  get _t() {
-    const lang = (this._hass?.locale?.language || this._hass?.language || "en").slice(0, 2);
-    return TEXT[lang] || TEXT.en;
-  }
-
-  async _load() {
-    this._loading = true;
-    try {
-      this._layout = await this._hass.callWS({ type: "chihiros/device_entities", device_id: this._config.device });
-    } catch (err) {
-      this._layout = null;
-    }
-    this._loading = false;
-    this._render();
-  }
-
-  _state(entityId) {
-    return entityId ? this._hass.states[entityId] : undefined;
-  }
-
-  _value(entityId) {
-    const stateObj = this._state(entityId);
-    return stateObj && !["unknown", "unavailable"].includes(stateObj.state) ? stateObj.state : null;
-  }
-
-  _label(entityId, option) {
-    const stateObj = this._state(entityId);
-    if (!stateObj) return option ?? "";
-    return this._hass.formatEntityState ? this._hass.formatEntityState(stateObj, option) : option ?? stateObj.state;
-  }
-
-  async _call(domain, service, entityId, data = {}) {
-    if (!entityId) return;
-    try {
-      await this._hass.callService(domain, service, { entity_id: entityId, ...data });
-    } catch (err) {
-      this.dispatchEvent(
-        new CustomEvent("hass-notification", { detail: { message: err.message || String(err) }, bubbles: true, composed: true })
-      );
-      this._render(true);
-    }
-  }
-
-  _render(force = false) {
-    if (!this._hass || !this._config) return;
-    if (!this.shadowRoot) this.attachShadow({ mode: "open" });
-    // Don't redraw under the cursor while a setting is being typed.
-    if (!force && (this._dragging || this.shadowRoot.activeElement?.tagName === "INPUT")) return;
-    const t = this._t;
-    let body;
-    if (!this._config.device) body = `<p class="note">${esc(t.noDevice)}</p>`;
-    else if (this._layout === null) body = `<p class="note">${esc(t.notFound)}</p>`;
-    else if (this._layout === undefined) body = "";
-    else body = this._body();
-    this.shadowRoot.innerHTML = `<style>${STYLE}</style><ha-card>${body}</ha-card>`;
-    this._bind();
-  }
-
-  _body() {
-    const kind = this._layout.kind;
-    if (kind === "pump") return this._view ? this._settings(this._layout.channels[this._view - 1]) : this._overview();
-    const views = {
-      heater: [this._heater, this._heaterSettings],
-      light: [this._light, this._lightSettings],
-      co2: [this._co2, this._co2Settings],
-      stirrer: [this._stirrer, this._stirrerSettings],
-    }[kind];
-    if (!views) return `<p class="note">${esc(this._t.unsupported)}</p>`;
-    return (this._view ? views[1] : views[0]).call(this);
-  }
-
-  _p(key) {
-    return this._layout.parts[key];
-  }
-
-  _head(sub, available) {
-    const t = this._t;
-    return `
-      <header class="head">
-        <div>
-          <h2>${esc(this._config.title || this._layout.name)}</h2>
-          <p class="sub">${esc(sub)}</p>
-        </div>
-        <span class="chip ${available ? "ok" : "off"}"><i></i>${esc(available ? t.available : t.unavailable)}</span>
-      </header>`;
-  }
-
-  _settingsHead(title) {
-    const t = this._t;
-    return `
-      <header class="head">
-        <button class="icon" data-act="back" aria-label="${esc(t.back)}">${icon("back")}</button>
-        <div class="grow"><h2>${esc(title)}</h2><p class="sub">${esc(t.settingsOf)}</p></div>
-      </header>`;
-  }
-
-  _field(label, entityId, kind, extra = "") {
-    const value = this._value(entityId);
-    return `<label>${esc(label)}<input type="${kind}" data-entity="${esc(entityId || "")}"
-      value="${esc(kind === "time" ? hhmm(value) : value ?? "")}" ${this._missing(entityId) ? "disabled" : ""} ${extra}></label>`;
-  }
-
-  // Not loaded (yet) or unreachable; an entity without a value can still be set.
-  _missing(entityId) {
-    const stateObj = this._state(entityId);
-    return !stateObj || stateObj.state === "unavailable";
-  }
-
-  _switch(label, entityId, sub = "") {
-    if (!entityId) return "";
-    const on = this._state(entityId)?.state === "on";
-    return `
-      <div class="switchrow">
-        <div class="grow"><strong>${esc(label)}</strong>${sub ? `<span>${esc(sub)}</span>` : ""}</div>
-        <button class="switch ${on ? "on" : ""}" role="switch" aria-checked="${on}" aria-label="${esc(label)}"
-          data-act="toggle-entity" data-entity="${esc(entityId)}"><i></i></button>
-      </div>`;
-  }
-
-  _pressButton(label, entityId) {
-    if (!entityId) return "";
-    return `<div class="actions"><button data-act="press" data-entity="${esc(entityId)}"
-      ${this._missing(entityId) ? "disabled" : ""}>${esc(label)}</button></div>`;
-  }
-
-  _modeOptions(entityId) {
-    if (!entityId) return "";
-    return `<fieldset><legend>${esc(this._t.mode)}</legend>${this._options(entityId, "chips")}</fieldset>`;
-  }
-
-  _options(entityId, cls) {
-    const stateObj = this._state(entityId);
-    const buttons = (stateObj?.attributes?.options || [])
-      .map((option) => `<button class="opt ${stateObj.state === option ? "sel" : ""}" aria-pressed="${stateObj.state === option}"
-        data-act="option" data-entity="${esc(entityId)}" data-option="${esc(option)}">${esc(this._label(entityId, option))}</button>`)
-      .join("");
-    return `<div class="${cls}">${buttons}</div>`;
-  }
-
-  // A day from 0 to 24 h with segments {start, end, label, opacity} in minutes and a "now" mark.
-  _timeline(segments, color) {
-    const now = new Date();
-    const nowMin = now.getHours() * 60 + now.getMinutes();
-    const parts = [];
-    for (const seg of segments) {
-      const pieces = seg.end > seg.start ? [[seg.start, seg.end]] : [[seg.start, 1440], [0, seg.end]];
-      for (const [a, b] of pieces) {
-        if (b <= a) continue;
-        parts.push(`<span class="seg-on" style="left:${(a / 14.4).toFixed(2)}%;width:${((b - a) / 14.4).toFixed(2)}%;
-          background:${color};opacity:${seg.opacity ?? 1}">${b - a >= 150 ? esc(seg.label || "") : ""}</span>`);
-      }
-    }
-    return `
-      <div class="timeline" role="img" aria-label="${esc(segments.map((s) => s.title || s.label).join(", "))}">
-        <div class="bar">${parts.join("")}<i class="now" style="left:${(nowMin / 14.4).toFixed(2)}%"></i></div>
-        <div class="hours"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
-      </div>`;
-  }
-
-  _available(entityId) {
-    return this._state(entityId)?.state !== "unavailable";
-  }
-
-  // Heater ------------------------------------------------------------------
-
-  _scenes() {
-    const scenes = [];
-    for (let n = 1; n <= 5; n++) {
-      const start = hhmm(this._value(this._p(`heater_scene_${n}_start`)));
-      const end = hhmm(this._value(this._p(`heater_scene_${n}_end`)));
-      const temp = this._value(this._p(`heater_scene_${n}_temperature`));
-      if (start && end && start !== end) scenes.push({ n, start, end, temp });
-    }
-    return scenes;
-  }
-
-  _heater() {
-    const t = this._t;
-    const tempId = this._p("heater_current_temperature_celsius") || this._p("heater_current_temperature_fahrenheit");
-    const unit = this._state(tempId)?.attributes?.unit_of_measurement || "°C";
-    const targetId = this._p("heater_temperature");
-    const target = this._pending?.[targetId] ?? this._value(targetId);
-    const power = num(this._value(this._p("heater_measured_power_watts")));
-    const alarm = this._value(this._p("heater_alarms"));
-    const modeId = this._p("heater_mode");
-    const scenes = this._scenes();
-    return `
-      ${this._head(power ? t.heating(fmt(power, 0)) : t.idle, this._available(tempId))}
-      <div class="big">
-        <div><span class="value">${fmt(this._value(tempId))}</span><span class="unit">${esc(unit)}</span></div>
-        <div class="stepper">
-          <button class="icon" data-act="step" data-entity="${esc(targetId || "")}" data-dir="-1" aria-label="${esc(t.lower)}">${icon("minus")}</button>
-          <div><small>${esc(t.target)}</small><strong>${fmt(target)} ${esc(unit)}</strong></div>
-          <button class="icon" data-act="step" data-entity="${esc(targetId || "")}" data-dir="1" aria-label="${esc(t.raise)}">${icon("plus")}</button>
-        </div>
-      </div>
-      ${this._powerMeter(power)}
-      ${alarm && alarm !== "ok" ? `<p class="warn">${esc(t.alarm(this._label(this._p("heater_alarms"), alarm)))}</p>` : ""}
-      ${this._modeOptions(modeId)}
-      ${scenes.length ? `<p class="hint">${esc(t.scheduleDraft)}</p>` + this._timeline(
-        scenes.map((s) => ({ start: minutes(s.start), end: minutes(s.end), label: `${fmt(s.temp)}°`, title: `${s.start}–${s.end} ${fmt(s.temp)}°` })),
-        "#ea580c"
-      ) : ""}
-      <div class="actions"><button data-act="open">${icon("tune")} ${esc(t.settingsOf)}</button></div>`;
-  }
-
-  _powerMeter(power) {
-    const t = this._t;
-    const max = num(this._value(this._p("heater_power_watts"))) ?? num(this._value(this._p("heater_power")));
-    const share = max ? Math.max(0, Math.min(1, (power ?? 0) / max)) : 0;
-    return `
-      <div class="meter">
-        <div class="meterhead"><span>${esc(t.currentPower)}</span>
-          <strong>${fmt(power, 0)} W${max ? ` / ${fmt(max, 0)} W` : ""}</strong></div>
-        <div class="track"><i style="width:${(share * 100).toFixed(1)}%"></i></div>
-      </div>`;
-  }
-
-  _heaterSettings() {
-    const t = this._t;
-    const rows = [1, 2, 3, 4, 5]
-      .map((n) => `<div class="grid3"><b class="rowlabel">${esc(t.period(n))}</b>
-        ${this._field(t.lightOn, this._p(`heater_scene_${n}_start`), "time")}
-        ${this._field(t.lightOff, this._p(`heater_scene_${n}_end`), "time")}
-        ${this._field(t.temp, this._p(`heater_scene_${n}_temperature`), "number", 'step="0.5"')}</div>`)
-      .join("");
-    return `
-      ${this._settingsHead(this._config.title || this._layout.name)}
-      <p class="hint">${esc(t.scheduleDraft)} · ${esc(t.unused)}</p>${rows}
-      ${this._pressButton(t.saveSchedule, this._p("heater_schedule_save"))}
+// Generated by npm run build in frontend/. Do not edit.
+var Q=globalThis,Y=Q.ShadowRoot&&(Q.ShadyCSS===void 0||Q.ShadyCSS.nativeShadow)&&"adoptedStyleSheets"in Document.prototype&&"replace"in CSSStyleSheet.prototype,lt=Symbol(),Et=new WeakMap,B=class{constructor(i,e,s){if(this._$cssResult$=!0,s!==lt)throw Error("CSSResult is not constructable. Use `unsafeCSS` or `css` instead.");this.cssText=i,this.t=e}get styleSheet(){let i=this.o,e=this.t;if(Y&&i===void 0){let s=e!==void 0&&e.length===1;s&&(i=Et.get(e)),i===void 0&&((this.o=i=new CSSStyleSheet).replaceSync(this.cssText),s&&Et.set(e,i))}return i}toString(){return this.cssText}},kt=t=>new B(typeof t=="string"?t:t+"",void 0,lt),dt=(t,...i)=>{let e=t.length===1?t[0]:i.reduce((s,n,r)=>s+(o=>{if(o._$cssResult$===!0)return o.cssText;if(typeof o=="number")return o;throw Error("Value passed to 'css' function must be a 'css' function result: "+o+". Use 'unsafeCSS' to pass non-literal values, but take care to ensure page security.")})(n)+t[r+1],t[0]);return new B(e,t,lt)},St=(t,i)=>{if(Y)t.adoptedStyleSheets=i.map(e=>e instanceof CSSStyleSheet?e:e.styleSheet);else for(let e of i){let s=document.createElement("style"),n=Q.litNonce;n!==void 0&&s.setAttribute("nonce",n),s.textContent=e.cssText,t.appendChild(s)}},ct=Y?t=>t:t=>t instanceof CSSStyleSheet?(i=>{let e="";for(let s of i.cssRules)e+=s.cssText;return kt(e)})(t):t;var{is:oe,defineProperty:ae,getOwnPropertyDescriptor:le,getOwnPropertyNames:de,getOwnPropertySymbols:ce,getPrototypeOf:ue}=Object,J=globalThis,Ct=J.trustedTypes,he=Ct?Ct.emptyScript:"",pe=J.reactiveElementPolyfillSupport,F=(t,i)=>t,ut={toAttribute(t,i){switch(i){case Boolean:t=t?he:null;break;case Object:case Array:t=t==null?t:JSON.stringify(t)}return t},fromAttribute(t,i){let e=t;switch(i){case Boolean:e=t!==null;break;case Number:e=t===null?null:Number(t);break;case Object:case Array:try{e=JSON.parse(t)}catch{e=null}}return e}},wt=(t,i)=>!oe(t,i),Tt={attribute:!0,type:String,converter:ut,reflect:!1,useDefault:!1,hasChanged:wt};Symbol.metadata??=Symbol("metadata"),J.litPropertyMetadata??=new WeakMap;var T=class extends HTMLElement{static addInitializer(i){this._$Ei(),(this.l??=[]).push(i)}static get observedAttributes(){return this.finalize(),this._$Eh&&[...this._$Eh.keys()]}static createProperty(i,e=Tt){if(e.state&&(e.attribute=!1),this._$Ei(),this.prototype.hasOwnProperty(i)&&((e=Object.create(e)).wrapped=!0),this.elementProperties.set(i,e),!e.noAccessor){let s=Symbol(),n=this.getPropertyDescriptor(i,s,e);n!==void 0&&ae(this.prototype,i,n)}}static getPropertyDescriptor(i,e,s){let{get:n,set:r}=le(this.prototype,i)??{get(){return this[e]},set(o){this[e]=o}};return{get:n,set(o){let l=n?.call(this);r?.call(this,o),this.requestUpdate(i,l,s)},configurable:!0,enumerable:!0}}static getPropertyOptions(i){return this.elementProperties.get(i)??Tt}static _$Ei(){if(this.hasOwnProperty(F("elementProperties")))return;let i=ue(this);i.finalize(),i.l!==void 0&&(this.l=[...i.l]),this.elementProperties=new Map(i.elementProperties)}static finalize(){if(this.hasOwnProperty(F("finalized")))return;if(this.finalized=!0,this._$Ei(),this.hasOwnProperty(F("properties"))){let e=this.properties,s=[...de(e),...ce(e)];for(let n of s)this.createProperty(n,e[n])}let i=this[Symbol.metadata];if(i!==null){let e=litPropertyMetadata.get(i);if(e!==void 0)for(let[s,n]of e)this.elementProperties.set(s,n)}this._$Eh=new Map;for(let[e,s]of this.elementProperties){let n=this._$Eu(e,s);n!==void 0&&this._$Eh.set(n,e)}this.elementStyles=this.finalizeStyles(this.styles)}static finalizeStyles(i){let e=[];if(Array.isArray(i)){let s=new Set(i.flat(1/0).reverse());for(let n of s)e.unshift(ct(n))}else i!==void 0&&e.push(ct(i));return e}static _$Eu(i,e){let s=e.attribute;return s===!1?void 0:typeof s=="string"?s:typeof i=="string"?i.toLowerCase():void 0}constructor(){super(),this._$Ep=void 0,this.isUpdatePending=!1,this.hasUpdated=!1,this._$Em=null,this._$Ev()}_$Ev(){this._$ES=new Promise(i=>this.enableUpdating=i),this._$AL=new Map,this._$E_(),this.requestUpdate(),this.constructor.l?.forEach(i=>i(this))}addController(i){(this._$EO??=new Set).add(i),this.renderRoot!==void 0&&this.isConnected&&i.hostConnected?.()}removeController(i){this._$EO?.delete(i)}_$E_(){let i=new Map,e=this.constructor.elementProperties;for(let s of e.keys())this.hasOwnProperty(s)&&(i.set(s,this[s]),delete this[s]);i.size>0&&(this._$Ep=i)}createRenderRoot(){let i=this.shadowRoot??this.attachShadow(this.constructor.shadowRootOptions);return St(i,this.constructor.elementStyles),i}connectedCallback(){this.renderRoot??=this.createRenderRoot(),this.enableUpdating(!0),this._$EO?.forEach(i=>i.hostConnected?.())}enableUpdating(i){}disconnectedCallback(){this._$EO?.forEach(i=>i.hostDisconnected?.())}attributeChangedCallback(i,e,s){this._$AK(i,s)}_$ET(i,e){let s=this.constructor.elementProperties.get(i),n=this.constructor._$Eu(i,s);if(n!==void 0&&s.reflect===!0){let r=(s.converter?.toAttribute!==void 0?s.converter:ut).toAttribute(e,s.type);this._$Em=i,r==null?this.removeAttribute(n):this.setAttribute(n,r),this._$Em=null}}_$AK(i,e){let s=this.constructor,n=s._$Eh.get(i);if(n!==void 0&&this._$Em!==n){let r=s.getPropertyOptions(n),o=typeof r.converter=="function"?{fromAttribute:r.converter}:r.converter?.fromAttribute!==void 0?r.converter:ut;this._$Em=n;let l=o.fromAttribute(e,r.type);this[n]=l??this._$Ej?.get(n)??l,this._$Em=null}}requestUpdate(i,e,s,n=!1,r){if(i!==void 0){let o=this.constructor;if(n===!1&&(r=this[i]),s??=o.getPropertyOptions(i),!((s.hasChanged??wt)(r,e)||s.useDefault&&s.reflect&&r===this._$Ej?.get(i)&&!this.hasAttribute(o._$Eu(i,s))))return;this.C(i,e,s)}this.isUpdatePending===!1&&(this._$ES=this._$EP())}C(i,e,{useDefault:s,reflect:n,wrapped:r},o){s&&!(this._$Ej??=new Map).has(i)&&(this._$Ej.set(i,o??e??this[i]),r!==!0||o!==void 0)||(this._$AL.has(i)||(this.hasUpdated||s||(e=void 0),this._$AL.set(i,e)),n===!0&&this._$Em!==i&&(this._$Eq??=new Set).add(i))}async _$EP(){this.isUpdatePending=!0;try{await this._$ES}catch(e){Promise.reject(e)}let i=this.scheduleUpdate();return i!=null&&await i,!this.isUpdatePending}scheduleUpdate(){return this.performUpdate()}performUpdate(){if(!this.isUpdatePending)return;if(!this.hasUpdated){if(this.renderRoot??=this.createRenderRoot(),this._$Ep){for(let[n,r]of this._$Ep)this[n]=r;this._$Ep=void 0}let s=this.constructor.elementProperties;if(s.size>0)for(let[n,r]of s){let{wrapped:o}=r,l=this[n];o!==!0||this._$AL.has(n)||l===void 0||this.C(n,void 0,r,l)}}let i=!1,e=this._$AL;try{i=this.shouldUpdate(e),i?(this.willUpdate(e),this._$EO?.forEach(s=>s.hostUpdate?.()),this.update(e)):this._$EM()}catch(s){throw i=!1,this._$EM(),s}i&&this._$AE(e)}willUpdate(i){}_$AE(i){this._$EO?.forEach(e=>e.hostUpdated?.()),this.hasUpdated||(this.hasUpdated=!0,this.firstUpdated(i)),this.updated(i)}_$EM(){this._$AL=new Map,this.isUpdatePending=!1}get updateComplete(){return this.getUpdateComplete()}getUpdateComplete(){return this._$ES}shouldUpdate(i){return!0}update(i){this._$Eq&&=this._$Eq.forEach(e=>this._$ET(e,this[e])),this._$EM()}updated(i){}firstUpdated(i){}};T.elementStyles=[],T.shadowRootOptions={mode:"open"},T[F("elementProperties")]=new Map,T[F("finalized")]=new Map,pe?.({ReactiveElement:T}),(J.reactiveElementVersions??=[]).push("2.1.2");var pt=globalThis,zt=t=>t,Z=pt.trustedTypes,Lt=Z?Z.createPolicy("lit-html",{createHTML:t=>t}):void 0,mt="$lit$",w=`lit$${Math.random().toFixed(9).slice(2)}$`,gt="?"+w,me=`<${gt}>`,O=document,j=()=>O.createComment(""),q=t=>t===null||typeof t!="object"&&typeof t!="function",ft=Array.isArray,Dt=t=>ft(t)||typeof t?.[Symbol.iterator]=="function",ht=`[ 	
+\f\r]`,V=/<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g,Mt=/-->/g,Pt=/>/g,P=RegExp(`>|${ht}(?:([^\\s"'>=/]+)(${ht}*=${ht}*(?:[^ 	
+\f\r"'\`<>=]|("|')|))|$)`,"g"),Rt=/'/g,Ot=/"/g,It=/^(?:script|style|textarea|title)$/i,$t=t=>(i,...e)=>({_$litType$:t,strings:i,values:e}),u=$t(1),G=$t(2),we=$t(3),_=Symbol.for("lit-noChange"),p=Symbol.for("lit-nothing"),Nt=new WeakMap,R=O.createTreeWalker(O,129);function Ut(t,i){if(!ft(t)||!t.hasOwnProperty("raw"))throw Error("invalid template strings array");return Lt!==void 0?Lt.createHTML(i):i}var Ht=(t,i)=>{let e=t.length-1,s=[],n,r=i===2?"<svg>":i===3?"<math>":"",o=V;for(let l=0;l<e;l++){let a=t[l],d,h,c=-1,g=0;for(;g<a.length&&(o.lastIndex=g,h=o.exec(a),h!==null);)g=o.lastIndex,o===V?h[1]==="!--"?o=Mt:h[1]!==void 0?o=Pt:h[2]!==void 0?(It.test(h[2])&&(n=RegExp("</"+h[2],"g")),o=P):h[3]!==void 0&&(o=P):o===P?h[0]===">"?(o=n??V,c=-1):h[1]===void 0?c=-2:(c=o.lastIndex-h[2].length,d=h[1],o=h[3]===void 0?P:h[3]==='"'?Ot:Rt):o===Ot||o===Rt?o=P:o===Mt||o===Pt?o=V:(o=P,n=void 0);let f=o===P&&t[l+1].startsWith("/>")?" ":"";r+=o===V?a+me:c>=0?(s.push(d),a.slice(0,c)+mt+a.slice(c)+w+f):a+w+(c===-2?l:f)}return[Ut(t,r+(t[e]||"<?>")+(i===2?"</svg>":i===3?"</math>":"")),s]},W=class t{constructor({strings:i,_$litType$:e},s){let n;this.parts=[];let r=0,o=0,l=i.length-1,a=this.parts,[d,h]=Ht(i,e);if(this.el=t.createElement(d,s),R.currentNode=this.el.content,e===2||e===3){let c=this.el.content.firstChild;c.replaceWith(...c.childNodes)}for(;(n=R.nextNode())!==null&&a.length<l;){if(n.nodeType===1){if(n.hasAttributes())for(let c of n.getAttributeNames())if(c.endsWith(mt)){let g=h[o++],f=n.getAttribute(c).split(w),m=/([.?@])?(.*)/.exec(g);a.push({type:1,index:r,name:m[2],strings:f,ctor:m[1]==="."?tt:m[1]==="?"?et:m[1]==="@"?st:D}),n.removeAttribute(c)}else c.startsWith(w)&&(a.push({type:6,index:r}),n.removeAttribute(c));if(It.test(n.tagName)){let c=n.textContent.split(w),g=c.length-1;if(g>0){n.textContent=Z?Z.emptyScript:"";for(let f=0;f<g;f++)n.append(c[f],j()),R.nextNode(),a.push({type:2,index:++r});n.append(c[g],j())}}}else if(n.nodeType===8)if(n.data===gt)a.push({type:2,index:r});else{let c=-1;for(;(c=n.data.indexOf(w,c+1))!==-1;)a.push({type:7,index:r}),c+=w.length-1}r++}}static createElement(i,e){let s=O.createElement("template");return s.innerHTML=i,s}};function N(t,i,e=t,s){if(i===_)return i;let n=s!==void 0?e._$Co?.[s]:e._$Cl,r=q(i)?void 0:i._$litDirective$;return n?.constructor!==r&&(n?._$AO?.(!1),r===void 0?n=void 0:(n=new r(t),n._$AT(t,e,s)),s!==void 0?(e._$Co??=[])[s]=n:e._$Cl=n),n!==void 0&&(i=N(t,n._$AS(t,i.values),n,s)),i}var X=class{constructor(i,e){this._$AV=[],this._$AN=void 0,this._$AD=i,this._$AM=e}get parentNode(){return this._$AM.parentNode}get _$AU(){return this._$AM._$AU}u(i){let{el:{content:e},parts:s}=this._$AD,n=(i?.creationScope??O).importNode(e,!0);R.currentNode=n;let r=R.nextNode(),o=0,l=0,a=s[0];for(;a!==void 0;){if(o===a.index){let d;a.type===2?d=new I(r,r.nextSibling,this,i):a.type===1?d=new a.ctor(r,a.name,a.strings,this,i):a.type===6&&(d=new it(r,this,i)),this._$AV.push(d),a=s[++l]}o!==a?.index&&(r=R.nextNode(),o++)}return R.currentNode=O,n}p(i){let e=0;for(let s of this._$AV)s!==void 0&&(s.strings!==void 0?(s._$AI(i,s,e),e+=s.strings.length-2):s._$AI(i[e])),e++}},I=class t{get _$AU(){return this._$AM?._$AU??this._$Cv}constructor(i,e,s,n){this.type=2,this._$AH=p,this._$AN=void 0,this._$AA=i,this._$AB=e,this._$AM=s,this.options=n,this._$Cv=n?.isConnected??!0}get parentNode(){let i=this._$AA.parentNode,e=this._$AM;return e!==void 0&&i?.nodeType===11&&(i=e.parentNode),i}get startNode(){return this._$AA}get endNode(){return this._$AB}_$AI(i,e=this){i=N(this,i,e),q(i)?i===p||i==null||i===""?(this._$AH!==p&&this._$AR(),this._$AH=p):i!==this._$AH&&i!==_&&this._(i):i._$litType$!==void 0?this.$(i):i.nodeType!==void 0?this.T(i):Dt(i)?this.k(i):this._(i)}O(i){return this._$AA.parentNode.insertBefore(i,this._$AB)}T(i){this._$AH!==i&&(this._$AR(),this._$AH=this.O(i))}_(i){this._$AH!==p&&q(this._$AH)?this._$AA.nextSibling.data=i:this.T(O.createTextNode(i)),this._$AH=i}$(i){let{values:e,_$litType$:s}=i,n=typeof s=="number"?this._$AC(i):(s.el===void 0&&(s.el=W.createElement(Ut(s.h,s.h[0]),this.options)),s);if(this._$AH?._$AD===n)this._$AH.p(e);else{let r=new X(n,this),o=r.u(this.options);r.p(e),this.T(o),this._$AH=r}}_$AC(i){let e=Nt.get(i.strings);return e===void 0&&Nt.set(i.strings,e=new W(i)),e}k(i){ft(this._$AH)||(this._$AH=[],this._$AR());let e=this._$AH,s,n=0;for(let r of i)n===e.length?e.push(s=new t(this.O(j()),this.O(j()),this,this.options)):s=e[n],s._$AI(r),n++;n<e.length&&(this._$AR(s&&s._$AB.nextSibling,n),e.length=n)}_$AR(i=this._$AA.nextSibling,e){for(this._$AP?.(!1,!0,e);i!==this._$AB;){let s=zt(i).nextSibling;zt(i).remove(),i=s}}setConnected(i){this._$AM===void 0&&(this._$Cv=i,this._$AP?.(i))}},D=class{get tagName(){return this.element.tagName}get _$AU(){return this._$AM._$AU}constructor(i,e,s,n,r){this.type=1,this._$AH=p,this._$AN=void 0,this.element=i,this.name=e,this._$AM=n,this.options=r,s.length>2||s[0]!==""||s[1]!==""?(this._$AH=Array(s.length-1).fill(new String),this.strings=s):this._$AH=p}_$AI(i,e=this,s,n){let r=this.strings,o=!1;if(r===void 0)i=N(this,i,e,0),o=!q(i)||i!==this._$AH&&i!==_,o&&(this._$AH=i);else{let l=i,a,d;for(i=r[0],a=0;a<r.length-1;a++)d=N(this,l[s+a],e,a),d===_&&(d=this._$AH[a]),o||=!q(d)||d!==this._$AH[a],d===p?i=p:i!==p&&(i+=(d??"")+r[a+1]),this._$AH[a]=d}o&&!n&&this.j(i)}j(i){i===p?this.element.removeAttribute(this.name):this.element.setAttribute(this.name,i??"")}},tt=class extends D{constructor(){super(...arguments),this.type=3}j(i){this.element[this.name]=i===p?void 0:i}},et=class extends D{constructor(){super(...arguments),this.type=4}j(i){this.element.toggleAttribute(this.name,!!i&&i!==p)}},st=class extends D{constructor(i,e,s,n,r){super(i,e,s,n,r),this.type=5}_$AI(i,e=this){if((i=N(this,i,e,0)??p)===_)return;let s=this._$AH,n=i===p&&s!==p||i.capture!==s.capture||i.once!==s.once||i.passive!==s.passive,r=i!==p&&(s===p||n);n&&this.element.removeEventListener(this.name,this,s),r&&this.element.addEventListener(this.name,this,i),this._$AH=i}handleEvent(i){typeof this._$AH=="function"?this._$AH.call(this.options?.host??this.element,i):this._$AH.handleEvent(i)}},it=class{constructor(i,e,s){this.element=i,this.type=6,this._$AN=void 0,this._$AM=e,this.options=s}get _$AU(){return this._$AM._$AU}_$AI(i){N(this,i)}},Bt={M:mt,P:w,A:gt,C:1,L:Ht,R:X,D:Dt,V:N,I,H:D,N:et,U:st,B:tt,F:it},ge=pt.litHtmlPolyfillSupport;ge?.(W,I),(pt.litHtmlVersions??=[]).push("3.3.3");var Ft=(t,i,e)=>{let s=e?.renderBefore??i,n=s._$litPart$;if(n===void 0){let r=e?.renderBefore??null;s._$litPart$=n=new I(i.insertBefore(j(),r),r,void 0,e??{})}return n._$AI(t),n};var bt=globalThis,L=class extends T{constructor(){super(...arguments),this.renderOptions={host:this},this._$Do=void 0}createRenderRoot(){let i=super.createRenderRoot();return this.renderOptions.renderBefore??=i.firstChild,i}update(i){let e=this.render();this.hasUpdated||(this.renderOptions.isConnected=this.isConnected),super.update(i),this._$Do=Ft(e,this.renderRoot,this.renderOptions)}connectedCallback(){super.connectedCallback(),this._$Do?.setConnected(!0)}disconnectedCallback(){super.disconnectedCallback(),this._$Do?.setConnected(!1)}render(){return _}};L._$litElement$=!0,L.finalized=!0,bt.litElementHydrateSupport?.({LitElement:L});var fe=bt.litElementPolyfillSupport;fe?.({LitElement:L});(bt.litElementVersions??=[]).push("4.2.2");var z={ATTRIBUTE:1,CHILD:2,PROPERTY:3,BOOLEAN_ATTRIBUTE:4,EVENT:5,ELEMENT:6},nt=t=>(...i)=>({_$litDirective$:t,values:i}),U=class{constructor(i){}get _$AU(){return this._$AM._$AU}_$AT(i,e,s){this._$Ct=i,this._$AM=e,this._$Ci=s}_$AS(i,e){return this.update(i,e)}update(i,e){return this.render(...e)}};var{I:$e}=Bt,Vt=t=>t;var qt=t=>t.strings===void 0,jt=()=>document.createComment(""),H=(t,i,e)=>{let s=t._$AA.parentNode,n=i===void 0?t._$AB:i._$AA;if(e===void 0){let r=s.insertBefore(jt(),n),o=s.insertBefore(jt(),n);e=new $e(r,o,t,t.options)}else{let r=e._$AB.nextSibling,o=e._$AM,l=o!==t;if(l){let a;e._$AQ?.(t),e._$AM=t,e._$AP!==void 0&&(a=t._$AU)!==o._$AU&&e._$AP(a)}if(r!==n||l){let a=e._$AA;for(;a!==r;){let d=Vt(a).nextSibling;Vt(s).insertBefore(a,n),a=d}}}return e},M=(t,i,e=t)=>(t._$AI(i,e),t),be={},rt=(t,i=be)=>t._$AH=i,Wt=t=>t._$AH,ot=t=>{t._$AR(),t._$AA.remove()};var Gt=nt(class extends U{constructor(t){if(super(t),t.type!==z.PROPERTY&&t.type!==z.ATTRIBUTE&&t.type!==z.BOOLEAN_ATTRIBUTE)throw Error("The `live` directive is not allowed on child or event bindings");if(!qt(t))throw Error("`live` bindings can only contain a single expression")}render(t){return t}update(t,[i]){if(i===_||i===p)return i;let e=t.element,s=t.name;if(t.type===z.PROPERTY){if(i===e[s])return _}else if(t.type===z.BOOLEAN_ATTRIBUTE){if(!!i===e.hasAttribute(s))return _}else if(t.type===z.ATTRIBUTE&&e.getAttribute(s)===i+"")return _;return rt(t),i}});var Kt=(t,i,e)=>{let s=new Map;for(let n=i;n<=e;n++)s.set(t[n],n);return s},S=nt(class extends U{constructor(t){if(super(t),t.type!==z.CHILD)throw Error("repeat() can only be used in text expressions")}dt(t,i,e){let s;e===void 0?e=i:i!==void 0&&(s=i);let n=[],r=[],o=0;for(let l of t)n[o]=s?s(l,o):o,r[o]=e(l,o),o++;return{values:r,keys:n}}render(t,i,e){return this.dt(t,i,e).values}update(t,[i,e,s]){let n=Wt(t),{values:r,keys:o}=this.dt(i,e,s);if(!Array.isArray(n))return this.ut=o,r;let l=this.ut??=[],a=[],d,h,c=0,g=n.length-1,f=0,m=r.length-1;for(;c<=g&&f<=m;)if(n[c]===null)c++;else if(n[g]===null)g--;else if(l[c]===o[f])a[f]=M(n[c],r[f]),c++,f++;else if(l[g]===o[m])a[m]=M(n[g],r[m]),g--,m--;else if(l[c]===o[m])a[m]=M(n[c],r[m]),H(t,a[m+1],n[c]),c++,m--;else if(l[g]===o[f])a[f]=M(n[g],r[f]),H(t,n[c],n[g]),g--,f++;else if(d===void 0&&(d=Kt(o,f,m),h=Kt(l,c,g)),d.has(l[c]))if(d.has(l[g])){let b=h.get(o[f]),x=b!==void 0?n[b]:null;if(x===null){let C=H(t,n[c]);M(C,r[f]),a[f]=C}else a[f]=M(x,r[f]),H(t,n[c],x),n[b]=null;f++}else ot(n[g]),g--;else ot(n[c]),c++;for(;f<=m;){let b=H(t,a[m+1]);M(b,r[f]),a[f++]=b}for(;c<=g;){let b=n[c++];b!==null&&ot(b)}return this.ut=o,rt(t,a),_}});function y(t){let i=typeof t=="number"?t:typeof t=="string"?Number.parseFloat(t):NaN;return Number.isFinite(i)?i:null}function $(t,i=1){let e=y(t);return e===null?"\u2013":String(Math.round(e*10**i)/10**i).replace(".",",")}var v=t=>t&&t.length>=5?t.slice(0,5):"",E=t=>Number(t.slice(0,2))*60+Number(t.slice(3,5)),ye={back:G`<path d="M15 18l-6-6 6-6"></path>`,tune:G`<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"></path>
+    <circle cx="16" cy="6" r="2"></circle><circle cx="10" cy="12" r="2"></circle><circle cx="18" cy="18" r="2"></circle>`,minus:G`<path d="M5 12h14"></path>`,plus:G`<path d="M5 12h14M12 5v14"></path>`},k=t=>u`<svg viewBox="0 0 24 24" aria-hidden="true">${ye[t]}</svg>`;function Qt(t,i,e){let{t:s}=t,n=Object.entries(i.parts).flatMap(([a,d])=>{let h=/^co2_schedule(_(\d+))?$/.exec(a);if(!h)return[];let c=h[1]??"";return[{n:Number(h[2]??1),schedule:d,start:i.parts[`co2_start${c}`],end:i.parts[`co2_end${c}`]}]}).sort((a,d)=>a.n-d.n);if(e)return u`${t.settingsHead()}
+      ${S(n,a=>a.n,a=>{let d=t.value(a.schedule)==="on";return u`${t.switchControl(s.period(a.n),a.schedule)}
+          <div class="grid2">${t.field(s.lightOn,a.start,"time",{disabled:d})}${t.field(s.lightOff,a.end,"time",{disabled:d})}</div>`})}<p class="hint">${s.co2Manage}</p>`;let r=n.filter(a=>t.value(a.schedule)==="on").map(a=>({start:v(t.value(a.start)),end:v(t.value(a.end))})).filter(a=>a.start&&a.end&&a.start!==a.end),o=n.some(a=>t.available(a.schedule)),l=o?s.off:n.length?"":s.noPeriods;if(r.length){let a=t.minuteOfDay,d=r.find(c=>{let g=E(c.start),f=E(c.end);return g<f?a>=g&&a<f:a>=g||a<f}),h=r.map(c=>({p:c,wait:(E(c.start)-a+1440)%1440})).sort((c,g)=>c.wait-g.wait)[0];l=d?`${s.co2Now(!0)} \xB7 ${s.co2Next(!0,d.end)}`:h?`${s.co2Now(!1)} \xB7 ${s.co2Next(!1,h.p.start)}`:s.co2Now(!1)}return u`${t.head(l,o)}
+    ${S(n,a=>a.n,a=>{let d=v(t.value(a.start)),h=v(t.value(a.end));return t.switchControl(s.period(a.n),a.schedule,d&&h?`${d}\u2013${h}`:"")})}
+    ${r.length?t.timeline(r.map(a=>({start:E(a.start),end:E(a.end),label:`${a.start}\u2013${a.end}`})),"#16a34a"):p}
+    <div class="actions"><button @click=${()=>t.open()}>${k("tune")} ${s.settingsOf}</button></div>`}function Yt(t,i,e){let s=t.t,n=i.parts;if(e)return u`
+      ${t.settingsHead()}
+      <p class="hint">${s.scheduleDraft} · ${s.unused}</p>
+      ${[1,2,3,4,5].map(m=>u`<div class="grid3"><b class="rowlabel">${s.period(m)}</b>
+        ${t.field(s.lightOn,n[`heater_scene_${m}_start`],"time")}
+        ${t.field(s.lightOff,n[`heater_scene_${m}_end`],"time")}
+        ${t.field(s.temp,n[`heater_scene_${m}_temperature`],"number",{step:.5})}</div>`)}
+      ${t.pressButton(s.saveSchedule,n.heater_schedule_save)}
       <div class="grid2">
-        ${this._field(t.power, this._p("heater_power"), "number")}
-        ${this._field(t.protection, this._p("heater_protector_temperature"), "number", 'step="0.5"')}
-        ${this._field(t.calibration, this._p("heater_calibration_temperature"), "number", 'step="0.1"')}
+        ${t.field(s.power,n.heater_power,"number")}
+        ${t.field(s.protection,n.heater_protector_temperature,"number",{step:.5})}
+        ${t.field(s.calibration,n.heater_calibration_temperature,"number",{step:.1})}
       </div>
-      ${this._switch(t.autoPower, this._p("heater_auto_heating"))}
-      ${this._switch(t.backlight, this._p("heater_backlight"))}
-      ${this._p("heater_temperature_unit") ? `<fieldset><legend>${esc(t.unit)}</legend>${this._options(this._p("heater_temperature_unit"), "chips")}</fieldset>` : ""}`;
-  }
-
-  // Lamp --------------------------------------------------------------------
-
-  _light() {
-    const t = this._t;
-    const lights = this._layout.lights;
-    const on = hhmm(this._value(this._p("light_on_time")));
-    const off = hhmm(this._value(this._p("light_off_time")));
-    const level = this._value(this._p("light_brightness")) ?? "100";
-    const ramp = num(this._value(this._p("light_ramp_minutes"))) ?? 0;
-    const scheduleId = this._p("auto_mode");
-    const plan = on && off ? t.lightPlan(on, off, fmt(level, 0)) : "";
-    const anyOn = lights.some((id) => this._state(id)?.state === "on");
-    const rows = this._lampPower(lights, anyOn) + lights.map((id) => this._lightSliders(id, anyOn)).join("");
-    let timeline = "";
-    if (on && off && on !== off) {
-      const a = minutes(on);
-      const b = minutes(off);
-      const span = (b - a + 1440) % 1440;
-      const r = Math.min(ramp, span / 2);
-      timeline = `<p class="hint">${esc(t.scheduleDraft)} · ${esc(plan)}</p>` + this._timeline(
-        [
-          { start: a, end: (a + r) % 1440, opacity: 0.45 },
-          { start: (a + r) % 1440, end: (b - r + 1440) % 1440, label: `${fmt(level, 0)}%`, title: plan },
-          { start: (b - r + 1440) % 1440, end: b, opacity: 0.45 },
-        ].filter((s) => s.start !== s.end),
-        "#eab308"
-      );
-    }
-    const temporaryId = this._p("light_temporary_light");
-    const acclimating = this._state(this._p("light_acclimatization"))?.state === "on";
-    return `
-      ${this._head(acclimating ? t.acclimatization : "", lights.some((id) => this._available(id)))}
-      ${rows}
-      ${this._fanRow()}
-      ${this._switch(t.autoMode, scheduleId)}
-      ${timeline}
-      <div class="actions">
-        ${temporaryId ? `<button class="${this._state(temporaryId)?.state === "on" ? "active" : ""}" data-act="toggle-entity"
-          data-entity="${esc(temporaryId)}" aria-pressed="${this._state(temporaryId)?.state === "on"}">${esc(t.temporary(fmt(this._value(this._p("light_temporary_minutes")), 0)))}</button>` : ""}
-        <button data-act="open">${icon("tune")} ${esc(t.settingsOf)}</button>
-      </div>`;
-  }
-
-  _lampPower(lights, anyOn) {
-    const t = this._t;
-    if (!lights.length) return "";
-    return `
-      <div class="switchrow">
-        <div class="grow"><strong>${esc(t.lamp)}</strong><span>${esc(anyOn ? t.lampOn : t.lampOff)}</span></div>
-        <button class="switch ${anyOn ? "on" : ""}" role="switch" aria-checked="${anyOn}" aria-label="${esc(t.lamp)}"
-          data-act="lamp-power" data-on="${anyOn}"><i></i></button>
-      </div>`;
-  }
-
-  // One slider per colour channel: a white-only lamp's light entities, or the channels of an RGB(W) light.
-  _lightSliders(id, enabled) {
-    const t = this._t;
-    const stateObj = this._state(id);
-    if (!stateObj) return "";
-    const on = stateObj.state === "on";
-    const modes = stateObj.attributes.supported_color_modes || [];
-    const pending = this._pendingLight?.[id];
-    const slider = (label, pct, index) => `
-      <div class="lightrow">
-        <div class="grow"><strong>${esc(label)}</strong><span data-pct="${esc(id)}:${index}">${pct}%</span></div>
-        <input type="range" min="0" max="100" value="${pct}" data-light="${esc(id)}" data-index="${index}"
-          ${enabled ? "" : "disabled"} aria-label="${esc(t.brightness(label))}">
-      </div>`;
-    if (modes.includes("rgb") || modes.includes("rgbw")) {
-      const white = modes.includes("rgbw");
-      const comps = (white ? stateObj.attributes.rgbw_color : stateObj.attributes.rgb_color) || [255, 255, 255, 255];
-      const bright = (stateObj.attributes.brightness ?? 255) / 255;
-      const pcts = pending || comps.slice(0, white ? 4 : 3).map((c) => (on ? Math.round((c / 255) * bright * 100) : 0));
-      return (white ? ["R", "G", "B", "W"] : ["R", "G", "B"]).map((c, i) => slider(t.colors[c], pcts[i], i)).join("");
-    }
-    const pct = pending ? pending[0] : on ? Math.round(((stateObj.attributes.brightness ?? 255) / 255) * 100) : 0;
-    const name = stateObj.attributes.friendly_name?.replace(this._layout.name, "").trim() || id;
-    return slider(name, pct, 0);
-  }
-
-  _fanRow() {
-    const t = this._t;
-    const id = this._p("fan");
-    if (!id) return "";
-    const stateObj = this._state(id);
-    const bits = [
-      stateObj?.attributes?.preset_mode === "Auto" ? "Auto" : `${stateObj?.attributes?.percentage ?? 0}%`,
-      this._value(this._p("fan_rpm")) !== null ? `${fmt(this._value(this._p("fan_rpm")), 0)} rpm` : "",
-      this._value(this._p("fan_temperature_celsius")) !== null ? `${fmt(this._value(this._p("fan_temperature_celsius")))} °C` : "",
-    ].filter(Boolean);
-    return this._switch(t.fan, id, bits.join(" · "));
-  }
-
-  // Magnetic stirrer --------------------------------------------------------
-
-  _stirrer() {
-    const t = this._t;
-    const channels = this._layout.channels || [];
-    const rows = channels
-      .map((ch) => {
-        const e = ch.entities;
-        const speedObj = this._state(e.speed);
-        const speed = this._pending?.[e.speed] ?? num(this._value(e.speed));
-        return `
-          ${this._switch(t.channel(ch.channel), e.switch, speed === null ? "" : `${t.speed}: ${fmt(speed, 0)}`)}
-          ${speedObj ? `<div class="lightrow"><div class="grow"><span>${esc(t.speed)}</span></div>
-            <input type="range" min="${speedObj.attributes.min ?? 1}" max="${speedObj.attributes.max ?? 100}"
-              step="${speedObj.attributes.step ?? 1}" value="${speed ?? 0}" data-number="${esc(e.speed)}"
-              aria-label="${esc(`${t.channel(ch.channel)} ${t.speed}`)}"></div>` : ""}`;
-      })
-      .join("");
-    return `
-      ${this._head(t.stirChannels(channels.length), channels.some((ch) => this._available(ch.entities.switch)))}
-      ${rows}
-      <div class="actions"><button data-act="open">${icon("tune")} ${esc(t.settingsOf)}</button></div>`;
-  }
-
-  _stirrerSettings() {
-    const t = this._t;
-    const rows = (this._layout.channels || [])
-      .map((ch) => `<div class="grid2"><b class="rowlabel">${esc(t.channel(ch.channel))}</b>
-        ${this._field(t.speed, ch.entities.speed, "number")}
-        ${ch.entities.pre_run ? this._field(t.preRun, ch.entities.pre_run, "number", 'min="0"') : "<span></span>"}</div>`)
-      .join("");
-    return `${this._settingsHead(this._config.title || this._layout.name)}${rows}`;
-  }
-
-  _lightSettings() {
-    const t = this._t;
-    const apply = this._p("light_schedule_apply");
-    return `
-      ${this._settingsHead(this._config.title || this._layout.name)}
-      ${this._switch(t.autoMode, this._p("auto_mode"))}
-      ${apply ? `<p class="hint">${esc(t.scheduleDraft)}</p>
+      ${t.switchControl(s.autoPower,n.heater_auto_heating)}
+      ${t.switchControl(s.backlight,n.heater_backlight)}
+      ${n.heater_temperature_unit?u`<fieldset><legend>${s.unit}</legend>${t.options(n.heater_temperature_unit,"chips")}</fieldset>`:p}`;let r=n.heater_current_temperature_celsius||n.heater_current_temperature_fahrenheit,o=t.state(r)?.attributes.unit_of_measurement||"\xB0C",l=n.heater_temperature,a=t.numberValue(l),d=y(t.value(n.heater_measured_power_watts)),h=y(t.value(n.heater_power_watts))??y(t.value(n.heater_power)),c=h?Math.max(0,Math.min(1,(d??0)/h)):0,g=t.value(n.heater_alarms),f=[1,2,3,4,5].flatMap(m=>{let b=v(t.value(n[`heater_scene_${m}_start`])),x=v(t.value(n[`heater_scene_${m}_end`])),C=t.value(n[`heater_scene_${m}_temperature`]);return b&&x&&b!==x?[{start:b,end:x,temp:C}]:[]});return u`
+    ${t.head(d?s.heating($(d,0)):s.idle,t.available(r))}
+    <div class="big">
+      <div><span class="value">${$(t.value(r))}</span><span class="unit">${o}</span></div>
+      <div class="stepper">
+        <button class="icon" aria-label=${s.lower} @click=${()=>t.stepNumber(l,-1)}>${k("minus")}</button>
+        <div><small>${s.target}</small><strong>${$(a)} ${o}</strong></div>
+        <button class="icon" aria-label=${s.raise} @click=${()=>t.stepNumber(l,1)}>${k("plus")}</button>
+      </div>
+    </div>
+    <div class="meter">
+      <div class="meterhead"><span>${s.currentPower}</span><strong>${$(d,0)} W${h?` / ${$(h,0)} W`:""}</strong></div>
+      <div class="track"><i style=${`width:${(c*100).toFixed(1)}%`}></i></div>
+    </div>
+    ${g&&g!=="ok"?u`<p class="warn">${s.alarm(t.label(n.heater_alarms,g))}</p>`:p}
+    ${n.heater_mode?u`<fieldset><legend>${s.mode}</legend>${t.options(n.heater_mode,"chips")}</fieldset>`:p}
+    ${f.length?u`<p class="hint">${s.scheduleDraft}</p>${t.timeline(f.map(m=>({start:E(m.start),end:E(m.end),label:`${$(m.temp)}\xB0`,title:`${m.start}\u2013${m.end} ${$(m.temp)}\xB0`})),"#ea580c")}`:p}
+    <div class="actions">${t.settingsButton()}</div>`}function Jt(t,i,e){let s=t.t,n=i.parts;if(e){let A=n.light_schedule_apply;return u`
+      ${t.settingsHead()}
+      ${t.switchControl(s.autoMode,n.auto_mode)}
+      ${A?u`<p class="hint">${s.scheduleDraft}</p>
         <div class="grid2">
-          ${this._field(t.lightOn, this._p("light_on_time"), "time")}
-          ${this._field(t.lightOff, this._p("light_off_time"), "time")}
-          ${this._field(t.ramp, this._p("light_ramp_minutes"), "number", 'min="0"')}
-          ${this._field(t.level, this._p("light_brightness"), "number", 'min="0" max="100"')}
+          ${t.field(s.lightOn,n.light_on_time,"time")}
+          ${t.field(s.lightOff,n.light_off_time,"time")}
+          ${t.field(s.ramp,n.light_ramp_minutes,"number",{min:0})}
+          ${t.field(s.level,n.light_brightness,"number",{min:0,max:100})}
         </div>
-        ${this._pressButton(t.applyLightSchedule, apply)}` : ""}
-      ${this._switch(t.acclimatization, this._p("light_acclimatization"))}
+        ${t.pressButton(s.applyLightSchedule,A)}`:p}
+      ${t.switchControl(s.acclimatization,n.light_acclimatization)}
       <div class="grid2">
-        ${this._p("light_acclim_weeks") ? this._field(t.acclimWeeks, this._p("light_acclim_weeks"), "number", 'min="1"') : ""}
-        ${this._p("light_acclim_start") ? this._field(t.acclimStart, this._p("light_acclim_start"), "number", 'min="10" max="99"') : ""}
-        ${this._field(t.temporaryDuration, this._p("light_temporary_minutes"), "number", 'min="1" max="120"')}
-        ${this._field(t.temporaryBrightness, this._p("light_temporary_brightness"), "number", 'min="1" max="100"')}
-      </div>`;
-  }
-
-  // CO2 ---------------------------------------------------------------------
-
-  _co2Rows() {
-    return Object.entries(this._layout.parts)
-      .flatMap(([key, schedule]) => {
-        const match = /^co2_schedule(_(\d+))?$/.exec(key);
-        if (!match) return [];
-        const suffix = match[1] ?? "";
-        return [{ n: Number(match[2] ?? 1), schedule, start: this._p(`co2_start${suffix}`), end: this._p(`co2_end${suffix}`) }];
-      })
-      .sort((a, b) => a.n - b.n);
-  }
-
-  _co2() {
-    const t = this._t;
-    const rows = this._co2Rows();
-    const periods = rows
-      .filter((row) => this._value(row.schedule) === "on")
-      .map((row) => ({ start: hhmm(this._value(row.start)), end: hhmm(this._value(row.end)) }))
-      .filter((p) => p.start && p.end && p.start !== p.end);
-    const available = rows.some((row) => this._available(row.schedule));
-    let status = available ? t.off : rows.length ? "" : t.noPeriods;
-    if (periods.length) {
-      const now = new Date();
-      const nowMin = now.getHours() * 60 + now.getMinutes();
-      const inside = (p) => {
-        const a = minutes(p.start);
-        const b = minutes(p.end);
-        return a < b ? nowMin >= a && nowMin < b : nowMin >= a || nowMin < b;
-      };
-      const active = periods.find(inside);
-      const upcoming = periods
-        .map((p) => ({ p, wait: (minutes(p.start) - nowMin + 1440) % 1440 }))
-        .sort((x, y) => x.wait - y.wait)[0];
-      status = active ? `${t.co2Now(true)} · ${t.co2Next(true, active.end)}` : upcoming ? `${t.co2Now(false)} · ${t.co2Next(false, upcoming.p.start)}` : t.co2Now(false);
-    }
-    return `
-      ${this._head(status, available)}
-      ${rows.map((row) => {
-        const start = hhmm(this._value(row.start));
-        const end = hhmm(this._value(row.end));
-        return this._switch(t.period(row.n), row.schedule, start && end ? `${start}–${end}` : "");
-      }).join("")}
-      ${periods.length ? this._timeline(
-        periods.map((p) => ({ start: minutes(p.start), end: minutes(p.end), label: `${p.start}–${p.end}` })),
-        "#16a34a"
-      ) : ""}
-      <div class="actions"><button data-act="open">${icon("tune")} ${esc(t.settingsOf)}</button></div>`;
-  }
-
-  _co2Settings() {
-    const t = this._t;
-    const rows = this._co2Rows()
-      .map((row) => {
-        const disabled = this._value(row.schedule) === "on" ? "disabled" : "";
-        return `${this._switch(t.period(row.n), row.schedule)}
-          <div class="grid2">${this._field(t.lightOn, row.start, "time", disabled)}${this._field(t.lightOff, row.end, "time", disabled)}</div>`;
-      })
-      .join("");
-    return `
-      ${this._settingsHead(this._config.title || this._layout.name)}
-      ${rows}<p class="hint">${esc(t.co2Manage)}</p>`;
-  }
-
-  _color(index) {
-    return this._config.colors?.[index] || COLORS[index % COLORS.length];
-  }
-
-  _overview() {
-    const t = this._t;
-    const channels = this._layout.channels;
-    const available = channels.some((ch) => this._state(ch.entities.dose)?.state !== "unavailable");
-    const today = channels.reduce((sum, ch) => sum + (num(this._value(ch.entities.dosed_today)) ?? 0), 0);
-    return `
-      <header class="head">
-        <div>
-          <h2>${esc(this._config.title || this._layout.name)}</h2>
-          <p class="sub">${esc(t.channels(channels.length))} · ${esc(t.dosedToday(fmt(today)))}</p>
-        </div>
-        <span class="chip ${available ? "ok" : "off"}"><i></i>${esc(available ? t.available : t.unavailable)}</span>
-      </header>
-      ${available ? "" : `<p class="note">${esc(t.unavailableNote)}</p>`}
-      ${channels.map((ch, i) => this._channel(ch, i)).join("")}`;
-  }
-
-  _channel(ch, index) {
-    const t = this._t;
-    const e = ch.entities;
-    const n = ch.channel;
-    const size = num(this._value(e.container_size));
-    const remaining = num(this._value(e.container_remaining));
-    const share = size && remaining !== null ? Math.max(0, Math.min(1, remaining / size)) : null;
-    const days = num(this._value(e.days_left));
-    let level = t.noSize;
-    if (share !== null) {
-      const lasts = days === null ? "" : ` · ${(share < LOW ? t.lastsLow : t.lasts)(Math.round(days))}`;
-      level = `${fmt(remaining, 0)} / ${fmt(size, 0)} mL${lasts}`;
-    }
-    const on = this._state(e.schedule)?.state === "on";
-    const written = this._state(e.schedule)?.attributes?.schedule_type;
-    const chosen = this._value(e.schedule_type);
-    const draft = chosen && chosen !== written ? t.draft(this._label(e.schedule_type, chosen)) : "";
-    const ring = share === null ? "#e8ebef" : share < LOW ? "#dc6803" : this._color(index);
-    const liquid = this._value(e.liquid) || t.unnamed;
-    const doseMl = fmt(this._value(e.dose_volume));
-    return `
-      <article>
-        <div class="row">
-          <div class="ring">
-            <svg viewBox="0 0 64 64" role="img" aria-label="${esc(level)}">
-              <circle cx="32" cy="32" r="26" class="track"></circle>
-              <circle cx="32" cy="32" r="26" class="fill" stroke="${ring}"
-                stroke-dasharray="${(RING * (share ?? 0)).toFixed(1)} ${RING.toFixed(1)}" transform="rotate(-90 32 32)"></circle>
-            </svg>
-            <span>${share === null ? "–" : `${Math.round(share * 100)}%`}</span>
-          </div>
-          <div class="info">
-            <div><strong>${esc(liquid)}</strong><small>${esc(t.pump(n))}</small></div>
-            <span>${esc(level)}</span>
-            <span>${esc(on ? this._label(e.schedule_type, written) : t.off)}</span>
-          </div>
-          <button class="switch ${on ? "on" : ""}" role="switch" aria-checked="${on}" aria-label="${esc(t.switchLabel(n, on))}"
-            data-act="toggle" data-ch="${index}"><i></i></button>
-        </div>
-        ${draft ? `<p class="warn">${esc(draft)}</p>` : ""}
-        <div class="actions">
-          <button data-act="dose" data-ch="${index}">${esc(t.doseNow(doseMl))}</button>
-          <button data-act="refill" data-ch="${index}">${esc(t.refilled)}</button>
-          <button class="icon" data-act="open" data-ch="${index}" aria-label="${esc(t.settings(n))}">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"></path>
-            <circle cx="16" cy="6" r="2"></circle><circle cx="10" cy="12" r="2"></circle><circle cx="18" cy="18" r="2"></circle></svg>
-          </button>
-        </div>
-      </article>`;
-  }
-
-  _plan(e) {
-    const t = this._t;
-    const type = this._value(e.schedule_type);
-    const parts = [this._label(e.schedule_type, type), this._label(e.days, this._value(e.days)).toLowerCase()];
-    const daily = num(this._value(e.daily_dose));
-    if (type === "single") parts.push(hhmm(this._value(e.dose_time)), `${fmt(daily)} mL`);
-    if (type === "auto") parts.push(t.perDay(fmt(daily)), t.everyHour(fmt((daily ?? 0) / 24, 2), this._value(e.hourly_minute) ?? 0));
-    if (type === "timer") {
-      for (let slot = 1; slot <= 4; slot++) {
-        const ml = num(this._value(e[`timer_${slot}_ml`]));
-        if (ml) parts.push(`${hhmm(this._value(e[`timer_${slot}_time`]))} ${fmt(ml)} mL`);
-      }
-    }
-    if (type === "free") {
-      for (const w of [1, 2]) {
-        const count = num(this._value(e[`window_${w}_count`]));
-        if (count) parts.push(t.between(hhmm(this._value(e[`window_${w}_start`])), hhmm(this._value(e[`window_${w}_end`])), count));
-      }
-      parts.push(t.perDay(fmt(daily)));
-    }
-    return parts.filter(Boolean).join(" · ");
-  }
-
-  _settings(ch) {
-    const t = this._t;
-    const e = ch.entities;
-    const type = this._value(e.schedule_type);
-    const typeObj = this._state(e.schedule_type);
-    const daysObj = this._state(e.days);
-    const liquid = this._value(e.liquid) || t.unnamed;
-    const field = (label, part, kind, extra = "") => {
-      const value = this._value(e[part]);
-      return `<label>${esc(label)}<input type="${kind}" data-entity="${esc(e[part] || "")}"
-        value="${esc(kind === "time" ? hhmm(value) : value ?? "")}" ${this._missing(e[part]) ? "disabled" : ""} ${extra}></label>`;
-    };
-    const fields = {
-      single: () => `<div class="grid2">${field(t.doseTime, "dose_time", "time")}${field(t.dailyDose, "daily_dose", "number", 'step="0.1"')}</div>`,
-      auto: () => `<div class="grid2">${field(t.dailyDose, "daily_dose", "number", 'step="0.1"')}${field(t.hourlyMinute, "hourly_minute", "number", 'min="0" max="59"')}</div>`,
-      timer: () => {
-        const total = [1, 2, 3, 4].reduce((sum, s) => sum + (num(this._value(e[`timer_${s}_ml`])) ?? 0), 0);
-        const rows = [1, 2, 3, 4]
-          .map((s) => `<div class="slot"><b>${s}</b>${field(t.time, `timer_${s}_time`, "time")}${field(t.amount, `timer_${s}_ml`, "number", 'step="0.1" min="0"')}</div>`)
-          .join("");
-        return `${rows}<p class="hint">${esc(t.unusedSlot)} ${esc(t.total(fmt(total)))}</p>`;
-      },
-      free: () =>
-        field(t.dailyDose, "daily_dose", "number", 'step="0.1"') +
-        [1, 2]
-          .map((w) => `<div class="grid3">${field(t.start, `window_${w}_start`, "time")}${field(t.end, `window_${w}_end`, "time")}${field(t.count, `window_${w}_count`, "number", 'min="0" max="24"')}</div>`)
-          .join(""),
-    };
-    const typeFields = fields[type] ? fields[type]() : "";
-    const plan = typeFields ? this._plan(e) : "";
-    const options = (stateObj, part) =>
-      (stateObj?.attributes?.options || [])
-        .map((option) => `<button class="opt ${stateObj.state === option ? "sel" : ""}" aria-pressed="${stateObj.state === option}"
-          data-act="option" data-entity="${esc(e[part] || "")}" data-option="${esc(option)}">${esc(this._label(e[part], option))}</button>`)
-        .join("");
-    return `
-      <header class="head">
-        <button class="icon" data-act="back" aria-label="${esc(t.back)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"></path></svg></button>
-        <div class="grow"><h2>${esc(liquid)} · ${esc(t.pump(ch.channel))}</h2><p class="sub">${esc(t.scheduleDraft)}</p></div>
-      </header>
-      ${field(t.liquid, "liquid", "text")}
-      <fieldset><legend>${esc(t.type)}</legend><div class="seg">${options(typeObj, "schedule_type")}</div></fieldset>
-      <fieldset><legend>${esc(t.days)}</legend><div class="chips">${options(daysObj, "days")}</div></fieldset>
-      ${typeFields}
-      ${plan ? `<p class="hint">${esc(plan)}</p>` : ""}
-      ${this._pressButton(t.saveSchedule, e.schedule_save)}
-      <div class="grid2">${field(t.containerSize, "container_size", "number", 'min="0"')}${field(t.remaining, "container_remaining", "number", 'min="0" step="0.1"')}
-        ${field(t.manualDose, "dose_volume", "number", 'step="0.1"')}</div>`;
-  }
-
-  _bind() {
-    const root = this.shadowRoot;
-    root.querySelectorAll("button[data-act]").forEach((button) => button.addEventListener("click", () => this._act(button)));
-    root.querySelectorAll("input[data-entity]").forEach((input) =>
-      // A phone's time picker reports every wheel turn as a change; send the time once it closes.
-      input.addEventListener(input.type === "time" ? "blur" : "change", () => this._set(input))
-    );
-    root.querySelectorAll("input[type=range]").forEach((input) => {
-      const hold = () => (this._dragging = true);
-      const release = () => {
-        this._dragging = false;
-        this._slide(input);
-      };
-      input.addEventListener("pointerdown", hold);
-      input.addEventListener("touchstart", hold, { passive: true });
-      input.addEventListener("input", () => this._slide(input, true));
-      input.addEventListener("change", release);
-    });
-  }
-
-  _act(button) {
-    const ch = this._layout?.channels?.[Number(button.dataset.ch)];
-    const e = ch?.entities;
-    switch (button.dataset.act) {
-      case "toggle":
-        this._call("switch", this._state(e.schedule)?.state === "on" ? "turn_off" : "turn_on", e.schedule);
-        break;
-      case "press":
-        this._call("button", "press", button.dataset.entity);
-        break;
-      case "dose":
-        this._call("button", "press", e.dose);
-        break;
-      case "refill":
-        if (window.confirm(this._t.refillConfirm(this._value(e.liquid) || this._t.pump(ch.channel)))) {
-          this._call("button", "press", e.container_refilled);
-        }
-        break;
-      case "open":
-        this._view = ch ? ch.channel : 1;
-        this._render(true);
-        break;
-      case "toggle-entity": {
-        const id = button.dataset.entity;
-        this._call(id.split(".")[0], this._state(id)?.state === "on" ? "turn_off" : "turn_on", id);
-        break;
-      }
-      case "lamp-power": {
-        const service = button.dataset.on === "true" ? "turn_off" : "turn_on";
-        for (const id of this._layout.lights) this._call("light", service, id);
-        break;
-      }
-      case "step": {
-        const id = button.dataset.entity;
-        const stateObj = this._state(id);
-        const value = this._pending?.[id] ?? num(this._value(id));
-        if (value === null) break;
-        const step = num(stateObj.attributes.step) ?? 0.5;
-        const next = Math.min(num(stateObj.attributes.max) ?? 99, Math.max(num(stateObj.attributes.min) ?? 0, value + step * Number(button.dataset.dir)));
-        // Collect the taps and send the value once they stop, not one write per tap.
-        this._pending = { ...this._pending, [id]: Math.round(next * 100) / 100 };
-        clearTimeout(this._stepTimer);
-        this._stepTimer = setTimeout(() => this._sendPending(), STEP_DELAY);
-        this._render(true);
-        break;
-      }
-      case "back":
-        this._view = 0;
-        this._render(true);
-        break;
-      case "option":
-        this._call("select", "select_option", button.dataset.entity, { option: button.dataset.option });
-        break;
-    }
-  }
-
-  async _sendPending() {
-    if (this._dragging) {
-      this._stepTimer = setTimeout(() => this._sendPending(), STEP_DELAY);
-      return;
-    }
-    const pending = this._pending || {};
-    const lights = this._pendingLight || {};
-    this._pending = undefined;
-    this._pendingLight = undefined;
-    for (const [id, value] of Object.entries(pending)) await this._call("number", "set_value", id, { value });
-    for (const [id, pcts] of Object.entries(lights)) await this._sendLight(id, pcts);
-    this._render(true);
-  }
-
-  // Sliders collect their moves and send the last value once they rest, not one write per step.
-  _slide(input, moving = false) {
-    const value = Number(input.value);
-    if (input.dataset.number) {
-      this._pending = { ...this._pending, [input.dataset.number]: value };
-    } else {
-      const id = input.dataset.light;
-      const current = this._pendingLight?.[id] || [...this.shadowRoot.querySelectorAll(`input[data-light="${CSS.escape(id)}"]`)].map((el) => Number(el.value));
-      current[Number(input.dataset.index)] = value;
-      this._pendingLight = { ...this._pendingLight, [id]: current };
-      const label = this.shadowRoot.querySelector(`[data-pct="${CSS.escape(`${id}:${input.dataset.index}`)}"]`);
-      if (label) label.textContent = `${value}%`;
-    }
-    clearTimeout(this._stepTimer);
-    this._stepTimer = setTimeout(() => this._sendPending(), moving ? STEP_DELAY + 400 : STEP_DELAY);
-  }
-
-  _sendLight(id, pcts) {
-    const stateObj = this._state(id);
-    const modes = stateObj?.attributes?.supported_color_modes || [];
-    if (pcts.every((p) => p === 0)) return this._call("light", "turn_off", id);
-    if (modes.includes("rgbw")) return this._call("light", "turn_on", id, { rgbw_color: pcts.map((p) => Math.round(p * 2.55)), brightness: 255 });
-    if (modes.includes("rgb")) return this._call("light", "turn_on", id, { rgb_color: pcts.map((p) => Math.round(p * 2.55)), brightness: 255 });
-    return this._call("light", "turn_on", id, { brightness_pct: pcts[0] });
-  }
-
-  _set(input) {
-    const entityId = input.dataset.entity;
-    if (!input.value || input.value === input.defaultValue) {
-      this._render(true);
-      return;
-    }
-    if (input.type === "time") this._call("time", "set_value", entityId, { time: `${input.value}:00` });
-    else if (input.type === "number") this._call("number", "set_value", entityId, { value: Number(input.value) });
-    else this._call("text", "set_value", entityId, { value: input.value });
-    input.blur();
-  }
-}
-
-const STYLE = `
+        ${n.light_acclim_weeks?t.field(s.acclimWeeks,n.light_acclim_weeks,"number",{min:1}):p}
+        ${n.light_acclim_start?t.field(s.acclimStart,n.light_acclim_start,"number",{min:10,max:99}):p}
+        ${t.field(s.temporaryDuration,n.light_temporary_minutes,"number",{min:1,max:120})}
+        ${t.field(s.temporaryBrightness,n.light_temporary_brightness,"number",{min:1,max:100})}
+      </div>`}let r=i.lights,o=r.some(A=>t.state(A)?.state==="on"),l=r.some(A=>t.available(A)),a=v(t.value(n.light_on_time)),d=v(t.value(n.light_off_time)),h=t.value(n.light_brightness)??"100",c=y(t.value(n.light_ramp_minutes))??0,g=a&&d?s.lightPlan(a,d,$(h,0)):"",f=E(a),m=E(d),b=Math.min(c,(m-f+1440)%1440/2),x=[{start:f,end:(f+b)%1440,opacity:.45},{start:(f+b)%1440,end:(m-b+1440)%1440,label:`${$(h,0)}%`,title:g},{start:(m-b+1440)%1440,end:m,opacity:.45}].filter(A=>A.start!==A.end),C=n.light_temporary_light,vt=t.state(C)?.state==="on",at=n.fan,_t=t.state(at),xt=t.value(n.fan_rpm),At=t.value(n.fan_temperature_celsius),re=[_t?.attributes.preset_mode==="Auto"?"Auto":`${_t?.attributes.percentage??0}%`,xt!==null?`${$(xt,0)} rpm`:"",At!==null?`${$(At)} \xB0C`:""].filter(Boolean);return u`
+    ${t.head(t.state(n.light_acclimatization)?.state==="on"?s.acclimatization:"",l)}
+    ${r.length?u`<div class="switchrow">
+      <div class="grow"><strong>${s.lamp}</strong><span>${o?s.lampOn:s.lampOff}</span></div>
+      <button class="switch ${o?"on":""}" role="switch" aria-checked=${o} aria-label=${s.lamp}
+        ?disabled=${!l} @click=${()=>t.lampPower(r,o)}><i></i></button>
+    </div>`:p}
+    ${S(r,A=>A,A=>ve(t,i,A,o))}
+    ${at?t.switchControl(s.fan,at,re.join(" \xB7 ")):p}
+    ${t.switchControl(s.autoMode,n.auto_mode)}
+    ${a&&d&&a!==d?u`<p class="hint">${s.scheduleDraft} · ${g}</p>${t.timeline(x,"#eab308")}`:p}
+    <div class="actions">
+      ${C?u`<button class=${vt?"active":""} aria-pressed=${vt}
+        ?disabled=${!t.available(C)} @click=${()=>t.toggle(C)}>${s.temporary($(t.value(n.light_temporary_minutes),0))}</button>`:p}
+      ${t.settingsButton()}
+    </div>`}function ve(t,i,e,s){let n=t.state(e);if(!n)return p;let r=n.attributes.supported_color_modes||[],o=n.state==="on",l=t.lightValues(e),a=r.includes("rgbw"),d=a||r.includes("rgb"),h=(a?n.attributes.rgbw_color:n.attributes.rgb_color)||[255,255,255,255],c=(n.attributes.brightness??255)/255,g=l??(d?h.slice(0,a?4:3).map(m=>o?Math.round(m/255*c*100):0):[o?Math.round(c*100):0]),f=d?(a?["R","G","B","W"]:["R","G","B"]).map(m=>t.t.colors[m]):[n.attributes.friendly_name?.replace(i.name??"","").trim()||e];return u`${f.map((m,b)=>u`<div class="lightrow">
+    <div class="grow"><strong>${m}</strong><span>${g[b]}%</span></div>
+    <input type="range" min="0" max="100" .value=${String(g[b])} ?disabled=${!s||!t.available(e)}
+      aria-label=${t.t.brightness(m)}
+      @input=${x=>t.previewLight(e,g,b,Number(x.target.value))}
+      @change=${()=>t.commitLight(e)}>
+  </div>`)}`}var Zt=["#0d9488","#7c3aed","#2563eb","#db2777","#ca8a04","#ea580c","#0891b2","#65a30d"],Xt=.2,te=2*Math.PI*26;function _e(t,i){let{t:e}=t,s=t.value(i.schedule_type),n=[t.label(i.schedule_type,s),t.label(i.days,t.value(i.days)).toLowerCase()],r=y(t.value(i.daily_dose));if(s==="single"&&n.push(v(t.value(i.dose_time)),`${$(r)} mL`),s==="auto"&&n.push(e.perDay($(r)),e.everyHour($((r??0)/24,2),t.value(i.hourly_minute)??0)),s==="timer")for(let o=1;o<=4;o++){let l=y(t.value(i[`timer_${o}_ml`]));l&&n.push(`${v(t.value(i[`timer_${o}_time`]))} ${$(l)} mL`)}if(s==="free"){for(let o of[1,2]){let l=y(t.value(i[`window_${o}_count`]));l&&n.push(e.between(v(t.value(i[`window_${o}_start`])),v(t.value(i[`window_${o}_end`])),l))}n.push(e.perDay($(r)))}return n.filter(Boolean).join(" \xB7 ")}function xe(t,i){let{t:e}=t,s=i.entities,n=t.value(s.schedule_type),r=t.value(s.liquid)||e.unnamed,o=p;if(n==="single")o=u`<div class="grid2">${t.field(e.doseTime,s.dose_time,"time")}${t.field(e.dailyDose,s.daily_dose,"number",{step:.1})}</div>`;else if(n==="auto")o=u`<div class="grid2">${t.field(e.dailyDose,s.daily_dose,"number",{step:.1})}${t.field(e.hourlyMinute,s.hourly_minute,"number",{min:0,max:59})}</div>`;else if(n==="timer"){let a=[1,2,3,4],d=a.reduce((h,c)=>h+(y(t.value(s[`timer_${c}_ml`]))??0),0);o=u`${a.map(h=>u`<div class="slot"><b>${h}</b>${t.field(e.time,s[`timer_${h}_time`],"time")}${t.field(e.amount,s[`timer_${h}_ml`],"number",{step:.1,min:0})}</div>`)}
+      <p class="hint">${e.unusedSlot} ${e.total($(d))}</p>`}else n==="free"&&(o=u`${t.field(e.dailyDose,s.daily_dose,"number",{step:.1})}
+      ${[1,2].map(a=>u`<div class="grid3">${t.field(e.start,s[`window_${a}_start`],"time")}${t.field(e.end,s[`window_${a}_end`],"time")}${t.field(e.count,s[`window_${a}_count`],"number",{min:0,max:24})}</div>`)}`);let l=o===p?"":_e(t,s);return u`${t.settingsHead(`${r} \xB7 ${e.pump(i.channel)}`,e.scheduleDraft)}
+    ${t.field(e.liquid,s.liquid,"text")}
+    <fieldset><legend>${e.type}</legend>${t.options(s.schedule_type,"seg")}</fieldset>
+    <fieldset><legend>${e.days}</legend>${t.options(s.days,"chips")}</fieldset>
+    ${o}
+    ${l?u`<p class="hint">${l}</p>`:p}
+    ${t.pressButton(e.saveSchedule,s.schedule_save)}
+    <div class="grid2">${t.field(e.containerSize,s.container_size,"number",{min:0})}${t.field(e.remaining,s.container_remaining,"number",{min:0,step:.1})}
+      ${t.field(e.manualDose,s.dose_volume,"number",{step:.1})}</div>`}function Ae(t,i,e){let{t:s}=t,n=i.entities,r=y(t.value(n.container_size)),o=y(t.value(n.container_remaining)),l=r&&o!==null?Math.max(0,Math.min(1,o/r)):null,a=y(t.value(n.days_left)),d=s.noSize;if(l!==null){let x=a===null?"":` \xB7 ${(l<Xt?s.lastsLow:s.lasts)(Math.round(a))}`;d=`${$(o,0)} / ${$(r,0)} mL${x}`}let h=t.state(n.schedule)?.state==="on",c=t.state(n.schedule)?.attributes.schedule_type,g=t.value(n.schedule_type),f=g&&g!==c?s.draft(t.label(n.schedule_type,g)):"",m=l===null?"#e8ebef":l<Xt?"#dc6803":t.colors?.[e]||Zt[e%Zt.length],b=t.value(n.liquid)||s.unnamed;return u`<article><div class="row"><div class="ring">
+      <svg viewBox="0 0 64 64" role="img" aria-label=${d}>
+        <circle cx="32" cy="32" r="26" class="track"></circle>
+        <circle cx="32" cy="32" r="26" class="fill" stroke=${m}
+          stroke-dasharray=${`${(te*(l??0)).toFixed(1)} ${te.toFixed(1)}`} transform="rotate(-90 32 32)"></circle>
+      </svg><span>${l===null?"\u2013":`${Math.round(l*100)}%`}</span></div>
+      <div class="info"><div><strong>${b}</strong><small>${s.pump(i.channel)}</small></div>
+        <span>${d}</span><span>${h?t.label(n.schedule_type,c):s.off}</span></div>
+      <button class=${`switch ${h?"on":""}`} role="switch" aria-checked=${String(h)} aria-label=${s.switchLabel(i.channel,h)}
+        ?disabled=${!t.available(n.schedule)} @click=${()=>t.toggle(n.schedule)}><i></i></button></div>
+    ${f?u`<p class="warn">${f}</p>`:p}
+    <div class="actions"><button ?disabled=${!t.available(n.dose)} @click=${()=>t.press(n.dose)}>${s.doseNow($(t.value(n.dose_volume)))}</button>
+      <button ?disabled=${!t.available(n.container_refilled)}
+        @click=${()=>{window.confirm(s.refillConfirm(t.value(n.liquid)||s.pump(i.channel)))&&t.press(n.container_refilled)}}>${s.refilled}</button>
+      <button class="icon" aria-label=${s.settings(i.channel)} @click=${()=>t.open(i.channel)}>${k("tune")}</button></div></article>`}function ee(t,i,e){let s=e===null?void 0:i.channels.find(a=>a.channel===e);if(s)return xe(t,s);let{t:n}=t,r=i.channels,o=r.some(a=>t.available(a.entities.dose)),l=r.reduce((a,d)=>a+(y(t.value(d.entities.dosed_today))??0),0);return u`${t.head(`${n.channels(r.length)} \xB7 ${n.dosedToday($(l))}`,o)}
+    ${o?p:u`<p class="note">${n.unavailableNote}</p>`}
+    ${S(r,a=>a.channel,(a,d)=>Ae(t,a,d))}`}function se(t,i,e){let{t:s}=t,n=i.channels||[];return e?u`${t.settingsHead()}
+      ${S(n,r=>r.channel,r=>u`
+        <div class="grid2"><b class="rowlabel">${s.channel(r.channel)}</b>
+          ${t.field(s.speed,r.entities.speed,"number")}
+          ${r.entities.pre_run?t.field(s.preRun,r.entities.pre_run,"number",{min:0}):u`<span></span>`}
+        </div>`)} `:u`${t.head(s.stirChannels(n.length),n.some(r=>t.available(r.entities.switch)))}
+    ${S(n,r=>r.channel,r=>{let o=r.entities.speed,l=t.state(o),a=t.numberValue(o);return u`${t.switchControl(s.channel(r.channel),r.entities.switch,a===null?"":`${s.speed}: ${$(a,0)}`)}
+        ${l?u`<div class="lightrow"><div class="grow"><span>${s.speed}</span></div>
+          <input type="range" min=${l.attributes.min??1} max=${l.attributes.max??100}
+            step=${l.attributes.step??1} .value=${String(a??0)}
+            aria-label=${`${s.channel(r.channel)} ${s.speed}`}
+            @input=${d=>t.previewNumber(o,Number(d.currentTarget.value))}
+            @change=${()=>t.commitNumber(o)}></div>`:p}`})}
+    <div class="actions"><button @click=${()=>t.open()}>${k("tune")} ${s.settingsOf}</button></div>`}var ie={hu:{channels:t=>`${t} csatorna`,dosedToday:t=>`ma ${t} mL adagolva`,unavailable:"Nem el\xE9rhet\u0151",available:"El\xE9rhet\u0151",unavailableNote:"A pumpa most nem \xE9rhet\u0151 el Bluetooth-on. Az \xFCtemez\xE9s a pump\xE1n fut tov\xE1bb; a gombok \xFAjra m\u0171k\xF6dnek, amint visszaj\xF6n.",pump:t=>`${t}. pumpa`,unnamed:"Nincs megnevezve",noSize:"Tart\xE1lym\xE9ret nincs megadva",lasts:t=>`el\xE9g m\xE9g ${t} napig`,lastsLow:t=>`el\xE9g m\xE9g ${t} napig \u2013 hamarosan t\xF6lteni kell`,off:"\xDCtemez\xE9s kikapcsolva",everyHour:(t,i)=>`\xF3r\xE1nk\xE9nt ${t} mL, minden \xF3ra ${i}. perc\xE9ben`,perDay:t=>`${t} mL/nap`,between:(t,i,e)=>`${t}\u2013${i} k\xF6z\xF6tt ${e} adag`,draft:t=>`A(z) \u201E${t}\u201D t\xEDpus m\xE9g nincs a pump\xE1ra \xEDrva. Mentsd az \xFCtemez\xE9st a be\xE1ll\xEDt\xE1sokban.`,doseNow:t=>`Adagol\xE1s most \xB7 ${t} mL`,refilled:"Felt\xF6lt\xF6ttem",refillConfirm:t=>`Felt\xF6lt\xF6tted a(z) ${t} tart\xE1ly\xE1t? A szint a tart\xE1ly m\xE9ret\xE9re \xE1ll vissza.`,settings:t=>`${t}. pumpa be\xE1ll\xEDt\xE1sai`,back:"Vissza",liquid:"Folyad\xE9k neve",type:"\xDCtemez\xE9s t\xEDpusa",days:"Napok",doseTime:"Adagol\xE1s ideje",dailyDose:"Napi mennyis\xE9g (mL)",hourlyMinute:"Perc minden \xF3r\xE1ban",time:"Id\u0151pont",amount:"Mennyis\xE9g (mL)",unusedSlot:"0 mL = nem haszn\xE1lt id\u0151pont.",total:t=>`Napi \xF6sszesen: ${t} mL`,start:"Kezdete",end:"V\xE9ge",count:"Adag",containerSize:"Tart\xE1ly m\xE9rete (mL)",manualDose:"K\xE9zi adag (mL)",saveSchedule:"\xDCtemez\xE9s ment\xE9se",applyLightSchedule:"F\xE9ny\xFCtemez\xE9s cser\xE9je",scheduleDraft:"\xDCtemez\xE9stervezet",mode:"M\xF3d",autoMode:"Automatikus m\xF3d",co2Manage:"Az id\u0151szakokat az integr\xE1ci\xF3 be\xE1ll\xEDt\xE1saiban adhatod hozz\xE1 vagy t\xF6r\xF6lheted.",switchLabel:(t,i)=>`${t}. pumpa \xFCtemez\xE9se ${i?"be":"ki"}`,loading:"A Chihiros eszk\xF6z bet\xF6lt\xE9se\u2026",noDevice:"V\xE1lassz egy Chihiros eszk\xF6zt a k\xE1rtya be\xE1ll\xEDt\xE1saiban.",notFound:"Ez az eszk\xF6z nem Chihiros eszk\xF6z, vagy m\xE9g nem t\xF6lt\u0151d\xF6tt be.",unsupported:"Ehhez az eszk\xF6zt\xEDpushoz m\xE9g nincs k\xE1rtyan\xE9zet.",settingsOf:"Be\xE1ll\xEDt\xE1sok",now:"most",unused:"Azonos kezd\xE9s \xE9s v\xE9g = nem haszn\xE1lt id\u0151szak.",period:t=>`${t}. id\u0151szak`,heating:t=>`F\u0171t \xB7 ${t} W`,idle:"Nem f\u0171t",target:"C\xE9l",lower:"C\xE9lh\u0151m\xE9rs\xE9klet le",raise:"C\xE9lh\u0151m\xE9rs\xE9klet fel",alarm:t=>`Riaszt\xE1s: ${t}`,power:"Teljes\xEDtm\xE9ny (W)",protection:"V\xE9delmi h\u0151m\xE9rs\xE9klet",calibration:"H\u0151m\xE9rs\xE9klet-kalibr\xE1ci\xF3",autoPower:"Automatikus teljes\xEDtm\xE9nyn\xF6vel\xE9s",backlight:"H\xE1tt\xE9rvil\xE1g\xEDt\xE1s",unit:"M\xE9rt\xE9kegys\xE9g",temp:"H\u0151m\xE9rs\xE9klet",lightOn:"Bekapcsol\xE1s",lightOff:"Kikapcsol\xE1s",ramp:"Felfut\xE1s (perc)",level:"F\xE9nyer\u0151 (%)",temporary:t=>`Ideiglenes f\xE9ny \xB7 ${t} perc`,temporaryDuration:"Ideiglenes f\xE9ny id\u0151tartama (perc)",temporaryBrightness:"Ideiglenes f\xE9ny f\xE9nyereje (%)",acclimatization:"Szoktat\xE1s",acclimWeeks:"Szoktat\xE1s hetei",acclimStart:"Szoktat\xE1s kezd\u0151 f\xE9nyereje (%)",lightPlan:(t,i,e)=>`${t}\u2013${i} \xB7 ${e}%`,brightness:t=>`${t} f\xE9nyereje`,co2Now:t=>t?"CO2 \xFCtemez\xE9s szerint: be":"CO2 \xFCtemez\xE9s szerint: ki",co2Next:(t,i)=>t?`kikapcsol ${i}-kor`:`bekapcsol ${i}-kor`,noPeriods:"Nincs id\u0151szak",remaining:"Tart\xE1lyban most (mL)",currentPower:"Jelenlegi teljes\xEDtm\xE9ny",lamp:"L\xE1mpa",lampOn:"Bekapcsolva",lampOff:"Kikapcsolva",colors:{R:"Piros",G:"Z\xF6ld",B:"K\xE9k",W:"Feh\xE9r"},fan:"Ventil\xE1tor",channel:t=>`${t}. csatorna`,speed:"Sebess\xE9g",preRun:"El\u0151fut\xE1s (mp)",stirChannels:t=>`${t} kever\u0151csatorna`},en:{channels:t=>`${t} channels`,dosedToday:t=>`${t} mL dosed today`,unavailable:"Unavailable",available:"Available",unavailableNote:"The pump can't be reached over Bluetooth right now. Its schedule keeps running on the pump; the buttons work again once it is back.",pump:t=>`Pump ${t}`,unnamed:"Unnamed",noSize:"Container size not set",lasts:t=>`lasts ${t} more days`,lastsLow:t=>`lasts ${t} more days \u2013 refill soon`,off:"Schedule off",everyHour:(t,i)=>`${t} mL every hour at minute ${i}`,perDay:t=>`${t} mL/day`,between:(t,i,e)=>`${e} doses between ${t} and ${i}`,draft:t=>`The "${t}" type is not on the pump yet. Save the schedule in settings.`,doseNow:t=>`Dose now \xB7 ${t} mL`,refilled:"Refilled",refillConfirm:t=>`Did you refill ${t}? The level resets to the container size.`,settings:t=>`Pump ${t} settings`,back:"Back",liquid:"Liquid name",type:"Schedule type",days:"Days",doseTime:"Dose time",dailyDose:"Daily dose (mL)",hourlyMinute:"Minute of each hour",time:"Time",amount:"Dose (mL)",unusedSlot:"0 mL = unused time.",total:t=>`Daily total: ${t} mL`,start:"Start",end:"End",count:"Doses",containerSize:"Container size (mL)",manualDose:"Manual dose (mL)",saveSchedule:"Save schedule",applyLightSchedule:"Replace light schedule",scheduleDraft:"Schedule draft",mode:"Mode",autoMode:"Auto Mode",co2Manage:"Add or remove windows in the integration\u2019s Configure dialog.",switchLabel:(t,i)=>`Pump ${t} schedule ${i?"on":"off"}`,loading:"Loading Chihiros device\u2026",noDevice:"Choose a Chihiros device in the card settings.",notFound:"This device is not a Chihiros device, or it has not loaded yet.",unsupported:"This kind of device has no card view yet.",settingsOf:"Settings",now:"now",unused:"Same start and end = unused period.",period:t=>`Period ${t}`,heating:t=>`Heating \xB7 ${t} W`,idle:"Not heating",target:"Target",lower:"Lower target temperature",raise:"Raise target temperature",alarm:t=>`Alarm: ${t}`,power:"Power (W)",protection:"Protection temperature",calibration:"Temperature calibration",autoPower:"Automatic power increase",backlight:"Backlight",unit:"Unit",temp:"Temperature",lightOn:"On",lightOff:"Off",ramp:"Ramp (min)",level:"Brightness (%)",temporary:t=>`Temporary light \xB7 ${t} min`,temporaryDuration:"Temporary light duration (min)",temporaryBrightness:"Temporary light brightness (%)",acclimatization:"Acclimatization",acclimWeeks:"Acclimatization weeks",acclimStart:"Acclimatization start brightness (%)",lightPlan:(t,i,e)=>`${t}\u2013${i} \xB7 ${e}%`,brightness:t=>`${t} brightness`,co2Now:t=>t?"CO2 scheduled on":"CO2 scheduled off",co2Next:(t,i)=>t?`turns off at ${i}`:`turns on at ${i}`,noPeriods:"No periods",remaining:"In the container now (mL)",currentPower:"Current power",lamp:"Lamp",lampOn:"On",lampOff:"Off",colors:{R:"Red",G:"Green",B:"Blue",W:"White"},fan:"Fan",channel:t=>`Channel ${t}`,speed:"Speed",preRun:"Pre-run (s)",stirChannels:t=>`${t} stirring channels`}};function yt(t="en"){return t.toLowerCase().split("-")[0]==="hu"?ie.hu:ie.en}var ne=dt`
   ha-card { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
   h2 { margin: 0; font-size: 18px; font-weight: 600; }
   .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -1016,6 +146,8 @@ const STYLE = `
   .info strong { font-size: 16px; color: var(--primary-text-color); margin-right: 8px; }
   .info small { font-size: 12px; }
   button { font: inherit; color: var(--primary-text-color); cursor: pointer; }
+  :is(button, input):focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  button:disabled { opacity: .5; cursor: default; }
   .switch { flex: none; width: 46px; height: 28px; border: none; border-radius: 999px; padding: 3px;
     background: var(--disabled-color, #c3cad3); display: flex; justify-content: flex-start; }
   .switch.on { background: var(--primary-color); justify-content: flex-end; }
@@ -1077,16 +209,59 @@ const STYLE = `
   .meter .meterhead strong { color: var(--primary-text-color); }
   .meter .track { height: 8px; border-radius: 4px; margin-top: 6px; background: var(--secondary-background-color); overflow: hidden; }
   .meter .track i { display: block; height: 100%; background: #ea580c; border-radius: 4px; }
-`;
+`;var Ee=1200,K=class extends L{constructor(){super(...arguments);this.strings=yt();this.tracked=[];this.settings=!1;this.pumpChannel=null;this.fieldEdits=new Map;this.numberEdits=new Map;this.lightEdits=new Map;this.serviceQueue=Promise.resolve()}static getConfigForm(){return{schema:[{name:"device",required:!0,selector:{device:{integration:"chihiros"}}},{name:"title",selector:{text:{}}}]}}static getStubConfig(){return{device:""}}connectedCallback(){super.connectedCallback(),this.startClock()}disconnectedCallback(){super.disconnectedCallback(),window.clearTimeout(this.clock),this.clock=void 0,this.flushStep(),this.fieldFocus=void 0}setConfig(e){this.config?.device!==e.device&&(this.flushStep(),this.layout=void 0,this.loading=void 0,this.tracked=[],this.settings=!1,this.pumpChannel=null,this.fieldFocus=void 0,this.fieldEdits.clear(),this.numberEdits.clear(),this.lightEdits.clear(),window.clearTimeout(this.clock),this.clock=void 0),this.config=e,this.loadLayout(),this.requestUpdate()}set hass(e){let s=this.home;this.home=e;let n=s?.config?.time_zone!==e.config?.time_zone,r=e.locale?.language||e.language,o=r!==(s?.locale?.language||s?.language);n&&(this.timeFormat=void 0),o&&(this.strings=yt(r)),this.loadLayout(),(!s||n||o||this.tracked.some(l=>s.states[l]!==e.states[l]))&&this.requestUpdate()}getCardSize(){let e=this.layout;return 2+3*(e?.kind==="pump"||e?.kind==="stirrer"?e.channels.length:2)}getGridOptions(){return{columns:12,min_columns:6}}get t(){return this.strings}get heading(){return this.config?.title||this.layout?.name||"Chihiros"}get colors(){return this.config?.colors}get minuteOfDay(){this.timeFormat??=new Intl.DateTimeFormat("en-GB",{timeZone:this.home?.config?.time_zone,hour:"2-digit",minute:"2-digit",hourCycle:"h23"});let e=this.timeFormat.format();return Number(e.slice(0,2))*60+Number(e.slice(3,5))}loadLayout(){let e=this.config?.device;if(!e||!this.home||this.loading||this.layout!==void 0)return;let s=this.home.callWS({type:"chihiros/device_entities",device_id:e});this.loading=s,s.then(n=>{this.loading===s&&(this.layout=n,this.tracked=[...new Set([...Object.values(n.parts).filter(r=>r!==void 0),...n.lights])],this.startClock())},()=>{this.loading===s&&(this.layout=null)}).finally(()=>{this.loading===s&&(this.loading=void 0,this.requestUpdate())})}startClock(){let e=this.layout?.kind;!this.isConnected||this.clock!==void 0||e!=="heater"&&e!=="light"&&e!=="co2"||(this.clock=window.setTimeout(()=>{this.clock=void 0,this.requestUpdate(),this.startClock()},6e4-Date.now()%6e4))}render(){return u`<ha-card>${this.body()}</ha-card>`}body(){if(!this.config?.device)return u`<p class="note">${this.t.noDevice}</p>`;let e=this.layout;if(e===void 0)return u`<p class="note" role="status">${this.t.loading}</p>`;if(e===null)return u`<p class="note">${this.t.notFound}</p>`;switch(e.kind){case"pump":return ee(this,e,this.pumpChannel);case"heater":return Yt(this,e,this.settings);case"light":return Jt(this,e,this.settings);case"co2":return Qt(this,e,this.settings);case"stirrer":return se(this,e,this.settings);case"other":return u`<p class="note">${this.t.unsupported}</p>`}}state(e){return e?this.home?.states[e]:void 0}value(e){let s=this.state(e)?.state;return s===void 0||s==="unknown"||s==="unavailable"?null:s}label(e,s){let n=this.state(e);return(n&&this.home?.formatEntityState?.(n,s??void 0))??s??n?.state??""}available(e){let s=this.state(e);return s!==void 0&&s.state!=="unavailable"}open(e){this.settings=!0,this.pumpChannel=e??null,this.requestUpdate()}back(){this.settings=!1,this.pumpChannel=null,this.requestUpdate()}head(e,s){return u`<header class="head">
+      <div><h2>${this.heading}</h2><p class="sub">${e}</p></div>
+      <span class="chip ${s?"ok":"off"}"><i></i>${s?this.t.available:this.t.unavailable}</span>
+    </header>`}settingsHead(e=this.heading,s=this.t.settingsOf){return u`<header class="head">
+      <button class="icon" aria-label=${this.t.back} @click=${this.back}>${k("back")}</button>
+      <div class="grow"><h2>${e}</h2><p class="sub">${s}</p></div>
+    </header>`}settingsButton(){return u`<button @click=${()=>this.open()}>${k("tune")} ${this.t.settingsOf}</button>`}field(e,s,n,r={}){let o=s?this.fieldEdits.get(s):void 0,l=this.value(s),a=o??(n==="time"?v(l):l??""),d=this.fieldFocus&&s===this.fieldFocus.input.dataset.entity,h=n==="number"?r.step??this.state(s)?.attributes.step??"any":p;return u`<label>${e}<input type=${n} data-entity=${s??p}
+      min=${r.min??p} max=${r.max??p} step=${h}
+      .value=${d?_:Gt(a)} ?disabled=${r.disabled||!this.available(s)}
+      @focus=${this.focusField} @blur=${this.blurField} @change=${n==="time"?p:this.changeField}>
+    </label>`}focusField(e){e.currentTarget instanceof HTMLInputElement&&(this.fieldFocus={input:e.currentTarget,original:e.currentTarget.value})}blurField(e){e.currentTarget instanceof HTMLInputElement&&e.currentTarget.type==="time"&&this.changeField(e),this.fieldFocus=void 0,this.requestUpdate()}changeField(e){let s=e.currentTarget;if(!(s instanceof HTMLInputElement))return;let n=s.dataset.entity,r=s.value;if(!n||!r||!s.validity.valid||this.fieldFocus?.input===s&&this.fieldFocus.original===r)return;let o=s.type==="time"?{time:`${r}:00`}:{value:s.type==="number"?s.valueAsNumber:r};this.fieldEdits.set(n,r),this.fieldFocus?.input===s&&(this.fieldFocus.original=r),this.call(s.type,"set_value",n,o).then(()=>{this.fieldEdits.get(n)===r&&this.fieldEdits.delete(n),this.requestUpdate()})}switchControl(e,s,n){if(!s)return p;let r=this.value(s)==="on";return u`<div class="switchrow">
+      <div class="grow"><strong>${e}</strong>${n?u`<span>${n}</span>`:p}</div>
+      <button class="switch ${r?"on":""}" role="switch" aria-checked=${r} aria-label=${e}
+        ?disabled=${!this.available(s)} @click=${()=>this.toggle(s)}><i></i></button>
+    </div>`}pressButton(e,s){return s?u`<div class="actions"><button ?disabled=${!this.available(s)} @click=${()=>this.press(s)}>${e}</button></div>`:p}options(e,s){let n=this.state(e);return u`<div class=${s}>${n?.attributes.options?.map(r=>{let o=n.state===r;return u`<button class="opt ${o?"sel":""}" aria-pressed=${o} ?disabled=${!this.available(e)}
+        @click=${()=>this.call("select","select_option",e,{option:r})}>${this.label(e,r)}</button>`})}</div>`}timeline(e,s){let n=[];for(let{start:r,end:o,label:l,opacity:a=1}of e)for(let[d,h]of o>r?[[r,o]]:[[r,1440],[0,o]])h<=d||n.push(u`<span class="seg-on"
+          style="left:${d/14.4}%;width:${(h-d)/14.4}%;background:${s};opacity:${a}">
+          ${h-d>=150?l:p}</span>`);return u`<div class="timeline" role="img" aria-label=${e.map(r=>r.title||r.label).filter(Boolean).join(", ")}>
+      <div class="bar">${n}<i class="now" style="left:${this.minuteOfDay/14.4}%"></i></div>
+      <div class="hours"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
+    </div>`}toggle(e){!e||!this.available(e)||this.call(e.split(".",1)[0],this.value(e)==="on"?"turn_off":"turn_on",e)}press(e){this.available(e)&&this.call("button","press",e)}lampPower(e,s){for(let n of e)this.available(n)&&this.call("light",s?"turn_off":"turn_on",n)}numberValue(e){return(e?this.numberEdits.get(e)?.value:void 0)??y(this.value(e))}stepNumber(e,s){let n=this.state(e)?.attributes,r=this.numberValue(e);if(!e||!n||r===null||!this.available(e))return;let o=Math.min(n.max??99,Math.max(n.min??0,r+(n.step??.5)*s));this.previewNumber(e,Math.round(o*100)/100),window.clearTimeout(this.stepTimer),this.stepId=e,this.stepTimer=window.setTimeout(()=>this.flushStep(),Ee)}flushStep(){window.clearTimeout(this.stepTimer),this.commitNumber(this.stepId),this.stepId=void 0}previewNumber(e,s){e&&(this.numberEdits.set(e,{value:s}),this.requestUpdate())}commitNumber(e){if(!e)return;let s=this.numberEdits.get(e);if(!(!s||s.submitted)){if(s.value===y(this.value(e))){this.numberEdits.delete(e),this.requestUpdate();return}this.submitEdit(this.numberEdits,e,s,"number","set_value",{value:s.value})}}lightValues(e){return this.lightEdits.get(e)?.value}previewLight(e,s,n,r){let o=this.lightEdits.get(e);(!o||o.submitted)&&(o={value:[...s]},this.lightEdits.set(e,o)),o.value[n]=r,this.requestUpdate()}commitLight(e){let s=this.lightEdits.get(e);if(!s||s.submitted)return;let n=s.value;if(n.every(a=>a===0)){this.submitEdit(this.lightEdits,e,s,"light","turn_off",{});return}let r=this.state(e)?.attributes.supported_color_modes,o=r?.includes("rgbw")?"rgbw_color":r?.includes("rgb")?"rgb_color":null,l=o?{[o]:n.map(a=>Math.round(a*2.55)),brightness:255}:{brightness_pct:n[0]};this.submitEdit(this.lightEdits,e,s,"light","turn_on",l)}submitEdit(e,s,n,r,o,l){n.submitted=!0,this.call(r,o,s,l).then(()=>{e.get(s)===n&&e.delete(s),this.requestUpdate()})}call(e,s,n,r={}){let o=this.home;return!n||!o?Promise.resolve():(this.serviceQueue=this.serviceQueue.then(async()=>{try{await o.callService(e,s,{entity_id:n,...r})}catch(l){let a=l&&typeof l=="object"&&"message"in l?String(l.message):String(l);this.dispatchEvent(new CustomEvent("hass-notification",{detail:{message:a},bubbles:!0,composed:!0}))}}),this.serviceQueue)}};K.styles=ne;customElements.get("chihiros-card")||(customElements.define("chihiros-card",K),customElements.define("chihiros-pump-card",class extends K{}),(window.customCards??=[]).push({type:"chihiros-card",name:"Chihiros",description:"Dosing pump, lamp, heater, CO2 controller or stirrer: levels, schedules and settings in one card.",documentationURL:"https://github.com/TheMicDiet/chihiros-led-control"}));
+/*! Bundled license information:
 
-if (!customElements.get("chihiros-card")) {
-  customElements.define("chihiros-card", ChihirosCard);
-  customElements.define("chihiros-pump-card", class extends ChihirosCard {});
-  window.customCards = window.customCards || [];
-  window.customCards.push({
-    type: "chihiros-card",
-    name: "Chihiros",
-    description: "Dosing pump, lamp, heater or CO2 controller: levels, schedules and settings in one card.",
-    documentationURL: "https://github.com/TheMicDiet/chihiros-led-control",
-  });
-}
+@lit/reactive-element/css-tag.js:
+  (**
+   * @license
+   * Copyright 2019 Google LLC
+   * SPDX-License-Identifier: BSD-3-Clause
+   *)
+
+@lit/reactive-element/reactive-element.js:
+lit-html/lit-html.js:
+lit-element/lit-element.js:
+lit-html/directive.js:
+lit-html/directives/repeat.js:
+  (**
+   * @license
+   * Copyright 2017 Google LLC
+   * SPDX-License-Identifier: BSD-3-Clause
+   *)
+
+lit-html/is-server.js:
+  (**
+   * @license
+   * Copyright 2022 Google LLC
+   * SPDX-License-Identifier: BSD-3-Clause
+   *)
+
+lit-html/directive-helpers.js:
+lit-html/directives/live.js:
+  (**
+   * @license
+   * Copyright 2020 Google LLC
+   * SPDX-License-Identifier: BSD-3-Clause
+   *)
+*/

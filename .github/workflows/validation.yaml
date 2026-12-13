@@ -99,6 +99,27 @@ jobs:
           path: coverage-home-assistant.xml
           if-no-files-found: ignore
 
+  check-card:
+    name: Dashboard card bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install card build dependencies
+        run: npm ci
+      - name: Type-check and verify the bundled card
+        run: npm run check
+
   check-vendor-sync:
     name: Vendored library is current
     runs-on: ubuntu-latest

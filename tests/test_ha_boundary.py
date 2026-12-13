@@ -2168,9 +2168,14 @@ async def test_card_is_served_and_finds_each_devices_entities(ha: HomeAssistant,
     assert layout["parts"]["co2_start_2"] == _entity(ha, co2, "time", "co2_start_2")
 
     url = f"http://127.0.0.1:{ha.http.server_port}/{DOMAIN}_static/chihiros-card.js"
-    async with async_get_clientsession(ha).get(url) as response:
+    session = async_get_clientsession(ha)
+    async with session.get(url) as response:
         assert response.status == 200
-        assert 'customElements.define("chihiros-card"' in await response.text()
+        assert response.content_type in {"application/javascript", "text/javascript"}
+        assert response.headers["Cache-Control"] == "no-cache"
+        etag = response.headers["ETag"]
+    async with session.get(url, headers={"If-None-Match": etag}) as response:
+        assert response.status == 304
 
 
 def _schedule_payloads(ble: ScriptedResponder) -> list[str]:

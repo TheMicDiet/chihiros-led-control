@@ -1,21 +1,19 @@
 """The Chihiros card, served with the integration.
 
-The card (``www/chihiros-card.js``) is registered on every dashboard when
-the integration loads, so it needs no separate install. It asks the
-``chihiros/device_entities`` websocket command what kind of device it shows and
-which entity plays which part, and uses the entities' own states and services.
+The card (``www/chihiros-card.js``) is available as an optional dashboard
+resource. It uses ``chihiros/device_entities`` to discover which entity
+plays each part, then uses those entities' own states and services.
 """
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 from typing import Any
 
 import voluptuous as vol
+from aiohttp import hdrs, web
 from homeassistant.components import websocket_api
-from homeassistant.components.frontend import add_extra_js_url
-from homeassistant.components.http import StaticPathConfig
+from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -52,16 +50,24 @@ _CHANNEL_PARTS: dict[str, tuple[str, str]] = {
 }
 
 
+class ChihirosCardAsset(HomeAssistantView):
+    """Serve the public JavaScript module at a stable, revalidated URL."""
+
+    url = f"{CARD_URL}/{CARD_FILE}"
+    name = f"{DOMAIN}:card"
+    requires_auth = False
+
+    @staticmethod
+    async def get(request: web.Request) -> web.FileResponse:
+        """Allow browsers to reuse the bundle after validating its ETag."""
+        return web.FileResponse(CARD_DIR / CARD_FILE, headers={hdrs.CACHE_CONTROL: "no-cache"})
+
+
 async def async_register_card(hass: HomeAssistant) -> None:
-    """Serve the card and load it on every dashboard; the file's hash keeps browsers from using an old copy."""
+    """Serve the card without loading it into the frontend."""
     websocket_api.async_register_command(hass, ws_device_entities)
-    if hass.http is None:
-        return
-    content = await hass.async_add_executor_job((CARD_DIR / CARD_FILE).read_bytes)
-    version = hashlib.sha256(content).hexdigest()[:8]
-    await hass.http.async_register_static_paths([StaticPathConfig(CARD_URL, str(CARD_DIR), False)])
-    if "frontend" in hass.config.components:  # loaded first, as an after-dependency, when it runs at all
-        add_extra_js_url(hass, f"{CARD_URL}/{CARD_FILE}?v={version}")
+    if hass.http is not None:
+        hass.http.register_view(ChihirosCardAsset())
 
 
 def _device_data(hass: HomeAssistant, device_id: str) -> tuple[dr.DeviceEntry, Any] | None:
