@@ -19,7 +19,8 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.util import dt as dt_util
 
-from .dosing import DOSE_INHIBITED_THROUGH, MAX_DOSE_CATCH_UP, DosingSchedulePeriod, ScheduledDose, deserialize_points
+from .dose_history import MAX_DOSE_CATCH_UP, DosingSchedulePeriod
+from .dosing import ScheduledDose, deserialize_points
 from .vendor.chihiros_led_control.protocol.dosing import DosingWorkPoint
 
 if TYPE_CHECKING:
@@ -30,27 +31,27 @@ def _start_minute(point: DosingWorkPoint) -> int:
     return point.start_hour * 60 + point.start_minute
 
 
-def _window_events(points: list[DosingWorkPoint], total: float) -> list[tuple[int, float]]:
+def _window_events(points: list[DosingWorkPoint], total: float) -> Iterator[tuple[int, float]]:
     count = sum(point.number for point in points)
     if not count:
-        return []
+        return
     volume = total / count
-    return [
-        (_start_minute(point) + point.duration_minutes * index // point.number, volume)
-        for point in points
-        for index in range(point.number)
-    ]
+    for point in points:
+        start = _start_minute(point)
+        for index in range(point.number):
+            yield start + point.duration_minutes * index // point.number, volume
 
 
-def _dose_events(record: dict[str, Any]) -> list[tuple[int, float]]:
+def _dose_events(record: dict[str, Any], points: list[DosingWorkPoint]) -> Iterator[tuple[int, float]]:
     """Estimate releases from the accepted program, never from the editable draft."""
-    points = deserialize_points(record.get("points", []))
-    daily_ml = record.get("dose_per_day_ml")
     if record.get("mode") == "free":
-        return _window_events(points, daily_ml or 0)
-    if record.get("mode") == "auto" and points:
-        return [(hour * 60 + points[0].start_minute, points[0].volume_ml) for hour in range(24)]
-    return [(_start_minute(point), point.volume_ml) for point in points]
+        yield from _window_events(points, record.get("dose_per_day_ml") or 0)
+    elif record.get("mode") == "auto" and points:
+        for hour in range(24):
+            yield hour * 60 + points[0].start_minute, points[0].volume_ml
+    else:
+        for point in points:
+            yield _start_minute(point), point.volume_ml
 
 
 def planned_daily_ml(record: dict[str, Any]) -> float | None:
@@ -58,21 +59,23 @@ def planned_daily_ml(record: dict[str, Any]) -> float | None:
     frequency = record.get("frequency")
     if not record.get("active") or frequency is None:
         return None
-    return sum(volume for _, volume in _dose_events(record)) * (frequency & 127).bit_count() / 7
+    points = deserialize_points(record.get("points", []))
+    daily_ml = sum(volume for _, volume in _dose_events(record, points))
+    return daily_ml * (frequency & 127).bit_count() / 7
 
 
-def _period_doses(period: DosingSchedulePeriod, start: float, end: float) -> Iterator[ScheduledDose]:
+def _period_doses(period: DosingSchedulePeriod) -> Iterator[ScheduledDose]:
     """Enumerate slots within the already clipped program interval."""
     frequency = period.record["frequency"]
-    events = _dose_events(period.record)
-    day = datetime.datetime.fromtimestamp(start, dt_util.DEFAULT_TIME_ZONE).date()
-    last_day = datetime.datetime.fromtimestamp(end, dt_util.DEFAULT_TIME_ZONE).date()
+    points = deserialize_points(period.record.get("points", []))
+    day = datetime.datetime.fromtimestamp(period.start, dt_util.DEFAULT_TIME_ZONE).date()
+    last_day = datetime.datetime.fromtimestamp(period.end, dt_util.DEFAULT_TIME_ZONE).date()
     while day <= last_day:
         if frequency & (64 >> day.weekday()):
             midnight = dt_util.start_of_local_day(day)
-            for minute, volume in events:
+            for minute, volume in _dose_events(period.record, points):
                 at = midnight + datetime.timedelta(minutes=minute)
-                if volume and start < at.timestamp() <= end:
+                if volume and period.start < at.timestamp() <= period.end:
                     yield ScheduledDose(period.channel, at, volume)
         day += datetime.timedelta(days=1)
 
@@ -81,13 +84,9 @@ def scheduled_doses(
     data: DosingChihirosData, start: datetime.datetime, end: datetime.datetime
 ) -> Iterator[ScheduledDose]:
     """Yield runnable doses after ``start`` up to and including ``end``."""
-    since, until = start.timestamp(), end.timestamp()
-    for period in data.dosing_programming.schedule_periods(since, until):
-        inhibited_through = period.record.get(DOSE_INHIBITED_THROUGH)
-        effective_start = max(since, period.start, inhibited_through if inhibited_through is not None else since)
-        effective_end = min(until, period.end)
-        if effective_start < effective_end and 0 <= period.channel < data.dosing_totals.pump_count:
-            yield from _period_doses(period, effective_start, effective_end)
+    for period in data.dosing_programming.history.runnable(start.timestamp(), end.timestamp()):
+        if 0 <= period.channel < data.dosing_totals.pump_count:
+            yield from _period_doses(period)
 
 
 async def _async_count(data: DosingChihirosData) -> None:
@@ -95,12 +94,8 @@ async def _async_count(data: DosingChihirosData) -> None:
     end = dt_util.utcnow()
     stored = data.dosing_totals.estimated_until
     start = stored if stored is not None else end
-    doses = list(scheduled_doses(data, max(start, end - MAX_DOSE_CATCH_UP), end))
-    if not doses and stored is not None:
-        return
-    uses_estimate = data.containers.uses_estimate if data.containers is not None else None
-    await data.dosing_totals.async_add_scheduled(doses, end, uses_estimate)
-    if doses:
+    doses = scheduled_doses(data, max(start, end - MAX_DOSE_CATCH_UP), end)
+    if await data.dosing_totals.async_add_scheduled(doses, end):
         data.coordinator.async_update_listeners()
 
 

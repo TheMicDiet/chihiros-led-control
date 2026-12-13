@@ -11,9 +11,9 @@ from homeassistant.core import HomeAssistant
 
 from .co2 import Co2Schedule, co2_schedule_store
 from .const import CONF_MASTER_ADDRESS, DOMAIN
-from .container import DosingContainerTracker
 from .coordinator import ChihirosDataUpdateCoordinator, commanded_mode_store
 from .dose_estimate import async_start_dose_counting
+from .dose_history import DoseHistory
 from .dosing import (
     DosingCalibrationTracker,
     DosingDailyTotals,
@@ -119,15 +119,13 @@ async def _async_create_entry_data(
         async_remove_excess_pump_entities(hass, entry, address, totals.pump_count)
         cleanup.callback(totals.async_close)
         await totals.async_load()
-        programming = DosingProgrammingTracker(hass, address)
-        await programming.async_load(legacy_pump=is_legacy_dosing_pump(client))
+        programming = DosingProgrammingTracker(hass, address, DoseHistory(legacy_pump=is_legacy_dosing_pump(client)))
+        await programming.async_load()
         calibration = DosingCalibrationTracker(hass, address)
         await calibration.async_load()
-        containers = DosingContainerTracker(hass, address, totals)
-        await containers.async_load()
-        coordinator.dosing_counter_observer = containers.async_observe
+        coordinator.dosing_counter_observer = totals.containers.async_observe
         return DosingChihirosData(
-            entry.title, client, coordinator, totals, [1.0] * totals.pump_count, programming, calibration, containers
+            entry.title, client, coordinator, totals, [1.0] * totals.pump_count, programming, calibration
         )
     return await _async_create_other_data(hass, entry, coordinator, cleanup)
 
@@ -192,8 +190,7 @@ async def _async_close_family_data(chihiros_data: ChihirosData) -> None:
         await chihiros_data.heater_schedule.async_flush()
     elif isinstance(chihiros_data, DosingChihirosData):
         chihiros_data.dosing_totals.async_close()
-        if chihiros_data.containers is not None:
-            await chihiros_data.containers.async_flush()
+        await chihiros_data.dosing_totals.async_save()
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

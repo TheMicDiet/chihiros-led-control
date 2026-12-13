@@ -1957,16 +1957,19 @@ async def test_fractional_custom_doses_survive_reload(
         assert ha.states.is_state(_entity(ha, entry, "sensor", f"dosing_pump_1_{suffix}"), "5.1")
 
 
-async def test_refill_saved_ahead_of_totals_recovers_before_catch_up(
-    ha: HomeAssistant, proxy: PeripheralProxy, local_midnight: datetime
+@pytest.mark.parametrize(("estimated_ul", "expected"), [(0, "97.5"), (4000, "96.0")])
+async def test_migrate_split_container_before_catch_up(
+    ha: HomeAssistant, proxy: PeripheralProxy, local_midnight: datetime, estimated_ul: int, expected: str
 ) -> None:
-    """An interrupted pre-refill write must not hide the first post-refill dose."""
+    """Preserve post-refill consumption once, even if the old refill write preceded the totals write."""
     proxy.advertise(PUMP, "DYTDOS-test", ScriptedResponder())
     since = local_midnight - timedelta(hours=2)
     await _pump_store(ha, "programming").async_save(
         {"channels": {"0": _midnight_program(2.5)}, "schedule_started": {"0": since.timestamp()}}
     )
-    await _pump_store(ha, "daily_totals").async_save({"estimated_until": since.isoformat()})
+    await _pump_store(ha, "daily_totals").async_save(
+        {"estimated_until": since.isoformat(), "container_estimated_ul": [estimated_ul]}
+    )
     await _pump_store(ha, "containers").async_save(
         {
             "channels": [
@@ -1982,10 +1985,10 @@ async def test_refill_saved_ahead_of_totals_recovers_before_catch_up(
     entry = await _add_device(ha, PUMP, pump_count=2)
     await ha.async_block_till_done(wait_background_tasks=True)
     remaining = _entity(ha, entry, "number", "dosing_pump_1_container_remaining")
-    assert ha.states.is_state(remaining, "97.5")
+    assert ha.states.is_state(remaining, expected)
     assert await ha.config_entries.async_reload(entry.entry_id)
     await ha.async_block_till_done(wait_background_tasks=True)
-    assert ha.states.is_state(remaining, "97.5")
+    assert ha.states.is_state(remaining, expected)
 
 
 async def test_pump_counts_only_programs_active_when_doses_were_due(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
@@ -2065,7 +2068,7 @@ async def test_pump_catch_up_separates_dates_and_keeps_container_progress(
     assert ha.states.is_state(days_left, "39.0")
 
     assert await ha.config_entries.async_unload(entry.entry_id)
-    # Simulate the disk image if HA crashed after saving the checkpoint but before a delayed container write.
+    # A stale pre-upgrade container file must not overwrite the newer atomic checkpoint.
     await container_store.async_save(refill)
     assert await ha.config_entries.async_setup(entry.entry_id)
     await ha.async_block_till_done(wait_background_tasks=True)

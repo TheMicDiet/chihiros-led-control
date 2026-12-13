@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Iterable
+from dataclasses import dataclass, field, fields
 from datetime import datetime, timedelta
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
@@ -17,9 +17,13 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
+from .dose_history import DoseHistory
 from .storage import async_write_program
 from .vendor.chihiros_led_control.models import DeviceKind, DosingPumpSpec
 from .vendor.chihiros_led_control.protocol.dosing import DosingWorkPoint
+
+if TYPE_CHECKING:
+    from .container import DosingContainerTracker
 
 STORAGE_KEY = f"{DOMAIN}_dosing_daily_totals"
 STORAGE_VERSION = 1
@@ -30,8 +34,6 @@ SIGNAL_DOSING_CALIBRATION_UPDATED = f"{DOMAIN}_dosing_calibration_updated"
 CONF_PUMP_COUNT = "pump_count"
 PUMP_COUNT = 4
 PUMP_COUNT_OPTIONS = (2, 4, 8)
-MAX_DOSE_CATCH_UP = timedelta(days=2)
-DOSE_INHIBITED_THROUGH = "dose_inhibited_through"
 # The stirrer speaks the dosing-pump protocol with up to 8 channels
 # (DOSING_CONTROL.md §2/§6.1); the config flow lets owners of smaller units
 # hide the channels they do not use.
@@ -49,6 +51,35 @@ class ScheduledDose(NamedTuple):
 
 
 @dataclass
+class _ChannelTotals:
+    totals_ml: float = 0.0
+    lifetime_ml: float = 0.0
+    lifetime_cycles: int = 0
+    scheduled_ml: float = 0.0
+    scheduled_lifetime_ml: float = 0.0
+
+    @classmethod
+    def load(cls, stored: dict[str, Any], count: int) -> list[_ChannelTotals]:
+        """Read the existing column-oriented store without discarding hidden channels."""
+        channels = [cls() for _ in range(count)]
+        for column in fields(cls):
+            values = stored.get(column.name)
+            if not isinstance(values, list):
+                continue
+            channels.extend(cls() for _ in range(len(values) - len(channels)))
+            for channel, value in zip(channels, values, strict=False):
+                setattr(channel, column.name, _counter_value(value, column.name == "lifetime_cycles"))
+        return channels
+
+
+def _counter_value(value: object, cycles: bool) -> float | int:
+    try:
+        return round(float(value)) if cycles else float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+@dataclass
 class DosingDailyTotals:
     """Persisted daily dosing totals for one device."""
 
@@ -57,18 +88,16 @@ class DosingDailyTotals:
     pump_count: int = PUMP_COUNT
     _store: Store[dict[str, Any]] = field(init=False)
     _date: str = field(init=False)
-    _totals: list[float] = field(init=False)
-    _lifetime_ml: list[float] = field(init=False)
-    _lifetime_cycles: list[int] = field(init=False)
-    _scheduled: list[float] = field(init=False)
-    _scheduled_lifetime: list[float] = field(init=False)
-    _container_estimated_ul: list[float] = field(init=False)
+    _channels: list[_ChannelTotals] = field(init=False)
+    containers: DosingContainerTracker = field(init=False)
     _estimated_until: str | None = None
     _unsub_midnight_reset: Any = None
     _closed: bool = False
 
     def __post_init__(self) -> None:
         """Initialize storage metadata."""
+        from .container import DosingContainerTracker
+
         self._store = Store(
             self.hass,
             STORAGE_VERSION,
@@ -78,12 +107,7 @@ class DosingDailyTotals:
         )
         self.pump_count = normalize_pump_count(self.pump_count)
         self._date = self._today()
-        self._totals = [0.0] * self.pump_count
-        self._lifetime_ml = [0.0] * self.pump_count
-        self._lifetime_cycles = [0] * self.pump_count
-        self._scheduled = [0.0] * self.pump_count
-        self._scheduled_lifetime = [0.0] * self.pump_count
-        self._container_estimated_ul = [0.0] * self.pump_count
+        self.containers = DosingContainerTracker(self)
 
     @property
     def address_signal(self) -> str:
@@ -94,115 +118,102 @@ class DosingDailyTotals:
         """Load today's totals from Home Assistant storage."""
         self._closed = False
         stored = await self._store.async_load()
-        if isinstance(stored, dict):
-            self._lifetime_ml = _coerce_total_list(stored.get("lifetime_ml"), self.pump_count)
-            self._lifetime_cycles = _coerce_int_list(stored.get("lifetime_cycles"), self.pump_count)
-            self._scheduled_lifetime = _coerce_total_list(stored.get("scheduled_lifetime_ml"), self.pump_count)
-            self._container_estimated_ul = _coerce_total_list(stored.get("container_estimated_ul"), self.pump_count)
-            until = stored.get("estimated_until")
-            self._estimated_until = until if isinstance(until, str) else None
-            stored_date = stored.get("date")
-            stored_totals = stored.get("totals_ml")
-            if stored_date == self._today() and isinstance(stored_totals, list):
-                self._date = stored_date
-                self._totals = _coerce_total_list(stored_totals, self.pump_count)
-                self._scheduled = _coerce_total_list(stored.get("scheduled_ml"), self.pump_count)
-            else:
-                await self.async_reset()
+        if not isinstance(stored, dict):
+            stored = {}
+        self._channels = _ChannelTotals.load(stored, self.pump_count)
+        until = stored.get("estimated_until")
+        self._estimated_until = until if isinstance(until, str) else None
+        await self.containers.async_load(stored)
+        if stored.get("date") != self._today():
+            self._reset_today()
         self._schedule_midnight_reset()
 
     def total_ml(self, pump_idx: int) -> float:
         """Return today's total for a zero-based pump index."""
         self._ensure_today_sync()
         self._validate_pump_idx(pump_idx)
-        return self._totals[pump_idx]
+        return self._channels[pump_idx].totals_ml
 
     def lifetime_ml(self, pump_idx: int) -> float:
         """Return the lifetime dosed volume for a zero-based pump index."""
         self._validate_pump_idx(pump_idx)
-        return self._lifetime_ml[pump_idx]
+        return self._channels[pump_idx].lifetime_ml
 
     def lifetime_cycles(self, pump_idx: int) -> int:
         """Return the lifetime dose count for a zero-based pump index."""
         self._validate_pump_idx(pump_idx)
-        return self._lifetime_cycles[pump_idx]
+        return self._channels[pump_idx].lifetime_cycles
 
     def scheduled_ml(self, pump_idx: int) -> float:
         """Return today's volume dosed by the Home Assistant schedule, as calculated."""
         self._ensure_today_sync()
         self._validate_pump_idx(pump_idx)
-        return self._scheduled[pump_idx]
+        return self._channels[pump_idx].scheduled_ml
 
     def scheduled_lifetime_ml(self, pump_idx: int) -> float:
         """Return the calculated volume dosed by the Home Assistant schedule since tracking began."""
         self._validate_pump_idx(pump_idx)
-        return self._scheduled_lifetime[pump_idx]
+        return self._channels[pump_idx].scheduled_lifetime_ml
 
     @property
     def estimated_until(self) -> datetime | None:
         """Return the time up to which scheduled doses have been counted."""
         return dt_util.parse_datetime(self._estimated_until) if self._estimated_until else None
 
-    def container_estimated_ul(self, pump_idx: int) -> float:
-        """Return cumulative HA-estimated consumption before subtracting the refill baseline."""
-        return self._container_estimated_ul[pump_idx]
-
-    async def async_add_scheduled(
-        self,
-        doses: Sequence[ScheduledDose],
-        until: datetime,
-        uses_container_estimate: Callable[[int, datetime], bool] | None,
-    ) -> None:
-        """Commit each dose to its own local date and save consumption with the checkpoint."""
+    async def async_add_scheduled(self, doses: Iterable[ScheduledDose], until: datetime) -> bool:
+        """Commit releases and their checkpoint together; skip idle ticks."""
         self._ensure_today_sync()
+        counted = False
         for pump_idx, at, volume_ml in doses:
-            self._validate_pump_idx(pump_idx)
+            channel = self._channels[pump_idx]
             if at.date().isoformat() == self._date:
-                self._scheduled[pump_idx] += volume_ml
-            self._scheduled_lifetime[pump_idx] += volume_ml
-            if uses_container_estimate is not None and uses_container_estimate(pump_idx, at):
-                self._container_estimated_ul[pump_idx] += volume_ml * 1000
-        self._estimated_until = until.isoformat()
-        await self.async_save()
-        if doses:
+                channel.scheduled_ml += volume_ml
+            channel.scheduled_lifetime_ml += volume_ml
+            self.containers.count_dose(pump_idx, at, volume_ml)
+            counted = True
+        if counted or self._estimated_until is None:
+            self._estimated_until = until.isoformat()
+            await self.async_save()
+        if counted:
             async_dispatcher_send(self.hass, self.address_signal)
+        return counted
 
-    async def async_add_dose(self, pump_idx: int, volume_ml: float, *, estimate_container: bool = False) -> None:
-        """Add a successful manual dose to today's local total."""
+    async def async_add_dose(self, pump_idx: int, volume_ml: float) -> bool:
+        """Record a manual dose and return whether it changed the container."""
         self._ensure_today_sync()
         self._validate_pump_idx(pump_idx)
-        self._totals[pump_idx] = round(self._totals[pump_idx] + volume_ml, 1)
-        self._lifetime_ml[pump_idx] = round(self._lifetime_ml[pump_idx] + volume_ml, 1)
-        self._lifetime_cycles[pump_idx] += 1
-        if estimate_container:
-            self._container_estimated_ul[pump_idx] += volume_ml * 1000
+        channel = self._channels[pump_idx]
+        channel.totals_ml = round(channel.totals_ml + volume_ml, 1)
+        channel.lifetime_ml = round(channel.lifetime_ml + volume_ml, 1)
+        channel.lifetime_cycles += 1
+        changed = self.containers.count_dose(pump_idx, dt_util.utcnow(), volume_ml)
         try:
             await self.async_save()
         finally:
             async_dispatcher_send(self.hass, self.address_signal)
+        return changed
 
-    async def async_reset(self) -> None:
-        """Reset totals for the current day."""
+    def _reset_today(self) -> None:
         self._date = self._today()
-        self._totals = [0.0] * len(self._totals)
-        self._scheduled = [0.0] * len(self._scheduled)
-        await self.async_save()
-        async_dispatcher_send(self.hass, self.address_signal)
+        for channel in self._channels:
+            channel.totals_ml = channel.scheduled_ml = 0.0
+
+    def _data(self) -> dict[str, Any]:
+        return {
+            "date": self._date,
+            "estimated_until": self._estimated_until,
+            "containers": self.containers.as_dict(),
+            **{f.name: [getattr(channel, f.name) for channel in self._channels] for f in fields(_ChannelTotals)},
+        }
+
+    @callback
+    def async_delay_save(self) -> None:
+        """Coalesce draft edits and pump counter notifications."""
+        self._store.async_delay_save(self._data, 10)
 
     async def async_save(self) -> None:
-        """Persist totals to Home Assistant storage."""
-        await self._store.async_save(
-            {
-                "date": self._date,
-                "totals_ml": self._totals,
-                "lifetime_ml": self._lifetime_ml,
-                "lifetime_cycles": self._lifetime_cycles,
-                "scheduled_ml": self._scheduled,
-                "scheduled_lifetime_ml": self._scheduled_lifetime,
-                "estimated_until": self._estimated_until,
-                "container_estimated_ul": self._container_estimated_ul,
-            }
-        )
+        """Persist the checkpoint, totals and container levels in one atomic write."""
+        await self._store.async_save(self._data())
 
     def async_close(self) -> None:
         """Cancel scheduled callbacks."""
@@ -212,11 +223,8 @@ class DosingDailyTotals:
             self._unsub_midnight_reset = None
 
     def _ensure_today_sync(self) -> None:
-        today = self._today()
-        if self._date != today:
-            self._date = today
-            self._totals = [0.0] * len(self._totals)
-            self._scheduled = [0.0] * len(self._scheduled)
+        if self._date != self._today():
+            self._reset_today()
 
     def _today(self) -> str:
         return dt_util.now().date().isoformat()
@@ -316,28 +324,6 @@ def is_dosing_capable(device: object) -> bool:
     return candidate is DeviceKind.DOSING_PUMP or candidate == DeviceKind.DOSING_PUMP.value
 
 
-class DosingSchedulePeriod(NamedTuple):
-    """An accepted channel program and its effective interval in Unix seconds."""
-
-    channel: int
-    start: float
-    end: float
-    record: dict[str, Any]
-
-
-def _dose_program_key(record: dict[str, Any]) -> tuple[Any, ...]:
-    """Only fields that change the schedule's estimated releases."""
-    if not record.get("active") or not record.get("mode") or not record.get("frequency"):
-        return ()
-    return (
-        record["mode"],
-        record["frequency"],
-        record.get("points"),
-        record.get("dose_per_day_ml"),
-        record.get(DOSE_INHIBITED_THROUGH),
-    )
-
-
 @dataclass
 class DosingProgrammingTracker:
     """Persisted record of one pump's channel programming.
@@ -356,10 +342,8 @@ class DosingProgrammingTracker:
     hass: HomeAssistant
     address: str
     _store: Store[dict[str, Any]] = field(init=False)
-    _channels: dict[int, dict[str, Any]] = field(init=False, default_factory=dict)
+    history: DoseHistory = field(default_factory=DoseHistory)
     _device: dict[str, Any] = field(init=False, default_factory=dict)
-    _schedule_started: dict[int, float] = field(init=False, default_factory=dict)
-    _schedule_history: list[DosingSchedulePeriod] = field(init=False, default_factory=list)
     _channel_locks: dict[int, asyncio.Lock] = field(init=False, default_factory=dict)
     _save_lock: asyncio.Lock = field(init=False, default_factory=asyncio.Lock)
 
@@ -372,54 +356,21 @@ class DosingProgrammingTracker:
             atomic_writes=True,
         )
 
-    async def async_load(self, *, legacy_pump: bool = False) -> None:
+    async def async_load(self) -> None:
         """Load recorded channel programming from Home Assistant storage."""
         stored = await self._store.async_load()
-        if isinstance(stored, dict):
-            self._channels = {int(channel): record for channel, record in stored.get("channels", {}).items()}
-            device = stored.get("device")
-            if isinstance(device, dict):
-                self._device = device
-            await self._async_load_dose_periods(stored, migrate_legacy=legacy_pump and "schedule_started" not in stored)
-
-    def _migrate_legacy_inhibition(self) -> None:
-        # Old records lack the write date. The latch may still cover the next midnight slot.
-        for record in self._channels.values():
-            if record.get("first_setting") is False and DOSE_INHIBITED_THROUGH not in record:
-                record[DOSE_INHIBITED_THROUGH] = next_dose_rollover()
-
-    async def _async_load_dose_periods(self, stored: dict[str, Any], *, migrate_legacy: bool) -> None:
-        if migrate_legacy:
-            self._migrate_legacy_inhibition()
-        now = dt_util.utcnow().timestamp()
-        cutoff = now - MAX_DOSE_CATCH_UP.total_seconds()
-        self._schedule_started = {int(channel): at for channel, at in stored.get("schedule_started", {}).items()}
-        self._schedule_history = [
-            DosingSchedulePeriod(*period) for period in stored.get("schedule_history", []) if period[2] > cutoff
-        ]
-        # Old records do not say when the program was accepted; do not infer past doses.
-        starts = {
-            channel: now
-            for channel, record in self._channels.items()
-            if channel not in self._schedule_started and _dose_program_key(record)
-        }
-        if starts or migrate_legacy:
-            self._schedule_started.update(starts)
+        if not isinstance(stored, dict):
+            return
+        device = stored.get("device")
+        if isinstance(device, dict):
+            self._device = device
+        if self.history.load(stored):
             await self._async_save()
-
-    def schedule_periods(self, start: float, end: float) -> Iterator[DosingSchedulePeriod]:
-        """Yield accepted program intervals that overlap the requested catch-up window."""
-        for period in self._schedule_history:
-            if period.end > start and period.start < end:
-                yield period
-        for channel, at in self._schedule_started.items():
-            if at < end:
-                yield DosingSchedulePeriod(channel, at, end, self._channels[channel])
 
     @property
     def channels(self) -> dict[int, dict[str, Any]]:
         """Return a copy of the recorded per-channel programming."""
-        return {channel: dict(record) for channel, record in self._channels.items()}
+        return {channel: dict(record) for channel, record in self.history.channels.items()}
 
     @property
     def device_settings(self) -> dict[str, Any]:
@@ -434,22 +385,8 @@ class DosingProgrammingTracker:
 
     async def async_record(self, channel: int, setup: dict[str, Any]) -> None:
         """Merge and retain the accepted programming even if persistence fails."""
-        previous = self._channels.get(channel, {})
-        record = {**previous, **setup}
-        program = _dose_program_key(record)
-        if _dose_program_key(previous) != program:
-            now = dt_util.utcnow().timestamp()
-            self._close_dose_period(channel, previous, now)
-            if program:
-                self._schedule_started[channel] = now
-        self._channels[channel] = record
+        self.history.update(channel, setup)
         await self._async_save()
-
-    def _close_dose_period(self, channel: int, record: dict[str, Any], now: float) -> None:
-        if (start := self._schedule_started.pop(channel, None)) is not None:
-            self._schedule_history.append(DosingSchedulePeriod(channel, start, now, record))
-        cutoff = now - MAX_DOSE_CATCH_UP.total_seconds()
-        self._schedule_history[:] = [period for period in self._schedule_history if period.end > cutoff]
 
     async def async_record_device(self, settings: dict[str, Any]) -> None:
         """Merge device-level settings into the record and persist them."""
@@ -458,22 +395,15 @@ class DosingProgrammingTracker:
 
     async def async_clear_channel(self, channel: int) -> None:
         """Drop one channel's record (app's ``resetChannel``) and persist."""
-        if (record := self._channels.pop(channel, None)) is not None:
-            self._close_dose_period(channel, record, dt_util.utcnow().timestamp())
+        self.history.update(channel, None)
         await self._async_save()
 
     async def _async_save(self) -> None:
         """Persist channels and device settings."""
         async with self._save_lock:
-            await async_write_program(
-                self._store,
-                {
-                    "channels": {str(channel): record for channel, record in self._channels.items()},
-                    "device": self._device.copy(),
-                    "schedule_started": {str(channel): at for channel, at in self._schedule_started.items()},
-                    "schedule_history": self._schedule_history.copy(),
-                },
-            )
+            snapshot = self.history.as_dict()
+            snapshot["device"] = self._device
+            await async_write_program(self._store, snapshot)
 
 
 def serialize_points(points: list[DosingWorkPoint]) -> list[dict[str, Any]]:
@@ -507,12 +437,6 @@ def deserialize_points(raw: list[dict[str, Any]]) -> list[DosingWorkPoint]:
 def _dosing_pump_spec(device: object) -> DosingPumpSpec | None:
     spec = getattr(getattr(device, "model", None), "spec", None)
     return spec if isinstance(spec, DosingPumpSpec) else None
-
-
-def next_dose_rollover() -> float:
-    """Return the last slot inhibited by a legacy daily write today."""
-    tomorrow = dt_util.now().date() + timedelta(days=1)
-    return dt_util.start_of_local_day(tomorrow).timestamp()
 
 
 def is_legacy_dosing_pump(device: object) -> bool:
@@ -583,28 +507,3 @@ def entry_stirrer_channel_count(entry: ConfigEntry) -> int:
     """Return a config entry's stirrer channel count, preferring options over data."""
     value = entry.options.get(CONF_STIRRER_CHANNEL_COUNT, entry.data.get(CONF_STIRRER_CHANNEL_COUNT))
     return normalize_stirrer_channel_count(value)
-
-
-def _coerce_total(value: object) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return 0.0
-
-
-def _coerce_total_list(values: object, pump_count: int) -> list[float]:
-    """Restore volumes, padding missing channels without discarding hidden ones."""
-    totals = [_coerce_total(value) for value in values] if isinstance(values, list) else []
-    return totals + [0.0] * (pump_count - len(totals))
-
-
-def _coerce_int_list(values: object, pump_count: int) -> list[int]:
-    """Restore integer counters, padding missing channels without discarding hidden ones."""
-    cycles: list[int] = []
-    if isinstance(values, list):
-        for value in values:
-            try:
-                cycles.append(int(round(float(value))))
-            except (TypeError, ValueError, OverflowError):
-                cycles.append(0)
-    return cycles + [0] * (pump_count - len(cycles))

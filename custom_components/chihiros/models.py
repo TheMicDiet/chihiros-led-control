@@ -55,8 +55,12 @@ class DosingChihirosData(ChihirosData):
     dosing_volumes: list[float]
     dosing_programming: DosingProgrammingTracker
     dosing_calibration: DosingCalibrationTracker
-    containers: DosingContainerTracker | None = None
     pending_writes: dict[int, PendingDosingWrite] = field(default_factory=dict)
+
+    @property
+    def containers(self) -> DosingContainerTracker:
+        """Return the container levels saved with this pump's dose totals."""
+        return self.dosing_totals.containers
 
 
 @dataclass

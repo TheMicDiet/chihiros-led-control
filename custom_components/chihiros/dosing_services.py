@@ -7,7 +7,6 @@ import logging
 import voluptuous as vol
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .container import CONTAINER_MAX_ML
@@ -71,8 +70,6 @@ def async_register_dosing_service(hass: HomeAssistant) -> None:
 
     async def async_set_container_remaining(call: ServiceCall) -> None:
         data, pump_idx = _dosing_target(hass, call)
-        if data.containers is None:
-            raise HomeAssistantError(f"{data.device.name} does not track container levels")
         await data.containers.async_set_remaining(pump_idx, float(call.data[ATTR_ML]))
         data.coordinator.async_update_listeners()
 
@@ -103,10 +100,7 @@ async def async_trigger_dose_ml(
     """Trigger a manual dose, then update local totals and broadcast to slaves."""
     manual_dose_frame = await chihiros_data.device.dose_ml(pump_idx, volume_ml, extra=extra)
     try:
-        containers = chihiros_data.containers
-        estimate_container = containers is not None and containers.uses_estimate(pump_idx, dt_util.utcnow())
-        await chihiros_data.dosing_totals.async_add_dose(pump_idx, volume_ml, estimate_container=estimate_container)
-        if estimate_container:
+        if await chihiros_data.dosing_totals.async_add_dose(pump_idx, volume_ml):
             chihiros_data.coordinator.async_update_listeners()
     except Exception as ex:  # noqa: BLE001 — the physical dose already succeeded
         _LOGGER.error(
