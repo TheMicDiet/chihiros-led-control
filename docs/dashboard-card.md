@@ -9,7 +9,7 @@ Home Assistant. The doses, times and temperatures are examples, not recommendati
 
 ## Add the card
 
-The card comes with the [Chihiros integration](../README.md#using-the-home-assistant-integration).
+The card comes with the [Chihiros integration](../README.md#home-assistant).
 It's optional and needs no separate HACS install. Add your device to the
 integration first.
 
@@ -24,6 +24,9 @@ integration first.
    this step to add another device.
 
 ### YAML alternative
+
+Existing `custom:chihiros-pump-card` configurations still work. For new
+cards, use `custom:chihiros-card` for all device types.
 
 After registering the resource, you can also add a manual card. Open
 **Settings → Devices & services → Devices**, select the device, and copy the
@@ -84,7 +87,7 @@ of sliders depends on the lamp. Fan controls appear on compatible models.
 **Schedule draft** previews the settings in Home Assistant, not a readback.
 On supported lamps, **Replace light schedule** replaces the stored program
 with one daily scene. For a short override, use **Temporary light** instead.
-See [light schedules](../README.md#light-schedules) for restore behavior and
+See [light schedules](lights.md) for restore behavior and
 acclimatization.
 
 ## Heater
@@ -111,7 +114,7 @@ time zone.
 To edit a period, open settings, switch it off, change the times, then
 switch it back on to apply them. To add or remove a period, go to
 **Settings → Devices & services → Chihiros** and select **Configure** for
-the controller. [CO₂ schedule limits](../README.md#co2-controllers-dyco2-dypco2-and-dyaprco2)
+the controller. [CO₂ schedule limits](co2.md#daily-schedules)
 apply to all enabled periods.
 
 ## Magnetic stirrer
