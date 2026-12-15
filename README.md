@@ -63,6 +63,18 @@ compatibility; see [protocol evidence and limits](docs/protocol.md).
 - Restart Home-Assistant
 - Add the Chihiros integration to your Home Assistant instance via the integrations user interface
 
+### Device card
+
+The integration includes an optional Home Assistant dashboard card for lamps,
+dosing pumps, heaters, CO₂ controllers and magnetic stirrers. No separate HACS
+install is needed. Register `/chihiros_static/chihiros-card.js` as a
+**JavaScript module** in **Settings → Dashboards → ⋮ → Resources**, reload
+the page, then add a **Chihiros** card and select a device.
+
+See the [dashboard card guide](docs/dashboard-card.md) for screenshots of all
+five views, YAML configuration and how to save a schedule. Existing
+`custom:chihiros-pump-card` configurations also work.
+
 ### Light schedules
 
 **Schedule** runs the program already stored on the lamp; switching it off
@@ -355,39 +367,6 @@ Slot-only edits skip the query and leave the latch alone.
 Supply `first_setting` in YAML (or `--first-setting` / `--not-first-setting` in
 `dosing program`) to bypass the query. If a write may have reached the pump
 before failing, check its schedule before retrying.
-
-#### Device card
-
-The integration includes an optional dashboard card. No separate HACS install
-is needed. To enable it, open **Settings → Dashboards → ⋮ → Resources**,
-choose **Add resource**, and add `/chihiros_static/chihiros-card.js` as a
-**JavaScript module**. Enable Advanced Mode in your profile if **Resources**
-is hidden. Reload the page, then add **Chihiros** from the card picker and
-select a device, or use YAML:
-
-```yaml
-type: custom:chihiros-card # custom:chihiros-pump-card works too
-device: <device id of a pump, lamp, heater, CO2 controller, or stirrer>
-title: Aquarium dosing # optional, default: the device name
-colors: ["#0d9488", "#7c3aed"] # optional, a pump's channel colors
-```
-
-The card follows the device it shows; each view has a settings view behind
-its settings button, with only the settings that apply:
-
-- **Dosing pump**: container level, days left, liquid name, saved schedule
-  type, and controls for dosing, refilling, and editing a schedule draft
-  with one toggle per weekday.
-- **Lamp**: power and brightness per colour channel, Auto Mode, a schedule
-  draft preview, temporary light, and acclimatization where supported.
-- **Heater**: water temperature, target with − / +, heating power, alarms,
-  mode selection, and a scene draft preview with an explicit save action.
-- **CO2 controller**: scheduled on/off status and the next change, with
-  switches and times for the configured windows. Add or remove windows
-  through the integration's **Configure** dialog.
-- **Magnetic stirrer**: per-channel switch, speed, and pre-run time.
-
-Texts are Hungarian or English, following the user's language.
 
 #### Scheduling a legacy dosing pump
 
