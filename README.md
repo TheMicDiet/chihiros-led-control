@@ -13,11 +13,6 @@ See the [model list and compatibility notes](docs/supported-devices.md), or open
 - [Heaters](docs/heaters.md) — temperature, power and alarms
 - [CO₂ controllers](docs/co2.md) — daily on/off periods
 
-> [!WARNING]
-> **Upgrading a DYDOSE-8 previously programmed by Home Assistant or the CLI?**
-> Disable its channels before connecting. Old schedules can run on the wrong days.
-> Follow the [pump upgrade instructions](docs/dosing-pumps.md#scheduling-a-legacy-dosing-pump).
-
 ## Home Assistant
 
 [![Open Chihiros in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=themicdiet&repository=chihiros-led-control&category=Integration)
