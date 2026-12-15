@@ -24,7 +24,7 @@ export type ServiceData = Record<string, string | number | readonly number[]>;
 export interface HomeAssistant {
   readonly states: Readonly<Record<string, EntityState | undefined>>;
   readonly language?: string;
-  readonly locale?: { readonly language?: string };
+  readonly locale?: { readonly language?: string; readonly number_format?: string };
   readonly config?: { readonly time_zone?: string };
   callWS<T>(message: { type: "chihiros/device_entities"; device_id: string }): Promise<T>;
   callService(domain: string, service: string, data: ServiceData): Promise<unknown>;

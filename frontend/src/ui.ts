@@ -6,7 +6,6 @@ import type { Messages } from "./strings";
 export interface Segment {
   start: number;
   end: number;
-  label?: string;
   title?: string;
   opacity?: number;
 }
@@ -29,12 +28,15 @@ export interface View {
   available(id: EntityId): boolean;
   field(label: string, id: EntityId, kind: "text" | "time" | "number", options?: FieldOptions): TemplateResult;
   switchControl(label: string, id: EntityId, sub?: string): TemplateResult | typeof nothing;
-  pressButton(label: string, id: EntityId): TemplateResult | typeof nothing;
+  pressButton(label: string, id: EntityId, pausedId?: EntityId): TemplateResult | typeof nothing;
+  doseButton(id: EntityId, volumeId: EntityId, name: string): TemplateResult;
+  feedback(id: EntityId): TemplateResult | typeof nothing;
   options(id: EntityId, cls: "seg" | "chips"): TemplateResult;
   selectOption(id: EntityId, option: string): void;
-  head(sub: string, available: boolean): TemplateResult;
+  fmt(value: unknown, digits?: number): string;
+  head(sub: string, available: boolean, control?: TemplateResult): TemplateResult;
   settingsHead(heading?: string, sub?: string): TemplateResult;
-  settingsButton(): TemplateResult;
+  switchButton(label: string, on: boolean, disabled: boolean, onClick: () => void): TemplateResult;
   timeline(segments: readonly Segment[], color: string): TemplateResult;
   toggle(id: EntityId): void;
   press(id: EntityId): void;
@@ -52,11 +54,6 @@ export interface View {
 export function num(value: unknown): number | null {
   const parsed = typeof value === "number" ? value : typeof value === "string" ? Number.parseFloat(value) : NaN;
   return Number.isFinite(parsed) ? parsed : null;
-}
-
-export function fmt(value: unknown, digits = 1): string {
-  const n = num(value);
-  return n === null ? "–" : String(Math.round(n * 10 ** digits) / 10 ** digits).replace(".", ",");
 }
 
 export const hhmm = (value: string | null | undefined): string => value && value.length >= 5 ? value.slice(0, 5) : "";

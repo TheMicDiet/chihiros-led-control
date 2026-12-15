@@ -28,7 +28,20 @@ interface SelectEdit {
   ackTimer?: number;
 }
 
+interface ActionStatus {
+  pending: boolean;
+  message?: string;
+  failed?: boolean;
+}
+
 const STEP_DELAY = 1200;
+const NUMBER_LOCALES: Readonly<Record<string, string>> = {
+  comma_decimal: "en-US",
+  decimal_comma: "de-DE",
+  quote_decimal: "de-CH",
+  space_comma: "fr-FR",
+  none: "en-US",
+};
 
 class ChihirosCard extends LitElement implements View {
   static styles = styles;
@@ -55,6 +68,8 @@ class ChihirosCard extends LitElement implements View {
   private settings = false;
   private pumpChannel: number | null = null;
   private timeFormat?: Intl.DateTimeFormat;
+  private readonly numberFormats = new Map<number, Intl.NumberFormat>();
+  private readonly actions = new Map<string, ActionStatus>();
   private clock?: number;
   private stepTimer?: number;
   private stepId?: string;
@@ -88,6 +103,7 @@ class ChihirosCard extends LitElement implements View {
       this.pumpChannel = null;
       this.fieldFocus = undefined;
       this.fieldEdits.clear();
+      this.actions.clear();
       this.numberEdits.clear();
       this.lightEdits.clear();
       for (const edit of this.selectEdits.values()) window.clearTimeout(edit.ackTimer);
@@ -112,7 +128,9 @@ class ChihirosCard extends LitElement implements View {
       if (edit.ackTimer !== undefined && home.states[id]?.state === edit.value) this.finishSelect(id, edit);
     }
     this.loadLayout();
-    if (!previous || zoneChanged || languageChanged || this.tracked.some((id) => previous.states[id] !== home.states[id])) {
+    const formatChanged = languageChanged || previous?.locale?.number_format !== home.locale?.number_format;
+    if (formatChanged) this.numberFormats.clear();
+    if (!previous || zoneChanged || formatChanged || this.tracked.some((id) => previous.states[id] !== home.states[id])) {
       this.requestUpdate();
     }
   }
@@ -227,10 +245,30 @@ class ChihirosCard extends LitElement implements View {
     this.requestUpdate();
   }
 
-  head(sub: string, available: boolean): TemplateResult {
+  fmt(value: unknown, digits = 1): string {
+    const n = num(value);
+    if (n === null) return "–";
+    let formatter = this.numberFormats.get(digits);
+    if (!formatter) {
+      const format = this.home?.locale?.number_format;
+      const language = this.home?.locale?.language || this.home?.language;
+      const locale = format === "system" ? undefined : NUMBER_LOCALES[format ?? "language"] ?? language;
+      formatter = new Intl.NumberFormat(locale, { maximumFractionDigits: digits, useGrouping: format !== "none" });
+      this.numberFormats.set(digits, formatter);
+    }
+    return formatter.format(n);
+  }
+
+  head(sub: string, available: boolean, control?: TemplateResult): TemplateResult {
     return html`<header class="head">
-      <div><h2>${this.heading}</h2><p class="sub">${sub}</p></div>
-      <span class="chip ${available ? "ok" : "off"}"><i></i>${available ? this.t.available : this.t.unavailable}</span>
+      <div class="grow"><h2>${this.heading}</h2>
+        ${available ? (sub ? html`<p class="sub">${sub}</p>` : nothing)
+          : html`<p class="offline" role="status">${this.t.unavailable}</p>`}
+      </div>
+      ${this.layout?.kind === "pump" ? nothing : html`
+        <button class="icon tune" aria-label=${this.t.settingsOf} title=${this.t.settingsOf}
+          @click=${() => this.open()}>${icon("tune")}</button>`}
+      ${control}
     </header>`;
   }
 
@@ -239,10 +277,6 @@ class ChihirosCard extends LitElement implements View {
       <button class="icon" aria-label=${this.t.back} @click=${this.back}>${icon("back")}</button>
       <div class="grow"><h2>${heading}</h2><p class="sub">${sub}</p></div>
     </header>`;
-  }
-
-  settingsButton(): TemplateResult {
-    return html`<button @click=${() => this.open()}>${icon("tune")} ${this.t.settingsOf}</button>`;
   }
 
   field(label: string, id: EntityId, kind: "text" | "time" | "number", options: FieldOptions = {}): TemplateResult {
@@ -281,6 +315,7 @@ class ChihirosCard extends LitElement implements View {
     if (!id || !value || !input.validity.valid || (this.fieldFocus?.input === input && this.fieldFocus.original === value)) return;
     const data: ServiceData = input.type === "time"
       ? { time: `${value}:00` } : { value: input.type === "number" ? input.valueAsNumber : value };
+    this.clearSaved();
     this.fieldEdits.set(id, value);
     if (this.fieldFocus?.input === input) this.fieldFocus.original = value;
     void this.call(input.type, "set_value", id, data).then(() => {
@@ -289,19 +324,70 @@ class ChihirosCard extends LitElement implements View {
     });
   }
 
+  switchButton(label: string, on: boolean, disabled: boolean, onClick: () => void): TemplateResult {
+    return html`<button class="switch" role="switch" aria-checked=${on} aria-label=${label}
+      ?disabled=${disabled} @click=${onClick}><i></i></button>`;
+  }
+
   switchControl(label: string, id: EntityId, sub?: string): TemplateResult | typeof nothing {
     if (!id) return nothing;
     const on = this.value(id) === "on";
     return html`<div class="switchrow">
       <div class="grow"><strong>${label}</strong>${sub ? html`<span>${sub}</span>` : nothing}</div>
-      <button class="switch ${on ? "on" : ""}" role="switch" aria-checked=${on} aria-label=${label}
-        ?disabled=${!this.available(id)} @click=${() => this.toggle(id)}><i></i></button>
+      ${this.switchButton(label, on, !this.available(id), () => this.toggle(id))}
     </div>`;
   }
 
-  pressButton(label: string, id: EntityId): TemplateResult | typeof nothing {
+  private clearSaved(): void {
+    for (const [id, status] of this.actions) {
+      if (!status.pending && !status.failed) this.actions.delete(id);
+    }
+  }
+
+  feedback(id: EntityId): TemplateResult | typeof nothing {
+    const status = id && this.actions.get(id);
+    if (!status || !status.message) return nothing;
+    return html`<p class=${status.failed ? "warn" : "note"} role=${status.failed ? "alert" : "status"}>${status.message}</p>`;
+  }
+
+  private async sendAction(id: string, success: () => string, failure: string): Promise<void> {
+    if (this.actions.get(id)?.pending) return;
+    const status: ActionStatus = { pending: true };
+    this.actions.set(id, status);
+    this.requestUpdate();
+    const ok = await this.call("button", "press", id);
+    if (this.actions.get(id) !== status) return;
+    status.pending = false;
+    status.failed = !ok;
+    status.message = ok ? success() : failure;
+    this.requestUpdate();
+    if (ok) window.setTimeout(() => {
+      if (this.actions.get(id) === status) {
+        this.actions.delete(id);
+        this.requestUpdate();
+      }
+    }, 6000);
+  }
+
+  pressButton(label: string, id: EntityId, pausedId?: EntityId): TemplateResult | typeof nothing {
     if (!id) return nothing;
-    return html`<div class="actions"><button ?disabled=${!this.available(id)} @click=${() => this.press(id)}>${label}</button></div>`;
+    const pending = this.actions.get(id)?.pending;
+    return html`<div class="actions"><button class="primary" ?disabled=${pending || !this.available(id)}
+      @click=${() => this.sendAction(id, () => this.value(pausedId) === "off" ? this.t.savedPaused : this.t.scheduleSaved,
+        this.t.saveFailed)}>${pending ? this.t.saving : label}</button></div>
+      ${this.feedback(id)}`;
+  }
+
+  doseButton(id: EntityId, volumeId: EntityId, name: string): TemplateResult {
+    const amount = num(this.value(volumeId));
+    const ml = this.fmt(amount, 2);
+    const pending = id && this.actions.get(id)?.pending;
+    return html`<button ?disabled=${pending || !this.available(id) || amount === null || amount <= 0}
+      @click=${() => {
+        if (id && !this.actions.get(id)?.pending && window.confirm(this.t.doseConfirm(name, ml))) {
+          void this.sendAction(id, () => this.t.doseSent(ml), this.t.doseFailed);
+        }
+      }}>${pending ? this.t.sendingDose : this.t.doseNow(ml)}</button>`;
   }
 
   options(id: EntityId, cls: "seg" | "chips"): TemplateResult {
@@ -316,6 +402,7 @@ class ChihirosCard extends LitElement implements View {
 
   selectOption(id: EntityId, option: string): void {
     if (!id || !this.available(id) || this.value(id) === option) return;
+    this.clearSaved();
     window.clearTimeout(this.selectEdits.get(id)?.ackTimer);
     const edit: SelectEdit = { value: option };
     this.selectEdits.set(id, edit);
@@ -340,22 +427,26 @@ class ChihirosCard extends LitElement implements View {
 
   timeline(segments: readonly Segment[], color: string): TemplateResult {
     const pieces: TemplateResult[] = [];
-    for (const { start, end, label, opacity = 1 } of segments) {
+    for (const { start, end, opacity = 1 } of segments) {
       for (const [a, b] of end > start ? [[start, end]] : [[start, 1440], [0, end]]) {
         if (b <= a) continue;
         pieces.push(html`<span class="seg-on"
-          style="left:${a / 14.4}%;width:${(b - a) / 14.4}%;background:${color};opacity:${opacity}">
-          ${b - a >= 150 ? label : nothing}</span>`);
+          style="left:${a / 14.4}%;width:${(b - a) / 14.4}%;background:${color};opacity:${opacity}"></span>`);
       }
     }
-    return html`<div class="timeline" role="img" aria-label=${segments.map((s) => s.title || s.label).filter(Boolean).join(", ")}>
-      <div class="bar">${pieces}<i class="now" style="left:${this.minuteOfDay / 14.4}%"></i></div>
+    const minute = this.minuteOfDay;
+    const now = `${this.t.now} ${Math.floor(minute / 60)}:${String(minute % 60).padStart(2, "0")}`;
+    const summary = [...segments.map((s) => s.title), now].filter(Boolean).join(", ");
+    return html`<div class="timeline" role="img" aria-label=${summary}>
+      <i class="now" style="left:${minute / 14.4}%" title=${now}></i>
+      <div class="bar">${pieces}</div>
       <div class="hours"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
     </div>`;
   }
 
   toggle(id: EntityId): void {
     if (!id || !this.available(id)) return;
+    this.clearSaved();
     void this.call(id.split(".", 1)[0], this.value(id) === "on" ? "turn_off" : "turn_on", id);
   }
 
