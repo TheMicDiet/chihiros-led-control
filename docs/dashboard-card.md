@@ -9,9 +9,8 @@ Home Assistant. The doses, times and temperatures are examples, not recommendati
 
 ## Add the card
 
-The card comes with the [Chihiros integration](../README.md#home-assistant).
-It's optional and needs no separate HACS install. Add your device to the
-integration first.
+The optional card comes with the [Chihiros integration](../README.md#home-assistant).
+No separate Marketplace download is needed. Add your device to the integration first.
 
 1. As an administrator, open **Settings → Dashboards → ⋮ → Resources**.
    If **Resources** is hidden, enable **Advanced Mode** in your profile.

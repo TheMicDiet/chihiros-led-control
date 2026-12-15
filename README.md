@@ -14,20 +14,24 @@ Control Chihiros aquarium equipment over Bluetooth Low Energy with [Home Assista
 
 ## Home Assistant
 
-[![Open Chihiros in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=themicdiet&repository=chihiros-led-control&category=Integration)
+<!-- ha-marketplace:exclude-start -->
 
-1. Download **Chihiros** in HACS and restart Home Assistant.
-2. Open **Settings → Devices & services → Add integration**.
-3. Search for **Chihiros** and select your device.
+[![Open Chihiros in the Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=TheMicDiet&repository=chihiros-led-control&category=integration)
+
+On **Home Assistant 2026.11 or later**, use the button above or go to **Settings → Marketplace → Add from link** and enter `TheMicDiet/chihiros-led-control`. Connect GitHub if prompted, then select **Add** and **Install**.
 
 <details>
-<summary>Custom HACS repository or manual installation</summary>
+<summary>Older Home Assistant versions or manual installation</summary>
 
-**Custom HACS repository:** Add `https://github.com/TheMicDiet/chihiros-led-control` as an **Integration**, then follow the steps above.
+**Home Assistant 2026.10 or earlier:** [Open this repository in HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=TheMicDiet&repository=chihiros-led-control&category=integration), download **Chihiros** and restart Home Assistant.
 
-**Without HACS:** Copy [`custom_components/chihiros`](custom_components/chihiros) into your Home Assistant `config/custom_components/` folder. Restart Home Assistant and continue from step 2.
+**Manual installation:** Copy [`custom_components/chihiros`](custom_components/chihiros) into your Home Assistant `config/custom_components/` folder and restart Home Assistant.
 
 </details>
+
+<!-- ha-marketplace:exclude-end -->
+
+After installation, restart if prompted and select your device. If setup doesn’t open automatically, go to **Settings → Devices & services → Add integration → Chihiros**.
 
 The integration includes an optional dashboard card.
 [See screenshots and add the card](docs/dashboard-card.md).
