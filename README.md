@@ -33,8 +33,11 @@ On **Home Assistant 2026.11 or later**, use the button above or go to **Settings
 
 After installation, restart if prompted and select your device. If setup doesn’t open automatically, go to **Settings → Devices & services → Add integration → Chihiros**.
 
-The integration includes an optional dashboard card.
-[See screenshots and add the card](docs/dashboard-card.md).
+### Dashboard preview
+
+The optional [Chihiros dashboard card](docs/dashboard-card.md) comes with the integration. Here’s how it looks in Home Assistant with simulated devices.
+
+[![Home Assistant dashboard with a dosing pump, two lights, fan controls, a heater, a CO₂ controller and a magnetic stirrer](docs/images/dashboard/overview.png)](docs/dashboard-card.md)
 
 ## Command line
 
