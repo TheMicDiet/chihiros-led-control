@@ -22,6 +22,7 @@ SERVICE_SET_CONTAINER_REMAINING = "set_container_remaining"
 ATTR_ML = "ml"
 ATTR_PUMP = "pump"
 
+
 def _finite_float(value: float) -> float:
     """Reject NaN and infinite floats before range validation or storage."""
     if not math.isfinite(value):
