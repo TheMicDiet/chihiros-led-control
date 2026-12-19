@@ -1,5 +1,29 @@
 {
   "services": {
+    "set_co2_schedule": {
+      "name": "Set CO2 schedule",
+      "description": "Replace daily CO2 periods only if the saved schedule still matches the expected periods.",
+      "fields": {
+        "device_id": {
+          "name": "Device",
+          "description": "Chihiros device."
+        },
+        "entry_id": {
+          "name": "Config entry ID"
+        },
+        "address": {
+          "name": "Bluetooth address"
+        },
+        "expected": {
+          "name": "Expected schedule",
+          "description": "Current rows, including their IDs, times and enabled states."
+        },
+        "periods": {
+          "name": "Periods",
+          "description": "Up to five replacement rows. Omit row_id for new rows."
+        }
+      }
+    },
     "update_light_draft": {
       "name": "Update light schedule draft",
       "description": "Replace the local light schedule draft without writing to the device.",

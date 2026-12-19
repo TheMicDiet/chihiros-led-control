@@ -4,14 +4,19 @@
 
 ## Daily schedules
 
-To create or delete a daily window, open **Settings → Devices & services**,
+The [dashboard card](dashboard-card.md#co2-controller) lets you add, remove
+and edit daily windows together without first disabling them. Confirm
+**Save schedule** to apply the changes. **Resend schedule** sends the saved
+active windows again if the controller lost its program.
+
+To manage windows without the card, open **Settings → Devices & services**,
 find the controller under **Chihiros**, and select **Configure → Add
 schedule** or **Remove schedule**. Each window has its own switch, **Start
 Time**, and **End Time**. The first window keeps its existing entity IDs.
 New windows start disabled.
 
 - The switch enables or disables its window without forgetting the times.
-- Like My Chihiros, turn a window off before editing its times, then turn it
+- When editing individual time entities, turn a window off first, then turn it
   back on to apply them. Edits made while it is off only save the times.
 - Windows repeat every day, with no names or weekday selection. You can
   configure up to five windows per controller, including disabled ones.
@@ -50,6 +55,29 @@ them when it writes a schedule. If the controller loses its schedule and
 Home Assistant does not replay it, call `switch.turn_on` on any enabled
 schedule switch to resend all enabled windows. Close the vendor app if it
 is holding the Bluetooth connection.
+
+## Replace the whole schedule
+
+`chihiros.set_co2_schedule` checks `expected` against all periods currently
+saved in Home Assistant, including disabled ones. A stale list is rejected.
+Use the schedule switch's `on_time` and `off_time` attributes, its enabled
+state and its period number (`row_id`). Keep that ID in `periods` to update
+the same entities. Omit the ID to add a period. Leaving an existing ID out
+removes its entities; `periods: []` removes them all.
+
+```yaml
+action: chihiros.set_co2_schedule
+data:
+  address: "AA:BB:CC:DD:EE:FF"
+  expected:
+    - {row_id: 1, start: "09:00", end: "17:00", enabled: true}
+  periods:
+    - {row_id: 1, start: "08:00", end: "12:00", enabled: true}
+    - {start: "15:00", end: "20:00", enabled: true}
+```
+
+Changing only disabled periods is local. Sending an unchanged list with
+enabled periods deliberately resends the active program.
 
 ## Automation example
 

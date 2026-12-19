@@ -1459,6 +1459,258 @@ async def test_co2_manage_multiple_schedule_rows(ha: HomeAssistant, proxy: Perip
     assert _payloads(ble, 22) == ["09 00 6f", "0b 00 6f", "0d 00 64", "0e 00 00"]
 
 
+async def _replace_co2(ha: HomeAssistant, entry: ConfigEntry, expected: list[dict], periods: list[dict]) -> None:
+    await _call(ha, DOMAIN, "set_co2_schedule", entry_id=entry.entry_id, expected=expected, periods=periods)
+
+
+def _co2_row(row_id: int, start: str, end: str, enabled: bool) -> dict:
+    return {"row_id": row_id, "start": start, "end": end, "enabled": enabled}
+
+
+async def test_co2_service_replaces_active_rows_and_preserves_ids(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Replace active windows once, retaining entity identities and monotonic row IDs."""
+    ble = ScriptedResponder()
+    proxy.advertise(CO2, "DYPCO2-test", ble)
+    entry = await _add_device(ha, CO2)
+    first = _entity(ha, entry, "switch", "co2_schedule")
+    await _call(ha, "switch", "turn_on", entity_id=first)
+    original = _co2_row(1, "09:00", "17:00", True)
+    edited = _co2_row(1, "10:00", "12:00", True)
+    second = _co2_row(2, "14:00", "16:00", True)
+    ble.writes.clear()
+
+    await _replace_co2(ha, entry, [original], [edited, {k: v for k, v in second.items() if k != "row_id"}])
+    assert _payloads(ble, 5) == ["07 ff ff"]
+    assert _payloads(ble, 22) == ["09 00 6f", "11 00 6f", "0a 00 64", "0c 00 00", "0e 00 64", "10 00 00"]
+    assert _entity(ha, entry, "switch", "co2_schedule") == first
+    second_switch = _entity(ha, entry, "switch", "co2_schedule_2")
+    assert ha.states.is_state(first, "on")
+    assert ha.states.is_state(second_switch, "on")
+    assert ha.states.is_state(_entity(ha, entry, "time", "co2_start"), "10:00:00")
+
+    store = Store(ha, 1, f"{DOMAIN}.co2_schedule.{entry.entry_id}", atomic_writes=True)
+    saved = await store.async_load()
+    assert saved["rows"] == {
+        "1": {"start": "10:00", "end": "12:00", "enabled": True},
+        "2": {"start": "14:00", "end": "16:00", "enabled": True},
+    }
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert _entity(ha, entry, "switch", "co2_schedule") == first
+    assert _entity(ha, entry, "switch", "co2_schedule_2") == second_switch
+    assert ha.states.is_state(first, "on")
+    assert ha.states.is_state(second_switch, "on")
+
+    ble.writes.clear()
+    await _replace_co2(ha, entry, [second, edited], [second])
+    assert ha.states.get(first) is None
+    assert _entity(ha, entry, "switch", "co2_schedule_2") == second_switch
+    assert _payloads(ble, 5) == ["07 ff ff"]
+    assert "0a 00 6f" in _payloads(ble, 22)
+    assert "0c 00 6f" in _payloads(ble, 22)
+
+    ble.writes.clear()
+    third = _co2_row(3, "18:00", "19:00", False)
+    await _replace_co2(ha, entry, [second], [second, {k: v for k, v in third.items() if k != "row_id"}])
+    assert ble.writes == []
+    third_switch = _entity(ha, entry, "switch", "co2_schedule_3")
+    assert ha.states.is_state(third_switch, "off")
+    assert set((await store.async_load())["rows"]) == {"2", "3"}
+
+    await _replace_co2(ha, entry, [third, second], [])
+    assert _payloads(ble, 5) == ["07 ff ff"]
+    assert "0e 00 6f" in _payloads(ble, 22)
+    assert "10 00 6f" in _payloads(ble, 22)
+    assert ha.states.get(second_switch) is None
+    assert ha.states.get(third_switch) is None
+    assert (await store.async_load())["rows"] == {}
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert (await store.async_load())["rows"] == {}
+    ble.writes.clear()
+    await _replace_co2(ha, entry, [], [{"start": "08:00", "end": "09:00", "enabled": False}])
+    assert ble.writes == []
+    assert ha.states.is_state(_entity(ha, entry, "switch", "co2_schedule_4"), "off")
+
+
+async def test_co2_service_stages_disabled_rows_without_ble(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Disabled edits, including overlap with active windows, only change local state."""
+    ble = ScriptedResponder()
+    proxy.advertise(CO2, "DYPCO2-test", ble)
+    entry = await _add_device(ha, CO2)
+    first = _entity(ha, entry, "switch", "co2_schedule")
+    await _call(ha, "switch", "turn_on", entity_id=first)
+    active = _co2_row(1, "09:00", "17:00", True)
+    draft = _co2_row(2, "10:00", "11:00", False)
+    ble.writes.clear()
+    await _replace_co2(ha, entry, [active], [active])
+    assert _payloads(ble, 5) == ["07 ff ff"]
+    assert _payloads(ble, 22) == ["09 00 64", "11 00 00"]
+    ble.writes.clear()
+    await _replace_co2(ha, entry, [active], [active, {"start": "10:00", "end": "11:00", "enabled": False}])
+    changed = _co2_row(2, "12:00", "13:00", False)
+    await _replace_co2(ha, entry, [draft, active], [changed, active])
+    assert ble.writes == []
+    assert ha.states.is_state(_entity(ha, entry, "time", "co2_start_2"), "12:00:00")
+    assert ha.states.is_state(_entity(ha, entry, "switch", "co2_schedule_2"), "off")
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert ha.states.is_state(_entity(ha, entry, "time", "co2_start_2"), "12:00:00")
+    assert ha.states.is_state(first, "on")
+
+
+@pytest.mark.parametrize(
+    "periods",
+    [
+        [_co2_row(1, "09:00", "12:00", True), {"start": "11:00", "end": "13:00", "enabled": True}],
+        [_co2_row(1, "09:00", "12:00", True), {"start": "12:00", "end": "13:00", "enabled": True}],
+        [_co2_row(1, "09:00", "09:00", False)],
+        [_co2_row(1, "21:00", "02:00", False)],
+        [_co2_row(1, "24:00", "25:00", False)],
+        [_co2_row(1, "09:00", "17:00", False)] + [{"start": "10:00", "end": "11:00", "enabled": False}] * 5,
+        [_co2_row(99, "09:00", "17:00", False)],
+        [_co2_row(1, "09:00", "17:00", False), _co2_row(1, "18:00", "19:00", False)],
+    ],
+    ids=["overlap", "shared-endpoint", "equal", "overnight", "invalid-time", "six-rows", "unknown-id", "duplicate-id"],
+)
+async def test_co2_service_rejects_invalid_replacements(
+    ha: HomeAssistant, proxy: PeripheralProxy, periods: list[dict]
+) -> None:
+    """Reject invalid desired rows without altering entities or contacting the controller."""
+    ble = ScriptedResponder()
+    proxy.advertise(CO2, "DYPCO2-test", ble)
+    entry = await _add_device(ha, CO2)
+    start = _entity(ha, entry, "time", "co2_start")
+    before = ha.states.get(start)
+    ble.writes.clear()
+    with pytest.raises((HomeAssistantError, vol.Invalid)):
+        await _replace_co2(ha, entry, [_co2_row(1, "09:00", "17:00", False)], periods)
+    assert ble.writes == []
+    assert ha.states.get(start) == before
+
+
+@pytest.mark.parametrize(
+    "expected",
+    [
+        [],
+        [_co2_row(1, "09:01", "17:00", False)],
+        [_co2_row(1, "09:00", "17:00", True)],
+        [_co2_row(2, "09:00", "17:00", False)],
+        [_co2_row(1, "09:00", "17:00", False)] * 2,
+    ],
+    ids=["missing", "time", "enabled", "id", "duplicate"],
+)
+async def test_co2_service_rejects_stale_expected(
+    ha: HomeAssistant, proxy: PeripheralProxy, expected: list[dict]
+) -> None:
+    """Compare the complete expected snapshot before saving or sending anything."""
+    ble = ScriptedResponder()
+    proxy.advertise(CO2, "DYPCO2-test", ble)
+    entry = await _add_device(ha, CO2)
+    start = _entity(ha, entry, "time", "co2_start")
+    before = ha.states.get(start)
+    ble.writes.clear()
+    with pytest.raises((HomeAssistantError, vol.Invalid)):
+        await _replace_co2(ha, entry, expected, [_co2_row(1, "10:00", "11:00", True)])
+    assert ble.writes == []
+    assert ha.states.get(start) == before
+
+
+async def test_co2_service_storage_failure_preserves_active_schedule(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """A failed journal save cannot touch the controller or publish an edit."""
+    ble = ScriptedResponder()
+    proxy.advertise(CO2, "DYPCO2-test", ble)
+    entry = await _add_device(ha, CO2)
+    first = _entity(ha, entry, "switch", "co2_schedule")
+    start = _entity(ha, entry, "time", "co2_start")
+    await _call(ha, "switch", "turn_on", entity_id=first)
+    path = Path(ha.config.path(".storage", f"{DOMAIN}.co2_schedule.{entry.entry_id}"))
+    backup = path.with_suffix(".backup")
+    path.rename(backup)
+    path.mkdir()
+    ble.writes.clear()
+    try:
+        with pytest.raises(HomeAssistantError):
+            await _replace_co2(ha, entry, [_co2_row(1, "09:00", "17:00", True)], [_co2_row(1, "10:00", "12:00", True)])
+        assert ble.writes == []
+        assert ha.states.is_state(first, "on")
+        assert ha.states.is_state(start, "09:00:00")
+    finally:
+        path.rmdir()
+        backup.rename(path)
+
+
+async def test_co2_service_interrupted_replace_recovers_all_windows(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """An uncertain replace blocks further edits until every old and attempted window is cleared."""
+    ble = ScriptedResponder()
+    proxy.advertise(CO2, "DYPCO2-test", ble)
+    entry = await _add_device(ha, CO2)
+    first = _entity(ha, entry, "switch", "co2_schedule")
+    await _call(ha, "switch", "turn_on", entity_id=first)
+    old = _co2_row(1, "09:00", "17:00", True)
+    changed = _co2_row(1, "10:00", "12:00", True)
+    clear_available = False
+    interrupted = False
+
+    def fail_second(_frame: bytes) -> list[bytes]:
+        nonlocal interrupted
+        interrupted = True
+        raise BleakError("interrupted replacement")
+
+    def clear_old(_frame: bytes) -> list[bytes]:
+        if interrupted and not clear_available:
+            raise BleakError("cleanup unavailable")
+        return []
+
+    ble.expect(90, 22, [14, 0, 0x64], respond=fail_second)
+    ble.expect(90, 22, [9, 0, 0x6F], respond=clear_old)
+    ble.writes.clear()
+    with pytest.raises(HomeAssistantError):
+        await _replace_co2(ha, entry, [old], [changed, {"start": "14:00", "end": "16:00", "enabled": True}])
+    store = Store(ha, 1, f"{DOMAIN}.co2_schedule.{entry.entry_id}", atomic_writes=True)
+    saved = await store.async_load()
+    assert {tuple(window) for window in saved["pending_clear"]} == {
+        ("09:00", "17:00"),
+        ("10:00", "12:00"),
+        ("14:00", "16:00"),
+    }
+    assert ha.states.is_state(first, "unknown")
+    ble.writes.clear()
+    with pytest.raises((HomeAssistantError, vol.Invalid)):
+        await _replace_co2(ha, entry, [_co2_row(1, "09:00", "17:00", False)], [])
+    assert ble.writes == []
+    assert (await store.async_load())["pending_clear"] == saved["pending_clear"]
+
+    clear_available = True
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert set(_payloads(ble, 1)) == {"09 00 11 00 00", "0a 00 0c 00 00", "0e 00 10 00 00"}
+    assert (await store.async_load())["pending_clear"] is None
+    assert ha.states.is_state(first, "off")
+
+
+async def test_co2_service_accepts_legacy_excess_in_expected(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """A legacy six-row snapshot can be reduced to the current five-row limit."""
+    ble = ScriptedResponder()
+    proxy.advertise(CO2, "DYPCO2-test", ble)
+    entry = await _add_device(ha, CO2)
+    rows = [_co2_row(i, f"{i:02}:00", f"{i:02}:30", False) for i in range(1, 7)]
+    store = Store(ha, 1, f"{DOMAIN}.co2_schedule.{entry.entry_id}", atomic_writes=True)
+    await store.async_save(
+        {
+            "rows": {str(row["row_id"]): {k: v for k, v in row.items() if k != "row_id"} for row in rows},
+            "next_row": 7,
+            "pending_clear": None,
+        }
+    )
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    ble.writes.clear()
+    await _replace_co2(ha, entry, list(reversed(rows)), rows[:5])
+    assert ble.writes == []
+    assert set((await store.async_load())["rows"]) == {"1", "2", "3", "4", "5"}
+
+
 @pytest.mark.parametrize(("prefix", "replays"), [("DYPCO2", True), ("DYCO2", False)])
 async def test_co2_resync_on_return_of_availability(
     ha: HomeAssistant, proxy: PeripheralProxy, prefix: str, replays: bool

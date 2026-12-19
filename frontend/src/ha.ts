@@ -63,7 +63,14 @@ export interface EntityState {
   };
 }
 
-export type ServiceData = Record<string, string | number | readonly number[] | readonly LightPeriod[]>;
+export interface Co2Period {
+  readonly row_id?: number;
+  readonly start: string;
+  readonly end: string;
+  readonly enabled: boolean;
+}
+
+export type ServiceData = Record<string, string | number | readonly number[] | readonly LightPeriod[] | readonly Co2Period[]>;
 
 export interface HomeAssistant {
   readonly states: Readonly<Record<string, EntityState | undefined>>;

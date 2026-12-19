@@ -261,6 +261,69 @@ class Co2Schedule:
                 rows, next_row=row_id + 1, after_save=lambda: self._async_notify_new_row(row_id)
             )
 
+    def _check_snapshot(self, expected: Mapping[int, Co2ScheduleRow]) -> None:
+        self._check_open()
+        if self._pending_clear is not None:
+            raise HomeAssistantError("The CO2 schedule is awaiting recovery; try again after it is cleared")
+        current = {
+            row_id: Co2ScheduleRow(
+                datetime.time(row.start.hour, row.start.minute),
+                datetime.time(row.end.hour, row.end.minute),
+                bool(row.enabled),
+            )
+            for row_id, row in self._rows.items()
+        }
+        if current != expected:
+            raise HomeAssistantError("The CO2 schedule has changed; reload it before saving")
+
+    def _replacement_rows(
+        self, periods: list[tuple[int | None, Co2ScheduleRow]]
+    ) -> tuple[dict[int, Co2ScheduleRow], int]:
+        rows: dict[int, Co2ScheduleRow] = {}
+        next_row = self._next_row
+        for row_id, row in periods:
+            self._validate_times(*row.window)
+            if row_id is None:
+                row_id = next_row
+                next_row += 1
+            elif row_id not in self._rows:
+                raise HomeAssistantError("The CO2 schedule contains an unknown row")
+            rows[row_id] = row
+        if len(rows) != len(periods):
+            raise HomeAssistantError("The CO2 schedule contains a duplicate row")
+        return rows, next_row
+
+    @callback
+    def _async_sync_entities(self, removed: set[int], added: set[int]) -> None:
+        for row_id in removed:
+            self._async_remove_row_entities(row_id)
+        for row_id in sorted(added):
+            self._async_notify_new_row(row_id)
+
+    async def async_set_schedule(
+        self,
+        expected: Mapping[int, Co2ScheduleRow],
+        periods: list[tuple[int | None, Co2ScheduleRow]],
+    ) -> None:
+        """Commit a complete editor snapshot under the same lock as native entity writes."""
+        async with self._lock:
+            self._check_snapshot(expected)
+            if len(periods) > CO2_MAX_WINDOWS:
+                raise HomeAssistantError(f"At most {CO2_MAX_WINDOWS} CO2 schedules can be configured")
+            rows, next_row = self._replacement_rows(periods)
+            publish = partial(
+                self._async_sync_entities, self._rows.keys() - rows.keys(), rows.keys() - self._rows.keys()
+            )
+            old = _active_windows(self._rows)
+            active = _active_windows(rows)
+            # Changing disabled rows must not interrupt delivery. An explicit
+            # resend of the unchanged program, however, must reach the controller.
+            if sorted(old) != sorted(active) or (active and rows == expected):
+                disabled = tuple(window for window in old if window not in active)
+                await self._async_write(rows, disabled=disabled, next_row=next_row, after_save=publish)
+            elif rows != expected:
+                await self._async_update_rows(rows, next_row=next_row, after_save=publish)
+
     @callback
     def _async_notify_new_row(self, row_id: int) -> None:
         for listener in tuple(self._row_listeners):
@@ -314,6 +377,7 @@ class Co2Schedule:
         rows: dict[int, Co2ScheduleRow],
         *,
         disabled: tuple[Co2Window, ...] = (),
+        next_row: int | None = None,
         after_save: Callable[[], None] | None = None,
     ) -> None:
         """Journal all possibly installed windows before replacing the schedule."""
@@ -338,7 +402,7 @@ class Co2Schedule:
             await self._async_finish_write(journal_rows, journal_clear)
             raise
 
-        await self._async_replace(rows, active, disabled, journal_rows, journal_clear, after_save)
+        await self._async_replace(rows, active, disabled, journal_rows, journal_clear, next_row, after_save)
 
     async def _async_replace(
         self,
@@ -347,6 +411,7 @@ class Co2Schedule:
         disabled: tuple[Co2Window, ...],
         journal_rows: dict[int, Co2ScheduleRow],
         journal_clear: tuple[Co2Window, ...],
+        next_row: int | None,
         after_save: Callable[[], None] | None,
     ) -> None:
         replacement = None
@@ -357,7 +422,7 @@ class Co2Schedule:
         else:
             replacement = rows
         finally:
-            await self._async_finish_write(journal_rows, journal_clear, replacement, after_save)
+            await self._async_finish_write(journal_rows, journal_clear, replacement, after_save, next_row)
 
     async def _async_finish_write(
         self,
@@ -365,10 +430,11 @@ class Co2Schedule:
         journal_clear: tuple[Co2Window, ...],
         replacement: dict[int, Co2ScheduleRow] | None = None,
         after_save: Callable[[], None] | None = None,
+        next_row: int | None = None,
     ) -> None:
         if replacement is not None:
             rows, pending = replacement, None
-            commit = partial(self._async_publish_write, rows, pending, after_save)
+            commit = partial(self._async_publish_write, rows, pending, after_save, next_row)
         elif self._interrupted is not None:
             rows, pending = journal_rows, None if self._interrupted else journal_clear
             commit = partial(self._async_publish_write, rows, pending)
@@ -377,7 +443,10 @@ class Co2Schedule:
             commit = None
 
         try:
-            await self._async_save_state(self._stored_state(rows, pending), after_save=commit)
+            await self._async_save_state(
+                self._stored_state(rows, pending, next_row=next_row if replacement is not None else None),
+                after_save=commit,
+            )
         except HomeAssistantError:
             # The write-ahead record is still authoritative if the final save failed.
             self._async_publish_write(journal_rows, journal_clear)
@@ -393,8 +462,11 @@ class Co2Schedule:
         rows: dict[int, Co2ScheduleRow],
         pending: tuple[Co2Window, ...] | None,
         after_save: Callable[[], None] | None = None,
+        next_row: int | None = None,
     ) -> None:
         self._rows, self._pending_clear = rows, pending
+        if next_row is not None:
+            self._next_row = next_row
         self._needs_replay = False
         if pending is None:
             self._async_reset_retry()

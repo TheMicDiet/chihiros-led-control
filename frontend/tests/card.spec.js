@@ -336,19 +336,40 @@ test('clearing a liquid name restores the pump label', async ({ page }) => {
   expect((await state(channel.liquid)).state).not.toBe('Trace elements');
 });
 
-test('an invalid CO₂ time cannot enable the old period', async ({ page }) => {
+async function confirmCo2(page, button, accept = true) {
+  const dialog = page.waitForEvent('dialog');
+  const click = button.click();
+  const prompt = await dialog;
+  const message = prompt.message();
+  if (accept) await prompt.accept();
+  else await prompt.dismiss();
+  await click;
+  return message;
+}
+
+test('invalid CO₂ drafts cannot change the active period or enable old values', async ({ page }) => {
   const co2 = await card(page, 'Test co2');
   const parts = devices.co2.layout.parts;
-  await service('switch', 'turn_off', { entity_id: parts.co2_schedule });
+  await service('switch', 'turn_on', { entity_id: parts.co2_schedule });
   await co2.getByRole('button', { name: 'Settings · Test co2' }).click();
-  await expect(co2.getByRole('switch', { name: 'Period 1' })).toBeEnabled();
-  // Valid HTML time, rejected by HA because it ends before the start.
-  await field(co2, parts.co2_end).fill('08:00');
-  const toggle = co2.getByRole('switch', { name: 'Period 1' });
-  await toggle.click();
-  await expect(field(co2, parts.co2_end)).toHaveAttribute('aria-invalid', 'true');
-  await expect(co2.getByRole('switch', { name: 'Period 1' })).toBeDisabled();
-  expect((await state(parts.co2_schedule)).state).toBe('off');
+  const end = co2.getByLabel('Period 1 · End');
+  const save = co2.getByRole('button', { name: 'Save schedule' });
+  await expect(co2.getByRole('switch', { name: /Period 1/ })).toHaveAttribute('aria-checked', 'true');
+  await expect(end).toBeEnabled();
+  for (const invalid of ['08:00', '09:00', '24:00', '']) {
+    await end.fill(invalid);
+    await expect(end).toHaveAttribute('aria-invalid', 'true');
+    await expect(save).toBeDisabled();
+  }
+  await co2.getByRole('button', { name: 'Back' }).click();
+  await expect(co2.getByText('Period 1 · 09:00–17:00')).toBeVisible();
+  await expect(co2.getByRole('switch', { name: /Period 1/ })).toBeDisabled();
+  await co2.getByRole('button', { name: 'Settings · Test co2' }).click();
+  await expect(end).toHaveValue('');
+  await co2.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(end).toHaveValue('17:00');
+  expect((await state(parts.co2_schedule)).state).toBe('on');
+  expect((await state(parts.co2_end)).state).toBe('17:00:00');
 });
 
 test('rapid heater target edit is committed before switching to Auto', async ({ page }) => {
@@ -622,4 +643,83 @@ test('CO₂ periods appear and disappear without reloading the dashboard', async
   await optionFlow(devices.co2.entry, 'co2_remove_schedule', { row_id: '2' });
   await expect(co2.getByRole('switch', { name: 'Period 2' })).toHaveCount(0);
   await expect(co2.getByRole('switch', { name: 'Period 1' })).toBeVisible();
+});
+
+test('CO₂ confirms a complete draft, validates gaps and preserves concurrent edits', async ({ page }) => {
+  const co2 = await card(page, 'Test co2');
+  const p = devices.co2.layout.parts;
+  await service('switch', 'turn_on', { entity_id: p.co2_schedule });
+  const settings = co2.getByRole('button', { name: 'Settings · Test co2' });
+  const save = co2.getByRole('button', { name: 'Save schedule' });
+  const add = co2.getByRole('button', { name: 'Add period' });
+  const back = co2.getByRole('button', { name: 'Back' });
+  const first = co2.getByRole('switch', { name: /Period 1/ });
+  await settings.click();
+  await co2.getByLabel('Period 1 · Start').fill('0800');
+  await co2.getByLabel('Period 1 · End').fill('12:00');
+  await add.click();
+  await expect(save).toBeDisabled();
+  const second = co2.getByRole('switch', { name: /New period 2/ });
+  await expect(second).toHaveAttribute('aria-checked', 'false');
+  await co2.getByLabel('New period 2 · End').fill('20:00');
+  const start = co2.getByLabel('New period 2 · Start');
+  await start.fill('11:00');
+  await expect(save).toBeEnabled();
+  await second.click();
+  for (const value of ['11:00', '12:00']) {
+    await start.fill(value);
+    await expect(co2.getByText(/Conflicts with Period 1/)).toBeVisible();
+    await expect(save).toBeDisabled();
+  }
+  await start.fill('12:01');
+  await expect(save).toBeEnabled();
+  await start.fill('15:00');
+  await expect(co2.getByText(/Scheduled daily: 9 h · 2 of 2 enabled/)).toBeVisible();
+  const confirm = await confirmCo2(page, save, false);
+  expect(confirm).toContain('Replace the entire CO₂ schedule');
+  expect(confirm).toContain('08:00–12:00');
+  expect(confirm).toContain('15:00–20:00');
+  expect((await state(p.co2_start)).state).toBe('09:00:00');
+  expect((await state(p.co2_schedule)).state).toBe('on');
+  await confirmCo2(page, save);
+  await expect(co2.getByText('Schedule saved.')).toBeVisible();
+  await back.click();
+  await expect(co2.getByText(/Next start:/)).toBeVisible();
+  await expect(co2.getByText(/does not report valve position/)).toBeVisible();
+  await expect(co2.getByRole('img', { name: /08:00–12:00, 15:00–20:00/ })).toBeVisible();
+  await confirmCo2(page, first, false);
+  await expect(first).toHaveAttribute('aria-checked', 'true');
+  await confirmCo2(page, first);
+  await expect(co2.getByText(/Scheduled daily: 5 h · 1 of 2 enabled/)).toBeVisible();
+  await settings.click();
+  await co2.getByLabel('Period 1 · Start').fill('07:30');
+  await service('time', 'set_value', { entity_id: p.co2_start, time: '07:45:00' });
+  await expect(co2.getByText(/changed elsewhere/)).toBeVisible();
+  await expect(save).toBeDisabled();
+  await co2.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(co2.getByLabel('Period 1 · Start')).toHaveValue('07:45');
+  await co2.getByLabel('Period 1 · Start').fill('07:15');
+  expect(await confirmCo2(page, save)).toContain('controller will not change');
+  await expect(co2.getByText('Schedule saved.')).toBeVisible();
+  expect((await state(p.co2_start)).state).toBe('07:15:00');
+  for (let i = 0; i < 3; i++) await add.click();
+  await expect(add).toHaveCount(0);
+  await expect(co2.getByText(/Maximum five periods/)).toBeVisible();
+  await co2.getByRole('button', { name: 'Discard changes' }).click();
+  await co2.getByRole('button', { name: /^Remove Period / }).last().click();
+  await co2.getByRole('button', { name: 'Remove Period 1' }).click();
+  await expect(co2.getByText(/remove all periods/)).toBeVisible();
+  expect(await confirmCo2(page, save)).toContain('Clear all scheduled CO₂ delivery');
+  await expect(co2.getByText('Schedule saved.')).toBeVisible();
+  await back.click();
+  await expect(co2.getByText('No periods configured')).toBeVisible();
+  await add.click();
+  await co2.getByLabel('New period 1 · Start').fill('0000');
+  await co2.getByLabel('New period 1 · End').fill('00:15');
+  await co2.getByRole('switch', { name: /New period 1/ }).click();
+  await confirmCo2(page, save);
+  await expect(co2.getByText('Schedule saved.')).toBeVisible();
+  await back.click();
+  await expect(co2.getByText('Next start: tomorrow at 00:00')).toBeVisible();
+  await expect(co2.getByText(/Scheduled daily: 15 min/)).toBeVisible();
 });

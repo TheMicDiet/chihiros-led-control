@@ -1,5 +1,29 @@
 {
     "services": {
+        "set_co2_schedule": {
+            "name": "CO₂-ütemezés beállítása",
+            "description": "A napi CO₂-időszakok cseréje csak akkor, ha a mentett ütemezés még megfelel a vártnak.",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                },
+                "entry_id": {
+                    "name": "Konfigurációs bejegyzés azonosítója"
+                },
+                "address": {
+                    "name": "Bluetooth-cím"
+                },
+                "expected": {
+                    "name": "Várt ütemezés",
+                    "description": "A jelenlegi időszakok azonosítóval, időpontokkal és engedélyezési állapottal."
+                },
+                "periods": {
+                    "name": "Időszakok",
+                    "description": "Legfeljebb öt új időszak. Új soroknál hagyd el a row_id mezőt."
+                }
+            }
+        },
         "update_light_draft": {
             "name": "Világítási ütemterv piszkozatának frissítése",
             "description": "A helyi világítási piszkozat cseréje az eszköz módosítása nélkül.",

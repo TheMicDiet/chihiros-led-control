@@ -131,6 +131,30 @@
         }
     },
     "services": {
+        "set_co2_schedule": {
+            "name": "CO₂-Zeitplan festlegen",
+            "description": "Tägliche CO₂-Zeiträume nur ersetzen, wenn der gespeicherte Zeitplan noch den erwarteten Zeiträumen entspricht.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags"
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse"
+                },
+                "expected": {
+                    "name": "Erwarteter Zeitplan",
+                    "description": "Aktuelle Zeiträume mit IDs, Uhrzeiten und Aktivierungsstatus."
+                },
+                "periods": {
+                    "name": "Zeiträume",
+                    "description": "Bis zu fünf Zeiträume. Für neue Zeiträume row_id weglassen."
+                }
+            }
+        },
         "update_light_draft": {
             "name": "Entwurf des Beleuchtungsplans aktualisieren",
             "description": "Ersetzt den lokalen Entwurf, ohne den Plan an die Lampe zu senden.",

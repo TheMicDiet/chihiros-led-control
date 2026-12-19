@@ -1,7 +1,7 @@
 import { LitElement, html, noChange, nothing } from "lit";
 import type { TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
-import { renderCo2 } from "./devices/co2";
+import { Co2Editor } from "./devices/co2";
 import { renderHeater } from "./devices/heater";
 import { renderLight } from "./devices/light";
 import { renderPump } from "./devices/pump";
@@ -81,6 +81,7 @@ class ChihirosCard extends LitElement implements View {
   private readonly errors = new Map<string, string>();
   private readonly rejectedWrites = new Set<string>();
   private readonly numberEdits = new Map<string, Edit<number>>();
+  private co2?: Co2Editor;
   private readonly lightEdits = new Map<string, Edit<number[]> & { components?: number[] }>();
   lightEdit?: { periods: readonly LightPeriod[]; error?: string };
   private readonly selectEdits = new Map<string, SelectEdit>();
@@ -118,6 +119,7 @@ class ChihirosCard extends LitElement implements View {
       this.numberEdits.clear();
       this.lightEdits.clear();
       this.lightEdit = undefined;
+      this.co2 = undefined;
       for (const edit of this.selectEdits.values()) window.clearTimeout(edit.ackTimer);
       this.selectEdits.clear();
       window.clearTimeout(this.clock);
@@ -238,7 +240,8 @@ class ChihirosCard extends LitElement implements View {
   }
 
   private body(): TemplateResult {
-    if (!this.config?.device) return html`<p class="note">${this.t.noDevice}</p>`;
+    const device = this.config?.device;
+    if (!device) return html`<p class="note">${this.t.noDevice}</p>`;
     const layout = this.layout;
     if (layout === undefined) return html`<p class="note" role="status">${this.t.loading}</p>`;
     if (layout === null) return html`<p class="note" role="status">${this.t.notFound}</p>
@@ -247,7 +250,14 @@ class ChihirosCard extends LitElement implements View {
       case "pump": return renderPump(this, layout, this.pumpChannel);
       case "heater": return renderHeater(this, layout, this.settings);
       case "light": return renderLight(this, layout, this.settings);
-      case "co2": return renderCo2(this, layout, this.settings);
+      case "co2":
+        this.co2 ??= new Co2Editor(() => this.requestUpdate(), async (expected, periods) => {
+          const status: ActionStatus = { pending: true };
+          const ok = await this.call("chihiros", "set_co2_schedule", device, { expected, periods }, [], false, status);
+          if (!ok) return status.message ?? this.t.saveFailed;
+          if (device === this.config?.device && periods.length !== expected.length) this.loadLayout(true);
+        });
+        return this.co2.render(this, layout, this.settings);
       case "stirrer": return renderStirrer(this, layout, this.settings);
       case "other": return html`<p class="note">${this.t.unsupported}</p>`;
     }

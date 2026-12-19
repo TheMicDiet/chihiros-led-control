@@ -157,19 +157,29 @@ calibration, use a separate thermometer and confirm the measured temperature.
 
 ## CO2 controller
 
-<img src="images/dashboard/co2.png" width="408" alt="Two enabled CO₂ periods, 08:00–12:00 and 15:00–20:00, with the next scheduled change at 12:00.">
+<img src="images/dashboard/co2.png" width="408" alt="CO₂ schedule with two enabled periods, 08:00–12:00 and 15:00–20:00, totaling nine hours daily.">
 
-The header projects the current state and next change from the enabled
-periods. It **doesn't measure valve position or CO₂ concentration**. The
-triangle above the 24-hour bar marks the current time in Home Assistant's
-time zone.
+The overview shows the saved daily periods, total scheduled time, next start
+and, during a period, its end time. The marker uses Home Assistant's time zone.
+Switches enable periods, not the valve. **The controller does not report
+valve position or CO₂ concentration.**
 
-To edit a period, open settings, switch it off, change the times, then
-switch it back on to apply them. If a write was interrupted, use **Finish
-turning off schedule** before editing. To add or remove a period, go to
-**Settings → Devices & services → Chihiros** and select **Configure** for
-the controller. [CO₂ schedule limits](co2.md#daily-schedules)
-apply to all enabled periods.
+In **Settings**, edit times without stopping an active period. Enter `08:30`
+or `0830`. Use **Add period** and the minus buttons to change the list.
+New periods start disabled. Up to five periods can be saved, including
+disabled ones. Enabled periods need at least one minute between them and
+cannot cross midnight.
+
+**Save schedule** asks you to confirm the entire program. Until then, edits
+stay in this card, even when you go back to the overview. Reloading the page
+discards them. If another client changed the schedule, **Discard changes**
+loads the latest times. The overview switches ask for confirmation too.
+
+Changing the enabled times replaces the controller's program, including
+any periods set in the vendor app. Editing only disabled periods does not
+write to the controller. After an interrupted update, **Finish clearing all
+periods** applies to the whole controller. Then enable the periods you want.
+See [CO₂ schedule recovery](co2.md#schedule-recovery-and-bluetooth-outages).
 
 ## Magnetic stirrer
 

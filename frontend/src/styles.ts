@@ -95,6 +95,14 @@ export const styles = css`
   }
   .light-plan .timeline { margin-top: 6px; }
   article .field-error { margin: 0; }
+  .co2-summary { display: grid; gap: 4px; font-size: 14px; }
+  .co2-summary .row { justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
+  .co2-period .icon { width: 44px; }
+  .co2-period .switchrow { gap: 14px; }
+  .co2-period .field-error { margin: 0; }
+  @container (max-width: 230px) {
+    .co2-period .grid2 { grid-template-columns: minmax(0, 1fr); }
+  }
   .heater-saved { font-size: 14px; }
   .heater-saved p { margin: 4px 0; }
   .seg .opt { background: transparent; border-color: transparent; overflow-wrap: anywhere; }

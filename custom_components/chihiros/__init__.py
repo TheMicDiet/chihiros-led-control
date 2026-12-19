@@ -13,6 +13,7 @@ from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.typing import ConfigType
 
 from .co2 import Co2Schedule, co2_schedule_store
+from .co2_services import async_register_co2_service, async_remove_co2_service
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .coordinator import ChihirosDataUpdateCoordinator, commanded_mode_store
 from .dose_estimate import async_start_dose_counting
@@ -224,6 +225,10 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 def _async_update_services(hass: HomeAssistant) -> None:
     """Register services for the capabilities of configured devices."""
+    if any(isinstance(data, Co2ChihirosData) for data in hass.data.get(DOMAIN, {}).values()):
+        async_register_co2_service(hass)
+    else:
+        async_remove_co2_service(hass)
     if _has_light_devices(hass):
         async_register_schedule_services(hass)
     else:
