@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, time
 
-import click
 import typer
 from bleak import BleakScanner
 from bleak.backends.device import BLEDevice
@@ -61,10 +61,20 @@ class BluetoothAccess:
     discover: Callable[[int], Awaitable[Sequence[BLEDevice]]] = BleakScanner.discover
 
 
+_current_bluetooth_access: ContextVar[BluetoothAccess | None] = ContextVar("chihiros_bluetooth_access", default=None)
+
+
+@app.callback(help="Control Chihiros aquarium equipment over Bluetooth Low Energy.")
+def _configure_bluetooth_access(ctx: typer.Context) -> None:
+    """Bind an invocation-scoped Bluetooth provider when supplied by a caller."""
+    access = ctx.find_object(BluetoothAccess)
+    token = _current_bluetooth_access.set(access)
+    ctx.call_on_close(lambda: _current_bluetooth_access.reset(token))
+
+
 def _bluetooth_access() -> BluetoothAccess:
     """Use the invocation's Bluetooth provider, or the platform default."""
-    context = click.get_current_context(silent=True)
-    return (context.find_object(BluetoothAccess) if context else None) or BluetoothAccess()
+    return _current_bluetooth_access.get() or BluetoothAccess()
 
 
 def _run_device_func(device_address: str, command: DeviceCommand) -> None:

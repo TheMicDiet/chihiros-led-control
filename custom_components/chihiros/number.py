@@ -275,7 +275,7 @@ class ChihirosFanTempNumberBase(NumberEntity, RestoreEntity):
         partner_entity_id = registry.async_get_entity_id("number", DOMAIN, partner_unique_id)
         if partner_entity_id is None:
             return None
-        stored_state = async_get_restore_data(self.hass).last_states.get(partner_entity_id)
+        stored_state = async_get_restore_data(self.hass).async_get_stored_state(partner_entity_id)
         if stored_state is None:
             return None
         return self._stored_value(stored_state.state.state)

@@ -141,7 +141,7 @@ def checksum(frame_without_checksum: bytes) -> int:
     value = frame_without_checksum[1]
     for item in frame_without_checksum[2:]:
         value ^= item
-    return value & 0xff
+    return value & 0xFF
 ```
 
 ## Manual Brightness

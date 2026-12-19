@@ -101,6 +101,7 @@ from chihiros_led_control import ChihirosDevice
 from chihiros_led_control.models import DeviceModel, LedSpec, WHITE_CHANNELS
 from chihiros_led_control.testing import ScriptedBLEDevice, ScriptedTransport
 
+
 async def run() -> None:
     transport = ScriptedTransport()
     # Reply to the auth/status command with a runtime notification frame.

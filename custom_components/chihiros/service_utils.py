@@ -47,9 +47,8 @@ def _resolve_by_device_id(hass: HomeAssistant, device_id: str) -> ChihirosData:
     if device is None:
         raise HomeAssistantError(f"Chihiros device not found: {device_id}")
     entries: dict[str, ChihirosData] = hass.data.get(DOMAIN, {})
-    for entry_id in device.config_entries:
-        if entry_id in entries:
-            return entries[entry_id]
+    if device.config_entry_id is not None and device.config_entry_id in entries:
+        return entries[device.config_entry_id]
     raise HomeAssistantError(f"Chihiros config entry not found for device {device.name}")
 
 

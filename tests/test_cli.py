@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from bleak.backends.device import BLEDevice
 from bleak_retry_connector import BleakError
-from click import unstyle
 from dosing_frames import dydose_daily_frame
 from typer.testing import CliRunner
 
@@ -25,6 +26,12 @@ from chihiros_led_control.testing import ScriptedTransport
 pytestmark = pytest.mark.component
 RUNNER = CliRunner()
 ADDRESS = "AA:BB:CC:DD:EE:FF"
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def unstyle(text: str) -> str:
+    """Strip ANSI escape codes from CLI output."""
+    return _ANSI_RE.sub("", text)
 
 
 class BluetoothPeripheral:

@@ -126,10 +126,11 @@ def _light_options(data: LedChihirosData) -> dict[str, Any]:
 
 def _master_pump(hass: HomeAssistant, device: dr.DeviceEntry) -> str | None:
     """Identify the linked pump even if its own integration entry is currently offline."""
-    for entry_id in device.config_entries:
-        entry = hass.config_entries.async_get_entry(entry_id)
-        if entry and entry.domain == DOMAIN:
-            return entry.data.get(CONF_MASTER_ADDRESS)
+    if device.config_entry_id is None:
+        return None
+    entry = hass.config_entries.async_get_entry(device.config_entry_id)
+    if entry and entry.domain == DOMAIN:
+        return entry.data.get(CONF_MASTER_ADDRESS)
     return None
 
 
