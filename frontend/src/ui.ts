@@ -1,6 +1,6 @@
 import { html, nothing, svg } from "lit";
 import type { TemplateResult } from "lit";
-import type { EntityId, EntityState } from "./ha";
+import type { EntityId, EntityState, ServiceData } from "./ha";
 import type { Messages } from "./strings";
 
 export interface Segment {
@@ -11,10 +11,20 @@ export interface Segment {
 }
 
 export interface FieldOptions {
+  context?: string;
+  confirm?: (value: string) => string;
   min?: number;
   max?: number;
   step?: number;
   disabled?: boolean;
+}
+
+export interface ActionOptions {
+  depends?: readonly EntityId[];
+  confirm?: string;
+  success?: string;
+  disabled?: boolean;
+  primary?: boolean;
 }
 
 export interface View {
@@ -27,9 +37,13 @@ export interface View {
   label(id: EntityId, option?: string | null): string;
   available(id: EntityId): boolean;
   field(label: string, id: EntityId, kind: "text" | "time" | "number", options?: FieldOptions): TemplateResult;
-  switchControl(label: string, id: EntityId, sub?: string): TemplateResult | typeof nothing;
-  pressButton(label: string, id: EntityId, pausedId?: EntityId): TemplateResult | typeof nothing;
-  doseButton(id: EntityId, volumeId: EntityId, name: string): TemplateResult;
+  unit(id: EntityId): string;
+  blocked(ids: readonly EntityId[]): boolean;
+  command(label: string, id: EntityId, service: string, data?: ServiceData, options?: ActionOptions): TemplateResult;
+  run(id: EntityId, service: string, data?: ServiceData, options?: ActionOptions): void;
+  switchControl(label: string, id: EntityId, sub?: string, options?: ActionOptions): TemplateResult | typeof nothing;
+  pressButton(label: string, id: EntityId, pausedId?: EntityId, options?: ActionOptions): TemplateResult | typeof nothing;
+  doseButton(id: EntityId, volumeId: EntityId, name: string, channel: number): TemplateResult;
   feedback(id: EntityId): TemplateResult | typeof nothing;
   options(id: EntityId, cls: "seg" | "chips"): TemplateResult;
   selectOption(id: EntityId, option: string): void;
@@ -38,8 +52,7 @@ export interface View {
   settingsHead(heading?: string, sub?: string): TemplateResult;
   switchButton(label: string, on: boolean, disabled: boolean, onClick: () => void): TemplateResult;
   timeline(segments: readonly Segment[], color: string): TemplateResult;
-  toggle(id: EntityId): void;
-  press(id: EntityId): void;
+  toggle(id: EntityId, options?: ActionOptions): void;
   open(channel?: number): void;
   numberValue(id: EntityId): number | null;
   stepNumber(id: EntityId, direction: number): void;
@@ -47,8 +60,8 @@ export interface View {
   commitNumber(id: EntityId): void;
   lightValues(id: string): readonly number[] | undefined;
   previewLight(id: string, values: readonly number[], index: number, value: number): void;
-  commitLight(id: string): void;
-  lampPower(lights: readonly string[], on: boolean): void;
+  commitLight(id: string, confirm?: string): void;
+  lampPower(lights: readonly string[], on: boolean, confirm?: string): void;
 }
 
 export function num(value: unknown): number | null {

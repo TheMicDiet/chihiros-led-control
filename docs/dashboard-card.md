@@ -40,9 +40,11 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 ```
 
 The card follows your Home Assistant number format. Labels are available in
-English and Hungarian. The sliders icon opens **Settings**; on a pump, use
+English, German and Hungarian. The sliders icon opens **Settings**; on a pump, use
 the icon on the channel you want to edit. The back arrow returns to the
 main view without discarding changes already stored in Home Assistant.
+Leave a field to send its value. Correct highlighted fields before saving
+or enabling a period. Timelines show drafts unless marked as scheduled.
 
 ## Dosing pump
 
@@ -55,7 +57,8 @@ settings instead.
 
 **Dose now** sends a single manual dose, even if the schedule is off.
 Check the liquid and amount in the confirmation before proceeding. The
-button is disabled while the request is pending. If Home Assistant can't
+card sends exactly the confirmed amount, even if another user changes the
+manual dose meanwhile. It never retries automatically. If Home Assistant can't
 confirm the result, check the pump before dosing again to avoid a double dose.
 
 ### Set up a dosing schedule
@@ -67,6 +70,7 @@ confirm the result, check the pump before dosing again to avoid a double dose.
 2. Set the time and amount. Check the summary above **Save schedule**.
    In the example, the pump will dispense 5 mL once on each selected day,
    not 5 mL spread over the week.
+   Allow at least 0.2 mL per dose (4.8 mL/day for hourly dosing).
 3. Select **Save schedule** to send the draft to the pump. If the channel
    was paused, it stays paused. Return to the main view and turn on the
    channel's schedule switch when you're ready.
@@ -74,36 +78,53 @@ confirm the result, check the pump before dosing again to avoid a double dose.
 **Container** and **Manual dosing** settings take effect independently of
 **Save schedule**. Changing **Manual dose** sets the amount for the next
 **Dose now** action; it doesn't dispense liquid.
+Clear **Liquid** to revert to the channel name. For calibration, start
+**Calibrate pump**, then choose the channel under **Settings → System → Repairs**.
+
+The schedule switch always controls the **saved** program, never an edited
+draft. Save once before turning it on. Programs that don't fit the editor
+remain available through `chihiros.set_dosing_schedule`. The daily total is
+marked as estimated when a channel has no pump-reported counter.
 
 ## Lamp
 
 <img src="images/dashboard/light.png" width="408" alt="WRGB II Pro in manual mode with separate red, green, blue and white sliders and a draft from 08:00 to 20:00.">
 
-Use the header switch for power and the sliders for brightness. The number
-of sliders depends on the lamp. Fan controls appear on compatible models.
+In Manual mode, use the header switch for power and the sliders for brightness.
+**Lamp Auto** runs the stored program, not the **Schedule draft**. During
+Auto or temporary lighting the sliders show manual settings, not live output.
+Taking manual control can cancel temporary light and acclimatization.
 
-**Auto mode** runs the program already on the lamp. The timeline marked
-**Schedule draft** previews the settings in Home Assistant, not a readback.
-On supported lamps, **Replace light schedule** replaces the stored program
-with one daily scene. For a short override, use **Temporary light** instead.
-See [light schedules](lights.md) for restore behavior and
-acclimatization.
+**Replace light schedule** overwrites the program with one daily scene on
+the indicated channel and selects Auto. End at midnight with `00:00`; other
+overnight ranges aren't supported. For a short override, use **Temporary
+light**. Check the remaining time and any recovery message before starting
+another override. See [light schedules](lights.md) for multichannel scenes,
+temporary light and acclimatization.
+
+On compatible lamps, **Fan Auto** uses the start and stop temperatures,
+independently of Lamp Auto. Choose **Fan Manual** for the speed slider.
+Fan settings, temperature protection and the indicator LED take effect immediately.
 
 ## Heater
 
-<img src="images/dashboard/heater.png" width="408" alt="Heater measuring 76.1 °F and drawing 30 W, with a 78.8 °F target in Manual mode.">
+<img src="images/dashboard/heater.png" width="408" alt="Heater measuring 24.5 °C and drawing 30 W, with a 26 °C target in Manual mode.">
 
 The large temperature is the reading; **Target** is the setpoint. Changing
 the target with **−** or **+** switches the heater to **Manual**. **Waiting
 for readings** means measurements haven't arrived, not that the heater is off.
 
-**Auto** runs the stored program. In settings, **Save schedule** replaces it
-with up to five non-overlapping periods and selects Auto. Equal start and end
-times mark an unused period. Saving with all periods unused clears the program.
+**Auto** runs the stored program. **Save and enable Auto** replaces it
+with up to five non-overlapping periods. Equal start and end times mark an
+unused period. If all five are unused, the card asks before clearing the program.
+
+Changing power also selects Manual. The device display unit is independent
+of the units shown by Home Assistant. For calibration, use a separate
+thermometer and confirm the measured temperature.
 
 ## CO2 controller
 
-<img src="images/dashboard/co2.png" width="408" alt="Two enabled CO₂ periods, 08:00–12:00 and 15:00–20:00, with the next scheduled change at 20:00.">
+<img src="images/dashboard/co2.png" width="408" alt="Two enabled CO₂ periods, 08:00–12:00 and 15:00–20:00, with the next scheduled change at 12:00.">
 
 The header projects the current state and next change from the enabled
 periods. It **doesn't measure valve position or CO₂ concentration**. The
@@ -111,7 +132,8 @@ triangle above the 24-hour bar marks the current time in Home Assistant's
 time zone.
 
 To edit a period, open settings, switch it off, change the times, then
-switch it back on to apply them. To add or remove a period, go to
+switch it back on to apply them. If a write was interrupted, use **Finish
+turning off schedule** before editing. To add or remove a period, go to
 **Settings → Devices & services → Chihiros** and select **Configure** for
 the controller. [CO₂ schedule limits](co2.md#daily-schedules)
 apply to all enabled periods.
@@ -123,8 +145,14 @@ apply to all enabled periods.
 Each channel has its own switch and speed slider. **Set speed** on a stopped
 channel is the configured speed, not a running motor. The stirrer doesn't
 report its state, so **Running** and **Stopped** reflect Home Assistant's
-last command. The optional pre-run setting is for a stirrer linked to a
-pump; its number entity is disabled by default.
+last command. Speed ranges from 0 to 20.
+
+**Pre-run** is not a manual runtime. Under **Settings → Devices & services →
+Chihiros**, select **Configure** for the stirrer, then **Master pump**.
+Linking enables pre-run and attempts to replay the pump's saved program.
+Allow about 30 seconds for the fields to appear in the card settings.
+Enter 0–999 seconds per channel before scheduled doses. For
+independent operation, use [stirrer timers](stirrers.md#timer-schedules).
 
 ## Troubleshooting
 

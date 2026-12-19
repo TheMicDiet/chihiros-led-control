@@ -565,6 +565,52 @@ async def test_linked_stirrer_mirrors_program_and_verbatim_dose(ha: HomeAssistan
     assert stirrer.writes == before
 
 
+async def test_pump_schedule_attributes_track_same_type_draft_and_save(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Same-type changes remain drafts until a paused schedule is saved."""
+    _pump(proxy)
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    await _call(
+        ha,
+        DOMAIN,
+        "set_dosing_schedule",
+        address=PUMP,
+        channel=1,
+        mode="single",
+        points=[{"start": "08:00", "ml": 2}],
+        daily_ml=2,
+        weekdays=["monday"],
+        active=False,
+    )
+    switch = _entity(ha, entry, "switch", "dosing_pump_1_schedule")
+    save = _entity(ha, entry, "button", "dosing_pump_1_schedule_save")
+    dose_time = _entity(ha, entry, "time", "dosing_pump_1_dose_time")
+    days = _entity(ha, entry, "select", "dosing_pump_1_schedule_days")
+    volume = _entity(ha, entry, "number", "dosing_pump_1_daily_dose")
+    attrs = ha.states.get(switch).attributes
+    assert attrs["schedule_dirty"] is False
+    assert attrs["schedule_editable"] is True
+    assert attrs["saved_schedule"]["type"] == "single"
+    assert attrs["saved_schedule"]["days"] == "monday"
+    assert attrs["saved_schedule"]["daily_ml"] == 2
+    assert attrs["saved_schedule"]["points"][0]["start_hour"] == 8
+
+    await _call(ha, "time", "set_value", entity_id=dose_time, time="09:00:00")
+    assert ha.states.get(switch).attributes["schedule_dirty"] is True
+    await _call(ha, "time", "set_value", entity_id=dose_time, time="08:00:00")
+    assert ha.states.get(switch).attributes["schedule_dirty"] is False
+    await _call(ha, "select", "select_option", entity_id=days, option="tuesday")
+    assert ha.states.get(switch).attributes["schedule_dirty"] is True
+    await _call(ha, "number", "set_value", entity_id=volume, value=3)
+    await _call(ha, "button", "press", entity_id=save)
+    attrs = ha.states.get(switch).attributes
+    assert ha.states.is_state(switch, "off")
+    assert attrs["schedule_dirty"] is False
+    assert attrs["saved_schedule"]["days"] == "tuesday"
+    assert attrs["saved_schedule"]["daily_ml"] == 3
+
+
 async def test_pump_editor_retries_only_failed_mirror_and_preserves_compensation(
     ha: HomeAssistant, proxy: PeripheralProxy
 ) -> None:
@@ -747,6 +793,12 @@ async def test_legacy_pump_stages_and_resumes_schedule(ha: HomeAssistant, proxy:
     )
     assert _payloads(pump, 27)[-1] == _payloads(stirrer, 27)[-1] == "01 a0 01 00 00 28"
     assert _payloads(pump, 23) == _payloads(stirrer, 23) == ["01 0a 00 0c 00 02"]
+    switch = _entity(ha, entry, "switch", "dosing_pump_2_schedule")
+    attrs = ha.states.get(switch).attributes
+    assert attrs["schedule_editable"] is False
+    assert attrs["saved_schedule"]["type"] == "free"
+    assert attrs["saved_schedule"]["days"] is None
+    assert attrs["saved_schedule"]["points"][0]["duration_minutes"] == 120
 
     before = [len(ble.writes) for ble in (pump, stirrer)]
     await _call(ha, DOMAIN, "set_dosing_schedule", **selector, mode="timer", points=[{"start": "11:00", "ml": 1}])

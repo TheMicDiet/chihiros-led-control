@@ -1,4 +1,4 @@
-import { html, type TemplateResult } from 'lit';
+import { html, nothing, type TemplateResult } from 'lit';
 import { repeat } from 'lit/directives/repeat.js';
 import type { StirrerLayout } from '../ha';
 import type { View } from '../ui';
@@ -8,11 +8,25 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
   const channels = layout.channels || [];
   if (settings) {
     return html`${view.settingsHead()}
-      ${repeat(channels, (ch) => ch.channel, (ch) => html`
-        <div class="grid2"><b class="rowlabel">${t.channel(ch.channel)}</b>
-          ${view.field(t.speed, ch.entities.speed, 'number')}
-          ${ch.entities.pre_run ? view.field(t.preRun, ch.entities.pre_run, 'number', { min: 0 }) : html`<span></span>`}
-        </div>`)} `;
+      <p class="hint">${t.immediateHint} ${t.stirLimits}</p>
+      ${repeat(channels, (ch) => ch.channel, (ch) => {
+        const context = t.channel(ch.channel);
+        const preRun = ch.entities.pre_run;
+        return html`<div class="grid2"><b class="rowlabel">${context}</b>
+          ${view.field(t.speed, ch.entities.speed, 'number', { context })}
+          ${layout.linked && view.state(preRun) ? view.field(t.preRun, preRun, 'number', { context }) : nothing}
+        </div>`;
+      })}
+      <section class="settings-section">
+        <h3>${t.beforeDose}</h3>
+        <p class="hint">${layout.linked ? t.master(layout.master ?? '') : t.linkPump}</p>
+        <p class="hint">${t.preRunHint}</p>
+        ${layout.linked && channels.some((ch) => !view.state(ch.entities.pre_run))
+          ? html`<p class="hint">${t.enablePreRun}</p>` : nothing}
+        <a href="/config/integrations/integration/chihiros">${t.configure}</a>
+        <a href="https://github.com/TheMicDiet/chihiros-led-control/blob/main/docs/stirrers.md#timer-schedules"
+          target="_blank" rel="noopener noreferrer">${t.stirTimers}</a>
+      </section>`;
   }
   const states = channels.map((ch) => view.state(ch.entities.switch)?.state);
   const known = states.every((state) => state === 'on' || state === 'off');
@@ -20,6 +34,7 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
     ? t.runningCount(states.filter((state) => state === 'on').length, channels.length)
     : t.stirChannels(channels.length);
   return html`${view.head(subtitle, channels.some((ch) => view.available(ch.entities.switch)))}
+    <p class="hint">${t.commanded}</p>
     ${repeat(channels, (ch) => ch.channel, (ch) => {
       const id = ch.entities.speed;
       const speedObj = view.state(id);
@@ -40,6 +55,6 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
             @input=${(event: Event) => view.previewNumber(id, Number((event.currentTarget as HTMLInputElement).value))}
             @change=${() => view.commitNumber(id)}>` : html`<span></span>`}
           <output>${speed === null ? '—' : view.fmt(speed, 0)}</output>
-        </div>`;
+        </div>${view.feedback(id)}`;
     })}`;
 }

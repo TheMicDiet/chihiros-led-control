@@ -68,6 +68,16 @@ npm --prefix frontend run build
 npm --prefix frontend run check
 ```
 
+For dashboard interactions, run the following with Node.js 22 and Docker.
+This starts a disposable Home Assistant on `127.0.0.1:8125` using simulated
+devices, runs Chromium and removes the container. It does not use your HA config.
+
+```bash
+cd frontend
+npx playwright install --with-deps chromium
+npm run test:e2e
+```
+
 ## Releases
 
 Successful pushes to `main` create an automatic GitHub release after the `HA Validation` workflow passes. The release workflow reads `custom_components/chihiros/manifest.json`, creates a tag named `v<version>`, and uses GitHub generated release notes. If that tag already exists, the release is skipped.

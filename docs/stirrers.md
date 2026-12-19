@@ -13,6 +13,13 @@ dialog). The stirrer sends no status notifications, so stirrer states are
 optimistic and restored across Home Assistant restarts. Do not build
 automations on the switch *state* — use the switch to *drive* the channel.
 
+To set pre-run, go to **Settings → Devices & services → Chihiros** and
+select **Configure → Master pump** for the stirrer. Linking enables the
+pre-run numbers and attempts to replay the pump's saved programming.
+Allow about 30 seconds for the fields to appear, then enter seconds
+per channel in the dashboard card settings. If you disabled a number
+yourself, enable it on the device page. Pre-run does not time manual stirring.
+
 Speed values above 20 saved by older integration versions are discarded on
 restore; those channels use the local default of 20 without sending a command.
 Valid saved speeds are preserved.

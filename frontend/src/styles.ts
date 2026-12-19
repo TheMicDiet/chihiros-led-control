@@ -39,6 +39,12 @@ export const styles = css`
   .info small { font-size: 12px; white-space: nowrap; }
 
   button { font: inherit; color: var(--primary-text-color); cursor: pointer; min-width: 0; }
+  a { color: var(--primary-color); font-size: 14px; padding: 8px 0; text-underline-offset: 3px; }
+  input[aria-invalid=true] { border-color: var(--error-color); }
+  .field-error { color: var(--error-color); font-size: 13px; font-weight: 500; }
+  .grid2:has(.field-error), .grid3:has(.field-error), .slot:has(.field-error) { align-items: start; }
+  input { caret-color: var(--primary-color); }
+  ::selection { background: var(--selection); color: var(--primary-text-color); }
   :is(button, input):focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
   :is(button, input):disabled { opacity: .5; cursor: default; }
   .switch { flex: none; width: 46px; height: 44px; padding: 0; border: 0; background: none;
@@ -80,7 +86,7 @@ export const styles = css`
   .opt, .weekdays button { min-height: 44px; padding: 0; border: 1px solid var(--divider-color);
     border-radius: 9px; background: var(--card-background-color); font-size: 13px; }
   .chips .opt { padding: 0 16px; }
-  .seg .opt { background: transparent; border-color: transparent; }
+  .seg .opt { background: transparent; border-color: transparent; overflow-wrap: anywhere; }
   .opt.sel, .weekdays button[aria-pressed=true] { border-color: var(--primary-color); background: var(--selection); font-weight: 650; }
   .seg .opt.sel { background: var(--card-background-color); }
   .weekdays button[aria-disabled=true] { cursor: default; }
@@ -130,6 +136,7 @@ export const styles = css`
   .meter .track { margin-top: 6px; }
   .meter .track i { display: block; height: 100%; background: #ea580c; }
   @container (max-width: 335px) {
+    .seg { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .grid3 label:last-child { grid-column: 1 / -1; }
     .row { gap: 7px; }

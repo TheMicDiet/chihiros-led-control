@@ -33,6 +33,26 @@ function plan(view: View, e: Channel['entities']): string {
   return parts.filter(Boolean).join(' · ');
 }
 
+function savedPlan(view: View, e: Channel['entities']): string {
+  const saved = view.state(e.schedule)?.attributes.saved_schedule;
+  if (!saved) return '';
+  const time = (minutes: number) => [Math.floor(minutes / 60), minutes % 60].map((n) => String(n).padStart(2, '0')).join(':');
+  const parts = [view.label(e.schedule_type, saved.type)];
+  if (saved.days) parts.push(view.label(e.days, saved.days));
+  if (saved.daily_ml !== null) parts.push(view.t.perDay(view.fmt(saved.daily_ml)));
+  for (const point of saved.points) {
+    const start = point.start_hour * 60 + point.start_minute;
+    if (saved.type === 'auto' && saved.daily_ml !== null) {
+      parts.push(view.t.everyHour(view.fmt(saved.daily_ml / 24, 2), point.start_minute));
+    } else if (saved.type === 'free' && point.duration_minutes && point.number) {
+      parts.push(view.t.between(time(start), time(start + point.duration_minutes), point.number));
+    } else {
+      parts.push(saved.type === 'timer' ? `${time(start)} · ${view.fmt(point.volume_ml)} mL` : time(start));
+    }
+  }
+  return parts.join(' · ');
+}
+
 function weekdays(view: View, id: EntityId, options: PumpLayout['day_options']): TemplateResult {
   const { t } = view;
   const selected = options?.indexOf(view.value(id)) ?? -1;
@@ -52,45 +72,65 @@ function weekdays(view: View, id: EntityId, options: PumpLayout['day_options']):
         }}>${label}</button>`;
     })}</div>
     ${selected > 0 ? html`<p class="hint">${t.atLeastOneDay}</p>` : nothing}
+    ${view.feedback(id)}
   </fieldset>`;
 }
 
-function settings(view: View, ch: Channel, dayOptions: PumpLayout['day_options']): TemplateResult {
+function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
   const { t } = view;
   const e = ch.entities;
   const type = view.value(e.schedule_type);
   const liquid = view.value(e.liquid) || t.unnamed;
+  const depends: EntityId[] = [e.schedule_type, e.days];
+  const saved = view.state(e.schedule)?.attributes;
+  if (type !== 'timer') depends.push(e.daily_dose);
   let fields: TemplateResult | typeof nothing = nothing;
   if (type === 'single') {
-    fields = html`<div class="grid2">${view.field(t.doseTime, e.dose_time, 'time')}${view.field(t.dailyDose, e.daily_dose, 'number', { step: 0.1 })}</div>`;
+    depends.push(e.dose_time);
+    fields = html`<div class="grid2">${view.field(t.doseTime, e.dose_time, 'time')}${view.field(t.dailyDose, e.daily_dose, 'number')}</div>`;
   } else if (type === 'auto') {
-    fields = html`<div class="grid2">${view.field(t.dailyDose, e.daily_dose, 'number', { step: 0.1 })}${view.field(t.hourlyMinute, e.hourly_minute, 'number', { min: 0, max: 59 })}</div>`;
+    depends.push(e.hourly_minute);
+    fields = html`<div class="grid2">${view.field(t.dailyDose, e.daily_dose, 'number')}${view.field(t.hourlyMinute, e.hourly_minute, 'number')}</div>`;
   } else if (type === 'timer') {
     const slots = [1, 2, 3, 4];
     const total = slots.reduce((sum, s) => sum + (num(view.value(e[`timer_${s}_ml`])) ?? 0), 0);
-    fields = html`${slots.map((s) => html`<div class="slot"><b>${s}</b>${view.field(t.time, e[`timer_${s}_time`], 'time')}${view.field(t.amount, e[`timer_${s}_ml`], 'number', { step: 0.1, min: 0 })}</div>`)}
+    for (const s of slots) depends.push(e[`timer_${s}_time`], e[`timer_${s}_ml`]);
+    fields = html`${slots.map((s) => html`<div class="slot"><b>${s}</b>
+      ${view.field(t.time, e[`timer_${s}_time`], 'time', { context: t.period(s) })}
+      ${view.field(t.amount, e[`timer_${s}_ml`], 'number', { context: t.period(s) })}</div>`)}
       <p class="hint">${t.unusedSlot} ${t.total(view.fmt(total))}</p>`;
   } else if (type === 'free') {
-    fields = html`${view.field(t.dailyDose, e.daily_dose, 'number', { step: 0.1 })}
-      ${[1, 2].map((w) => html`<div class="grid3">${view.field(t.start, e[`window_${w}_start`], 'time')}${view.field(t.end, e[`window_${w}_end`], 'time')}${view.field(t.count, e[`window_${w}_count`], 'number', { min: 0, max: 24 })}</div>`)}`;
+    for (const w of [1, 2]) depends.push(e[`window_${w}_start`], e[`window_${w}_end`], e[`window_${w}_count`]);
+    fields = html`${view.field(t.dailyDose, e.daily_dose, 'number')}
+      ${[1, 2].map((w) => html`<div class="grid3">
+        ${view.field(t.start, e[`window_${w}_start`], 'time', { context: t.period(w) })}
+        ${view.field(t.end, e[`window_${w}_end`], 'time', { context: t.period(w) })}
+        ${view.field(t.count, e[`window_${w}_count`], 'number', { context: t.period(w) })}</div>`)}`;
   }
   const summary = fields === nothing ? '' : plan(view, e);
   return html`${view.settingsHead(`${liquid} · ${t.pump(ch.channel)}`, t.scheduleDraft)}
-    <p class="hint">${t.scheduleHint}</p>
-    <fieldset><legend>${t.type}</legend>${view.options(e.schedule_type, 'seg')}</fieldset>
-    ${weekdays(view, e.days, dayOptions)}
-    ${fields}
-    ${summary ? html`<p class="hint">${summary}</p>` : nothing}
-    ${view.pressButton(t.saveSchedule, e.schedule_save, e.schedule)}
+    ${saved?.saved_schedule ? html`<p class="hint"><strong>${t.savedProgram}</strong> · ${savedPlan(view, e)}</p>` : nothing}
+    ${saved?.schedule_editable === false ? html`<p class="warn">${t.externalProgram}</p>` : html`
+      <p class="hint">${t.scheduleHint} ${view.value(e.schedule) === 'off' ? t.staysPaused : ''}</p>
+      <fieldset><legend>${t.type}</legend>${view.options(e.schedule_type, 'seg')}</fieldset>
+      ${weekdays(view, e.days, layout.day_options)}
+      ${fields}
+      <p class="hint">${t.doseLimits} ${type === 'free' ? t.windowLimits : type === 'auto' ? t.hourlyLimit : ''}</p>
+      ${summary ? html`<p class="hint">${summary}</p>` : nothing}
+      ${view.pressButton(t.saveSchedule, e.schedule_save, e.schedule, { depends,
+        disabled: !type || depends.some((id) => !view.available(id)) })}`}
     <section class="settings-section">
       <div><h3>${t.container}</h3><p class="hint">${t.immediateHint}</p></div>
       ${view.field(t.liquid, e.liquid, 'text')}
-      <div class="grid2">${view.field(t.containerSize, e.container_size, 'number', { min: 0 })}
-        ${view.field(t.remaining, e.container_remaining, 'number', { min: 0, step: 0.1 })}</div>
+      <div class="grid2">${view.field(t.containerSize, e.container_size, 'number')}
+        ${view.field(t.remaining, e.container_remaining, 'number')}</div>
     </section>
     <section class="settings-section">
       <h3>${t.manualDosing}</h3>
-      ${view.field(t.manualDose, e.dose_volume, 'number', { step: 0.1 })}
+      <p class="hint">${t.manualHint}</p>
+      ${view.field(t.manualDose, e.dose_volume, 'number')}
+      ${layout.parts.dosing_pump_calibrate ? view.command(t.calibrate, layout.parts.dosing_pump_calibrate,
+        'button.press', {}, { confirm: t.calibrateConfirm, success: t.calibrateNext }) : nothing}
     </section>`;
 }
 
@@ -108,12 +148,12 @@ function channelView(view: View, ch: Channel, index: number): TemplateResult {
   }
   const schedule = view.value(e.schedule);
   const on = schedule === 'on';
-  const written = view.state(e.schedule)?.attributes.schedule_type;
-  const chosen = view.value(e.schedule_type);
-  const draft = chosen && chosen !== written ? t.draft(view.label(e.schedule_type, chosen)) : '';
+  const attributes = view.state(e.schedule)?.attributes;
+  const written = attributes?.schedule_type;
+  const draft = attributes?.schedule_dirty;
   const ring = share === null ? '#e8ebef' : share < LOW ? '#dc6803' : view.colors?.[index] || COLORS[index % COLORS.length];
-  const liquid = view.value(e.liquid);
-  const name = liquid || t.pump(ch.channel);
+  const liquid = view.state(e.liquid)?.state;
+  const name = !liquid || liquid === 'unknown' || liquid === 'unavailable' ? t.pump(ch.channel) : liquid;
   const status = on ? [t.scheduleOn, written && view.label(e.schedule_type, written)].filter(Boolean).join(' · ')
     : schedule === 'off' ? t.off : t.unavailable;
   return html`<article><div class="row"><div class="ring">
@@ -124,32 +164,41 @@ function channelView(view: View, ch: Channel, index: number): TemplateResult {
       </svg><span>${share === null ? '–' : `${Math.round(share * 100)}%`}</span></div>
       <div class="info"><div><strong>${name}</strong>${liquid ? html`<small>${t.pump(ch.channel)}</small>` : nothing}</div>
         <span>${level}</span><span>${status}</span></div>
-      ${view.switchButton(t.switchLabel(ch.channel, on), on, !view.available(e.schedule), () => view.toggle(e.schedule))}</div>
-    ${draft ? html`<p class="warn">${draft}</p>` : nothing}
-    <div class="actions">${view.doseButton(e.dose, e.dose_volume, name)}
-      <button ?disabled=${!view.available(e.container_refilled)}
-        @click=${() => { if (window.confirm(t.refillConfirm(name))) view.press(e.container_refilled); }}>${t.refilled}</button>
+      ${view.switchButton(t.switchLabel(ch.channel), on, schedule === null || (!written && !on),
+        () => view.toggle(e.schedule))}</div>
+    ${view.feedback(e.schedule)}
+    ${schedule === 'off' && !written ? html`<p class="hint">${t.saveFirst}</p>` : nothing}
+    ${draft && written ? html`<p class="warn">${t.unsavedDraft}</p>` : nothing}
+    <div class="actions">${view.doseButton(e.dose, e.dose_volume, name, ch.channel)}
+      <button ?disabled=${!size || !view.available(e.container_refilled)} aria-label=${`${t.refilled} · ${t.pump(ch.channel)} · ${name}`}
+        @click=${() => view.run(e.container_refilled, 'button.press', {}, { confirm: t.refillConfirm(name), success: t.refillDone })}>${t.refilled}</button>
       <button class="icon tune" aria-label=${t.settings(ch.channel)} title=${t.settings(ch.channel)}
         @click=${() => view.open(ch.channel)}>${icon('tune')}</button></div>
-    ${view.feedback(e.dose)}</article>`;
+    ${view.feedback(e.dose)}${view.feedback(e.container_refilled)}</article>`;
 }
 
 export function renderPump(view: View, layout: PumpLayout, channel: number | null): TemplateResult {
   const selected = channel === null ? undefined : layout.channels.find((ch) => ch.channel === channel);
-  if (selected) return settings(view, selected, layout.day_options);
+  if (selected) return settings(view, selected, layout);
   const { t } = view;
   const channels = layout.channels;
   const available = channels.some((ch) => view.available(ch.entities.dose));
-  let today: number | null = 0;
+  // HA can convert volume sensors independently of the pump's mL controls.
+  const totals = new Map<string, number>();
+  let estimated = false;
   for (const ch of channels) {
-    const dose = num(view.value(ch.entities.dosed_today));
-    if (dose === null) {
-      today = null;
+    const id = ch.entities.dosed_today;
+    const dose = num(view.value(id));
+    const unit = view.unit(id);
+    if (dose === null || !unit) {
+      totals.clear();
       break;
     }
-    today += dose;
+    totals.set(unit, (totals.get(unit) ?? 0) + dose);
+    if (view.state(id)?.attributes.source !== 'pump') estimated = true;
   }
-  const total = today === null ? t.waitingReadings : t.dosedToday(view.fmt(today));
+  const amount = Array.from(totals, ([unit, value]) => `${view.fmt(value, unit === 'mL' ? 1 : 4)} ${unit}`).join(' + ');
+  const total = !amount ? t.waitingReadings : estimated ? t.estimatedToday(amount) : t.dosedToday(amount);
   return html`${view.head(`${t.channels(channels.length)} · ${total}`, available)}
     ${available ? nothing : html`<p class="note">${t.unavailableNote}</p>`}
     ${repeat(channels, (ch) => ch.channel, (ch, index) => channelView(view, ch, index))}`;

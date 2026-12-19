@@ -102,7 +102,7 @@ jobs:
   check-card:
     name: Dashboard card bundle
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: frontend
@@ -119,6 +119,10 @@ jobs:
         run: npm ci
       - name: Type-check and verify the bundled card
         run: npm run check
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Exercise card against isolated Home Assistant
+        run: npm run test:e2e
 
   check-vendor-sync:
     name: Vendored library is current

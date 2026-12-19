@@ -18,8 +18,9 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-from .const import DOMAIN
-from .models import Co2ChihirosData, DosingChihirosData, HeaterChihirosData, StirrerChihirosData
+from .const import CONF_MASTER_ADDRESS, DOMAIN
+from .coordinator import ATTR_FIRMWARE_VERSION
+from .models import Co2ChihirosData, DosingChihirosData, HeaterChihirosData, LedChihirosData, StirrerChihirosData
 from .pump_weekdays import PUMP_DAY_OPTIONS
 
 CARD_URL = f"/{DOMAIN}_static"
@@ -106,6 +107,28 @@ def _kind(data: Any, lights: list[str]) -> str:
     return "light" if lights else "other"
 
 
+def _light_options(data: LedChihirosData) -> dict[str, Any]:
+    """Describe the scalar scene target and the limits of this lamp profile."""
+    channels = data.device.colors
+    primary = "white" if "white" in channels else min(channels, key=channels.__getitem__)
+    minimum = data.device.model.spec.scene_min_firmware
+    firmware = data.coordinator.data.get(ATTR_FIRMWARE_VERSION)
+    return {
+        "scene_channel": primary,
+        "scene_supported": minimum is not None and (firmware is None or firmware >= minimum),
+        "min_fan_speed": data.device.model.min_fan_speed,
+    }
+
+
+def _master_pump(hass: HomeAssistant, device: dr.DeviceEntry) -> str | None:
+    """Identify the linked pump even if its own integration entry is currently offline."""
+    for entry_id in device.config_entries:
+        entry = hass.config_entries.async_get_entry(entry_id)
+        if entry and entry.domain == DOMAIN:
+            return entry.data.get(CONF_MASTER_ADDRESS)
+    return None
+
+
 def device_entities(hass: HomeAssistant, device_id: str) -> dict[str, Any] | None:
     """Return a Chihiros device's kind, name and entities; ``None`` for no Chihiros device.
 
@@ -123,8 +146,14 @@ def device_entities(hass: HomeAssistant, device_id: str) -> dict[str, Any] | Non
         for entry in entries
         if entry.platform == DOMAIN and entry.unique_id.startswith(prefix)
     }
-    lights = sorted(entry.entity_id for entry in entries if entry.domain == "light" and entry.disabled_by is None)
+    lights = sorted(
+        entry.entity_id
+        for entry in entries
+        if entry.platform == DOMAIN and entry.domain == "light" and entry.disabled_by is None
+    )
     result = {"kind": _kind(data, lights), "name": device.name_by_user or device.name, "parts": parts, "lights": lights}
+    if result["kind"] == "light":
+        result.update(_light_options(data))
     if result["kind"] == "pump":
         result["day_options"] = _PUMP_DAY_OPTIONS_BY_MASK
         result["channels"] = [
@@ -138,6 +167,9 @@ def device_entities(hass: HomeAssistant, device_id: str) -> dict[str, Any] | Non
             for pump_number in range(1, data.containers.pump_count + 1)
         ]
     if result["kind"] == "stirrer":
+        master = _master_pump(hass, device)
+        result["linked"] = bool(master)
+        result["master"] = master
         result["channels"] = [
             {
                 "channel": number,

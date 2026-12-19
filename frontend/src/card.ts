@@ -10,7 +10,7 @@ import type { DeviceLayout, EntityId, EntityState, HomeAssistant, ServiceData } 
 import { messages } from "./strings";
 import { styles } from "./styles";
 import { hhmm, icon, num } from "./ui";
-import type { FieldOptions, Segment, View } from "./ui";
+import type { ActionOptions, FieldOptions, Segment, View } from "./ui";
 
 interface CardConfig {
   readonly device?: string;
@@ -30,6 +30,7 @@ interface SelectEdit {
 
 interface ActionStatus {
   pending: boolean;
+  schedule?: boolean;
   message?: string;
   failed?: boolean;
 }
@@ -64,6 +65,7 @@ class ChihirosCard extends LitElement implements View {
   private strings = messages();
   private layout?: DeviceLayout | null;
   private loading?: Promise<DeviceLayout>;
+  private refreshTimer?: number;
   private tracked: readonly string[] = [];
   private settings = false;
   private pumpChannel: number | null = null;
@@ -75,8 +77,10 @@ class ChihirosCard extends LitElement implements View {
   private stepId?: string;
   private fieldFocus?: { input: HTMLInputElement; original: string };
   private readonly fieldEdits = new Map<string, string>();
+  private readonly errors = new Map<string, string>();
+  private readonly rejectedWrites = new Set<string>();
   private readonly numberEdits = new Map<string, Edit<number>>();
-  private readonly lightEdits = new Map<string, Edit<number[]>>();
+  private readonly lightEdits = new Map<string, Edit<number[]> & { components?: number[] }>();
   private readonly selectEdits = new Map<string, SelectEdit>();
   private serviceQueue = Promise.resolve(true);
 
@@ -91,6 +95,7 @@ class ChihirosCard extends LitElement implements View {
     this.clock = undefined;
     this.flushStep();
     this.fieldFocus = undefined;
+    window.clearTimeout(this.refreshTimer);
   }
 
   setConfig(config: CardConfig): void {
@@ -103,6 +108,9 @@ class ChihirosCard extends LitElement implements View {
       this.pumpChannel = null;
       this.fieldFocus = undefined;
       this.fieldEdits.clear();
+      this.errors.clear();
+      this.rejectedWrites.clear();
+      window.clearTimeout(this.refreshTimer);
       this.actions.clear();
       this.numberEdits.clear();
       this.lightEdits.clear();
@@ -126,6 +134,20 @@ class ChihirosCard extends LitElement implements View {
     if (languageChanged) this.strings = messages(language);
     for (const [id, edit] of this.selectEdits) {
       if (edit.ackTimer !== undefined && home.states[id]?.state === edit.value) this.finishSelect(id, edit);
+    }
+    const device = this.config?.device;
+    const firmware = this.layout?.parts.firmware_version;
+    if (previous && device && (
+      previous.connected === false && home.connected ||
+      previous.devices?.[device] !== home.devices?.[device] ||
+      previous.entities !== home.entities && this.registryChanged(previous, home, device) ||
+      firmware && previous.states[firmware]?.state !== home.states[firmware]?.state ||
+      this.layout?.kind === "stirrer" && this.layout.channels.some(({ entities }) =>
+        entities.pre_run && !!previous.states[entities.pre_run] !== !!home.states[entities.pre_run])
+    )) {
+      // HA publishes multiple registry events when adding a period or reloading a device.
+      window.clearTimeout(this.refreshTimer);
+      this.refreshTimer = window.setTimeout(() => this.loadLayout(true), 250);
     }
     this.loadLayout();
     const formatChanged = languageChanged || previous?.locale?.number_format !== home.locale?.number_format;
@@ -165,9 +187,22 @@ class ChihirosCard extends LitElement implements View {
     return Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
   }
 
-  private loadLayout(): void {
+  private registryChanged(previous: HomeAssistant, home: HomeAssistant, device: string): boolean {
+    const before = previous.entities;
+    const after = home.entities;
+    if (!before || !after) return true;
+    for (const id of this.tracked) {
+      if (before[id] !== after[id]) return true;
+    }
+    for (const id in after) {
+      if (after[id].device_id === device && before[id]?.device_id !== device) return true;
+    }
+    return false;
+  }
+
+  private loadLayout(refresh = false): void {
     const device = this.config?.device;
-    if (!device || !this.home || this.loading || this.layout !== undefined) return;
+    if (!device || !this.home || (!refresh && (this.loading || this.layout !== undefined))) return;
     const request = this.home.callWS<DeviceLayout>({ type: "chihiros/device_entities", device_id: device });
     this.loading = request;
     void request.then((layout) => {
@@ -202,7 +237,8 @@ class ChihirosCard extends LitElement implements View {
     if (!this.config?.device) return html`<p class="note">${this.t.noDevice}</p>`;
     const layout = this.layout;
     if (layout === undefined) return html`<p class="note" role="status">${this.t.loading}</p>`;
-    if (layout === null) return html`<p class="note">${this.t.notFound}</p>`;
+    if (layout === null) return html`<p class="note" role="status">${this.t.notFound}</p>
+      <div class="actions"><button @click=${() => this.loadLayout(true)}>${this.t.retryDiscovery}</button></div>`;
     switch (layout.kind) {
       case "pump": return renderPump(this, layout, this.pumpChannel);
       case "heater": return renderHeater(this, layout, this.settings);
@@ -219,8 +255,9 @@ class ChihirosCard extends LitElement implements View {
 
   value(id: EntityId): string | null {
     const state = this.state(id)?.state;
-    if (state === undefined || state === "unknown" || state === "unavailable") return null;
-    return (id ? this.selectEdits.get(id)?.value : undefined) ?? state;
+    if (state === undefined || state === "unavailable") return null;
+    const pending = id && !this.errors.has(id) ? this.fieldEdits.get(id) ?? this.selectEdits.get(id)?.value : undefined;
+    return pending ?? (state === "unknown" ? null : state);
   }
 
   label(id: EntityId, option?: string | null): string {
@@ -231,6 +268,14 @@ class ChihirosCard extends LitElement implements View {
   available(id: EntityId): boolean {
     const state = this.state(id);
     return state !== undefined && state.state !== "unavailable";
+  }
+
+  unit(id: EntityId): string {
+    return this.state(id)?.attributes.unit_of_measurement ?? "";
+  }
+
+  blocked(ids: readonly EntityId[]): boolean {
+    return ids.some((id) => id && (this.errors.has(id) || this.rejectedWrites.has(id)));
   }
 
   open(channel?: number): void {
@@ -266,7 +311,7 @@ class ChihirosCard extends LitElement implements View {
           : html`<p class="offline" role="status">${this.t.unavailable}</p>`}
       </div>
       ${this.layout?.kind === "pump" ? nothing : html`
-        <button class="icon tune" aria-label=${this.t.settingsOf} title=${this.t.settingsOf}
+        <button class="icon tune" aria-label=${`${this.t.settingsOf} · ${this.heading}`} title=${this.t.settingsOf}
           @click=${() => this.open()}>${icon("tune")}</button>`}
       ${control}
     </header>`;
@@ -280,15 +325,22 @@ class ChihirosCard extends LitElement implements View {
   }
 
   field(label: string, id: EntityId, kind: "text" | "time" | "number", options: FieldOptions = {}): TemplateResult {
-    const pending = id ? this.fieldEdits.get(id) : undefined;
     const state = this.value(id);
-    const value = pending ?? (kind === "time" ? hhmm(state) : state ?? "");
+    const value = (id && this.fieldEdits.get(id)) ?? (kind === "time" ? hhmm(state) : state ?? "");
     const focused = this.fieldFocus && id === this.fieldFocus.input.dataset.entity;
-    const step = kind === "number" ? options.step ?? this.state(id)?.attributes.step ?? "any" : nothing;
+    const attr = this.state(id)?.attributes;
+    const numeric = kind === "number";
+    const error = id && this.errors.get(id);
+    const context = options.context ?? this.heading;
     return html`<label>${label}<input type=${kind} data-entity=${id ?? nothing}
-      min=${options.min ?? nothing} max=${options.max ?? nothing} step=${step}
+      aria-label=${`${context} · ${label}`} aria-invalid=${!!error} aria-describedby=${error ? `${id}-error` : nothing}
+      min=${numeric ? attr?.min ?? options.min ?? nothing : nothing}
+      max=${numeric ? attr?.max ?? options.max ?? nothing : nothing}
+      maxlength=${kind === "text" ? attr?.max ?? nothing : nothing}
+      step=${numeric ? attr?.step ?? options.step ?? "any" : nothing} ?required=${kind !== "text"}
       .value=${focused ? noChange : live(value)} ?disabled=${options.disabled || !this.available(id)}
-      @focus=${this.focusField} @blur=${this.blurField} @change=${kind === "time" ? nothing : this.changeField}>
+      @focus=${this.focusField} @blur=${(event: FocusEvent) => this.blurField(event, options)}>
+      ${error ? html`<span id="${id}-error" class="field-error" role="alert">${error}</span>` : nothing}
     </label>`;
   }
 
@@ -298,70 +350,92 @@ class ChihirosCard extends LitElement implements View {
     }
   }
 
-  private blurField(event: FocusEvent): void {
-    // Native time pickers can report changes while scrolling; only send the time on blur.
-    if (event.currentTarget instanceof HTMLInputElement && event.currentTarget.type === "time") {
-      this.changeField(event);
-    }
+  private blurField(event: FocusEvent, options: FieldOptions): void {
+    const input = event.currentTarget;
+    const focus = this.fieldFocus;
     this.fieldFocus = undefined;
     this.requestUpdate();
-  }
-
-  private changeField(event: Event): void {
-    const input = event.currentTarget;
-    if (!(input instanceof HTMLInputElement)) return;
+    if (!(input instanceof HTMLInputElement) || focus?.input !== input) return;
     const id = input.dataset.entity;
     const value = input.value;
-    if (!id || !value || !input.validity.valid || (this.fieldFocus?.input === input && this.fieldFocus.original === value)) return;
+    if (!id || (focus.original === value && !input.validity.badInput && !this.errors.has(id))) return;
+    this.clearSaved();
+    if (!input.validity.valid) {
+      this.fieldEdits.set(id, value);
+      this.errors.set(id, input.validationMessage);
+      return;
+    }
+    if (options.confirm && !window.confirm(options.confirm(value))) {
+      this.fieldEdits.delete(id);
+      this.errors.delete(id);
+      return;
+    }
     const data: ServiceData = input.type === "time"
       ? { time: `${value}:00` } : { value: input.type === "number" ? input.valueAsNumber : value };
-    this.clearSaved();
+    this.errors.delete(id);
     this.fieldEdits.set(id, value);
-    if (this.fieldFocus?.input === input) this.fieldFocus.original = value;
-    void this.call(input.type, "set_value", id, data).then(() => {
-      if (this.fieldEdits.get(id) === value) this.fieldEdits.delete(id);
+    void this.call(input.type, "set_value", id, data, [], true).then((ok) => {
+      if (this.fieldEdits.get(id) !== value) return;
+      if (ok) {
+        this.fieldEdits.delete(id);
+        this.errors.delete(id);
+      }
       this.requestUpdate();
     });
   }
 
   switchButton(label: string, on: boolean, disabled: boolean, onClick: () => void): TemplateResult {
-    return html`<button class="switch" role="switch" aria-checked=${on} aria-label=${label}
+    return html`<button class="switch" role="switch" aria-checked=${on} aria-label=${`${this.heading} · ${label}`}
       ?disabled=${disabled} @click=${onClick}><i></i></button>`;
   }
 
-  switchControl(label: string, id: EntityId, sub?: string): TemplateResult | typeof nothing {
+  switchControl(label: string, id: EntityId, sub?: string, options: ActionOptions = {}): TemplateResult | typeof nothing {
     if (!id) return nothing;
-    const on = this.value(id) === "on";
+    const state = this.value(id);
+    const pending = this.actions.get(id)?.pending;
+    const detail = pending ? this.t.updating : state === null ? this.t.unavailable : sub;
+    const disabled = !!pending || !!options.disabled || (state === "off" && this.blocked(options.depends ?? []));
     return html`<div class="switchrow">
-      <div class="grow"><strong>${label}</strong>${sub ? html`<span>${sub}</span>` : nothing}</div>
-      ${this.switchButton(label, on, !this.available(id), () => this.toggle(id))}
-    </div>`;
+      <div class="grow"><strong>${label}</strong>${detail ? html`<span>${detail}</span>` : nothing}</div>
+      ${state === null ? nothing : this.switchButton(label, state === "on", disabled, () => this.toggle(id, options))}
+    </div>${this.feedback(id)}`;
   }
 
   private clearSaved(): void {
     for (const [id, status] of this.actions) {
-      if (!status.pending && !status.failed) this.actions.delete(id);
+      if (!status.pending && (!status.failed || status.schedule)) {
+        this.actions.delete(id);
+      }
     }
   }
 
   feedback(id: EntityId): TemplateResult | typeof nothing {
     const status = id && this.actions.get(id);
+    if (id && this.errors.has(id)) return html`<p class="field-error" role="alert">${this.errors.get(id)}</p>`;
     if (!status || !status.message) return nothing;
     return html`<p class=${status.failed ? "warn" : "note"} role=${status.failed ? "alert" : "status"}>${status.message}</p>`;
   }
 
-  private async sendAction(id: string, success: () => string, failure: string): Promise<void> {
-    if (this.actions.get(id)?.pending) return;
-    const status: ActionStatus = { pending: true };
+  private async sendAction(id: string, service: string, data: ServiceData, options: ActionOptions,
+    success?: () => string, failure?: string): Promise<void> {
+    if (this.actions.get(id)?.pending || options.disabled || this.blocked(options.depends ?? [])) return;
+    if (options.confirm && !window.confirm(options.confirm)) return;
+    this.flushStep();
+    const status: ActionStatus = { pending: true, schedule: service === "button.press" && !!success };
     this.actions.set(id, status);
     this.requestUpdate();
-    const ok = await this.call("button", "press", id);
+    const [domain, action] = service.split(".");
+    const ok = await this.call(domain, action, id, data, options.depends, false, status);
     if (this.actions.get(id) !== status) return;
     status.pending = false;
     status.failed = !ok;
-    status.message = ok ? success() : failure;
+    status.message = ok ? success?.() ?? options.success : failure ?? status.message;
+    if (!ok && status.schedule && status.message !== this.t.fixFields) {
+      status.message = `${status.message} ${this.t.saveFailed}`;
+    }
+    if (!status.message) this.actions.delete(id);
     this.requestUpdate();
-    if (ok) window.setTimeout(() => {
+    if (ok && status.message) window.setTimeout(() => {
       if (this.actions.get(id) === status) {
         this.actions.delete(id);
         this.requestUpdate();
@@ -369,23 +443,41 @@ class ChihirosCard extends LitElement implements View {
     }, 6000);
   }
 
-  pressButton(label: string, id: EntityId, pausedId?: EntityId): TemplateResult | typeof nothing {
-    if (!id) return nothing;
-    const pending = this.actions.get(id)?.pending;
-    return html`<div class="actions"><button class="primary" ?disabled=${pending || !this.available(id)}
-      @click=${() => this.sendAction(id, () => this.value(pausedId) === "off" ? this.t.savedPaused : this.t.scheduleSaved,
-        this.t.saveFailed)}>${pending ? this.t.saving : label}</button></div>
+  run(id: EntityId, service: string, data: ServiceData = {}, options: ActionOptions = {}): void {
+    if (id && this.available(id)) void this.sendAction(id, service, data, options);
+  }
+
+  command(label: string, id: EntityId, service: string, data: ServiceData = {}, options: ActionOptions = {}): TemplateResult {
+    const pending = id && this.actions.get(id)?.pending;
+    return html`<div class="actions"><button class=${options.primary ? "primary" : nothing}
+      ?disabled=${pending || options.disabled || !this.available(id) || this.blocked(options.depends ?? [])}
+      @click=${() => this.run(id, service, data, options)}>${pending ? this.t.updating : label}</button></div>
       ${this.feedback(id)}`;
   }
 
-  doseButton(id: EntityId, volumeId: EntityId, name: string): TemplateResult {
-    const amount = num(this.value(volumeId));
+  pressButton(label: string, id: EntityId, pausedId?: EntityId, options: ActionOptions = {}): TemplateResult | typeof nothing {
+    if (!id) return nothing;
+    const pending = this.actions.get(id)?.pending;
+    return html`<div class="actions"><button class="primary"
+      ?disabled=${pending || options.disabled || !this.available(id) || this.blocked(options.depends ?? [])}
+      @click=${() => this.sendAction(id, "button.press", {}, options,
+        () => options.success ?? (this.value(pausedId) === "off" ? this.t.savedPaused : this.t.scheduleSaved))}>
+      ${pending ? this.t.saving : label}</button></div>${this.feedback(id)}`;
+  }
+
+  doseButton(id: EntityId, volumeId: EntityId, name: string, channel: number): TemplateResult {
+    const amount = num(this.state(volumeId)?.state);
     const ml = this.fmt(amount, 2);
     const pending = id && this.actions.get(id)?.pending;
-    return html`<button ?disabled=${pending || !this.available(id) || amount === null || amount <= 0}
+    const device = this.config?.device;
+    return html`<button ?disabled=${pending || !this.available(id) || amount === null || amount <= 0 ||
+      !volumeId || this.fieldEdits.has(volumeId)}
+      aria-label=${`${this.t.doseNow(ml)} · ${this.heading} · ${this.t.pump(channel)} · ${name}`}
       @click=${() => {
-        if (id && !this.actions.get(id)?.pending && window.confirm(this.t.doseConfirm(name, ml))) {
-          void this.sendAction(id, () => this.t.doseSent(ml), this.t.doseFailed);
+        if (id && device && amount !== null) {
+          void this.sendAction(id, "chihiros.dose_ml", { device_id: device, pump: channel, ml: amount },
+            { confirm: this.t.doseConfirm(`${name} · ${this.t.pump(channel)}`, ml), depends: [volumeId] },
+            () => this.t.doseSent(ml), this.t.doseFailed);
         }
       }}>${pending ? this.t.sendingDose : this.t.doseNow(ml)}</button>`;
   }
@@ -397,17 +489,21 @@ class ChihirosCard extends LitElement implements View {
       const selected = value === option;
       return html`<button class="opt ${selected ? "sel" : ""}" aria-pressed=${selected} ?disabled=${!this.available(id)}
         @click=${() => this.selectOption(id, option)}>${this.label(id, option)}</button>`;
-    })}</div>`;
+    })}</div>${this.feedback(id)}`;
   }
 
   selectOption(id: EntityId, option: string): void {
-    if (!id || !this.available(id) || this.value(id) === option) return;
+    if (!id || !this.available(id)) return;
+    const manualWrite = this.stepId || this.numberEdits.size;
+    this.flushStep();
+    if (!manualWrite && !this.errors.has(id) && this.value(id) === option) return;
+    this.errors.delete(id);
     this.clearSaved();
     window.clearTimeout(this.selectEdits.get(id)?.ackTimer);
     const edit: SelectEdit = { value: option };
     this.selectEdits.set(id, edit);
     this.requestUpdate();
-    void this.call("select", "select_option", id, { option }).then((ok) => {
+    void this.call("select", "select_option", id, { option }, [], true).then((ok) => {
       if (this.selectEdits.get(id) !== edit) return;
       if (!ok || this.state(id)?.state === option) {
         this.finishSelect(id, edit);
@@ -444,24 +540,26 @@ class ChihirosCard extends LitElement implements View {
     </div>`;
   }
 
-  toggle(id: EntityId): void {
-    if (!id || !this.available(id)) return;
+  toggle(id: EntityId, options: ActionOptions = {}): void {
+    if (!id || this.value(id) === null) return;
     this.clearSaved();
-    void this.call(id.split(".", 1)[0], this.value(id) === "on" ? "turn_off" : "turn_on", id);
+    const on = this.value(id) === "on";
+    this.run(id, `${id.split(".", 1)[0]}.${on ? "turn_off" : "turn_on"}`, {}, on ? { ...options, depends: [] } : options);
   }
 
-  press(id: EntityId): void {
-    if (this.available(id)) void this.call("button", "press", id);
-  }
-
-  lampPower(lights: readonly string[], on: boolean): void {
+  lampPower(lights: readonly string[], on: boolean, confirm?: string): void {
+    if (confirm && !window.confirm(confirm)) return;
     for (const id of lights) {
-      if (this.available(id)) void this.call("light", on ? "turn_off" : "turn_on", id);
+      this.run(id, on ? "light.turn_off" : "light.turn_on");
     }
   }
 
+  private currentNumber(id: EntityId): number | null {
+    return id?.startsWith("fan.") ? this.state(id)?.attributes.percentage ?? null : num(this.value(id));
+  }
+
   numberValue(id: EntityId): number | null {
-    return (id ? this.numberEdits.get(id)?.value : undefined) ?? num(this.value(id));
+    return (id ? this.numberEdits.get(id)?.value : undefined) ?? this.currentNumber(id);
   }
 
   stepNumber(id: EntityId, direction: number): void {
@@ -491,12 +589,16 @@ class ChihirosCard extends LitElement implements View {
     if (!id) return;
     const edit = this.numberEdits.get(id);
     if (!edit || edit.submitted) return;
-    if (edit.value === num(this.value(id))) {
+    if (edit.value === this.currentNumber(id)) {
       this.numberEdits.delete(id);
       this.requestUpdate();
       return;
     }
-    this.submitEdit(this.numberEdits, id, edit, "number", "set_value", { value: edit.value });
+    if (id.startsWith("fan.")) {
+      this.submitEdit(this.numberEdits, id, edit, "fan", "set_percentage", { percentage: edit.value });
+    } else {
+      this.submitEdit(this.numberEdits, id, edit, "number", "set_value", { value: edit.value });
+    }
   }
 
   lightValues(id: string): readonly number[] | undefined {
@@ -506,46 +608,79 @@ class ChihirosCard extends LitElement implements View {
   previewLight(id: string, values: readonly number[], index: number, value: number): void {
     let edit = this.lightEdits.get(id);
     if (!edit || edit.submitted) {
-      edit = { value: [...values] };
+      const attributes = this.state(id)?.attributes;
+      const source = attributes?.rgbw_color ?? attributes?.rgb_color;
+      const brightness = attributes?.brightness ?? 255;
+      const components = edit?.components?.slice() ?? source?.map((v) => Math.round(v * brightness / 255));
+      edit = { value: [...values], components };
       this.lightEdits.set(id, edit);
     }
     edit.value[index] = value;
+    if (edit.components) edit.components[index] = Math.round(value * 255 / 100);
     this.requestUpdate();
   }
 
-  commitLight(id: string): void {
+  commitLight(id: string, confirm?: string): void {
     const edit = this.lightEdits.get(id);
     if (!edit || edit.submitted) return;
+    if (confirm && !window.confirm(confirm)) {
+      this.lightEdits.delete(id);
+      this.requestUpdate();
+      return;
+    }
     const pcts = edit.value;
-    if (pcts.every((p) => p === 0)) {
+    if ((edit.components ?? pcts).every((p) => p === 0)) {
       this.submitEdit(this.lightEdits, id, edit, "light", "turn_off", {});
       return;
     }
     const modes = this.state(id)?.attributes.supported_color_modes;
     const colorMode = modes?.includes("rgbw") ? "rgbw_color" : modes?.includes("rgb") ? "rgb_color" : null;
     const data: ServiceData = colorMode
-      ? { [colorMode]: pcts.map((p) => Math.round(p * 2.55)), brightness: 255 } : { brightness_pct: pcts[0] };
+      ? { [colorMode]: edit.components ?? pcts.map((p) => Math.round(p * 255 / 100)), brightness: 255 }
+      : { brightness_pct: pcts[0] };
     this.submitEdit(this.lightEdits, id, edit, "light", "turn_on", data);
   }
 
   private submitEdit<T>(edits: Map<string, Edit<T>>, id: string, edit: Edit<T>, domain: string, service: string, data: ServiceData): void {
     edit.submitted = true;
-    void this.call(domain, service, id, data).then(() => {
+    const status: ActionStatus = { pending: true };
+    this.actions.set(id, status);
+    void this.call(domain, service, id, data, [], false, status).then((ok) => {
+      status.pending = false;
+      status.failed = !ok;
+      if (ok && this.actions.get(id) === status) this.actions.delete(id);
       if (edits.get(id) === edit) edits.delete(id);
       this.requestUpdate();
     });
   }
 
-  private call(domain: string, service: string, id: EntityId, data: ServiceData = {}): Promise<boolean> {
+  private call(domain: string, service: string, id: EntityId, data: ServiceData = {},
+    depends: readonly EntityId[] = [], draft = false, status?: ActionStatus): Promise<boolean> {
     const home = this.home;
+    const device = this.config?.device;
     if (!id || !home) return Promise.resolve(false);
-    // A field's blur write must finish before the following Save or Apply click.
+    // Re-check dependencies *inside* the queue: the preceding blur may have failed.
     this.serviceQueue = this.serviceQueue.then(async () => {
+      if (device !== this.config?.device) return false;
+      if (this.blocked(depends)) {
+        if (status) status.message = this.t.fixFields;
+        return false;
+      }
       try {
-        await home.callService(domain, service, { entity_id: id, ...data });
+        await home.callService(domain, service, domain === "chihiros" ? data : { entity_id: id, ...data });
+        if (draft && device === this.config?.device) {
+          this.rejectedWrites.delete(id);
+          if (!this.fieldEdits.has(id)) this.errors.delete(id);
+        }
         return true;
       } catch (error) {
+        if (device !== this.config?.device) return false;
         const message = error && typeof error === "object" && "message" in error ? String(error.message) : String(error);
+        if (draft) {
+          this.rejectedWrites.add(id);
+          this.errors.set(id, message);
+        }
+        if (status) status.message = message;
         this.dispatchEvent(new CustomEvent("hass-notification", { detail: { message }, bubbles: true, composed: true }));
         return false;
       }

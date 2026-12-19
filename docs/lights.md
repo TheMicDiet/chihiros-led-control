@@ -7,7 +7,9 @@
 **Schedule** runs the program already stored on the lamp; switching it off
 selects manual mode. On lamps that support scenes, configure the start, end,
 brightness and ramp, then press **Replace light schedule** to replace the
-stored program with one daily scene. For separate weekday periods, per-channel
+stored program with one daily scene and select Auto. A single brightness
+value targets white, or the first channel if there is no white channel.
+For separate weekday periods, per-channel
 levels, or a custom curve, use the actions below. The **Reported schedule** sensor
 shows only what the lamp reports.
 **Last sent by HA** shows when Home Assistant last completed a schedule write
@@ -83,7 +85,7 @@ data:
         - thursday
 ```
 
-Add one white or shared-brightness period:
+Add one period for the primary channel:
 
 ```yaml
 service: chihiros.add_schedule
