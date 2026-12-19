@@ -10,7 +10,7 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
   if (settings) {
     const preRunChannels = layout.linked ? channels.filter((ch) => view.state(ch.entities.pre_run)) : [];
     return html`${view.settingsHead()}
-      <section class="settings-section">
+      <section class="stack">
         <h3>${t.beforeDose}</h3>
         <p class="hint">${layout.linked ? t.master(layout.master ?? '') : t.linkPump}</p>
         <p class="hint">${t.preRunHint}</p>
@@ -21,9 +21,11 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
           })}</div>` : nothing}
         ${layout.linked && channels.some((ch) => !view.state(ch.entities.pre_run))
           ? html`<p class="hint">${t.enablePreRun}</p>` : nothing}
-        <a href="/config/integrations/integration/chihiros">${t.configure}</a>
-        <a href="https://github.com/TheMicDiet/chihiros-led-control/blob/main/docs/stirrers.md#timer-schedules"
-          target="_blank" rel="noopener noreferrer">${t.stirTimers}</a>
+        <div class="links">
+          <a href="/config/integrations/integration/chihiros">${t.configure}</a>
+          <a href="https://github.com/TheMicDiet/chihiros-led-control/blob/main/docs/stirrers.md#timer-schedules"
+            target="_blank" rel="noopener noreferrer">${t.stirTimers}</a>
+        </div>
       </section>`;
   }
   const states = channels.map((ch) => view.state(ch.entities.switch)?.state);

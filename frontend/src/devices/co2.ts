@@ -60,7 +60,7 @@ function summary(view: View, periods: Periods, preview = false) {
       <div>${t.co2NextStart(next?.start ?? enabled[0].start, !next)}</div>`}
     <div class="hint">${t.co2Total(Math.floor(total / 60), total % 60)} · ${t.co2Count(enabled.length, periods.length)}</div>
   </div>
-  ${view.timeline(enabled.map((p) => ({ start: minutes(p.start), end: minutes(p.end), title: `${p.start}–${p.end}` })), '#16a34a')}`;
+  ${preview ? nothing : view.timeline(enabled.map((p) => ({ start: minutes(p.start), end: minutes(p.end), title: `${p.start}–${p.end}` })), '#16a34a')}`;
 }
 
 /** A card-local draft never writes time entities or pauses a running period. */
@@ -113,7 +113,7 @@ export class Co2Editor {
         }}></label>`;
     return html`<article class="co2-period">
       <div class="switchrow">
-        <div class="grow"><strong>${name}</strong><span>${p.enabled ? t.co2Enabled : t.co2Disabled}</span></div>
+        <div class="grow"><strong>${name}</strong></div>
         ${view.switchButton(`${name} · ${t.co2Enabled}`, p.enabled, this.pending, () => change({ enabled: !p.enabled }))}
         <button class="icon" aria-label=${remove} title=${remove} ?disabled=${this.pending}
           @click=${() => this.stage(expected, periods.filter((_, i) => i !== index))}>${icon('minus')}</button>

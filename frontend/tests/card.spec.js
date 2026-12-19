@@ -379,10 +379,10 @@ test('rapid heater target edit is committed before switching to Auto', async ({ 
   const heater = await card(page, 'Test heater');
   const parts = devices.heater.layout.parts;
   await expect(heater.getByText('Water temperature')).toBeVisible();
-  await heater.getByRole('button', { name: 'Manual · Fixed temperature' }).click();
+  await heater.getByRole('button', { name: 'Manual', exact: true }).click();
   const initial = Number((await state(parts.heater_temperature)).state);
   await heater.getByRole('button', { name: 'Raise target temperature' }).click();
-  await heater.getByRole('button', { name: 'Auto · Schedule' }).click();
+  await heater.getByRole('button', { name: 'Auto', exact: true }).click();
   await expect(heater.getByRole('button', { name: 'Raise target temperature' })).toHaveCount(0);
   await expect(heater.getByText(/no saved schedule on record/)).toBeVisible();
   await expect.poll(async () => Number((await state(parts.heater_temperature)).state)).toBeGreaterThan(initial);
@@ -409,8 +409,8 @@ test('heater Auto uses the last saved program, not the draft or automatic power 
   const p = devices.heater.layout.parts;
   const settings = heater.getByRole('button', { name: 'Settings · Test heater' });
   const back = heater.getByRole('button', { name: 'Back', exact: true });
-  const auto = heater.getByRole('button', { name: 'Auto · Schedule' });
-  const manual = heater.getByRole('button', { name: 'Manual · Fixed temperature' });
+  const auto = heater.getByRole('button', { name: 'Auto', exact: true });
+  const manual = heater.getByRole('button', { name: 'Manual', exact: true });
   const unit = (await state(p.heater_scene_1_temperature)).attributes.unit_of_measurement;
   const high = unit === '°F' ? '86' : '30';
   const low = unit === '°F' ? '68' : '20';
@@ -563,8 +563,8 @@ test('light schedule separates weekday RGBW levels, active Auto and later draft 
   const p = devices.fan.layout.parts;
   const settings = lamp.getByRole('button', { name: 'Settings · Test fan' });
   const back = lamp.getByRole('button', { name: 'Back', exact: true });
-  const auto = lamp.getByRole('button', { name: 'Auto · Schedule' });
-  const manual = lamp.getByRole('button', { name: 'Manual · Fixed lighting' });
+  const auto = lamp.getByRole('button', { name: 'Auto', exact: true });
+  const manual = lamp.getByRole('button', { name: 'Manual', exact: true });
   const acclim = lamp.getByRole('switch', { name: /Acclimatization/ });
   const save = lamp.getByRole('button', { name: 'Save and enable Auto' });
   await auto.click();

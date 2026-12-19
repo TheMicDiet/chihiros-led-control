@@ -68,7 +68,8 @@ export const styles = css`
   .actions .tune, .tune { border: 0; background: transparent; }
   .actions .primary { color: #fff; background: color-mix(in srgb, var(--primary-color) 72%, black);
     border-color: transparent; font-size: 14px; }
-  .actions .active { background: var(--selection); border-color: var(--primary-color); }
+  .links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  .stack { display: flex; flex-direction: column; gap: 12px; }
   @media (hover: hover) {
     button:not(.switch):not(:disabled):hover { box-shadow: inset 0 0 0 24px color-mix(in srgb, currentColor 7%, transparent); }
   }
@@ -132,7 +133,8 @@ export const styles = css`
   }
   .rowlabel { grid-column: 1 / -1; font-size: 14px; margin-top: 4px; }
   .period-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; grid-column: 1 / -1; }
-  .period-head .rowlabel { margin-top: 0; }
+  fieldset .period-head { margin-bottom: 8px; }
+  .period-head .rowlabel, .period-head legend { margin: 0; }
   .switchrow strong { display: block; font-size: 14px; }
   .switchrow span { display: block; font-size: 13px; color: var(--secondary-text-color); }
   .lightrow { display: grid; grid-template-columns: minmax(64px, 22%) minmax(0, 1fr) 4ch;

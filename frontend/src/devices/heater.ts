@@ -2,7 +2,7 @@ import { html, nothing, type TemplateResult } from 'lit';
 import type { EntityId, HeaterLayout } from '../ha';
 import { hhmm, icon, minutes, num, type View } from '../ui';
 
-function savedSchedule(view: View, p: HeaterLayout['parts']) {
+function savedSchedule(view: View, p: HeaterLayout['parts'], showTimeline = true) {
   const { t } = view;
   const scenes = view.state(p.heater_schedule_save)?.attributes.saved_heater_schedule;
   if (!scenes) return html`<p class="note">${t.heaterNoRecord}</p>`;
@@ -23,7 +23,7 @@ function savedSchedule(view: View, p: HeaterLayout['parts']) {
   return html`<div class="heater-saved">
     <strong>${t.heaterSaved}</strong>
     ${segments.map((s) => html`<p>${s.title}</p>`)}
-    ${view.timeline(segments, '#ea580c')}
+    ${showTimeline ? view.timeline(segments, '#ea580c') : nothing}
   </div>`;
 }
 
@@ -54,9 +54,9 @@ export function renderHeater(view: View, layout: HeaterLayout, settings: boolean
     const empty = slots.every((slot) => hhmm(view.value(slot.start)) === hhmm(view.value(slot.end)));
     return html`
       ${view.settingsHead()}
-      ${savedSchedule(view, p)}
+      ${savedSchedule(view, p, false)}
       <div><h3>${t.scheduleDraft}</h3>
-        <p class="hint">${t.scheduleHint} ${t.unused}</p>
+        <p class="hint">${t.scheduleHint}</p>
       </div>
       ${draftNotice}
       ${active.length ? active.map(({ n, key, start, end, temperature }) => {
@@ -110,9 +110,9 @@ export function renderHeater(view: View, layout: HeaterLayout, settings: boolean
   return html`
     ${view.head(status, view.available(tempId))}
     ${alarm && alarm !== 'ok' ? html`<p class="warn">${t.alarm(view.label(p.heater_alarms, alarm))}</p>` : nothing}
-    ${p.heater_mode ? html`<fieldset class="mode-picker"><legend>${t.heaterMode}</legend>
+    ${p.heater_mode ? html`<div class="mode-picker" role="group" aria-label=${t.heaterMode}>
       ${view.options(p.heater_mode, 'chips', { manual: t.heaterManualLabel, auto: t.heaterAutoLabel })}
-    </fieldset>` : nothing}
+    </div>` : nothing}
     <div class="big">
       ${temperature !== null ? html`<div><div class="hint">${t.heaterWater}</div>
         <span class="value">${view.fmt(temperature)}</span><span class="unit">${unit}</span></div>`
@@ -125,10 +125,10 @@ export function renderHeater(view: View, layout: HeaterLayout, settings: boolean
     </div>
     ${view.feedback(targetId)}
     ${mode === 'manual' || mode === 'auto' ? nothing : html`<p class="hint">${t.heaterUnknownMode}</p>`}
-    ${power === null ? nothing : html`<div class="meter">
+    ${power !== null && power > 0 ? html`<div class="meter">
       <div class="meterhead"><span>${t.currentPower}</span><strong>${view.fmt(power, 0)} W${max !== null ? ` / ${view.fmt(max, 0)} W` : ''}</strong></div>
       ${share === null ? nothing : html`<div class="track"><i style=${`width:${(share * 100).toFixed(1)}%`}></i></div>`}
-    </div>`}
+    </div>` : nothing}
     ${mode === 'auto' ? savedSchedule(view, p) : nothing}
     ${draftNotice}`;
 }

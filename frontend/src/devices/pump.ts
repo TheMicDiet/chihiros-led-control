@@ -103,7 +103,8 @@ function editor(view: View, e: PumpEntities, layout: PumpLayout): TemplateResult
   const missing = fields === nothing || depends.some((id) => view.value(id) === null);
   const plan = !missing && !view.blocked(depends) ? calculate(view, schedule, layout.legacy_pump) : null;
   const incomplete = points.some((point) => point.volume_ml === 0 || point.number === 0);
-  return html`<p class="hint">${t.scheduleHint} ${view.value(e.schedule) === 'off' ? t.staysPaused : ''}</p>
+  return html`<h3>${t.scheduleDraft}</h3>
+    <p class="hint">${t.scheduleHint} ${view.value(e.schedule) === 'off' ? t.staysPaused : ''}</p>
     <fieldset><legend>${t.type}</legend>${view.options(e.schedule_type, 'seg', t.doseModes)}
       <p class="hint">${t.modeHelp[type as keyof typeof t.modeHelp]}</p>
     </fieldset>
@@ -144,7 +145,7 @@ function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
   const size = num(view.value(e.container_size));
   const saved = view.state(e.schedule)?.attributes;
   const editable = saved?.schedule_editable !== false;
-  return html`${view.settingsHead(`${liquid} · ${t.pump(ch.channel)}`, t.scheduleDraft)}
+  return html`${view.settingsHead(`${liquid} · ${t.pump(ch.channel)}`)}
     ${saved?.saved_schedule ? html`<p class="hint"><strong>${t.savedProgram}</strong> · ${savedPlan(view, saved.saved_schedule, e, layout.legacy_pump, editable)}</p>` : nothing}
     ${editable ? editor(view, e, layout) : html`<p class="warn">${t.externalProgram}</p>`}
     <section class="settings-section">

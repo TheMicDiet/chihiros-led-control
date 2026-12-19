@@ -1,6 +1,6 @@
 import { html, nothing, type TemplateResult } from 'lit';
 import type { LightLayout, LightLevels, LightPeriod } from '../ha';
-import { minutes, type View } from '../ui';
+import { icon, minutes, type View } from '../ui';
 
 const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 const daysOf = (p: LightPeriod) => p.weekdays.includes('everyday') ? DAYS : p.weekdays;
@@ -69,15 +69,9 @@ export function storedLight(view: View, layout: LightLayout): TemplateResult {
   const today = DAYS[view.weekdayIndex];
   const todayPeriod = periods.find((p) => daysOf(p).includes(today));
   return html`<section class="light-plan"><h3>${t.lightSaved}</h3>
-    ${periods.map((p) => {
-      const ramp = p.ramp_up_minutes;
-      const start = minutes(p.start);
-      const end = minutes(endOf(p));
-      const fade = ramp ? html`<p class="hint">${t.lightFades(p.start, clock(start + ramp), clock(end - ramp), endOf(p))}</p>` : nothing;
-      return html`<div><strong>${daySummary(view, p)} · ${p.start}–${endOf(p)}</strong>
-        <p class="hint">${levelSummary(view, levelsFor(layout, p))}</p>
-        ${p === todayPeriod ? preview(view, p) : fade}</div>`;
-    })}
+    ${periods.map((p) => html`<div><strong>${daySummary(view, p)} · ${p.start}–${endOf(p)}</strong>
+      <p class="hint">${levelSummary(view, levelsFor(layout, p))}</p>
+      ${p === todayPeriod ? preview(view, p) : nothing}</div>`)}
   </section>`;
 }
 
@@ -127,11 +121,21 @@ function periodEditor(view: View, layout: LightLayout, periods: readonly LightPe
     <input type="number" min="0" max=${max} step="1" required aria-label=${`${title} · ${label}`}
       aria-invalid=${!integer(value, max)} .value=${Number.isNaN(value) ? '' : String(value)}
       @change=${(event: Event) => update((event.currentTarget as HTMLInputElement).valueAsNumber)}></label>`;
+  const start = minutes(p.start);
+  const end = minutes(endOf(p));
+  const ramp = p.ramp_up_minutes;
+  const fade = ramp || p.end === '00:00'
+    ? html`<p class="hint">${ramp ? t.lightFades(p.start, clock(start + ramp), clock(end - ramp), endOf(p)) : `${p.start}–${endOf(p)}`}</p>`
+    : nothing;
+  const remove = periods.length > 1
+    ? html`<button class="icon" aria-label=${t.removeLightPeriod(index + 1)} title=${t.removeLightPeriod(index + 1)}
+        @click=${() => stage(view, periods.filter((_, i) => i !== index))}>${icon('minus')}</button>`
+    : nothing;
   return html`<article>
-    ${layout.supports_weekdays ? html`<fieldset><legend>${title} · ${t.days}</legend><div class="weekdays">
+    ${layout.supports_weekdays ? html`<fieldset><div class="period-head"><legend>${title} · ${t.days}</legend>${remove}</div><div class="weekdays">
       ${t.weekdays.map(([short, name], i) => html`<button aria-label=${`${title} · ${name}`}
         aria-pressed=${daysOf(p).includes(DAYS[i])} @click=${() => moveDay(view, periods, index, DAYS[i])}>${short}</button>`)}
-    </div></fieldset>` : html`<strong>${t.lightDaily}</strong>`}
+    </div></fieldset>` : html`<div class="period-head"><strong>${t.lightDaily}</strong>${remove}</div>`}
     <div class="grid3">${timeField('start', t.start)}${timeField('end', t.end)}
       ${numberField(t.ramp, p.ramp_up_minutes, 255, (ramp_up_minutes) => change({ ramp_up_minutes }))}</div>
     <div class="scene-levels">${layout.scene_channels.map((key) =>
@@ -139,9 +143,7 @@ function periodEditor(view: View, layout: LightLayout, periods: readonly LightPe
         const brightness = Object.fromEntries(layout.scene_channels.map((k) => [k, k === key ? value : levels[k] ?? 0]));
         change({ brightness });
       }))}</div>
-    ${error ? html`<p class="field-error" role="alert">${error}</p>` : preview(view, p)}
-    ${periods.length > 1 ? html`<div class="actions"><button @click=${() => stage(view, periods.filter((_, i) => i !== index))}>
-      ${t.removeLightPeriod(index + 1)}</button></div>` : nothing}
+    ${error ? html`<p class="field-error" role="alert">${error}</p>` : fade}
   </article>`;
 }
 
@@ -164,7 +166,7 @@ export function lightEditor(view: View, layout: LightLayout) {
     || view.state(layout.parts.light_temporary_light)?.state === 'on'
     || view.state(layout.parts.light_acclimatization)?.state === 'on';
   return html`<section class="settings-section"><div><h3>${t.scheduleDraft}</h3>
-    <p class="hint">${t.scheduleHint} ${layout.supports_weekdays ? t.lightDays : t.lightDailyOnly} ${t.lightRampHint}</p></div>
+    <p class="hint">${layout.supports_weekdays ? t.lightDays : t.lightDailyOnly}</p></div>
     ${periods.map((_, i) => periodEditor(view, layout, periods, i))}
     ${layout.supports_weekdays && periods.length < 7 ? html`<div class="actions"><button
       ?disabled=${periods.some((p) => !p.weekdays.length)} @click=${add}>${t.addLightPeriod}</button></div>` : nothing}

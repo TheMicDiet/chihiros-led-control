@@ -19,7 +19,7 @@ export function renderLight(view: View, layout: LightLayout, settings: boolean):
   const dirty = view.lightEdit || schedule?.schedule_dirty;
   const notice = dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing;
   const mode = !p.auto_mode || temporaryOn ? nothing : html`
-    <fieldset class="mode-picker"><legend>${t.lightMode}</legend><div class="chips">
+    <div class="mode-picker" role="group" aria-label=${t.lightMode}><div class="chips">
       ${[false, true].map((auto) => {
         const selected = autoState === (auto ? 'on' : 'off');
         return html`<button class="opt ${selected ? 'sel' : ''}" aria-pressed=${selected}
@@ -29,7 +29,7 @@ export function renderLight(view: View, layout: LightLayout, settings: boolean):
               { confirm: !auto && acclimOn ? t.manualOverride : undefined });
           }}>${auto ? t.lampAuto : t.lampManual}</button>`;
       })}
-    </div>${view.feedback(p.auto_mode)}</fieldset>`;
+    </div>${view.feedback(p.auto_mode)}</div>`;
   const programStatus = html`
     ${acclimOn && acclim?.attributes.percent != null ? html`<p class="note">
       ${t.acclimProgress(view.fmt(acclim.attributes.percent, 0))}
@@ -45,7 +45,8 @@ export function renderLight(view: View, layout: LightLayout, settings: boolean):
     ${schedule?.saved_kind !== 'scene' ? storedLight(view, layout) : nothing}
     ${lightEditor(view, layout)}
     ${p.light_acclimatization && layout.scene_supported ? html`<section class="settings-section">
-      ${view.switchControl(t.acclimatization, p.light_acclimatization, t.acclimRequirements, {
+      ${view.switchControl(t.acclimatization, p.light_acclimatization,
+        !acclimOn && !acclim?.attributes.can_start ? t.acclimRequirements : undefined, {
         depends: [p.light_acclim_weeks, p.light_acclim_start], disabled: temporaryOn || (!acclimOn && !acclim?.attributes.can_start),
       })}
       ${acclimOn ? html`<p class="hint">${t.activeAcclim(view.fmt(acclim?.attributes.start_percent), view.fmt(acclim?.attributes.duration_days))}</p>` : nothing}
@@ -131,7 +132,7 @@ function fanSettings(view: View, layout: LightLayout): TemplateResult | typeof n
     return unit ? `${label} (${unit})` : label;
   };
   return html`<section class="settings-section">
-    <h3>${t.fan}</h3><p class="hint">${t.fanAutoHint} ${t.immediateHint}</p>
+    <h3>${t.fan}</h3><p class="hint">${t.fanAutoHint}</p>
     <div class="chips">${presets.map((preset) => {
       const current = state?.attributes.preset_mode === preset;
       return html`<button class="opt ${current ? 'sel' : ''}" aria-pressed=${current}
