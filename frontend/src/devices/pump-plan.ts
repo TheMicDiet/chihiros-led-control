@@ -1,0 +1,70 @@
+import { html, nothing } from 'lit';
+import type { SavedSchedule } from '../ha';
+import type { View } from '../ui';
+
+export const clock = (minute: number) => [Math.floor(minute / 60), minute % 60]
+  .map((part) => String(part).padStart(2, '0')).join(':');
+
+type Dose = { at: number; ml: number };
+type Plan = { doses: Dose[]; total: number; rounded: boolean; estimated: boolean };
+
+// Match dose_estimate.py. Only DYDOSE is known to divide integer tenths and
+// use a fixed, truncated interval with the last slot at or before the end.
+export function calculate(view: View, schedule: SavedSchedule, legacy: boolean): Plan | string {
+  const { type, daily_ml: daily, points } = schedule;
+  const { t } = view;
+  const windows = type === 'free';
+  const hourly = type === 'auto';
+  const split = windows || hourly;
+  const count = hourly ? 24 : windows ? points.reduce((sum, p) => sum + (p.number ?? 0), 0) : points.length;
+  if (windows && (!count || count > 24 || points.some((p) => !p.number))) return t.windowCount;
+  if (type !== 'timer' && (daily === null || Math.round(daily * 10) < 2 * count)) {
+    return t.minimumDaily(view.fmt(count * 0.2));
+  }
+  const tenths = Math.round((daily ?? 0) * 10);
+  const each = legacy ? Math.floor(tenths / count) / 10 : (daily ?? 0) / count;
+  const doses: Dose[] = [];
+  for (const point of points) {
+    const start = point.start_hour * 60 + point.start_minute;
+    if (hourly) {
+      const ml = legacy ? each : point.volume_ml ?? Number(each.toFixed(2));
+      for (let h = 0; h < 24; h++) doses.push({ at: h * 60 + point.start_minute, ml });
+    } else if (windows) {
+      const duration = point.duration_minutes ?? 0;
+      const n = point.number ?? 0;
+      if (duration < 30 || start + duration >= 1440) return t.windowDuration;
+      const step = n > 1 ? Math.floor(duration / (n - 1)) : 0;
+      for (let i = 0; i < n; i++) {
+        doses.push({ at: start + (legacy ? i * step : Math.floor(i * duration / n)), ml: each });
+      }
+    } else {
+      const ml = type === 'timer' ? point.volume_ml : daily;
+      if (!ml || ml < 0.2) return t.doseLimits;
+      doses.push({ at: start, ml });
+    }
+  }
+  doses.sort((a, b) => a.at - b.at);
+  for (let i = 1; i < doses.length; i++) {
+    if (doses[i].at === doses[i - 1].at) return t.doseConflict(clock(doses[i].at));
+  }
+  return {
+    doses, total: doses.reduce((sum, dose) => sum + dose.ml, 0),
+    rounded: legacy && split && tenths % count !== 0, estimated: !legacy && split,
+  };
+}
+
+export function preview(view: View, schedule: SavedSchedule, plan: Plan) {
+  const { doses, total, rounded, estimated } = plan;
+  const { t } = view;
+  const fixed = schedule.type === 'timer';
+  const sum = view.fmt(total, 2);
+  const summary = fixed || doses.length === 1 ? t.total(sum)
+    : `${doses.length} × ${view.fmt(doses[0].ml, 3)} mL ${estimated ? '≈' : '='} ${sum} mL`;
+  const times = html`<div class="dose-times">${doses.map(({ at, ml }) => html`<span>${clock(at)}${fixed ? ` · ${view.fmt(ml)} mL` : ''}</span>`)}</div>`;
+  return html`<div class="dose-preview" role="status">
+    ${estimated ? html`<div class="hint">${t.estimate}</div>` : nothing}
+    <strong>${summary}</strong>
+    ${doses.length > 8 ? html`<details><summary>${t.allTimes} · ${clock(doses[0].at)}–${clock(doses[doses.length - 1].at)}</summary>${times}</details>` : times}
+    ${rounded ? html`<p class="warn">${t.roundedDose(view.fmt(schedule.daily_ml))}</p>` : nothing}
+  </div>`;
+}

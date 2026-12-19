@@ -13,7 +13,6 @@ from homeassistant.components.switch import SwitchEntity
 from homeassistant.components.time import TimeEntity
 from homeassistant.const import PERCENTAGE, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
@@ -67,6 +66,8 @@ class LightScheduleStore:
         self.manual_levels: dict[str, int] = {}
         self.auto_controller: LedControllerMode | None = None
         self.managed_periods: list[dict[str, Any]] | None = None
+        self.draft_periods: list[dict[str, Any]] = []
+        self.saved_kind = "unknown"
         self._dirty = False
         self._store = light_schedule_store(hass, address)
 
@@ -79,10 +80,40 @@ class LightScheduleStore:
         if controller := saved.get("auto_controller"):
             self.auto_controller = LedControllerMode(controller)
         self.managed_periods = saved.get("managed_periods")
+        self.draft_periods = saved.get(
+            "draft_periods",
+            [
+                {
+                    "start": self.draft.on_time,
+                    "end": self.draft.off_time,
+                    "ramp_up_minutes": self.draft.ramp_minutes,
+                    "weekdays": ["everyday"],
+                    "brightness": self.draft.brightness,
+                }
+            ],
+        )
+        self.saved_kind = saved.get("saved_kind", "unknown")
         self.temporary.load(saved)
         self.acclimation.load(saved)
+        if self.saved_kind == "writing":
+            # A restart during replacement leaves the device program uncertain.
+            self.saved_kind = "partial"
+            self.managed_periods = None
+            self.auto_controller = None
+            self.acclimation.cancel()
         if (last_sent := saved.get("last_sent")) and (sent_at := dt_util.parse_datetime(last_sent["sent_at"])):
             self.last_sent = LightScheduleWrite(sent_at, last_sent["attributes"])
+        if "saved_kind" not in saved:
+            self.saved_kind = self._legacy_kind()
+
+    def _legacy_kind(self) -> str:
+        """Migrate only authoritative records, never infer a program from the draft."""
+        if self.managed_periods:
+            return "scene"
+        if self.last_sent and self.auto_controller == LedControllerMode.CUSTOM_CURVE:
+            if self.last_sent.attributes["operation"] == "set_auto_curve":
+                return "curve"
+        return "unknown"
 
     @callback
     def supersede(self, data: LedChihirosData, levels: dict[str, int] | None = None) -> None:
@@ -90,7 +121,15 @@ class LightScheduleStore:
         if self.temporary.active or levels is None:
             self.manual_levels.clear()
         self.temporary.cancel()
-        self.acclimation.cancel()
+        if self.acclimation.active:
+            # Manual control cancels future steps without restoring the original
+            # program. Auto will use the last step actually sent to the lamp.
+            if self.acclimation.attributes["error"]:
+                self.saved_kind = "partial"
+                self.managed_periods = None
+            else:
+                self.managed_periods = self.last_sent.attributes["periods"]
+            self.acclimation.cancel()
         if levels is not None:
             self.manual_levels.update(levels)
         self.async_changed()
@@ -110,10 +149,24 @@ class LightScheduleStore:
             manual_levels=self.manual_levels,
             auto_controller=self.auto_controller,
             managed_periods=self.managed_periods,
+            draft_periods=self.draft_periods,
+            saved_kind=self.saved_kind,
         )
         if (last_sent := self.last_sent) is not None:
             data["last_sent"] = {"sent_at": last_sent.sent_at.isoformat(), "attributes": last_sent.attributes}
         return data
+
+    @callback
+    def set_draft_periods(self, periods: list[dict[str, Any]], primary: str) -> None:
+        """Replace the offline draft and mirror its first row into native fields."""
+        self.draft_periods = periods
+        first = periods[0]
+        self.draft.on_time = first["start"]
+        self.draft.off_time = first["end"]
+        self.draft.ramp_minutes = first["ramp_up_minutes"]
+        brightness = first["brightness"]
+        self.draft.brightness = brightness.get(primary, 0) if isinstance(brightness, dict) else brightness
+        self.async_changed()
 
     @callback
     def async_changed(self) -> None:
@@ -143,6 +196,7 @@ class LightSceneEntity(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoord
     def __init__(self, data: LedChihirosData, store: LightScheduleStore, key: str, translation_key: str) -> None:
         """Initialize a control with a stable unique ID."""
         super().__init__(data.coordinator)
+        self._data = data
         self._store = store
         self._attr_unique_id = chihiros_unique_id(data.coordinator.address, f"light_{key}")
         self._attr_device_info = chihiros_device_info(data.device, data.coordinator.address)
@@ -158,9 +212,20 @@ class LightSceneSetting(LightSceneEntity):
         return True
 
     @callback
-    def _async_changed(self) -> None:
+    def _async_changed(self, key: str, value: str | int) -> None:
+        """Keep published HA state immutable while editing the first scene."""
+        setattr(self._store.draft, key, value)
+        if key in ("on_time", "off_time", "ramp_minutes", "brightness"):
+            field = {"on_time": "start", "off_time": "end", "ramp_minutes": "ramp_up_minutes"}.get(key, key)
+            first, *rest = self._store.draft_periods
+            updated = {**first, field: value}
+            if key == "brightness" and isinstance(first[field], dict):
+                channels = self._data.device.colors
+                primary = "white" if "white" in channels else min(channels, key=channels.__getitem__)
+                updated[field] = {**first[field], primary: value}
+            self._store.draft_periods = [updated, *rest]
         self._store.async_changed()
-        self.async_write_ha_state()
+        self._data.coordinator.async_update_listeners()
 
 
 class LightSceneTime(LightSceneSetting, TimeEntity):
@@ -178,8 +243,7 @@ class LightSceneTime(LightSceneSetting, TimeEntity):
 
     async def async_set_value(self, value: datetime.time) -> None:
         """Stage a time without writing to the lamp."""
-        setattr(self._store.draft, self._key, value.isoformat(timespec="minutes"))
-        self._async_changed()
+        self._async_changed(self._key, value.isoformat(timespec="minutes"))
 
 
 class LightSceneNumber(LightSceneSetting, NumberEntity):
@@ -207,8 +271,7 @@ class LightSceneNumber(LightSceneSetting, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         """Stage a setting without writing to the lamp."""
-        setattr(self._store.draft, self._key, int(value))
-        self._async_changed()
+        self._async_changed(self._key, int(value))
 
 
 class LightSceneApplyButton(LightSceneEntity, ButtonEntity):
@@ -226,18 +289,23 @@ class LightSceneApplyButton(LightSceneEntity, ButtonEntity):
         """Allow a write when the lamp is reachable or simulated."""
         return self.coordinator.always_available or super().available
 
-    async def async_press(self) -> None:
-        """Write and enable the staged scene through the schedule action path."""
-        draft = self._store.draft
-        if draft.on_time == draft.off_time:
-            raise HomeAssistantError("Set different start and end times before replacing the light schedule")
-        period = {
-            "start": draft.on_time,
-            "end": draft.off_time,
-            "brightness": draft.brightness,
-            "ramp_up_minutes": draft.ramp_minutes,
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose the draft and the last known complete HA-managed baseline."""
+        store = self._store
+        saved = store.managed_periods
+        first = store.draft_periods[0]
+        blank = len(store.draft_periods) == 1 and first["start"] == first["end"] == "00:00"
+        return {
+            "draft_periods": store.draft_periods,
+            "saved_periods": [] if store.saved_kind == "cleared" else saved,
+            "saved_kind": store.saved_kind,
+            "schedule_dirty": (not blank or saved is not None) and saved != store.draft_periods,
         }
-        await async_apply_schedule(self._data, [period])
+
+    async def async_press(self) -> None:
+        """Write the complete staged program through the schedule action path."""
+        await async_apply_schedule(self._data, self._store.draft_periods)
 
 
 class LightProgramSwitch(LightSceneEntity, SwitchEntity):
@@ -246,7 +314,6 @@ class LightProgramSwitch(LightSceneEntity, SwitchEntity):
     def __init__(self, data: LedChihirosData, key: str, program: TemporaryLight | Acclimation) -> None:
         """Expose the timer state, not an assumed lamp reading."""
         super().__init__(data, data.light_schedule, key, key)
-        self._data = data
         self._program = program
         if isinstance(program, TemporaryLight):
             self._attr_entity_category = None
@@ -267,7 +334,7 @@ class LightProgramSwitch(LightSceneEntity, SwitchEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Show active settings and any pending recovery."""
-        return self._program.attributes
+        return {**self._program.attributes, "can_start": self._program.can_start(self._data)}
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Start using the staged settings."""

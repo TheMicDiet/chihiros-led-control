@@ -160,7 +160,9 @@
   ],
   "config_flow": true,
   "dependencies": [
-    "bluetooth_adapters"
+    "bluetooth_adapters",
+    "http",
+    "websocket_api"
   ],
   "documentation": "https://github.com/TheMicDiet/chihiros-led-control",
   "iot_class": "assumed_state",

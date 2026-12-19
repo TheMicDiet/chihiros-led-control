@@ -3,6 +3,8 @@ repos:
   rev: v4.6.0
   hooks:
   - id: trailing-whitespace
+    # The generated bundle contains significant whitespace in Lit's HTML parser.
+    exclude: ^custom_components/chihiros/www/chihiros-card\.js$
   - id: end-of-file-fixer
   - id: check-docstring-first
   - id: check-yaml

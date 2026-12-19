@@ -45,9 +45,9 @@ class HeaterSchedule:
 
     scenes: list[_Scene] = field(default_factory=lambda: [_Scene() for _ in range(HEATER_MAX_SCENES)])
 
-    def to_device(self) -> list[HeaterScene]:
-        """Return the used scenes as device scenes."""
-        return [
+    def to_device(self) -> tuple[HeaterScene, ...]:
+        """Snapshot the used scenes before programming the heater."""
+        return tuple(
             HeaterScene(
                 datetime.time.fromisoformat(scene.start),
                 datetime.time.fromisoformat(scene.end),
@@ -55,7 +55,12 @@ class HeaterSchedule:
             )
             for scene in self.scenes
             if scene.used
-        ]
+        )
+
+
+def heater_schedule_store(hass: HomeAssistant, address: str) -> Store[dict[str, Any]]:
+    """Return the draft and command history store for one heater."""
+    return Store(hass, STORAGE_VERSION, f"{STORAGE_KEY}_{address.lower().replace(':', '_')}")
 
 
 class HeaterScheduleStore:
@@ -63,10 +68,9 @@ class HeaterScheduleStore:
 
     def __init__(self, hass: HomeAssistant, address: str) -> None:
         """Create the store; call ``async_load`` before use."""
-        self._store: Store[dict[str, Any]] = Store(
-            hass, STORAGE_VERSION, f"{STORAGE_KEY}_{address.lower().replace(':', '_')}"
-        )
+        self._store = heater_schedule_store(hass, address)
         self.schedule = HeaterSchedule()
+        self.saved_scenes: tuple[HeaterScene, ...] | None = None
 
     async def async_load(self) -> None:
         """Load known scenes, ignoring anything else."""
@@ -78,31 +82,67 @@ class HeaterScheduleStore:
                     str(item.get("end", "00:00")),
                     float(item.get("temperature", SCENE_DEFAULT_TEMPERATURE_C)),
                 )
+        saved = data.get("saved_scenes")
+        if saved is not None:
+            self.saved_scenes = tuple(
+                HeaterScene(
+                    datetime.time.fromisoformat(item["start"]),
+                    datetime.time.fromisoformat(item["end"]),
+                    item["temperature_c"],
+                )
+                for item in saved
+            )
+
+    def saved_program(self) -> list[dict[str, str | float]] | None:
+        """Serialize the last daily program sent by HA, distinct from device readback."""
+        if self.saved_scenes is None:
+            return None
+        return [
+            {
+                "start": scene.start.isoformat(timespec="minutes"),
+                "end": scene.end.isoformat(timespec="minutes"),
+                "temperature_c": scene.temperature_c,
+            }
+            for scene in self.saved_scenes
+        ]
+
+    def _data(self) -> dict[str, Any]:
+        data = asdict(self.schedule)
+        data["saved_scenes"] = self.saved_program()
+        return data
 
     @callback
     def async_save(self) -> None:
         """Save the draft shortly."""
-        self._store.async_delay_save(lambda: asdict(self.schedule), 1)
+        self._store.async_delay_save(self._data, 1)
 
     async def async_flush(self) -> None:
         """Persist pending draft edits before unloading."""
-        await self._store.async_save(asdict(self.schedule))
+        await self._store.async_save(self._data())
 
 
 async def async_write_heater_schedule(
-    coordinator: ChihirosDataUpdateCoordinator, client: HeaterChihirosClient, schedule: HeaterSchedule
+    coordinator: ChihirosDataUpdateCoordinator, client: HeaterChihirosClient, store: HeaterScheduleStore
 ) -> None:
     """Replace all stored scenes, including an empty schedule, and select auto."""
     try:
-        scenes = schedule.to_device()
+        scenes = store.schedule.to_device()
         validate_heater_scenes(scenes)
     except ValueError as ex:
         raise HomeAssistantError(str(ex)) from ex
     try:
         async with coordinator.async_mode_command(MODE_AUTO):
+            # Persist uncertainty before the first potentially destructive command.
+            store.saved_scenes = None
+            coordinator.async_update_listeners()
+            await store.async_flush()
             await client.replace_scenes(scenes)
+            store.saved_scenes = scenes
+            await store.async_flush()
     except Exception as ex:
         raise HomeAssistantError(f"Could not write the heater schedule of {client.name}: {ex}") from ex
+    finally:
+        coordinator.async_update_listeners()
 
 
 class _HeaterScheduleEntity(ChihirosHeaterEntity):
@@ -136,9 +176,17 @@ class ChihirosHeaterScheduleSaveButton(_HeaterScheduleEntity, ButtonEntity):
         """Initialize the save button."""
         super().__init__(coordinator, device, store, "heater_schedule_save", "heater_schedule_save")
 
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose the last program sent separately from the editable draft."""
+        return {
+            "saved_heater_schedule": self._store.saved_program(),
+            "schedule_dirty": self._store.schedule.to_device() != (self._store.saved_scenes or ()),
+        }
+
     async def async_press(self) -> None:
         """Explicitly replace the stored scenes and select automatic mode."""
-        await async_write_heater_schedule(self.coordinator, self._client, self._store.schedule)
+        await async_write_heater_schedule(self.coordinator, self._client, self._store)
 
 
 class ChihirosHeaterSceneTime(_HeaterScheduleEntity, TimeEntity):

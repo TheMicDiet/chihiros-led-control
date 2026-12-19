@@ -65,6 +65,13 @@ class Acclimation:
             "error": self._error,
         }
 
+    def can_start(self, data: LedChihirosData) -> bool:
+        """Return whether a plan can be started or retried."""
+        if data.light_schedule.temporary.active or not data.light_schedule.managed_periods:
+            return False
+        mode = data.coordinator.commanded_mode
+        return mode == MODE_AUTO or (mode is None and self.active and bool(self._error))
+
     def load(self, saved: dict[str, Any]) -> None:
         """Restore our snapshot without issuing device commands."""
         snapshot = saved.get("acclimation") or {}

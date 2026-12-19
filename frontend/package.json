@@ -1,0 +1,18 @@
+{
+  "name": "chihiros-dashboard-card",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node bundle.mjs",
+    "check": "tsc --noEmit && node bundle.mjs --check",
+    "test:e2e": "bash tests/run-ha.sh"
+  },
+  "dependencies": {
+    "lit": "3.3.3"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  }
+}

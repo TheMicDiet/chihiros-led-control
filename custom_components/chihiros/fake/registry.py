@@ -19,6 +19,7 @@ from ..vendor.chihiros_led_control.models import (
 from ..vendor.chihiros_led_control.registry import (
     CO2_CONTROLLER,
     DOSING_PUMP,
+    DYDOSE_PUMP,
     HEATER,
     LEGACY_CO2_CONTROLLER,
     MAG_STIRRER,
@@ -71,7 +72,7 @@ FAKE_DEVICES = (
             LedSpec(WHITE_CHANNELS, protocol=LedProtocol.SEA_LED, features=frozenset(), min_fan_speed=0),
         ),
     ),
-    FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:04", "DYDOSE-fake", DOSING_PUMP),
+    FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:04", "DYDOSE-fake", DYDOSE_PUMP),
     FakeChihirosDeviceInfo(
         f"{FAKE_ADDRESS_PREFIX}:00:00:05",
         "DYVVD3-fake",
@@ -178,6 +179,7 @@ FAKE_DEVICES = (
     FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:11", "DYPCO2-fake", CO2_CONTROLLER),
     FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:12", "DYAPRCO2-fake", CO2_CONTROLLER),
     FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:13", "DYCO2-fake", LEGACY_CO2_CONTROLLER),
+    FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:14", "DYTDOS-fake", DOSING_PUMP),
 )
 FAKE_DEVICES_BY_ADDRESS = {device.address: device for device in FAKE_DEVICES}
 

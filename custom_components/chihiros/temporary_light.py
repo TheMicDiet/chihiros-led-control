@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
@@ -30,6 +31,7 @@ class TemporaryLight:
         """Initialize an inactive temporary session."""
         self._deadline: datetime | None = None
         self._target: dict[str, Any] | None = None
+        self._brightness: int | None = None
         self._error: str | None = None
         self._cancel_timer: Callable[[], None] | None = None
         self._generation = 0
@@ -46,8 +48,19 @@ class TemporaryLight:
         return {
             "deadline": self._deadline.isoformat() if self._deadline else None,
             "restore_target": self._target.copy() if self._target else None,
+            "brightness": self._brightness,
             "error": self._error,
         }
+
+    def can_start(self, data: LedChihirosData) -> bool:
+        """Return whether a temporary session can preserve a restore target."""
+        if self.active:
+            return True
+        if data.coordinator.commanded_mode == MODE_AUTO:
+            return data.light_schedule.auto_controller is not None
+        return data.coordinator.commanded_mode == MODE_MANUAL and self._valid_levels(
+            data, data.light_schedule.manual_levels
+        )
 
     def load(self, saved: dict[str, Any]) -> None:
         """Load a previously persisted session without commanding the lamp."""
@@ -58,13 +71,19 @@ class TemporaryLight:
             return
         self._deadline = deadline
         self._target = target
+        self._brightness = snapshot.get("brightness")
         self._error = snapshot.get("error")
 
     def dump(self) -> dict[str, Any]:
         """Return the JSON-serializable session snapshot."""
         if not self.active:
             return {}
-        return {"deadline": cast(datetime, self._deadline).isoformat(), "target": self._target, "error": self._error}
+        return {
+            "deadline": cast(datetime, self._deadline).isoformat(),
+            "target": self._target,
+            "brightness": self._brightness,
+            "error": self._error,
+        }
 
     def start(self, data: LedChihirosData) -> None:
         """Arm restoration after platforms have finished setup."""
@@ -82,6 +101,7 @@ class TemporaryLight:
         self._cancel()
         self._deadline = None
         self._target = None
+        self._brightness = None
         self._error = None
 
     async def async_turn_on(self, data: LedChihirosData) -> None:
@@ -89,10 +109,10 @@ class TemporaryLight:
         async with data.coordinator.async_device_command():
             target = self._target if self.active else self._restore_target(data)
             draft = data.light_schedule.draft
+            brightness = draft.temporary_brightness
             spec = cast(LedSpec, data.device.model.spec)
             levels = {
-                color: spec.percent_to_level(channel, draft.temporary_brightness)
-                for color, channel in data.device.colors.items()
+                color: spec.percent_to_level(channel, brightness) for color, channel in data.device.colors.items()
             }
             deadline = dt_util.utcnow() + timedelta(minutes=draft.temporary_minutes)
             extending = self.active
@@ -104,9 +124,15 @@ class TemporaryLight:
                 self._changed(data)
             try:
                 await data.device.set_brightness(levels)
+            except asyncio.CancelledError as ex:
+                self._brightness = None
+                self._failed(data, "apply temporary light", ex)
+                raise
             except Exception as ex:
+                self._brightness = None
                 self._failed(data, "apply temporary light", ex)
                 raise HomeAssistantError(f"Failed to apply temporary light for {data.device.name}") from ex
+            self._brightness = brightness
             if extending:
                 self._deadline = deadline
                 self._arm(data)
@@ -152,7 +178,14 @@ class TemporaryLight:
                 commanded_mode = MODE_MANUAL
             else:
                 raise ValueError("Invalid temporary light restore target")
+        except asyncio.CancelledError as ex:
+            self._brightness = None
+            self._deadline = dt_util.utcnow() + timedelta(seconds=_RETRY_SECONDS)
+            self._arm(data)
+            self._failed(data, "restore temporary light", ex)
+            raise
         except Exception as ex:
+            self._brightness = None
             self._deadline = dt_util.utcnow() + timedelta(seconds=_RETRY_SECONDS)
             self._arm(data)
             self._failed(data, "restore temporary light", ex)
@@ -190,7 +223,7 @@ class TemporaryLight:
             self._cancel_timer()
             self._cancel_timer = None
 
-    def _failed(self, data: LedChihirosData, operation: str, ex: Exception) -> None:
+    def _failed(self, data: LedChihirosData, operation: str, ex: Exception | asyncio.CancelledError) -> None:
         self._error = f"{operation}: {ex}"
         _LOGGER.warning("%s: Failed to %s: %s", data.coordinator.address, operation, ex)
         self._changed(data)

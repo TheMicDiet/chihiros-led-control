@@ -1,3 +1,35 @@
+set_co2_schedule:
+  name: Set CO2 schedule
+  description: Replace daily CO2 periods only if the saved schedule still matches the expected periods.
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    entry_id:
+      name: Config entry ID
+      selector:
+        text:
+    address:
+      name: Bluetooth address
+      selector:
+        text:
+    expected:
+      name: Expected schedule
+      description: Current rows, including their IDs, times and enabled states.
+      required: true
+      selector:
+        object:
+    periods:
+      name: Periods
+      description: Up to five replacement rows. Omit row_id for new rows.
+      required: true
+      selector:
+        object:
+
 add_schedule:
   name: Add schedule period
   description: Add one auto mode schedule period to a Chihiros light.
@@ -241,6 +273,32 @@ set_container_remaining:
           step: 1
           mode: box
           unit_of_measurement: mL
+
+update_light_draft:
+  name: Update light schedule draft
+  description: Replace the local light schedule draft without writing to the device.
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    entry_id:
+      name: Config entry ID
+      selector:
+        text:
+    address:
+      name: Bluetooth address
+      selector:
+        text:
+    periods:
+      name: Periods
+      description: Up to seven draft periods. Empty weekday lists mean no days; omitted weekdays mean every day.
+      required: true
+      selector:
+        object:
 
 set_schedule:
   name: Set schedule

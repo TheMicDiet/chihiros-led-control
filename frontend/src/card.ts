@@ -1,0 +1,822 @@
+import { LitElement, html, noChange, nothing } from "lit";
+import type { TemplateResult } from "lit";
+import { live } from "lit/directives/live.js";
+import { Co2Editor } from "./devices/co2";
+import { renderHeater } from "./devices/heater";
+import { renderLight } from "./devices/light";
+import { renderPump } from "./devices/pump";
+import { renderStirrer } from "./devices/stirrer";
+import type { DeviceLayout, EntityId, EntityState, HomeAssistant, LightPeriod, ServiceData } from "./ha";
+import { messages } from "./strings";
+import { styles } from "./styles";
+import { hhmm, icon, num } from "./ui";
+import type { ActionOptions, FieldOptions, Segment, View } from "./ui";
+
+interface CardConfig {
+  readonly device?: string;
+  readonly title?: string;
+  readonly colors?: readonly string[];
+}
+
+interface Edit<T> {
+  value: T;
+  submitted?: boolean;
+}
+
+interface SelectEdit {
+  value: string;
+  ackTimer?: number;
+}
+
+interface ActionStatus {
+  pending: boolean;
+  schedule?: boolean;
+  message?: string;
+  failed?: boolean;
+}
+
+const STEP_DELAY = 1200;
+const WEEKDAY_INDEX: Readonly<Record<string, number>> = {
+  Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6,
+};
+const NUMBER_LOCALES: Readonly<Record<string, string>> = {
+  comma_decimal: "en-US",
+  decimal_comma: "de-DE",
+  quote_decimal: "de-CH",
+  space_comma: "fr-FR",
+  none: "en-US",
+};
+
+class ChihirosCard extends LitElement implements View {
+  static styles = styles;
+
+  static getConfigForm() {
+    return {
+      schema: [
+        { name: "device", required: true, selector: { device: { integration: "chihiros" } } },
+        { name: "title", selector: { text: {} } },
+      ],
+    };
+  }
+
+  static getStubConfig(): CardConfig {
+    return { device: "" };
+  }
+
+  private config?: CardConfig;
+  private home?: HomeAssistant;
+  private strings = messages();
+  private layout?: DeviceLayout | null;
+  private loading?: Promise<DeviceLayout>;
+  private refreshTimer?: number;
+  private tracked: readonly string[] = [];
+  private settings = false;
+  private pumpChannel: number | null = null;
+  private timeFormat?: Intl.DateTimeFormat;
+  private weekdayFormat?: Intl.DateTimeFormat;
+  private readonly numberFormats = new Map<number, Intl.NumberFormat>();
+  private readonly actions = new Map<string, ActionStatus>();
+  private clock?: number;
+  private stepTimer?: number;
+  private stepId?: string;
+  private fieldFocus?: { input: HTMLInputElement; original: string };
+  private readonly fieldEdits = new Map<string, string>();
+  readonly openRows = new Set<string>();
+  private readonly errors = new Map<string, string>();
+  private readonly rejectedWrites = new Set<string>();
+  private readonly numberEdits = new Map<string, Edit<number>>();
+  private co2?: Co2Editor;
+  private readonly lightEdits = new Map<string, Edit<number[]> & { components?: number[] }>();
+  lightEdit?: { periods: readonly LightPeriod[]; pending?: boolean; error?: string; ackTimer?: number };
+  private readonly selectEdits = new Map<string, SelectEdit>();
+  private serviceQueue = Promise.resolve(true);
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    this.startClock();
+  }
+
+  disconnectedCallback(): void {
+    super.disconnectedCallback();
+    window.clearTimeout(this.clock);
+    this.clock = undefined;
+    this.flushStep();
+    this.fieldFocus = undefined;
+    window.clearTimeout(this.refreshTimer);
+    window.clearTimeout(this.lightEdit?.ackTimer);
+  }
+
+  setConfig(config: CardConfig): void {
+    if (this.config?.device !== config.device) {
+      this.flushStep();
+      this.layout = undefined;
+      this.loading = undefined;
+      this.tracked = [];
+      this.settings = false;
+      this.pumpChannel = null;
+      this.fieldFocus = undefined;
+      this.fieldEdits.clear();
+      this.openRows.clear();
+      this.errors.clear();
+      this.rejectedWrites.clear();
+      window.clearTimeout(this.refreshTimer);
+      this.actions.clear();
+      this.numberEdits.clear();
+      this.lightEdits.clear();
+      window.clearTimeout(this.lightEdit?.ackTimer);
+      this.lightEdit = undefined;
+      this.co2 = undefined;
+      for (const edit of this.selectEdits.values()) window.clearTimeout(edit.ackTimer);
+      this.selectEdits.clear();
+      window.clearTimeout(this.clock);
+      this.clock = undefined;
+    }
+    this.config = config;
+    this.loadLayout();
+    this.requestUpdate();
+  }
+
+  set hass(home: HomeAssistant) {
+    const previous = this.home;
+    this.home = home;
+    const zoneChanged = previous?.config?.time_zone !== home.config?.time_zone;
+    const language = home.locale?.language || home.language;
+    const languageChanged = language !== (previous?.locale?.language || previous?.language);
+    if (zoneChanged) {
+      this.timeFormat = undefined;
+      this.weekdayFormat = undefined;
+    }
+    if (languageChanged) this.strings = messages(language);
+    for (const [id, edit] of this.selectEdits) {
+      if (edit.ackTimer !== undefined && home.states[id]?.state === edit.value) this.finishSelect(id, edit);
+    }
+    if (this.lightEdit?.ackTimer !== undefined) {
+      const applyId = this.layout?.parts.light_schedule_apply;
+      const savedDraft = applyId ? home.states[applyId]?.attributes.draft_periods : undefined;
+      if (JSON.stringify(savedDraft) === JSON.stringify(this.lightEdit.periods)) {
+        window.clearTimeout(this.lightEdit.ackTimer);
+        this.lightEdit = undefined;
+      }
+    }
+    const device = this.config?.device;
+    const firmware = this.layout?.parts.firmware_version;
+    if (previous && device && (
+      previous.connected === false && home.connected ||
+      previous.devices?.[device] !== home.devices?.[device] ||
+      previous.entities !== home.entities && this.registryChanged(previous, home, device) ||
+      firmware && previous.states[firmware]?.state !== home.states[firmware]?.state ||
+      this.layout?.kind === "stirrer" && this.layout.channels.some(({ entities }) =>
+        entities.pre_run && !!previous.states[entities.pre_run] !== !!home.states[entities.pre_run])
+    )) {
+      // HA publishes multiple registry events when adding a period or reloading a device.
+      window.clearTimeout(this.refreshTimer);
+      this.refreshTimer = window.setTimeout(() => this.loadLayout(true), 250);
+    }
+    this.loadLayout();
+    const formatChanged = languageChanged || previous?.locale?.number_format !== home.locale?.number_format;
+    if (formatChanged) this.numberFormats.clear();
+    if (!previous || zoneChanged || formatChanged || this.tracked.some((id) => previous.states[id] !== home.states[id])) {
+      this.requestUpdate();
+    }
+  }
+
+  getCardSize(): number {
+    const layout = this.layout;
+    return 2 + 3 * (layout?.kind === "pump" || layout?.kind === "stirrer" ? layout.channels.length : 2);
+  }
+
+  getGridOptions() {
+    return { columns: 12, min_columns: 6 };
+  }
+
+  get t() {
+    return this.strings;
+  }
+
+  get heading(): string {
+    return this.config?.title || this.layout?.name || "Chihiros";
+  }
+
+  get colors(): readonly string[] | undefined {
+    return this.config?.colors;
+  }
+
+  get minuteOfDay(): number {
+    this.timeFormat ??= new Intl.DateTimeFormat("en-GB", {
+      timeZone: this.home?.config?.time_zone,
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    });
+    const time = this.timeFormat.format();
+    return Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+  }
+
+  get weekdayIndex(): number {
+    this.weekdayFormat ??= new Intl.DateTimeFormat("en-GB", {
+      timeZone: this.home?.config?.time_zone,
+      weekday: "short",
+    });
+    return WEEKDAY_INDEX[this.weekdayFormat.format()] ?? 0;
+  }
+
+  private registryChanged(previous: HomeAssistant, home: HomeAssistant, device: string): boolean {
+    const before = previous.entities;
+    const after = home.entities;
+    if (!before || !after) return true;
+    for (const id of this.tracked) {
+      if (before[id] !== after[id]) return true;
+    }
+    for (const id in after) {
+      if (after[id].device_id === device && before[id]?.device_id !== device) return true;
+    }
+    return false;
+  }
+
+  private loadLayout(refresh = false): void {
+    const device = this.config?.device;
+    if (!device || !this.home || (!refresh && (this.loading || this.layout !== undefined))) return;
+    const request = this.home.callWS<DeviceLayout>({ type: "chihiros/device_entities", device_id: device });
+    this.loading = request;
+    void request.then((layout) => {
+      if (this.loading !== request) return;
+      this.layout = layout;
+      this.tracked = [...new Set([...Object.values(layout.parts).filter((id) => id !== undefined), ...layout.lights])];
+      this.startClock();
+    }, () => {
+      if (this.loading === request) this.layout = null;
+    }).finally(() => {
+      if (this.loading !== request) return;
+      this.loading = undefined;
+      this.requestUpdate();
+    });
+  }
+
+  private startClock(): void {
+    const kind = this.layout?.kind;
+    if (!this.isConnected || this.clock !== undefined || (kind !== "heater" && kind !== "light" && kind !== "co2")) return;
+    this.clock = window.setTimeout(() => {
+      this.clock = undefined;
+      this.requestUpdate();
+      this.startClock();
+    }, 60_000 - (Date.now() % 60_000));
+  }
+
+  protected render(): TemplateResult {
+    return html`<ha-card>${this.body()}</ha-card>`;
+  }
+
+  private body(): TemplateResult {
+    const device = this.config?.device;
+    if (!device) return html`<p class="note">${this.t.noDevice}</p>`;
+    const layout = this.layout;
+    if (layout === undefined) return html`<p class="note" role="status">${this.t.loading}</p>`;
+    if (layout === null) return html`<p class="note" role="status">${this.t.notFound}</p>
+      <div class="actions"><button @click=${() => this.loadLayout(true)}>${this.t.retryDiscovery}</button></div>`;
+    switch (layout.kind) {
+      case "pump": return renderPump(this, layout, this.pumpChannel);
+      case "heater": return renderHeater(this, layout, this.settings);
+      case "light": return renderLight(this, layout, this.settings);
+      case "co2":
+        this.co2 ??= new Co2Editor(() => this.requestUpdate(), async (expected, periods) => {
+          const status: ActionStatus = { pending: true };
+          const ok = await this.call("chihiros", "set_co2_schedule", device, { expected, periods }, [], false, status);
+          if (!ok) return status.message ?? this.t.saveFailed;
+          if (device === this.config?.device && periods.length !== expected.length) this.loadLayout(true);
+        });
+        return this.co2.render(this, layout, this.settings);
+      case "stirrer": return renderStirrer(this, layout, this.settings);
+      case "other": return html`<p class="note">${this.t.unsupported}</p>`;
+    }
+  }
+
+  state(id: EntityId): EntityState | undefined {
+    return id ? this.home?.states[id] : undefined;
+  }
+
+  value(id: EntityId): string | null {
+    const state = this.state(id)?.state;
+    if (state === undefined || state === "unavailable") return null;
+    const input = this.fieldFocus?.input;
+    if (this.pumpChannel && input && id === input.dataset.entity) return input.validity.valid ? input.value : null;
+    const pending = id && !this.errors.has(id) ? this.fieldEdits.get(id) ?? this.selectEdits.get(id)?.value : undefined;
+    return pending ?? (state === "unknown" ? null : state);
+  }
+
+  label(id: EntityId, option?: string | null): string {
+    const state = this.state(id);
+    return (state && this.home?.formatEntityState?.(state, option ?? undefined)) ?? option ?? state?.state ?? "";
+  }
+
+  available(id: EntityId): boolean {
+    const state = this.state(id);
+    return state !== undefined && state.state !== "unavailable";
+  }
+
+  unit(id: EntityId): string {
+    return this.state(id)?.attributes.unit_of_measurement ?? "";
+  }
+
+  blocked(ids: readonly EntityId[]): boolean {
+    return ids.some((id) => id && (this.errors.has(id) || this.rejectedWrites.has(id)));
+  }
+
+  open(channel?: number): void {
+    this.settings = true;
+    this.pumpChannel = channel ?? null;
+    this.requestUpdate();
+  }
+
+  private back(): void {
+    this.settings = false;
+    this.pumpChannel = null;
+    this.openRows.clear();
+    this.requestUpdate();
+  }
+
+  fmt(value: unknown, digits = 1): string {
+    const n = num(value);
+    if (n === null) return "–";
+    let formatter = this.numberFormats.get(digits);
+    if (!formatter) {
+      const format = this.home?.locale?.number_format;
+      const language = this.home?.locale?.language || this.home?.language;
+      const locale = format === "system" ? undefined : NUMBER_LOCALES[format ?? "language"] ?? language;
+      formatter = new Intl.NumberFormat(locale, { maximumFractionDigits: digits, useGrouping: format !== "none" });
+      this.numberFormats.set(digits, formatter);
+    }
+    return formatter.format(n);
+  }
+
+  head(sub: string, available: boolean, control?: TemplateResult): TemplateResult {
+    return html`<header class="head">
+      <div class="grow"><h2>${this.heading}</h2>
+        ${available ? (sub ? html`<p class="sub">${sub}</p>` : nothing)
+          : html`<p class="offline" role="status">${this.t.unavailable}</p>`}
+      </div>
+      ${this.layout?.kind === "pump" ? nothing : html`
+        <button class="icon tune" aria-label=${`${this.t.settingsOf} · ${this.heading}`} title=${this.t.settingsOf}
+          @click=${() => this.open()}>${icon("tune")}</button>`}
+      ${control}
+    </header>`;
+  }
+
+  settingsHead(heading = this.heading, sub = this.t.settingsOf): TemplateResult {
+    return html`<header class="head">
+      <button class="icon" aria-label=${this.t.back} @click=${this.back}>${icon("back")}</button>
+      <div class="grow"><h2>${heading}</h2><p class="sub">${sub}</p></div>
+    </header>`;
+  }
+
+  field(label: string, id: EntityId, kind: "text" | "time" | "number", options: FieldOptions = {}): TemplateResult {
+    const state = this.value(id);
+    const value = (id && this.fieldEdits.get(id)) ?? (kind === "time" ? hhmm(state) : state ?? "");
+    const focused = this.fieldFocus && id === this.fieldFocus.input.dataset.entity;
+    const attr = this.state(id)?.attributes;
+    const numeric = kind === "number";
+    const error = id && this.errors.get(id);
+    const context = options.context ?? this.heading;
+    return html`<label>${label}<input type=${kind} data-entity=${id ?? nothing}
+      aria-label=${`${context} · ${label}`} aria-invalid=${!!error} aria-describedby=${error ? `${id}-error` : nothing}
+      min=${numeric ? attr?.min ?? options.min ?? nothing : nothing}
+      max=${numeric ? attr?.max ?? options.max ?? nothing : nothing}
+      maxlength=${kind === "text" ? attr?.max ?? nothing : nothing}
+      step=${numeric ? attr?.step ?? options.step ?? "any" : nothing} ?required=${kind !== "text"}
+      .value=${focused ? noChange : live(value)} ?disabled=${options.disabled || !this.available(id)}
+      @focus=${this.focusField} @input=${this.pumpChannel ? this.updatePreview : nothing}
+      @blur=${(event: FocusEvent) => this.blurField(event, options)}>
+      ${error ? html`<span id="${id}-error" class="field-error" role="alert">${error}</span>` : nothing}
+    </label>`;
+  }
+
+  private updatePreview(): void {
+    this.clearSaved();
+    this.requestUpdate();
+  }
+
+  setRow(id: string, open: boolean, times: readonly EntityId[] = []): void {
+    this.clearSaved();
+    if (open) {
+      this.openRows.add(id);
+    } else {
+      this.openRows.delete(id);
+      // Removing a row discards invalid local time edits, never the other rows.
+      for (const time of times) {
+        if (time && this.errors.has(time)) {
+          this.fieldEdits.delete(time);
+          this.errors.delete(time);
+          this.rejectedWrites.delete(time);
+        }
+      }
+      if (num(this.value(id)) !== 0 || this.blocked([id])) this.writeField(id, "number", "0", { value: 0 });
+    }
+    this.requestUpdate();
+  }
+
+  clearHeaterRow(key: string, startId: EntityId, endId: EntityId, tempId: EntityId): void {
+    this.clearSaved();
+    this.openRows.delete(key);
+    for (const id of [startId, endId, tempId]) {
+      if (id && (this.errors.has(id) || this.fieldEdits.has(id))) {
+        this.fieldEdits.delete(id);
+        this.errors.delete(id);
+        this.rejectedWrites.delete(id);
+      }
+    }
+    const start = hhmm(this.value(startId)) || "00:00";
+    const end = hhmm(this.value(endId));
+    if (endId && (start !== end || this.blocked([endId]))) {
+      this.writeField(endId, "time", start, { time: `${start}:00` });
+    }
+    this.requestUpdate();
+  }
+
+  private focusField(event: FocusEvent): void {
+    if (event.currentTarget instanceof HTMLInputElement) {
+      this.fieldFocus = { input: event.currentTarget, original: event.currentTarget.value };
+    }
+  }
+
+  private blurField(event: FocusEvent, options: FieldOptions): void {
+    const input = event.currentTarget;
+    const focus = this.fieldFocus;
+    this.fieldFocus = undefined;
+    this.requestUpdate();
+    if (!(input instanceof HTMLInputElement) || focus?.input !== input) return;
+    const id = input.dataset.entity;
+    const value = input.value;
+    if (!id || (focus.original === value && !input.validity.badInput && !this.errors.has(id))) return;
+    this.clearSaved();
+    if (!input.validity.valid) {
+      this.fieldEdits.set(id, value);
+      this.errors.set(id, input.validationMessage);
+      return;
+    }
+    if (options.confirm && !window.confirm(options.confirm(value))) {
+      this.fieldEdits.delete(id);
+      this.errors.delete(id);
+      return;
+    }
+    const data: ServiceData = input.type === "time"
+      ? { time: `${value}:00` } : { value: input.type === "number" ? input.valueAsNumber : value };
+    this.writeField(id, input.type, value, data);
+  }
+
+  private writeField(id: string, domain: string, value: string, data: ServiceData): void {
+    this.errors.delete(id);
+    this.fieldEdits.set(id, value);
+    void this.call(domain, "set_value", id, data, [], true).then((ok) => {
+      if (this.fieldEdits.get(id) !== value) return;
+      if (ok) {
+        this.fieldEdits.delete(id);
+        this.errors.delete(id);
+      }
+      this.requestUpdate();
+    });
+  }
+
+  switchButton(label: string, on: boolean, disabled: boolean, onClick: () => void): TemplateResult {
+    return html`<button class="switch" role="switch" aria-checked=${on} aria-label=${`${this.heading} · ${label}`}
+      ?disabled=${disabled} @click=${onClick}><i></i></button>`;
+  }
+
+  switchControl(label: string, id: EntityId, sub?: string, options: ActionOptions = {}): TemplateResult | typeof nothing {
+    if (!id) return nothing;
+    const state = this.value(id);
+    const pending = this.actions.get(id)?.pending;
+    const detail = pending ? this.t.updating : state === null ? this.t.unavailable : sub;
+    const disabled = !!pending || !!options.disabled || (state === "off" && this.blocked(options.depends ?? []));
+    return html`<div class="switchrow">
+      <div class="grow"><strong>${label}</strong>${detail ? html`<span>${detail}</span>` : nothing}</div>
+      ${state === null ? nothing : this.switchButton(label, state === "on", disabled, () => this.toggle(id, options))}
+    </div>${this.feedback(id)}`;
+  }
+
+  private clearSaved(): void {
+    for (const [id, status] of this.actions) {
+      if (!status.pending && (!status.failed || status.schedule)) {
+        this.actions.delete(id);
+      }
+    }
+  }
+
+  feedback(id: EntityId): TemplateResult | typeof nothing {
+    const status = id && this.actions.get(id);
+    if (id && this.errors.has(id)) return html`<p class="field-error" role="alert">${this.errors.get(id)}</p>`;
+    if (!status || !status.message) return nothing;
+    return html`<p class=${status.failed ? "warn" : "note"} role=${status.failed ? "alert" : "status"}>${status.message}</p>`;
+  }
+
+  private async sendAction(id: string, service: string, data: ServiceData, options: ActionOptions,
+    success?: () => string, failure?: string): Promise<void> {
+    if (this.actions.get(id)?.pending || options.disabled || this.blocked(options.depends ?? [])) return;
+    if (options.confirm && !window.confirm(options.confirm)) return;
+    this.flushStep();
+    const status: ActionStatus = { pending: true, schedule: (service === "button.press" && !!success) || service === "chihiros.set_schedule" };
+    this.actions.set(id, status);
+    this.requestUpdate();
+    const [domain, action] = service.split(".");
+    const ok = await this.call(domain, action, id, data, options.depends, false, status);
+    if (this.actions.get(id) !== status) return;
+    status.pending = false;
+    status.failed = !ok;
+    status.message = ok ? success?.() ?? options.success : failure ?? status.message;
+    if (!ok && status.schedule && status.message !== this.t.fixFields) {
+      status.message = `${status.message} ${this.t.saveFailed}`;
+    }
+    if (!status.message) this.actions.delete(id);
+    this.requestUpdate();
+    if (ok && status.message) window.setTimeout(() => {
+      if (this.actions.get(id) === status) {
+        this.actions.delete(id);
+        this.requestUpdate();
+      }
+    }, 6000);
+  }
+
+  run(id: EntityId, service: string, data: ServiceData = {}, options: ActionOptions = {}): void {
+    if (id && this.available(id)) void this.sendAction(id, service, data, options);
+  }
+
+  command(label: string, id: EntityId, service: string, data: ServiceData = {}, options: ActionOptions = {}): TemplateResult {
+    const pending = id && this.actions.get(id)?.pending;
+    return html`<div class="actions"><button class=${options.primary ? "primary" : nothing}
+      ?disabled=${pending || options.disabled || !this.available(id) || this.blocked(options.depends ?? [])}
+      @click=${() => this.run(id, service, data, options)}>${pending ? this.t.updating : label}</button></div>
+      ${this.feedback(id)}`;
+  }
+
+  pressButton(label: string, id: EntityId, pausedId?: EntityId, options: ActionOptions = {}): TemplateResult | typeof nothing {
+    if (!id) return nothing;
+    const pending = this.actions.get(id)?.pending;
+    return html`<div class="actions"><button class="primary"
+      ?disabled=${pending || options.disabled || !this.available(id) || this.blocked(options.depends ?? [])}
+      @click=${() => this.sendAction(id, "button.press", {}, options,
+        () => options.success ?? (this.value(pausedId) === "off" ? this.t.savedPaused : this.t.scheduleSaved))}>
+      ${pending ? this.t.saving : label}</button></div>${this.feedback(id)}`;
+  }
+
+  doseButton(id: EntityId, volumeId: EntityId, name: string, channel: number): TemplateResult {
+    const amount = num(this.state(volumeId)?.state);
+    const ml = this.fmt(amount, 2);
+    const pending = id && this.actions.get(id)?.pending;
+    const device = this.config?.device;
+    return html`<button ?disabled=${pending || !this.available(id) || amount === null || amount <= 0 ||
+      !volumeId || this.fieldEdits.has(volumeId)}
+      aria-label=${`${this.t.doseNow(ml)} · ${this.heading} · ${this.t.pump(channel)} · ${name}`}
+      @click=${() => {
+        if (id && device && amount !== null) {
+          void this.sendAction(id, "chihiros.dose_ml", { pump: channel, ml: amount },
+            { confirm: this.t.doseConfirm(`${name} · ${this.t.pump(channel)}`, ml), depends: [volumeId] },
+            () => this.t.doseSent(ml), this.t.doseFailed);
+        }
+      }}>${pending ? this.t.sendingDose : this.t.doseNow(ml)}</button>`;
+  }
+
+  options(id: EntityId, cls: "seg" | "chips", labels?: Readonly<Record<string, string>>): TemplateResult {
+    const state = this.state(id);
+    const value = this.value(id);
+    return html`<div class=${cls}>${state?.attributes.options?.map((option) => {
+      const selected = value === option;
+      return html`<button class="opt ${selected ? "sel" : ""}" aria-pressed=${selected} ?disabled=${!this.available(id)}
+        @click=${() => this.selectOption(id, option)}>${labels?.[option] ?? this.label(id, option)}</button>`;
+    })}</div>${this.feedback(id)}`;
+  }
+
+  selectOption(id: EntityId, option: string): void {
+    if (!id || !this.available(id)) return;
+    const manualWrite = this.stepId || this.numberEdits.size;
+    this.flushStep();
+    if (!manualWrite && !this.errors.has(id) && this.value(id) === option) return;
+    this.errors.delete(id);
+    this.clearSaved();
+    window.clearTimeout(this.selectEdits.get(id)?.ackTimer);
+    const edit: SelectEdit = { value: option };
+    this.selectEdits.set(id, edit);
+    this.requestUpdate();
+    void this.call("select", "select_option", id, { option }, [], true).then((ok) => {
+      if (this.selectEdits.get(id) !== edit) return;
+      if (!ok || this.state(id)?.state === option) {
+        this.finishSelect(id, edit);
+      } else {
+        // The service result can arrive before the dashboard's state update.
+        edit.ackTimer = window.setTimeout(() => this.finishSelect(id, edit), 1500);
+      }
+    });
+  }
+
+  private finishSelect(id: string, edit: SelectEdit): void {
+    if (this.selectEdits.get(id) !== edit) return;
+    window.clearTimeout(edit.ackTimer);
+    this.selectEdits.delete(id);
+    this.requestUpdate();
+  }
+
+  timeline(segments: readonly Segment[], color: string): TemplateResult {
+    const pieces: TemplateResult[] = [];
+    for (const { start, end, opacity = 1 } of segments) {
+      for (const [a, b] of end > start ? [[start, end]] : [[start, 1440], [0, end]]) {
+        if (b <= a) continue;
+        pieces.push(html`<span class="seg-on"
+          style="left:${a / 14.4}%;width:${(b - a) / 14.4}%;background:${color};opacity:${opacity}"></span>`);
+      }
+    }
+    const minute = this.minuteOfDay;
+    const now = `${this.t.now} ${Math.floor(minute / 60)}:${String(minute % 60).padStart(2, "0")}`;
+    const summary = [...segments.map((s) => s.title), now].filter(Boolean).join(", ");
+    return html`<div class="timeline" role="img" aria-label=${summary}>
+      <i class="now" style="left:${minute / 14.4}%" title=${now}></i>
+      <div class="bar">${pieces}</div>
+      <div class="hours"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
+    </div>`;
+  }
+
+  toggle(id: EntityId, options: ActionOptions = {}): void {
+    if (!id || this.value(id) === null) return;
+    this.clearSaved();
+    const on = this.value(id) === "on";
+    this.run(id, `${id.split(".", 1)[0]}.${on ? "turn_off" : "turn_on"}`, {}, on ? { ...options, depends: [] } : options);
+  }
+
+  stageLight(periods: readonly LightPeriod[], complete: boolean): void {
+    const id = this.layout?.parts.light_schedule_apply;
+    if (!id) return;
+    this.clearSaved();
+    window.clearTimeout(this.lightEdit?.ackTimer);
+    const edit: NonNullable<ChihirosCard["lightEdit"]> = { periods, pending: complete };
+    this.lightEdit = edit;
+    this.requestUpdate();
+    if (!complete) return;
+    const status: ActionStatus = { pending: true };
+    void this.call("chihiros", "update_light_draft", id, { periods }, [], false, status).then((ok) => {
+      if (this.lightEdit !== edit) return;
+      edit.pending = false;
+      if (ok) {
+        const savedDraft = this.state(id)?.attributes.draft_periods;
+        if (JSON.stringify(savedDraft) === JSON.stringify(periods)) {
+          this.lightEdit = undefined;
+        } else {
+          // Wait briefly for HA's state_changed event so the editor does not flicker back.
+          edit.ackTimer = window.setTimeout(() => {
+            if (this.lightEdit !== edit) return;
+            this.lightEdit = undefined;
+            this.requestUpdate();
+          }, 1500);
+        }
+      } else {
+        edit.error = status.message ?? this.t.saveFailed;
+      }
+      this.requestUpdate();
+    });
+  }
+
+  lampPower(lights: readonly string[], on: boolean): void {
+    for (const id of lights) {
+      this.run(id, on ? "light.turn_off" : "light.turn_on");
+    }
+  }
+
+  private currentNumber(id: EntityId): number | null {
+    return id?.startsWith("fan.") ? this.state(id)?.attributes.percentage ?? null : num(this.value(id));
+  }
+
+  numberValue(id: EntityId): number | null {
+    return (id ? this.numberEdits.get(id)?.value : undefined) ?? this.currentNumber(id);
+  }
+
+  stepNumber(id: EntityId, direction: number): void {
+    const attributes = this.state(id)?.attributes;
+    const value = this.numberValue(id);
+    if (!id || !attributes || value === null || !this.available(id)) return;
+    const next = Math.min(attributes.max ?? 99, Math.max(attributes.min ?? 0, value + (attributes.step ?? 0.5) * direction));
+    this.previewNumber(id, Math.round(next * 100) / 100);
+    window.clearTimeout(this.stepTimer);
+    this.stepId = id;
+    this.stepTimer = window.setTimeout(() => this.flushStep(), STEP_DELAY);
+  }
+
+  private flushStep(): void {
+    window.clearTimeout(this.stepTimer);
+    this.commitNumber(this.stepId);
+    this.stepId = undefined;
+  }
+
+  previewNumber(id: EntityId, value: number): void {
+    if (!id) return;
+    this.numberEdits.set(id, { value });
+    this.requestUpdate();
+  }
+
+  commitNumber(id: EntityId): void {
+    if (!id) return;
+    const edit = this.numberEdits.get(id);
+    if (!edit || edit.submitted) return;
+    if (edit.value === this.currentNumber(id)) {
+      this.numberEdits.delete(id);
+      this.requestUpdate();
+      return;
+    }
+    if (id.startsWith("fan.")) {
+      this.submitEdit(this.numberEdits, id, edit, "fan", "set_percentage", { percentage: edit.value });
+    } else {
+      this.submitEdit(this.numberEdits, id, edit, "number", "set_value", { value: edit.value });
+    }
+  }
+
+  lightValues(id: string): readonly number[] | undefined {
+    return this.lightEdits.get(id)?.value;
+  }
+
+  previewLight(id: string, values: readonly number[], index: number, value: number): void {
+    let edit = this.lightEdits.get(id);
+    if (!edit || edit.submitted) {
+      const attributes = this.state(id)?.attributes;
+      const source = attributes?.rgbw_color ?? attributes?.rgb_color;
+      const brightness = attributes?.brightness ?? 255;
+      const components = edit?.components?.slice() ?? source?.map((v) => Math.round(v * brightness / 255));
+      edit = { value: [...values], components };
+      this.lightEdits.set(id, edit);
+    }
+    edit.value[index] = value;
+    if (edit.components) edit.components[index] = Math.round(value * 255 / 100);
+    this.requestUpdate();
+  }
+
+  commitLight(id: string): void {
+    const edit = this.lightEdits.get(id);
+    if (!edit || edit.submitted) return;
+    const pcts = edit.value;
+    if ((edit.components ?? pcts).every((p) => p === 0)) {
+      this.submitEdit(this.lightEdits, id, edit, "light", "turn_off", {});
+      return;
+    }
+    const modes = this.state(id)?.attributes.supported_color_modes;
+    const colorMode = modes?.includes("rgbw") ? "rgbw_color" : modes?.includes("rgb") ? "rgb_color" : null;
+    const data: ServiceData = colorMode
+      ? { [colorMode]: edit.components ?? pcts.map((p) => Math.round(p * 255 / 100)), brightness: 255 }
+      : { brightness_pct: pcts[0] };
+    this.submitEdit(this.lightEdits, id, edit, "light", "turn_on", data);
+  }
+
+  private submitEdit<T>(edits: Map<string, Edit<T>>, id: string, edit: Edit<T>, domain: string, service: string, data: ServiceData): void {
+    edit.submitted = true;
+    const status: ActionStatus = { pending: true };
+    this.actions.set(id, status);
+    void this.call(domain, service, id, data, [], false, status).then((ok) => {
+      status.pending = false;
+      status.failed = !ok;
+      if (ok && this.actions.get(id) === status) this.actions.delete(id);
+      if (edits.get(id) === edit) edits.delete(id);
+      this.requestUpdate();
+    });
+  }
+
+  private call(domain: string, service: string, id: EntityId, data: ServiceData = {},
+    depends: readonly EntityId[] = [], draft = false, status?: ActionStatus): Promise<boolean> {
+    const home = this.home;
+    const device = this.config?.device;
+    if (!id || !home || !device) return Promise.resolve(false);
+    // Re-check dependencies *inside* the queue: the preceding blur may have failed.
+    this.serviceQueue = this.serviceQueue.then(async () => {
+      if (device !== this.config?.device) return false;
+      if (this.blocked(depends)) {
+        if (status) status.message = this.t.fixFields;
+        return false;
+      }
+      try {
+        await home.callService(domain, service, domain === "chihiros" ? { device_id: device, ...data } : { entity_id: id, ...data });
+        if (draft && device === this.config?.device) {
+          this.rejectedWrites.delete(id);
+          if (!this.fieldEdits.has(id)) this.errors.delete(id);
+        }
+        return true;
+      } catch (error) {
+        if (device !== this.config?.device) return false;
+        const message = error && typeof error === "object" && "message" in error ? String(error.message) : String(error);
+        if (draft) {
+          this.rejectedWrites.add(id);
+          this.errors.set(id, message);
+        }
+        if (status) status.message = message;
+        this.dispatchEvent(new CustomEvent("hass-notification", { detail: { message }, bubbles: true, composed: true }));
+        return false;
+      }
+    });
+    return this.serviceQueue;
+  }
+}
+
+declare global {
+  interface Window {
+    customCards?: { type: string; name: string; description: string; documentationURL: string }[];
+  }
+}
+
+if (!customElements.get("chihiros-card")) {
+  customElements.define("chihiros-card", ChihirosCard);
+  customElements.define("chihiros-pump-card", class extends ChihirosCard {});
+  (window.customCards ??= []).push({
+    type: "chihiros-card",
+    name: "Chihiros",
+    description: "Dosing pump, lamp, heater, CO2 controller or stirrer: levels, schedules and settings in one card.",
+    documentationURL: "https://github.com/TheMicDiet/chihiros-led-control",
+  });
+}

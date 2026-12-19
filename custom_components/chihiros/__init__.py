@@ -8,8 +8,12 @@ from typing import cast
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.event import async_track_time_change
+from homeassistant.helpers.typing import ConfigType
 
 from .co2 import Co2Schedule, co2_schedule_store
+from .co2_services import async_register_co2_service, async_remove_co2_service
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .coordinator import ChihirosDataUpdateCoordinator, commanded_mode_store
 from .dose_estimate import async_start_dose_counting
@@ -24,7 +28,9 @@ from .dosing import (
     is_legacy_dosing_pump,
 )
 from .dosing_services import async_register_dosing_service, async_remove_dosing_service
-from .heater_schedule import async_create_heater_schedule
+from .fake import FakeHeaterDevice, FakeLedDevice
+from .frontend import async_register_card
+from .heater_schedule import async_create_heater_schedule, heater_schedule_store
 from .led_controls import LightScheduleStore, light_schedule_store
 from .led_schedule import async_remove_obsolete_light_entities
 from .master_slave_services import (
@@ -61,6 +67,15 @@ PLATFORMS: list[Platform] = [
 ]
 
 
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Serve the optional Chihiros dashboard resource."""
+    await async_register_card(hass)
+    return True
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Chihiros, releasing every acquired resource if setup fails."""
     runtime = await resolve_chihiros_runtime(hass, entry)
@@ -82,6 +97,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         cleanup.push_async_callback(hass.config_entries.async_unload_platforms, entry, PLATFORMS)
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         _async_start_family_data(hass, entry, data)
+        if isinstance(data, HeaterChihirosData) and isinstance(data.device, FakeHeaterDevice):
+            data.device.async_start_simulation(coordinator.commanded_mode, data.heater_schedule.saved_scenes)
+            entry.async_on_unload(async_track_time_change(hass, data.device.async_advance_minute, second=0))
+        elif isinstance(data, LedChihirosData) and isinstance(data.device, FakeLedDevice):
+            data.device.async_start_simulation(coordinator.commanded_mode, data.light_schedule)
+            entry.async_on_unload(async_track_time_change(hass, data.device.async_advance_minute, second=0))
         cleanup.pop_all()
     return True
 
@@ -199,10 +220,15 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await co2_schedule_store(hass, entry.entry_id).async_remove()
     if entry.unique_id is not None:
         await light_schedule_store(hass, entry.unique_id).async_remove()
+        await heater_schedule_store(hass, entry.unique_id).async_remove()
 
 
 def _async_update_services(hass: HomeAssistant) -> None:
     """Register services for the capabilities of configured devices."""
+    if any(isinstance(data, Co2ChihirosData) for data in hass.data.get(DOMAIN, {}).values()):
+        async_register_co2_service(hass)
+    else:
+        async_remove_co2_service(hass)
     if _has_light_devices(hass):
         async_register_schedule_services(hass)
     else:

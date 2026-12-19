@@ -104,20 +104,17 @@ def schedule_service_data(config: PumpScheduleConfig, dose_time: str, daily_ml: 
     return {"mode": config.type, "points": points, "daily_ml": total, "weekdays": PUMP_DAY_OPTIONS[config.days].days}
 
 
+_DAYS_BY_FREQUENCY = {
+    frequency_from_service_data({"weekdays": option.days}): name for name, option in PUMP_DAY_OPTIONS.items()
+}
+
+
 def _seed_draft(draft: PumpScheduleDraft, record: dict[str, Any]) -> None:
     """Import representable accepted programs without dropping service-only data."""
     draft.initialized = True
     mode = record.get("mode")
     points = record.get("points", [])
-    frequency = record.get("frequency")
-    days = next(
-        (
-            name
-            for name, option in PUMP_DAY_OPTIONS.items()
-            if frequency_from_service_data({"weekdays": option.days}) == frequency
-        ),
-        None,
-    )
+    days = _DAYS_BY_FREQUENCY.get(record.get("frequency"))
     if mode not in PUMP_SCHEDULE_TYPES or not points or days is None or record.get("dose_per_day_ml") is None:
         draft.unsupported = True
         return
@@ -192,6 +189,44 @@ class _PumpScheduleEntity(ChihirosContainerEntity):
         self._async_changed()
 
 
+def _draft_dirty(draft: PumpScheduleDraft, record: dict[str, Any]) -> bool:
+    if draft.unsupported:
+        return False
+    if not record.get("mode"):
+        return draft.initialized
+    try:
+        built = schedule_service_data(draft.schedule, draft.dose_time, draft.daily_ml)
+        points = serialize_points(build_work_points(built["mode"], built["points"]))
+    except (HomeAssistantError, ValueError):
+        return True
+    order = itemgetter("start_hour", "start_minute")
+    return (
+        built["mode"] != record.get("mode")
+        or built["daily_ml"] != record.get("dose_per_day_ml")
+        or frequency_from_service_data(built) != record.get("frequency")
+        or sorted(points, key=order) != sorted(record.get("points", []), key=order)
+    )
+
+
+def _schedule_cache_key(draft: PumpScheduleDraft, record: dict[str, Any]) -> tuple[Any, ...]:
+    config = draft.schedule
+    return (
+        draft.initialized,
+        draft.unsupported,
+        draft.dose_time,
+        draft.daily_ml,
+        config.type,
+        config.days,
+        config.minute,
+        tuple(map(tuple, config.timer)),
+        tuple(map(tuple, config.windows)),
+        record.get("mode"),
+        record.get("frequency"),
+        record.get("dose_per_day_ml"),
+        tuple(tuple(point.items()) for point in record.get("points", ())),
+    )
+
+
 class ChihirosPumpScheduleSwitch(_PumpScheduleEntity, SwitchEntity):
     """Run this channel's schedule, or stop scheduled dosing."""
 
@@ -207,8 +242,31 @@ class ChihirosPumpScheduleSwitch(_PumpScheduleEntity, SwitchEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Show the written schedule type."""
-        return {"schedule_type": self._record().get("mode")}
+        """Describe the accepted schedule and local draft without modifying either."""
+        record = self._record()
+        draft = self._tracker.draft(self._pump_idx)
+        key = _schedule_cache_key(draft, record)
+        if getattr(self, "_schedule_key", None) != key:
+            accepted = PumpScheduleDraft()
+            if record.get("mode"):
+                _seed_draft(accepted, record)
+            current = draft if draft.initialized else accepted
+            saved = None
+            if record.get("mode"):
+                saved = {
+                    "type": record["mode"],
+                    "days": _DAYS_BY_FREQUENCY.get(record.get("frequency")),
+                    "daily_ml": record.get("dose_per_day_ml"),
+                    "points": [point.copy() for point in record.get("points", [])],
+                }
+            self._schedule_attributes = {
+                "schedule_type": record.get("mode"),
+                "schedule_dirty": _draft_dirty(current, record),
+                "schedule_editable": not accepted.unsupported,
+                "saved_schedule": saved,
+            }
+            self._schedule_key = key
+        return self._schedule_attributes
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Resume an accepted schedule without programming a draft."""

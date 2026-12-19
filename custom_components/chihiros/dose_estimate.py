@@ -31,40 +31,58 @@ def _start_minute(point: DosingWorkPoint) -> int:
     return point.start_hour * 60 + point.start_minute
 
 
-def _window_events(points: list[DosingWorkPoint], total: float) -> Iterator[tuple[int, float]]:
+def _wire_tenths(volume: float) -> int:
+    return round(volume * 1000) // 100
+
+
+def _window_events(points: list[DosingWorkPoint], total: float, legacy_pump: bool) -> Iterator[tuple[int, float]]:
     count = sum(point.number for point in points)
     if not count:
         return
-    volume = total / count
+    volume = (_wire_tenths(total) // count) / 10 if legacy_pump else total / count
     for point in points:
         start = _start_minute(point)
+        step = point.duration_minutes // (point.number - 1) if legacy_pump and point.number > 1 else 0
         for index in range(point.number):
-            yield start + point.duration_minutes * index // point.number, volume
+            offset = index * step if legacy_pump else point.duration_minutes * index // point.number
+            yield start + offset, volume
 
 
-def _dose_events(record: dict[str, Any], points: list[DosingWorkPoint]) -> Iterator[tuple[int, float]]:
+def _dose_events(
+    record: dict[str, Any], points: list[DosingWorkPoint], legacy_pump: bool
+) -> Iterator[tuple[int, float]]:
     """Estimate releases from the accepted program, never from the editable draft."""
-    if record.get("mode") == "free":
-        yield from _window_events(points, record.get("dose_per_day_ml") or 0)
-    elif record.get("mode") == "auto" and points:
+    mode = record.get("mode")
+    daily_ml = record.get("dose_per_day_ml") or 0
+    if mode == "free":
+        yield from _window_events(points, daily_ml, legacy_pump)
+    elif mode == "auto" and points:
+        volume = (_wire_tenths(daily_ml) // 24) / 10 if legacy_pump else points[0].volume_ml
         for hour in range(24):
-            yield hour * 60 + points[0].start_minute, points[0].volume_ml
+            yield hour * 60 + points[0].start_minute, volume
+    elif legacy_pump and mode == "single" and points:
+        yield _start_minute(points[0]), _wire_tenths(daily_ml) / 10
     else:
-        for point in points:
-            yield _start_minute(point), point.volume_ml
+        yield from _slot_events(points, legacy_pump)
 
 
-def planned_daily_ml(record: dict[str, Any]) -> float | None:
+def _slot_events(points: list[DosingWorkPoint], legacy_pump: bool) -> Iterator[tuple[int, float]]:
+    for point in points:
+        volume = _wire_tenths(point.volume_ml) / 10 if legacy_pump else point.volume_ml
+        yield _start_minute(point), volume
+
+
+def planned_daily_ml(record: dict[str, Any], legacy_pump: bool) -> float | None:
     """Return the active program's average volume per day over a week."""
     frequency = record.get("frequency")
     if not record.get("active") or frequency is None:
         return None
     points = deserialize_points(record.get("points", []))
-    daily_ml = sum(volume for _, volume in _dose_events(record, points))
+    daily_ml = sum(volume for _, volume in _dose_events(record, points, legacy_pump))
     return daily_ml * (frequency & 127).bit_count() / 7
 
 
-def _period_doses(period: DosingSchedulePeriod) -> Iterator[ScheduledDose]:
+def _period_doses(period: DosingSchedulePeriod, legacy_pump: bool) -> Iterator[ScheduledDose]:
     """Enumerate slots within the already clipped program interval."""
     frequency = period.record["frequency"]
     points = deserialize_points(period.record.get("points", []))
@@ -73,7 +91,7 @@ def _period_doses(period: DosingSchedulePeriod) -> Iterator[ScheduledDose]:
     while day <= last_day:
         if frequency & (64 >> day.weekday()):
             midnight = dt_util.start_of_local_day(day)
-            for minute, volume in _dose_events(period.record, points):
+            for minute, volume in _dose_events(period.record, points, legacy_pump):
                 at = midnight + datetime.timedelta(minutes=minute)
                 if volume and period.start < at.timestamp() <= period.end:
                     yield ScheduledDose(period.channel, at, volume)
@@ -86,7 +104,7 @@ def scheduled_doses(
     """Yield runnable doses after ``start`` up to and including ``end``."""
     for period in data.dosing_programming.history.runnable(start.timestamp(), end.timestamp()):
         if 0 <= period.channel < data.dosing_totals.pump_count:
-            yield from _period_doses(period)
+            yield from _period_doses(period, data.dosing_programming.history.legacy_pump)
 
 
 async def _async_count(data: DosingChihirosData) -> None:
