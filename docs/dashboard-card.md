@@ -121,19 +121,28 @@ Fan settings, temperature protection and the indicator LED take effect immediate
 
 ## Heater
 
-<img src="images/dashboard/heater.png" width="408" alt="Heater measuring 24.5 °C and drawing 30 W, with a 26 °C target in Manual mode.">
+<img src="images/dashboard/heater.png" width="408" alt="Heater in Auto with the water temperature and the last schedule sent by Home Assistant.">
 
-The large temperature is the reading; **Target** is the setpoint. Changing
-the target with **−** or **+** switches the heater to **Manual**. **Waiting
-for readings** means measurements haven't arrived, not that the heater is off.
+**Water temperature** and **Current power** are measurements. The highlighted
+mode is the last one Home Assistant selected, not a reading from the heater.
 
-**Auto** runs the stored program. **Save and enable Auto** replaces it
-with up to five non-overlapping periods. Equal start and end times mark an
-unused period. If all five are unused, the card asks before clearing the program.
+- **Manual · Fixed temperature** maintains one target. Use **−** or **+** to
+  change it. The target is a setting, not a measurement. Selecting Manual
+  leaves the stored schedule intact.
+- **Auto · Schedule** runs the program already on the heater. It does **not**
+  send your draft. If Home Assistant has no record of the program, the heater
+  may still have one.
 
-Changing power also selects Manual. The device display unit is independent
-of the units shown by Home Assistant. For calibration, use a separate
-thermometer and confirm the measured temperature.
+Open **Settings** to compare the last schedule sent with your draft.
+**Save and enable Auto** replaces the entire program with up to five
+non-overlapping periods. Overnight periods are allowed; a midnight end is
+sent as 23:59. Equal start and end times mark a period unused. If all five
+are unused, the card asks before clearing the program and selecting Auto.
+
+Changing **Configured power** selects Manual. **Automatic power increase**
+lets the heater raise its wattage in either mode. It is not an on/off switch.
+The device display unit is independent of Home Assistant's units. For
+calibration, use a separate thermometer and confirm the measured temperature.
 
 ## CO2 controller
 

@@ -9,6 +9,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.typing import ConfigType
 
 from .co2 import Co2Schedule, co2_schedule_store
@@ -26,8 +27,9 @@ from .dosing import (
     is_legacy_dosing_pump,
 )
 from .dosing_services import async_register_dosing_service, async_remove_dosing_service
+from .fake import FakeHeaterDevice
 from .frontend import async_register_card
-from .heater_schedule import async_create_heater_schedule
+from .heater_schedule import async_create_heater_schedule, heater_schedule_store
 from .led_controls import LightScheduleStore, light_schedule_store
 from .led_schedule import async_remove_obsolete_light_entities
 from .master_slave_services import (
@@ -94,6 +96,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         cleanup.push_async_callback(hass.config_entries.async_unload_platforms, entry, PLATFORMS)
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         _async_start_family_data(hass, entry, data)
+        if isinstance(data, HeaterChihirosData) and isinstance(data.device, FakeHeaterDevice):
+            data.device.async_start_simulation(coordinator.commanded_mode, data.heater_schedule.saved_scenes)
+            entry.async_on_unload(async_track_time_change(hass, data.device.async_advance_minute, second=0))
         cleanup.pop_all()
     return True
 
@@ -211,6 +216,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await co2_schedule_store(hass, entry.entry_id).async_remove()
     if entry.unique_id is not None:
         await light_schedule_store(hass, entry.unique_id).async_remove()
+        await heater_schedule_store(hass, entry.unique_id).async_remove()
 
 
 def _async_update_services(hass: HomeAssistant) -> None:

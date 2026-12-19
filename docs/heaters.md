@@ -16,8 +16,9 @@ DYHET and DYH1T heaters expose these entities:
   by the device, separate from actual measured consumption. Unlike the **Power**
   number, it stays unknown until a report arrives and does not change merely
   because Home Assistant writes a new power setting.
-- **Mode** (select) — selects Manual or runs the stored program in Auto
-  without changing it.
+- **Mode** (select) — Manual regulates to one fixed temperature. Auto runs
+  the program stored on the heater. Switching modes does not save draft
+  edits or erase the existing program.
 - **Save heater schedule** (button) — replaces the stored program with up to
   five non-overlapping scenes and selects Auto. Each scene has a start, end
   and target temperature. Equal start and end times mark a scene unused;
@@ -50,6 +51,14 @@ The heater does not report its active mode. Home Assistant restores
 the last successfully commanded mode as **assumed**, without sending it to the
 heater. Until there's a saved successful command, or if a later failed write may
 have changed the mode, it shows `unknown`.
+
+The heater also does not report its schedule. Home Assistant keeps the last
+program it successfully sent separately from your draft. On **Save heater
+schedule**, `saved_heater_schedule` lists those periods (`start`, `end` and
+`temperature_c`). An empty list means the schedule was cleared. A missing
+record or a potentially interrupted replacement means the program is unknown,
+not empty. `schedule_dirty` indicates unsaved changes to the periods.
+Changing the schedule in another app won't update this record.
 
 **Automatic power increase**, **Backlight**, and **Temperature unit** are
 write-only settings. Home Assistant restores their last known values as

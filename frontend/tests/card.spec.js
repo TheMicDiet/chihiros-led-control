@@ -354,10 +354,13 @@ test('an invalid CO₂ time cannot enable the old period', async ({ page }) => {
 test('rapid heater target edit is committed before switching to Auto', async ({ page }) => {
   const heater = await card(page, 'Test heater');
   const parts = devices.heater.layout.parts;
-  await service('select', 'select_option', { entity_id: parts.heater_mode, option: 'manual' });
+  await expect(heater.getByText('Water temperature')).toBeVisible();
+  await heater.getByRole('button', { name: 'Manual · Fixed temperature' }).click();
   const initial = Number((await state(parts.heater_temperature)).state);
   await heater.getByRole('button', { name: 'Raise target temperature' }).click();
-  await heater.getByRole('button', { name: 'Auto', exact: true }).click();
+  await heater.getByRole('button', { name: 'Auto · Schedule' }).click();
+  await expect(heater.getByRole('button', { name: 'Raise target temperature' })).toHaveCount(0);
+  await expect(heater.getByText(/no saved schedule on record/)).toBeVisible();
   await expect.poll(async () => Number((await state(parts.heater_temperature)).state)).toBeGreaterThan(initial);
   await expect.poll(async () => (await state(parts.heater_mode)).state.toLowerCase()).toBe('auto');
 });
@@ -375,6 +378,64 @@ test('cancelling a heater schedule clear preserves Manual mode', async ({ page }
   await dialog.dismiss();
   await click;
   expect((await state(parts.heater_mode)).state).toBe('manual');
+});
+
+test('heater Auto uses the last saved program, not the draft or automatic power switch', async ({ page }) => {
+  const heater = await card(page, 'Test heater');
+  const p = devices.heater.layout.parts;
+  const settings = heater.getByRole('button', { name: 'Settings · Test heater' });
+  const back = heater.getByRole('button', { name: 'Back', exact: true });
+  const auto = heater.getByRole('button', { name: 'Auto · Schedule' });
+  const manual = heater.getByRole('button', { name: 'Manual · Fixed temperature' });
+  const unit = (await state(p.heater_scene_1_temperature)).attributes.unit_of_measurement;
+  const high = unit === '°F' ? '86' : '30';
+  const low = unit === '°F' ? '68' : '20';
+  const saved = heater.getByText(`22:00–08:00 · ${high} ${unit}`, { exact: true });
+  const dirty = heater.getByText(/Selecting Auto does not apply the draft/);
+
+  await manual.click();
+  await settings.click();
+  // Cover a full day so the simulated heating state is independent of test time.
+  for (const [n, start, end] of [[1, '22:00', '08:00'], [2, '08:00', '22:00']]) {
+    await setScheduleField(heater, p[`heater_scene_${n}_start`], start);
+    await setScheduleField(heater, p[`heater_scene_${n}_end`], end);
+    await setScheduleField(heater, p[`heater_scene_${n}_temperature`], high);
+  }
+  await expect(dirty).toBeVisible();
+  page.once('dialog', (dialog) => dialog.accept());
+  await heater.getByRole('button', { name: 'Save and enable Auto' }).click();
+  await expect(saved).toBeVisible();
+  await expect(dirty).toHaveCount(0);
+  await setScheduleField(heater, p.heater_scene_1_temperature, low);
+  await setScheduleField(heater, p.heater_scene_2_temperature, low);
+  await expect(dirty).toBeVisible();
+  const power = heater.getByRole('switch', { name: /Automatic power increase/ });
+  await power.click();
+  await expect(power).toHaveAttribute('aria-checked', 'true');
+  await back.click();
+  await expect(auto).toHaveAttribute('aria-pressed', 'true');
+  await expect(saved).toBeVisible();
+  await expect(dirty).toBeVisible();
+  await expect(heater.getByText(/Heating · 30 W/)).toBeVisible();
+
+  await manual.click();
+  await expect(heater.getByRole('button', { name: 'Raise target temperature' })).toBeVisible();
+  await expect(saved).toHaveCount(0);
+  await auto.click();
+  await expect(saved).toBeVisible();
+  await expect(dirty).toBeVisible();
+  await expect.poll(async () => (await state(p.heater_measured_power_watts)).state).toBe('30');
+
+  await settings.click();
+  await setScheduleField(heater, p.heater_scene_1_end, '22:00');
+  await setScheduleField(heater, p.heater_scene_2_end, '08:00');
+  page.once('dialog', (dialog) => dialog.accept());
+  await heater.getByRole('button', { name: 'Clear schedule and select Auto' }).click();
+  await expect(heater.getByText(/last cleared the schedule/)).toBeVisible();
+  await back.click();
+  await expect(auto).toHaveAttribute('aria-pressed', 'true');
+  await expect(heater.getByText('Not heating')).toBeVisible();
+  await expect(dirty).toHaveCount(0);
 });
 
 test('confirmation doses the displayed amount even if another client changes the volume', async ({ page }) => {

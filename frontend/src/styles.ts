@@ -86,6 +86,10 @@ export const styles = css`
   .opt, .weekdays button { min-height: 44px; padding: 0; border: 1px solid var(--divider-color);
     border-radius: 9px; background: var(--card-background-color); font-size: 13px; }
   .chips .opt { padding: 0 16px; }
+  .heater-mode .chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .heater-mode .opt { padding: 6px 8px; text-wrap: balance; }
+  .heater-saved { font-size: 14px; }
+  .heater-saved p { margin: 4px 0; }
   .seg .opt { background: transparent; border-color: transparent; overflow-wrap: anywhere; }
   .opt.sel, .weekdays button[aria-pressed=true] { border-color: var(--primary-color); background: var(--selection); font-weight: 650; }
   .seg .opt.sel { background: var(--card-background-color); }

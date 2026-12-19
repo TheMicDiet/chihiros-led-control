@@ -19,6 +19,7 @@ export interface EntityState {
     readonly options?: readonly string[];
     readonly schedule_type?: string | null;
     readonly saved_schedule?: SavedSchedule | null;
+    readonly saved_heater_schedule?: readonly { start: string; end: string; temperature_c: number }[] | null;
     readonly schedule_dirty?: boolean;
     readonly schedule_editable?: boolean;
     readonly source?: string;

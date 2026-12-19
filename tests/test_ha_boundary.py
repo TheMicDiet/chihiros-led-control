@@ -10,7 +10,7 @@ import socket
 from collections.abc import AsyncIterator, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from pathlib import Path
 from threading import Event as ThreadEvent
 from zoneinfo import ZoneInfo
@@ -454,6 +454,8 @@ async def test_heater_schedule_writes_scenes_like_the_app(ha: HomeAssistant, pro
     """Drafts survive reload; only Save replaces scenes, even when the draft is empty."""
     ble = ScriptedResponder()
     proxy.advertise(HEATER, "DYHET-test", ble)
+    legacy = Store(ha, 1, f"chihiros_heater_schedule_{HEATER.lower().replace(':', '_')}")
+    await legacy.async_save({"scenes": [{"start": "08:00", "end": "20:30", "temperature": 26.5}]})
     entry = await _add_device(ha, HEATER)
     mode = _entity(ha, entry, "select", "heater_mode")
     save = _entity(ha, entry, "button", "heater_schedule_save")
@@ -464,6 +466,8 @@ async def test_heater_schedule_writes_scenes_like_the_app(ha: HomeAssistant, pro
     end2 = _entity(ha, entry, "time", "heater_scene_2_end")
     assert er.async_get(ha).async_get(temperature).entity_category is EntityCategory.CONFIG
     assert ha.states.get(end2).attributes["friendly_name"].endswith("Schedule 2: off")
+    assert ha.states.get(save).attributes["saved_heater_schedule"] is None
+    assert ha.states.get(save).attributes["schedule_dirty"] is True
 
     await _call(ha, "select", "select_option", entity_id=mode, option="auto")
     assert _payloads(ble, 5) == ["12 ff ff"]
@@ -485,6 +489,13 @@ async def test_heater_schedule_writes_scenes_like_the_app(ha: HomeAssistant, pro
     assert frames[-3] == (90, 5, "12 ff ff")
     assert frames[-2][:2] == (90, 43) and frames[-2][2].startswith("01 ")
     assert frames[-1] == (165, 25, "08 00 14 1e 00 7f 1a 32 ff ff ff ff ff ff")
+    saved = [{"start": "08:00", "end": "20:30", "temperature_c": 26.5}]
+    assert ha.states.get(save).attributes["saved_heater_schedule"] == saved
+    assert ha.states.get(save).attributes["schedule_dirty"] is False
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.get(save).attributes["saved_heater_schedule"] == saved
+    assert ha.states.get(save).attributes["schedule_dirty"] is False
 
     await _call(ha, "time", "set_value", entity_id=start2, time="19:00:00")
     await _call(ha, "time", "set_value", entity_id=end2, time="22:00:00")
@@ -492,18 +503,104 @@ async def test_heater_schedule_writes_scenes_like_the_app(ha: HomeAssistant, pro
     with pytest.raises(HomeAssistantError, match="overlap"):
         await _call(ha, "button", "press", entity_id=save)
     assert not ble.writes
+    assert ha.states.get(save).attributes["saved_heater_schedule"] == saved
+    assert ha.states.get(save).attributes["schedule_dirty"] is True
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.get(start2).state == "19:00:00"
+    assert ha.states.get(end2).state == "22:00:00"
+    assert ha.states.get(save).attributes["saved_heater_schedule"] == saved
+    assert ha.states.get(save).attributes["schedule_dirty"] is True
+    ble.writes.clear()
 
     await _call(ha, "time", "set_value", entity_id=end, time="08:00:00")
     await _call(ha, "time", "set_value", entity_id=end2, time="19:00:00")
+    assert ha.states.get(save).attributes["schedule_dirty"] is True
     await _call(ha, "button", "press", entity_id=save)
     assert _payloads(ble, 5) == ["28 ff ff", "12 ff ff"]
     assert _payloads(ble, 25) == []
+    assert ha.states.get(save).attributes["saved_heater_schedule"] == []
+    assert ha.states.get(save).attributes["schedule_dirty"] is False
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.get(save).attributes["saved_heater_schedule"] == []
+    assert ha.states.get(save).attributes["schedule_dirty"] is False
+
+    await _call(ha, "time", "set_value", entity_id=end, time="20:30:00")
+    ble.expect(165, 25, fail=True)
+    with pytest.raises(HomeAssistantError, match="Could not write"):
+        await _call(ha, "button", "press", entity_id=save)
+    assert ha.states.get(save).attributes["saved_heater_schedule"] is None
+    assert ha.states.get(save).attributes["schedule_dirty"] is True
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.get(save).attributes["saved_heater_schedule"] is None
+    assert ha.states.get(save).attributes["schedule_dirty"] is True
     ble.writes.clear()
     await _call(ha, "select", "select_option", entity_id=mode, option="manual")
     await _call(ha, "select", "select_option", entity_id=mode, option="auto")
     assert _payloads(ble, 5) == ["0b ff ff", "12 ff ff"]
     with pytest.raises(ServiceValidationError):
         await _call(ha, "number", "set_value", entity_id=temperature, value=40)
+
+
+async def test_fake_heater_scene_boundaries_and_manual_override(ha: HomeAssistant) -> None:
+    """Load the simulator after HA has initialized its Bluetooth backend."""
+    from custom_components.chihiros.fake import create_fake_device
+    from custom_components.chihiros.vendor.chihiros_led_control.protocol.heater import HeaterScene
+
+    heater = create_fake_device("FA:CE:C0:00:00:10")
+    monday = datetime(2026, 1, 5, 22)
+    scene = HeaterScene(time(22), time(2), 26.0, weekdays=0x40)
+    heater.async_start_simulation("auto", (scene,))
+    for instant, watts in (
+        (datetime(2026, 1, 5, 21, 59), 0),
+        (monday, 30),
+        (datetime(2026, 1, 6), 30),
+        (datetime(2026, 1, 6, 1, 59), 30),
+        (datetime(2026, 1, 6, 2), 0),
+        (datetime(2026, 1, 6, 22), 0),
+    ):
+        heater.async_advance_minute(instant)
+        assert heater.measured_power_watts == watts
+
+    await heater.set_temperature(23.0)
+    heater.async_advance_minute(monday)
+    assert heater.measured_power_watts == 0
+    await heater.set_auto_mode()
+    await heater.set_automatic_power(True)
+    heater.async_advance_minute(monday)
+    assert heater.measured_power_watts == 30
+    assert heater.setting_temperature_celsius == 23.0
+
+    # The device encodes an end time of 00:00 as 23:59.
+    await heater.replace_scenes((HeaterScene(time(22), time(0), 26.0),))
+    heater.async_advance_minute(datetime(2026, 1, 5, 23, 58))
+    assert heater.measured_power_watts == 30
+    heater.async_advance_minute(datetime(2026, 1, 5, 23, 59))
+    assert heater.measured_power_watts == 0
+
+
+async def test_fake_heater_telemetry_and_cleared_schedule(ha: HomeAssistant) -> None:
+    """Measurements track target and bounded power; empty auto schedules do not heat."""
+    from custom_components.chihiros.fake import create_fake_device
+
+    heater = create_fake_device("FA:CE:C0:00:00:10")
+    heater.async_start_simulation("manual", ())
+    assert heater.measured_power_watts == 30
+    before = heater.current_temperature_celsius
+    heater.async_advance_minute(datetime(2026, 1, 5, 12))
+    assert heater.current_temperature_celsius > before
+    await heater.set_power(10)
+    assert heater.measured_power_watts == 10
+    await heater.set_temperature(23.0)
+    assert heater.measured_power_watts == 0
+    await heater.set_temperature(26.0)
+    assert heater.measured_power_watts == 10
+    await heater.replace_scenes(())
+    assert heater.measured_power_watts == 0
+    heater.async_advance_minute(datetime(2026, 1, 5, 12, 1))
+    assert heater.measured_power_watts == 0
 
 
 async def test_heater_measurement_and_configured_power_are_independent(
