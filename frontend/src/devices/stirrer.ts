@@ -8,20 +8,17 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
   const { t } = view;
   const channels = layout.channels || [];
   if (settings) {
+    const preRunChannels = layout.linked ? channels.filter((ch) => view.state(ch.entities.pre_run)) : [];
     return html`${view.settingsHead()}
-      <p class="hint">${t.immediateHint} ${t.stirLimits}</p>
-      ${repeat(channels, (ch) => ch.channel, (ch) => {
-        const context = t.channel(ch.channel);
-        const preRun = ch.entities.pre_run;
-        return html`<div class="grid2"><b class="rowlabel">${context}</b>
-          ${view.field(t.speed, ch.entities.speed, 'number', { context })}
-          ${layout.linked && view.state(preRun) ? view.field(t.preRun, preRun, 'number', { context }) : nothing}
-        </div>`;
-      })}
       <section class="settings-section">
         <h3>${t.beforeDose}</h3>
         <p class="hint">${layout.linked ? t.master(layout.master ?? '') : t.linkPump}</p>
         <p class="hint">${t.preRunHint}</p>
+        ${preRunChannels.length ? html`<p class="hint">${t.immediateHint}</p>
+          <div class="grid2">${repeat(preRunChannels, (ch) => ch.channel, (ch) => {
+            const context = t.channel(ch.channel);
+            return view.field(`${context} · ${t.preRun}`, ch.entities.pre_run, 'number', { context });
+          })}</div>` : nothing}
         ${layout.linked && channels.some((ch) => !view.state(ch.entities.pre_run))
           ? html`<p class="hint">${t.enablePreRun}</p>` : nothing}
         <a href="/config/integrations/integration/chihiros">${t.configure}</a>
