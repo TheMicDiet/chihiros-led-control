@@ -263,5 +263,5 @@ def test_cli_strips_control_sequences_from_wrong_family_error() -> None:
     peripheral = BluetoothPeripheral("DYMIXR\x1b[31m-evil")
     result = RUNNER.invoke(app, ["dosing", "dose", ADDRESS, "1", "2.5"], obj=peripheral.access)
     assert result.exit_code == 2
-    assert "\x1b" not in result.output
+    assert "DYMIXR?[31m-evil" in unstyle(result.output)  # the escape byte itself was replaced
     assert "not a dosing pump" in unstyle(result.output)
