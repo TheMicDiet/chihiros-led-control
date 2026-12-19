@@ -160,7 +160,9 @@ export function lightEditor(view: View, layout: LightLayout) {
     stage(view, [...periods, { ...periods[periods.length - 1], weekdays }]);
   };
   const invalid = periods.some((p) => problem(view, p));
-  const summary = periods.map((p) => `${daySummary(view, p)} ${p.start}–${endOf(p)} · ${levelSummary(view, levelsFor(layout, p))}`).join('\n');
+  const needsConfirm = attrs?.saved_kind === 'curve'
+    || view.state(layout.parts.light_temporary_light)?.state === 'on'
+    || view.state(layout.parts.light_acclimatization)?.state === 'on';
   return html`<section class="settings-section"><div><h3>${t.scheduleDraft}</h3>
     <p class="hint">${t.scheduleHint} ${layout.supports_weekdays ? t.lightDays : t.lightDailyOnly} ${t.lightRampHint}</p></div>
     ${periods.map((_, i) => periodEditor(view, layout, periods, i))}
@@ -173,7 +175,8 @@ export function lightEditor(view: View, layout: LightLayout) {
     ${view.lightEdit?.error ? html`<p class="warn" role="alert">${view.lightEdit.error}</p>
       <div class="actions"><button @click=${() => stage(view, periods)}>${t.retryDiscovery}</button></div>` : nothing}
     ${view.command(t.applyLightSchedule, apply, 'chihiros.set_schedule', { periods }, {
-      disabled: invalid || !!view.lightEdit?.pending || !!view.lightEdit?.error, primary: true, confirm: `${t.replaceConfirm}\n\n${summary}`, success: t.scheduleSaved,
+      disabled: invalid || !!view.lightEdit?.pending || !!view.lightEdit?.error, primary: true,
+      confirm: needsConfirm ? t.replaceConfirm : undefined, success: t.scheduleSaved,
     })}
   </section>`;
 }

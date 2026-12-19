@@ -141,6 +141,7 @@ function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
   const { t } = view;
   const e = ch.entities;
   const liquid = view.value(e.liquid) || t.unnamed;
+  const size = num(view.value(e.container_size));
   const saved = view.state(e.schedule)?.attributes;
   const editable = saved?.schedule_editable !== false;
   return html`${view.settingsHead(`${liquid} · ${t.pump(ch.channel)}`, t.scheduleDraft)}
@@ -151,6 +152,11 @@ function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
       ${view.field(t.liquid, e.liquid, 'text')}
       <div class="grid2">${view.field(t.containerSize, e.container_size, 'number')}
         ${view.field(t.remaining, e.container_remaining, 'number')}</div>
+      ${view.command(t.refilled, e.container_refilled, 'button.press', {}, {
+        disabled: !size,
+        confirm: t.refillConfirm(view.value(e.liquid) || t.pump(ch.channel)),
+        success: t.refillDone,
+      })}
     </section>
     <section class="settings-section">
       <h3>${t.manualDosing}</h3>
@@ -197,11 +203,9 @@ function channelView(view: View, ch: Channel, index: number): TemplateResult {
     ${schedule === 'off' && !written ? html`<p class="hint">${t.saveFirst}</p>` : nothing}
     ${draft && written ? html`<p class="warn">${t.unsavedDraft}</p>` : nothing}
     <div class="actions">${view.doseButton(e.dose, e.dose_volume, name, ch.channel)}
-      <button ?disabled=${!size || !view.available(e.container_refilled)} aria-label=${`${t.refilled} · ${t.pump(ch.channel)} · ${name}`}
-        @click=${() => view.run(e.container_refilled, 'button.press', {}, { confirm: t.refillConfirm(name), success: t.refillDone })}>${t.refilled}</button>
       <button class="icon tune" aria-label=${t.settings(ch.channel)} title=${t.settings(ch.channel)}
         @click=${() => view.open(ch.channel)}>${icon('tune')}</button></div>
-    ${view.feedback(e.dose)}${view.feedback(e.container_refilled)}</article>`;
+    ${view.feedback(e.dose)}</article>`;
 }
 
 export function renderPump(view: View, layout: PumpLayout, channel: number | null): TemplateResult {

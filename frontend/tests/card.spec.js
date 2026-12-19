@@ -327,7 +327,9 @@ test('clearing a liquid name restores the pump label', async ({ page }) => {
   const channel = devices.pump.layout.channels[0].entities;
   await service('text', 'set_value', { entity_id: channel.liquid, value: 'Trace elements' });
   await expect(pump.getByText('Trace elements', { exact: true })).toBeVisible();
+  await expect(pump.getByRole('button', { name: 'Refilled' })).toHaveCount(0);
   await pump.getByRole('button', { name: 'Pump 1 settings' }).click();
+  await expect(pump.getByRole('button', { name: 'Refilled' })).toBeVisible();
   const liquid = field(pump, channel.liquid);
   await liquid.fill('');
   await liquid.blur();
@@ -425,7 +427,6 @@ test('heater Auto uses the last saved program, not the draft or automatic power 
     await setScheduleField(heater, p[`heater_scene_${n}_temperature`], high);
   }
   await expect(dirty).toBeVisible();
-  page.once('dialog', (dialog) => dialog.accept());
   await heater.getByRole('button', { name: 'Save and enable Auto' }).click();
   await expect(saved).toBeVisible();
   await expect(dirty).toHaveCount(0);
@@ -526,7 +527,7 @@ async function lightField(lamp, name, value, period = 1) {
   await input.blur();
 }
 
-test('cancelling light replacement keeps manual mode and rejects overnight drafts', async ({ page }) => {
+test('light editor rejects overnight drafts without leaving manual mode', async ({ page }) => {
   const fan = await card(page, 'Test fan');
   const parts = devices.fan.layout.parts;
   await service('switch', 'turn_off', { entity_id: parts.auto_mode });
@@ -539,12 +540,6 @@ test('cancelling light replacement keeps manual mode and rejects overnight draft
   await expect(replace).toBeDisabled();
   await lightField(fan, 'End', '00:00');
   await expect(replace).toBeEnabled();
-  const dialogPromise = page.waitForEvent('dialog');
-  const click = replace.click();
-  const dialog = await dialogPromise;
-  expect(dialog.message()).toContain('switch to Auto');
-  await dialog.dismiss();
-  await click;
   expect((await state(parts.auto_mode)).state).toBe('off');
 });
 
@@ -596,13 +591,7 @@ test('light schedule separates weekday RGBW levels, active Auto and later draft 
   await lightField(lamp, 'End', '19:30', 2);
   await lightField(lamp, 'Blue (%)', 90, 2);
   await expect(save).toBeEnabled();
-  const confirm = page.waitForEvent('dialog');
-  const click = save.click();
-  const dialog = await confirm;
-  expect(dialog.message()).toContain('Sat, Sun 08:00–19:30');
-  expect(dialog.message()).toContain('Blue 90%');
-  await dialog.accept();
-  await click;
+  await save.click();
   await expect(acclim).toBeEnabled();
   const saved = (await state(p.light_schedule_apply)).attributes.saved_periods;
   expect(saved[0].brightness).toEqual({ red: 75, green: 40, blue: 62, white: 30 });
@@ -679,21 +668,13 @@ test('CO₂ confirms a complete draft, validates gaps and preserves concurrent e
   await expect(save).toBeEnabled();
   await start.fill('15:00');
   await expect(co2.getByText(/Scheduled daily: 9 h · 2 of 2 enabled/)).toBeVisible();
-  const confirm = await confirmCo2(page, save, false);
-  expect(confirm).toContain('Replace the entire CO₂ schedule');
-  expect(confirm).toContain('08:00–12:00');
-  expect(confirm).toContain('15:00–20:00');
-  expect((await state(p.co2_start)).state).toBe('09:00:00');
-  expect((await state(p.co2_schedule)).state).toBe('on');
-  await confirmCo2(page, save);
+  await save.click();
   await expect(co2.getByText('Schedule saved.')).toBeVisible();
   await back.click();
   await expect(co2.getByText(/Next start:/)).toBeVisible();
   await expect(co2.getByText(/does not report valve position/)).toBeVisible();
   await expect(co2.getByRole('img', { name: /08:00–12:00, 15:00–20:00/ })).toBeVisible();
-  await confirmCo2(page, first, false);
-  await expect(first).toHaveAttribute('aria-checked', 'true');
-  await confirmCo2(page, first);
+  await first.click();
   await expect(co2.getByText(/Scheduled daily: 5 h · 1 of 2 enabled/)).toBeVisible();
   await settings.click();
   await co2.getByLabel('Period 1 · Start').fill('07:30');
@@ -703,7 +684,7 @@ test('CO₂ confirms a complete draft, validates gaps and preserves concurrent e
   await co2.getByRole('button', { name: 'Discard changes' }).click();
   await expect(co2.getByLabel('Period 1 · Start')).toHaveValue('07:45');
   await co2.getByLabel('Period 1 · Start').fill('07:15');
-  expect(await confirmCo2(page, save)).toContain('controller will not change');
+  await save.click();
   await expect(co2.getByText('Schedule saved.')).toBeVisible();
   expect((await state(p.co2_start)).state).toBe('07:15:00');
   for (let i = 0; i < 3; i++) await add.click();
@@ -721,7 +702,7 @@ test('CO₂ confirms a complete draft, validates gaps and preserves concurrent e
   await co2.getByLabel('New period 1 · Start').fill('0000');
   await co2.getByLabel('New period 1 · End').fill('00:15');
   await co2.getByRole('switch', { name: /New period 1/ }).click();
-  await confirmCo2(page, save);
+  await save.click();
   await expect(co2.getByText('Schedule saved.')).toBeVisible();
   await back.click();
   await expect(co2.getByText('Next start: tomorrow at 00:00')).toBeVisible();

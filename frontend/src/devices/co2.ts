@@ -63,20 +63,6 @@ function summary(view: View, periods: Periods, preview = false) {
   ${view.timeline(enabled.map((p) => ({ start: minutes(p.start), end: minutes(p.end), title: `${p.start}–${p.end}` })), '#16a34a')}`;
 }
 
-function confirmation(view: View, expected: Periods, periods: Periods) {
-  const { t } = view;
-  const active = periods.filter((p) => p.enabled);
-  const previous = expected.filter((p) => p.enabled);
-  const localOnly = active.length === previous.length && !sameProgram(expected, periods)
-    && active.every((p) => previous.some((old) => old.start === p.start && old.end === p.end));
-  const warning = localOnly ? t.co2Local : active.length ? t.co2Replace : t.co2Clear;
-  const lines = periods.map((p, i) => `${label(view, p, i)} · ${p.start}–${p.end} · ${p.enabled ? t.co2Enabled : t.co2Disabled}`);
-  for (const p of expected) {
-    if (!periods.some((row) => row.row_id === p.row_id)) lines.push(`${view.t.period(p.row_id!)} · ${t.co2Removed}`);
-  }
-  return `${warning}\n\n${lines.join('\n')}`;
-}
-
 /** A card-local draft never writes time entities or pauses a running period. */
 export class Co2Editor {
   private draft?: { expected: Periods; periods: Periods };
@@ -94,7 +80,8 @@ export class Co2Editor {
   }
 
   private async apply(view: View, expected: Periods, periods: Periods) {
-    if (this.pending || !window.confirm(confirmation(view, expected, periods))) return;
+    if (this.pending) return;
+    if (!periods.length && expected.length && !window.confirm(view.t.co2Clear)) return;
     this.pending = true;
     this.saved = undefined;
     this.error = undefined;

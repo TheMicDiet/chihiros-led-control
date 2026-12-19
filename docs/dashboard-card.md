@@ -51,9 +51,9 @@ or enabling a period. Timelines show drafts unless marked as scheduled.
 <img src="images/dashboard/pump.png" width="408" alt="Two pump channels: Macronutrients has 67% left and its schedule is on; Micronutrients has 13% left and its schedule is off.">
 
 The ring shows the estimated amount left in each container. After a full
-refill, select **Refilled** and confirm to reset the level to the container
-size. For a partial refill, edit **In the container now** in that channel's
-settings instead.
+refill, open that channel's settings, select **Refilled** under **Container**,
+and confirm to reset the level to the container size. For a partial refill,
+edit **In the container now** instead.
 
 **Dose now** sends a single manual dose, even if the schedule is off.
 Check the liquid and amount in the confirmation before proceeding. The
@@ -119,8 +119,9 @@ to the lamp.
 
 The same ramp applies at sunrise and sunset. Both must fit in the period.
 An end of `00:00` is sent as `23:59`; other overnight ranges aren't supported.
-**Save and enable Auto** replaces the entire program, including any custom
-curve, after confirmation.
+**Save and enable Auto** replaces the entire program. It asks for
+confirmation when overwriting a custom curve or ending temporary light or
+acclimatization.
 
 **Temporary light** shows its brightness, remaining time and what it will
 restore. **Acclimatization** gradually increases the saved levels. It requires
@@ -171,10 +172,10 @@ New periods start disabled. Up to five periods can be saved, including
 disabled ones. Enabled periods need at least one minute between them and
 cannot cross midnight.
 
-**Save schedule** asks you to confirm the entire program. Until then, edits
-stay in this card, even when you go back to the overview. Reloading the page
-discards them. If another client changed the schedule, **Discard changes**
-loads the latest times. The overview switches ask for confirmation too.
+**Save schedule** applies the full program (it asks for confirmation only
+when removing all periods). Until then, edits stay in this card, even when
+you go back to the overview. Reloading the page discards them. If another
+client changed the schedule, **Discard changes** loads the latest times.
 
 Changing the enabled times replaces the controller's program, including
 any periods set in the vendor app. Editing only disabled periods does not

@@ -76,7 +76,7 @@ export function renderHeater(view: View, layout: HeaterLayout, settings: boolean
         }}>${t.addPeriod}</button></div>` : nothing}
       ${view.pressButton(empty ? t.clearHeater : t.heaterSaveReplace, p.heater_schedule_save, undefined, {
         depends: sceneIds, disabled: sceneIds.some((id) => view.value(id) === null),
-        confirm: empty ? t.clearHeaterConfirm : t.heaterReplaceConfirm, success: empty ? t.heaterCleared : t.scheduleSaved,
+        confirm: empty ? t.clearHeaterConfirm : undefined, success: empty ? t.heaterCleared : t.scheduleSaved,
       })}
       <div class="settings-section">
         <p class="hint">${t.immediateHint} ${t.heaterManualWarning}</p>
