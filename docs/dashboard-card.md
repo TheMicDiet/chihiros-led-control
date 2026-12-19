@@ -1,0 +1,177 @@
+# Chihiros dashboard card
+
+Add one **Chihiros** card per device. Choose a device and the card shows the
+controls its model supports. The screenshots below use simulated devices in
+Home Assistant. The doses, times and temperatures are examples, not recommendations.
+
+[Setup](#add-the-card) · [Dosing pump](#dosing-pump) · [Lamp](#lamp) ·
+[Heater](#heater) · [CO₂ controller](#co2-controller) · [Magnetic stirrer](#magnetic-stirrer)
+
+## Add the card
+
+The optional card comes with the [Chihiros integration](../README.md#home-assistant).
+No separate Marketplace download is needed. Add your device to the integration first.
+
+1. As an administrator, open **Settings → Dashboards → ⋮ → Resources**.
+   If **Resources** is hidden, enable **Advanced Mode** in your profile.
+2. Select **Add resource**. Enter `/chihiros_static/chihiros-card.js` and
+   choose **JavaScript module**. Register this resource **once**, even if
+   you have several devices.
+3. Reload the page. Edit your dashboard, select **Add card**, and search
+   for **Chihiros**.
+4. Select your device, optionally give the card a title, and save. Repeat
+   this step to add another device.
+
+### YAML alternative
+
+Existing `custom:chihiros-pump-card` configurations still work. For new
+cards, use `custom:chihiros-card` for all device types.
+
+After registering the resource, you can also add a manual card. Open
+**Settings → Devices & services → Devices**, select the device, and copy the
+ID after `/config/devices/device/` in its URL. Use that ID, not an entity ID
+or Bluetooth address.
+
+```yaml
+type: custom:chihiros-card
+device: YOUR_HOME_ASSISTANT_DEVICE_ID
+title: Fertilizer # optional; defaults to the device name
+colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
+```
+
+The card follows your Home Assistant number format. Labels are available in
+English, German and Hungarian. The sliders icon opens **Settings**; on a pump, use
+the icon on the channel you want to edit. The back arrow returns to the
+main view without discarding changes already stored in Home Assistant.
+Leave a field to send its value. Correct highlighted fields before saving
+or enabling a period. Timelines show drafts unless marked as scheduled.
+
+## Dosing pump
+
+<img src="images/dashboard/pump.png" width="408" alt="Two pump channels: Macronutrients has 67% left and its schedule is on; Micronutrients has 13% left and its schedule is off.">
+
+The ring shows the estimated amount left in each container. After a full
+refill, select **Refilled** and confirm to reset the level to the container
+size. For a partial refill, edit **In the container now** in that channel's
+settings instead.
+
+**Dose now** sends a single manual dose, even if the schedule is off.
+Check the liquid and amount in the confirmation before proceeding. The
+card sends exactly the confirmed amount, even if another user changes the
+manual dose meanwhile. It never retries automatically. If Home Assistant can't
+confirm the result, check the pump before dosing again to avoid a double dose.
+
+### Set up a dosing schedule
+
+<img src="images/dashboard/pump-settings.png" width="408" alt="Pump schedule editor showing three doses at 08:00, 14:00 and 20:00. The pump rounds a requested 5 mL down to three 1.6 mL doses.">
+
+Select the days to run. The daily amount applies **on each selected day**,
+not across the week.
+
+| Card option | Pump mode | What to set |
+| --- | --- | --- |
+| Once daily | Single | One time and the full daily amount. |
+| Hourly | 24 hours | Daily amount and the minute of each hour. Minimum 4.8 mL per day. |
+| Fixed times | Timer | A time and amount for each dose. **Add dose** allows up to four. |
+| Windows | Custom | A daily amount split equally between all doses. Set the start, end and dose count. **Add window** allows a second window. |
+
+Use the minus button to remove a row. Each dose must be at least 0.2 mL.
+Windows must last at least 30 minutes and end on the same day. Set up to
+24 doses in total, with no two doses at the same minute.
+
+Check the times and total above **Save schedule**. On legacy DYDOSE pumps,
+a 5 mL request split into three doses gives 1.6 mL each, or 4.8 mL on
+each selected day. The card warns when rounding reduces the total.
+Other pumps show estimated times and amounts for split doses.
+
+Select **Save schedule** to apply the draft. If the channel was paused,
+it stays paused. Return to the main view and turn on the channel's
+schedule switch when you're ready.
+
+**Container** and **Manual dosing** settings take effect independently of
+**Save schedule**. Changing **Manual dose** sets the amount for the next
+**Dose now** action; it doesn't dispense liquid.
+Clear **Liquid** to revert to the channel name. For calibration, start
+**Calibrate pump**, then choose the channel under **Settings → System → Repairs**.
+
+The schedule switch always controls the **saved** program, never an edited
+draft. Save once before turning it on. Programs that don't fit the editor
+remain available through `chihiros.set_dosing_schedule`. The daily total is
+marked as estimated when a channel has no pump-reported counter.
+
+## Lamp
+
+<img src="images/dashboard/light.png" width="408" alt="WRGB II Pro in manual mode with separate red, green, blue and white sliders and a draft from 08:00 to 20:00.">
+
+In Manual mode, use the header switch for power and the sliders for brightness.
+**Lamp Auto** runs the stored program, not the **Schedule draft**. During
+Auto or temporary lighting the sliders show manual settings, not live output.
+Taking manual control can cancel temporary light and acclimatization.
+
+**Replace light schedule** overwrites the program with one daily scene on
+the indicated channel and selects Auto. End at midnight with `00:00`; other
+overnight ranges aren't supported. For a short override, use **Temporary
+light**. Check the remaining time and any recovery message before starting
+another override. See [light schedules](lights.md) for multichannel scenes,
+temporary light and acclimatization.
+
+On compatible lamps, **Fan Auto** uses the start and stop temperatures,
+independently of Lamp Auto. Choose **Fan Manual** for the speed slider.
+Fan settings, temperature protection and the indicator LED take effect immediately.
+
+## Heater
+
+<img src="images/dashboard/heater.png" width="408" alt="Heater measuring 24.5 °C and drawing 30 W, with a 26 °C target in Manual mode.">
+
+The large temperature is the reading; **Target** is the setpoint. Changing
+the target with **−** or **+** switches the heater to **Manual**. **Waiting
+for readings** means measurements haven't arrived, not that the heater is off.
+
+**Auto** runs the stored program. **Save and enable Auto** replaces it
+with up to five non-overlapping periods. Equal start and end times mark an
+unused period. If all five are unused, the card asks before clearing the program.
+
+Changing power also selects Manual. The device display unit is independent
+of the units shown by Home Assistant. For calibration, use a separate
+thermometer and confirm the measured temperature.
+
+## CO2 controller
+
+<img src="images/dashboard/co2.png" width="408" alt="Two enabled CO₂ periods, 08:00–12:00 and 15:00–20:00, with the next scheduled change at 12:00.">
+
+The header projects the current state and next change from the enabled
+periods. It **doesn't measure valve position or CO₂ concentration**. The
+triangle above the 24-hour bar marks the current time in Home Assistant's
+time zone.
+
+To edit a period, open settings, switch it off, change the times, then
+switch it back on to apply them. If a write was interrupted, use **Finish
+turning off schedule** before editing. To add or remove a period, go to
+**Settings → Devices & services → Chihiros** and select **Configure** for
+the controller. [CO₂ schedule limits](co2.md#daily-schedules)
+apply to all enabled periods.
+
+## Magnetic stirrer
+
+<img src="images/dashboard/stirrer.png" width="408" alt="Channel 1 running at speed 14 and channel 2 stopped with a set speed of 20.">
+
+Each channel has its own switch and speed slider. **Set speed** on a stopped
+channel is the configured speed, not a running motor. The stirrer doesn't
+report its state, so **Running** and **Stopped** reflect Home Assistant's
+last command. Speed ranges from 0 to 20.
+
+**Pre-run** is not a manual runtime. Under **Settings → Devices & services →
+Chihiros**, select **Configure** for the stirrer, then **Master pump**.
+Linking enables pre-run and attempts to replay the pump's saved program.
+Allow about 30 seconds for the fields to appear in the card settings.
+Enter 0–999 seconds per channel before scheduled doses. For
+independent operation, use [stirrer timers](stirrers.md#timer-schedules).
+
+## Troubleshooting
+
+- **Card missing or “Custom element doesn't exist”:** Check the resource URL
+  and module type, then reload the browser or reopen the companion app.
+- **Device not found:** Check that the device is loaded in the Chihiros
+  integration. Re-select it in the card editor if you removed and re-added it.
+- **Unavailable:** Check the Bluetooth connection. An unavailable card
+  doesn't mean a program stored on the device has stopped.

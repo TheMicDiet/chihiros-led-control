@@ -1,0 +1,60 @@
+import { html, nothing, type TemplateResult } from 'lit';
+import { repeat } from 'lit/directives/repeat.js';
+import type { StirrerLayout } from '../ha';
+import type { View } from '../ui';
+
+export function renderStirrer(view: View, layout: StirrerLayout, settings: boolean): TemplateResult {
+  const { t } = view;
+  const channels = layout.channels || [];
+  if (settings) {
+    return html`${view.settingsHead()}
+      <p class="hint">${t.immediateHint} ${t.stirLimits}</p>
+      ${repeat(channels, (ch) => ch.channel, (ch) => {
+        const context = t.channel(ch.channel);
+        const preRun = ch.entities.pre_run;
+        return html`<div class="grid2"><b class="rowlabel">${context}</b>
+          ${view.field(t.speed, ch.entities.speed, 'number', { context })}
+          ${layout.linked && view.state(preRun) ? view.field(t.preRun, preRun, 'number', { context }) : nothing}
+        </div>`;
+      })}
+      <section class="settings-section">
+        <h3>${t.beforeDose}</h3>
+        <p class="hint">${layout.linked ? t.master(layout.master ?? '') : t.linkPump}</p>
+        <p class="hint">${t.preRunHint}</p>
+        ${layout.linked && channels.some((ch) => !view.state(ch.entities.pre_run))
+          ? html`<p class="hint">${t.enablePreRun}</p>` : nothing}
+        <a href="/config/integrations/integration/chihiros">${t.configure}</a>
+        <a href="https://github.com/TheMicDiet/chihiros-led-control/blob/main/docs/stirrers.md#timer-schedules"
+          target="_blank" rel="noopener noreferrer">${t.stirTimers}</a>
+      </section>`;
+  }
+  const states = channels.map((ch) => view.state(ch.entities.switch)?.state);
+  const known = states.every((state) => state === 'on' || state === 'off');
+  const subtitle = known && channels.length
+    ? t.runningCount(states.filter((state) => state === 'on').length, channels.length)
+    : t.stirChannels(channels.length);
+  return html`${view.head(subtitle, channels.some((ch) => view.available(ch.entities.switch)))}
+    <p class="hint">${t.commanded}</p>
+    ${repeat(channels, (ch) => ch.channel, (ch) => {
+      const id = ch.entities.speed;
+      const speedObj = view.state(id);
+      const speed = view.numberValue(id);
+      const state = view.state(ch.entities.switch)?.state;
+      const status = state === 'on' ? t.running : state === 'off' ? t.stopped : '';
+      const label = state === 'off' ? t.setSpeed : t.speed;
+      const min = speedObj?.attributes.min ?? 1;
+      const max = speedObj?.attributes.max ?? 100;
+      return html`${view.switchControl(t.channel(ch.channel), ch.entities.switch, status)}
+        <div class="lightrow">
+          <label for=${`${id}-speed`}>${label}</label>
+          ${speedObj && speed !== null ? html`<input id=${`${id}-speed`} type="range"
+            min=${min} max=${max} style=${`--level:${100 * (speed - min) / (max - min)}%`}
+            step=${speedObj.attributes.step ?? 1} .value=${String(speed)}
+            ?disabled=${!view.available(id) || !view.available(ch.entities.switch)}
+            aria-label=${`${t.channel(ch.channel)} ${label}`}
+            @input=${(event: Event) => view.previewNumber(id, Number((event.currentTarget as HTMLInputElement).value))}
+            @change=${() => view.commitNumber(id)}>` : html`<span></span>`}
+          <output>${speed === null ? '—' : view.fmt(speed, 0)}</output>
+        </div>${view.feedback(id)}`;
+    })}`;
+}

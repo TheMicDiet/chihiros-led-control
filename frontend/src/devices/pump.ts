@@ -1,0 +1,232 @@
+import { html, nothing, type TemplateResult } from 'lit';
+import { repeat } from 'lit/directives/repeat.js';
+import type { EntityId, PumpEntities, PumpLayout, SavedSchedule } from '../ha';
+import { hhmm, icon, minutes, num, type View } from '../ui';
+import { calculate, clock, preview } from './pump-plan';
+
+const COLORS = ['#0d9488', '#7c3aed', '#2563eb', '#db2777', '#ca8a04', '#ea580c', '#0891b2', '#65a30d'];
+const LOW = 0.2;
+const RING = 2 * Math.PI * 26;
+type Channel = PumpLayout['channels'][number];
+
+function modeName(view: View, type: string): string {
+  return view.t.doseModes[type as keyof typeof view.t.doseModes] ?? type;
+}
+
+function savedPlan(view: View, saved: SavedSchedule, e: PumpEntities, legacy: boolean, editable: boolean): string {
+  const { t } = view;
+  const parts = [modeName(view, saved.type)];
+  if (saved.days) parts.push(view.label(e.days, saved.days));
+  const plan = editable && calculate(view, saved, legacy);
+  if (plan && typeof plan !== 'string') {
+    parts.push(`${plan.estimated ? '≈ ' : ''}${t.perDay(view.fmt(plan.total, 2))}`);
+  } else if (saved.daily_ml !== null) parts.push(t.perDay(view.fmt(saved.daily_ml)));
+  for (const point of saved.points) {
+    const start = point.start_hour * 60 + point.start_minute;
+    if (saved.type === 'auto' && plan && typeof plan !== 'string') {
+      parts.push(t.everyHour(view.fmt(plan.doses[0].ml, 2), point.start_minute));
+    } else if (saved.type === 'free' && point.duration_minutes && point.number) {
+      parts.push(point.number === 1 ? clock(start) : t.between(clock(start), clock(start + point.duration_minutes), point.number));
+    } else {
+      parts.push(saved.type === 'timer' ? `${clock(start)} · ${view.fmt(point.volume_ml)} mL` : clock(start));
+    }
+  }
+  return parts.join(' · ');
+}
+
+type Point = SavedSchedule['points'][number];
+
+function at(time: string | null) {
+  const value = minutes(hhmm(time));
+  return { start_hour: Math.floor(value / 60), start_minute: value % 60 };
+}
+
+function rows(view: View, e: PumpEntities, windows: boolean, depends: EntityId[], points: Point[]) {
+  const { t } = view;
+  const slots = (windows ? [1, 2] : [1, 2, 3, 4]).map((n) => {
+    const amount = windows ? e[`window_${n}_count`] : e[`timer_${n}_ml`];
+    const start = windows ? e[`window_${n}_start`] : e[`timer_${n}_time`];
+    const end = windows ? e[`window_${n}_end`] : undefined;
+    const ids = windows ? [amount, start, end] : [amount, start];
+    depends.push(...ids);
+    const value = num(view.value(amount));
+    const visible = value !== 0 || view.blocked(ids) || (amount && view.openRows.has(amount));
+    return { n, amount, start, end, value, visible };
+  });
+  const active = slots.filter((slot) => slot.visible);
+  if (!active.length) active.push(slots[0]);
+  const next = slots.find((slot) => !active.includes(slot))?.amount;
+  for (const { start, end, value } of active) {
+    const time = view.value(start);
+    const point = at(time);
+    points.push(windows ? { ...point, duration_minutes: minutes(hhmm(view.value(end))) - minutes(hhmm(time)), number: value ?? 0 }
+      : { ...point, volume_ml: value ?? 0 });
+  }
+  const fields = repeat(active, (slot) => slot.n, ({ amount, start, end }, i) => {
+    const context = windows ? t.windowRow(i + 1) : t.doseRow(i + 1);
+    return html`<div class=${windows ? 'dose-window' : 'slot'}
+      @focusin=${() => { if (amount && !view.openRows.has(amount)) view.setRow(amount, true); }}>
+      ${view.field(windows ? t.start : t.time, start, 'time', { context })}
+      ${windows ? view.field(t.end, end, 'time', { context }) : nothing}
+      ${view.field(windows ? t.count : t.amount, amount, 'number', { context })}
+      ${active.length > 1 ? html`<button class="icon" aria-label=${windows ? t.removeWindow(i + 1) : t.removeDose(i + 1)}
+        ?disabled=${!view.available(amount)} @click=${() => amount && view.setRow(amount, false, [start, end])}>${icon('minus')}</button>` : nothing}
+    </div>`;
+  });
+  return html`${fields}${next ? html`<div class="actions"><button ?disabled=${!view.available(next)}
+    @click=${() => {
+      for (const slot of active) if (slot.amount) view.setRow(slot.amount, true);
+      view.setRow(next, true);
+    }}>${windows ? t.addWindow : t.addDose}</button></div>` : nothing}`;
+}
+
+function editor(view: View, e: PumpEntities, layout: PumpLayout): TemplateResult {
+  const { t } = view;
+  const type = view.value(e.schedule_type);
+  const depends: EntityId[] = [e.schedule_type, e.days];
+  const points: Point[] = [];
+  if (type !== 'timer') depends.push(e.daily_dose);
+  const daily = () => view.field(t.dailyDose, e.daily_dose, 'number');
+  let fields: TemplateResult | typeof nothing = nothing;
+  if (type === 'single') {
+    depends.push(e.dose_time);
+    points.push(at(view.value(e.dose_time)));
+    fields = html`<div class="grid2">${view.field(t.doseTime, e.dose_time, 'time')}${daily()}</div>`;
+  } else if (type === 'auto') {
+    depends.push(e.hourly_minute);
+    points.push({ start_hour: 0, start_minute: Number(view.value(e.hourly_minute)) });
+    fields = html`<div class="grid2">${daily()}${view.field(t.hourlyMinute, e.hourly_minute, 'number')}</div>`;
+  } else if (type === 'timer' || type === 'free') {
+    fields = html`${type === 'free' ? daily() : nothing}${rows(view, e, type === 'free', depends, points)}`;
+  }
+  const schedule = { type: type ?? '', points, days: view.value(e.days), daily_ml: num(view.value(e.daily_dose)) };
+  const missing = fields === nothing || depends.some((id) => view.value(id) === null);
+  const plan = !missing && !view.blocked(depends) ? calculate(view, schedule, layout.legacy_pump) : null;
+  const incomplete = points.some((point) => point.volume_ml === 0 || point.number === 0);
+  return html`<p class="hint">${t.scheduleHint} ${view.value(e.schedule) === 'off' ? t.staysPaused : ''}</p>
+    <fieldset><legend>${t.type}</legend>${view.options(e.schedule_type, 'seg', t.doseModes)}
+      <p class="hint">${t.modeHelp[type as keyof typeof t.modeHelp]}</p>
+    </fieldset>
+    ${weekdays(view, e.days, layout.day_options)}
+    ${fields}
+    ${typeof plan === 'string' ? html`<p class=${incomplete ? 'hint' : 'field-error'} role="status">${plan}</p>` :
+      plan ? preview(view, schedule, plan) : nothing}
+    ${view.pressButton(t.saveSchedule, e.schedule_save, e.schedule, { depends, disabled: !plan || typeof plan === 'string' })}`;
+}
+
+function weekdays(view: View, id: EntityId, options: PumpLayout['day_options']): TemplateResult {
+  const { t } = view;
+  const selected = options?.indexOf(view.value(id)) ?? -1;
+  const disabled = selected <= 0 || !view.available(id);
+  return html`<fieldset>
+    <legend>${t.days}</legend>
+    <div class="weekdays">${t.weekdays.map(([label, name], index) => {
+      const bit = 1 << index;
+      return html`<button type="button" aria-label=${name}
+        aria-pressed=${selected > 0 && (selected & bit) !== 0}
+        aria-disabled=${selected === bit} ?disabled=${disabled}
+        @click=${() => {
+          // A second click can arrive before Home Assistant acknowledges the first.
+          const current = options?.indexOf(view.value(id)) ?? -1;
+          const next = current > 0 ? options?.[current ^ bit] : null;
+          if (next) view.selectOption(id, next);
+        }}>${label}</button>`;
+    })}</div>
+    ${selected > 0 ? html`<p class="hint">${t.atLeastOneDay}</p>` : nothing}
+    ${view.feedback(id)}
+  </fieldset>`;
+}
+
+function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
+  const { t } = view;
+  const e = ch.entities;
+  const liquid = view.value(e.liquid) || t.unnamed;
+  const saved = view.state(e.schedule)?.attributes;
+  const editable = saved?.schedule_editable !== false;
+  return html`${view.settingsHead(`${liquid} · ${t.pump(ch.channel)}`, t.scheduleDraft)}
+    ${saved?.saved_schedule ? html`<p class="hint"><strong>${t.savedProgram}</strong> · ${savedPlan(view, saved.saved_schedule, e, layout.legacy_pump, editable)}</p>` : nothing}
+    ${editable ? editor(view, e, layout) : html`<p class="warn">${t.externalProgram}</p>`}
+    <section class="settings-section">
+      <div><h3>${t.container}</h3><p class="hint">${t.immediateHint}</p></div>
+      ${view.field(t.liquid, e.liquid, 'text')}
+      <div class="grid2">${view.field(t.containerSize, e.container_size, 'number')}
+        ${view.field(t.remaining, e.container_remaining, 'number')}</div>
+    </section>
+    <section class="settings-section">
+      <h3>${t.manualDosing}</h3>
+      <p class="hint">${t.manualHint}</p>
+      ${view.field(t.manualDose, e.dose_volume, 'number')}
+      ${layout.parts.dosing_pump_calibrate ? view.command(t.calibrate, layout.parts.dosing_pump_calibrate,
+        'button.press', {}, { confirm: t.calibrateConfirm, success: t.calibrateNext }) : nothing}
+    </section>`;
+}
+
+function channelView(view: View, ch: Channel, index: number): TemplateResult {
+  const { t } = view;
+  const e = ch.entities;
+  const size = num(view.value(e.container_size));
+  const remaining = num(view.value(e.container_remaining));
+  const share = size && remaining !== null ? Math.max(0, Math.min(1, remaining / size)) : null;
+  const days = num(view.value(e.days_left));
+  let level = t.noSize;
+  if (share !== null) {
+    const lasts = days === null ? '' : ` · ${(share < LOW ? t.lastsLow : t.lasts)(Math.round(days))}`;
+    level = `${view.fmt(remaining, 0)} / ${view.fmt(size, 0)} mL${lasts}`;
+  }
+  const schedule = view.value(e.schedule);
+  const on = schedule === 'on';
+  const attributes = view.state(e.schedule)?.attributes;
+  const written = attributes?.schedule_type;
+  const draft = attributes?.schedule_dirty;
+  const ring = share === null ? '#e8ebef' : share < LOW ? '#dc6803' : view.colors?.[index] || COLORS[index % COLORS.length];
+  const liquid = view.state(e.liquid)?.state;
+  const name = !liquid || liquid === 'unknown' || liquid === 'unavailable' ? t.pump(ch.channel) : liquid;
+  const status = on ? [t.scheduleOn, written && modeName(view, written)].filter(Boolean).join(' · ')
+    : schedule === 'off' ? t.off : t.unavailable;
+  return html`<article><div class="row"><div class="ring">
+      <svg viewBox="0 0 64 64" role="img" aria-label=${level}>
+        <circle cx="32" cy="32" r="26" class="track"></circle>
+        <circle cx="32" cy="32" r="26" class="fill" stroke=${ring}
+          stroke-dasharray=${`${(RING * (share ?? 0)).toFixed(1)} ${RING.toFixed(1)}`} transform="rotate(-90 32 32)"></circle>
+      </svg><span>${share === null ? '–' : `${Math.round(share * 100)}%`}</span></div>
+      <div class="info"><div><strong>${name}</strong>${liquid ? html`<small>${t.pump(ch.channel)}</small>` : nothing}</div>
+        <span>${level}</span><span>${status}</span></div>
+      ${view.switchButton(t.switchLabel(ch.channel), on, schedule === null || (!written && !on),
+        () => view.toggle(e.schedule))}</div>
+    ${view.feedback(e.schedule)}
+    ${schedule === 'off' && !written ? html`<p class="hint">${t.saveFirst}</p>` : nothing}
+    ${draft && written ? html`<p class="warn">${t.unsavedDraft}</p>` : nothing}
+    <div class="actions">${view.doseButton(e.dose, e.dose_volume, name, ch.channel)}
+      <button ?disabled=${!size || !view.available(e.container_refilled)} aria-label=${`${t.refilled} · ${t.pump(ch.channel)} · ${name}`}
+        @click=${() => view.run(e.container_refilled, 'button.press', {}, { confirm: t.refillConfirm(name), success: t.refillDone })}>${t.refilled}</button>
+      <button class="icon tune" aria-label=${t.settings(ch.channel)} title=${t.settings(ch.channel)}
+        @click=${() => view.open(ch.channel)}>${icon('tune')}</button></div>
+    ${view.feedback(e.dose)}${view.feedback(e.container_refilled)}</article>`;
+}
+
+export function renderPump(view: View, layout: PumpLayout, channel: number | null): TemplateResult {
+  const selected = channel === null ? undefined : layout.channels.find((ch) => ch.channel === channel);
+  if (selected) return settings(view, selected, layout);
+  const { t } = view;
+  const channels = layout.channels;
+  const available = channels.some((ch) => view.available(ch.entities.dose));
+  // HA can convert volume sensors independently of the pump's mL controls.
+  const totals = new Map<string, number>();
+  let estimated = false;
+  for (const ch of channels) {
+    const id = ch.entities.dosed_today;
+    const dose = num(view.value(id));
+    const unit = view.unit(id);
+    if (dose === null || !unit) {
+      totals.clear();
+      break;
+    }
+    totals.set(unit, (totals.get(unit) ?? 0) + dose);
+    if (view.state(id)?.attributes.source !== 'pump') estimated = true;
+  }
+  const amount = Array.from(totals, ([unit, value]) => `${view.fmt(value, unit === 'mL' ? 1 : 4)} ${unit}`).join(' + ');
+  const total = !amount ? t.waitingReadings : estimated ? t.estimatedToday(amount) : t.dosedToday(amount);
+  return html`${view.head(`${t.channels(channels.length)} · ${total}`, available)}
+    ${available ? nothing : html`<p class="note">${t.unavailableNote}</p>`}
+    ${repeat(channels, (ch) => ch.channel, (ch, index) => channelView(view, ch, index))}`;
+}

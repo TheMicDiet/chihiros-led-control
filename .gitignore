@@ -16,6 +16,8 @@ dist/
 .coverage
 .coverage.*
 htmlcov/
+/frontend/node_modules/
+/frontend/test-results/
 
 # Local Home Assistant Docker state
 dev/homeassistant/config/*

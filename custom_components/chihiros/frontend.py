@@ -1,0 +1,197 @@
+"""The Chihiros card, served with the integration.
+
+The card (``www/chihiros-card.js``) is available as an optional dashboard
+resource. It uses ``chihiros/device_entities`` to discover which entity
+plays each part, then uses those entities' own states and services.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import voluptuous as vol
+from aiohttp import hdrs, web
+from homeassistant.components import websocket_api
+from homeassistant.components.http import HomeAssistantView
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+
+from .const import CONF_MASTER_ADDRESS, DOMAIN
+from .coordinator import ATTR_FIRMWARE_VERSION
+from .dosing import is_legacy_dosing_pump
+from .models import Co2ChihirosData, DosingChihirosData, HeaterChihirosData, LedChihirosData, StirrerChihirosData
+from .pump_weekdays import PUMP_DAY_OPTIONS
+
+CARD_URL = f"/{DOMAIN}_static"
+CARD_FILE = "chihiros-card.js"
+CARD_DIR = Path(__file__).parent / "www"
+WS_DEVICE_ENTITIES = f"{DOMAIN}/device_entities"
+
+
+def _pump_day_options_by_mask() -> tuple[str | None, ...]:
+    """Index the existing select options by a Monday-first weekday mask."""
+    weekdays = PUMP_DAY_OPTIONS["weekdays"].days + PUMP_DAY_OPTIONS["weekend"].days
+    bits = {day: 1 << index for index, day in enumerate(weekdays)}
+    options: list[str | None] = [None] * (1 << len(bits))
+    for name, option in PUMP_DAY_OPTIONS.items():
+        mask = len(options) - 1 if name == "everyday" else sum(bits[day] for day in option.days)
+        options[mask] = name
+    return tuple(options)
+
+
+_PUMP_DAY_OPTIONS_BY_MASK = _pump_day_options_by_mask()
+
+# Part of a channel → (platform, unique ID suffix after ``dosing_pump_N_``).
+_CHANNEL_PARTS: dict[str, tuple[str, str]] = {
+    "liquid": ("text", "liquid"),
+    "schedule": ("switch", "schedule"),
+    "schedule_save": ("button", "schedule_save"),
+    "schedule_type": ("select", "schedule_type"),
+    "days": ("select", "schedule_days"),
+    "daily_dose": ("number", "daily_dose"),
+    "dose_time": ("time", "dose_time"),
+    "hourly_minute": ("number", "hourly_minute"),
+    "container_size": ("number", "container_size"),
+    "container_remaining": ("number", "container_remaining"),
+    "container_refilled": ("button", "container_refilled"),
+    "days_left": ("sensor", "container_days_left"),
+    "dose": ("button", "dose"),
+    "dose_volume": ("number", "dose_volume"),
+    "dosed_today": ("sensor", "dosing_daily_ul"),
+    **{f"timer_{n}_time": ("time", f"timer_{n}_time") for n in range(1, 5)},
+    **{f"timer_{n}_ml": ("number", f"timer_{n}_ml") for n in range(1, 5)},
+    **{f"window_{n}_{part}": ("time", f"window_{n}_{part}") for n in (1, 2) for part in ("start", "end")},
+    **{f"window_{n}_count": ("number", f"window_{n}_count") for n in (1, 2)},
+}
+
+
+class ChihirosCardAsset(HomeAssistantView):
+    """Serve the public JavaScript module at a stable, revalidated URL."""
+
+    url = f"{CARD_URL}/{CARD_FILE}"
+    name = f"{DOMAIN}:card"
+    requires_auth = False
+
+    @staticmethod
+    async def get(request: web.Request) -> web.FileResponse:
+        """Allow browsers to reuse the bundle after validating its ETag."""
+        return web.FileResponse(CARD_DIR / CARD_FILE, headers={hdrs.CACHE_CONTROL: "no-cache"})
+
+
+async def async_register_card(hass: HomeAssistant) -> None:
+    """Serve the card without loading it into the frontend."""
+    websocket_api.async_register_command(hass, ws_device_entities)
+    if hass.http is not None:
+        hass.http.register_view(ChihirosCardAsset())
+
+
+def _device_data(hass: HomeAssistant, device_id: str) -> tuple[dr.DeviceEntry, Any] | None:
+    registry = dr.async_get(hass)
+    for entry_id, data in hass.data.get(DOMAIN, {}).items():
+        for device in dr.async_entries_for_config_entry(registry, entry_id):
+            if device.id == device_id:
+                return device, data
+    return None
+
+
+def _kind(data: Any, lights: list[str]) -> str:
+    if isinstance(data, DosingChihirosData):
+        return "pump"
+    if isinstance(data, HeaterChihirosData):
+        return "heater"
+    if isinstance(data, Co2ChihirosData):
+        return "co2"
+    if isinstance(data, StirrerChihirosData):
+        return "stirrer"
+    return "light" if lights else "other"
+
+
+def _light_options(data: LedChihirosData) -> dict[str, Any]:
+    """Describe the scalar scene target and the limits of this lamp profile."""
+    channels = data.device.colors
+    primary = "white" if "white" in channels else min(channels, key=channels.__getitem__)
+    minimum = data.device.model.spec.scene_min_firmware
+    firmware = data.coordinator.data.get(ATTR_FIRMWARE_VERSION)
+    return {
+        "scene_channel": primary,
+        "scene_supported": minimum is not None and (firmware is None or firmware >= minimum),
+        "min_fan_speed": data.device.model.min_fan_speed,
+    }
+
+
+def _master_pump(hass: HomeAssistant, device: dr.DeviceEntry) -> str | None:
+    """Identify the linked pump even if its own integration entry is currently offline."""
+    for entry_id in device.config_entries:
+        entry = hass.config_entries.async_get_entry(entry_id)
+        if entry and entry.domain == DOMAIN:
+            return entry.data.get(CONF_MASTER_ADDRESS)
+    return None
+
+
+def device_entities(hass: HomeAssistant, device_id: str) -> dict[str, Any] | None:
+    """Return a Chihiros device's kind, name and entities; ``None`` for no Chihiros device.
+
+    ``parts`` maps each entity's unique ID, without the device address, to its entity ID.
+    A dosing pump and a magnetic stirrer also get ``channels``: per channel, the entity ID of each named part.
+    """
+    found = _device_data(hass, device_id)
+    if found is None:
+        return None
+    device, data = found
+    prefix = f"{data.coordinator.address}_"
+    entries = er.async_entries_for_device(er.async_get(hass), device.id, include_disabled_entities=True)
+    parts = {
+        entry.unique_id.removeprefix(prefix): entry.entity_id
+        for entry in entries
+        if entry.platform == DOMAIN and entry.unique_id.startswith(prefix)
+    }
+    lights = sorted(
+        entry.entity_id
+        for entry in entries
+        if entry.platform == DOMAIN and entry.domain == "light" and entry.disabled_by is None
+    )
+    result = {"kind": _kind(data, lights), "name": device.name_by_user or device.name, "parts": parts, "lights": lights}
+    if result["kind"] == "light":
+        result.update(_light_options(data))
+    if result["kind"] == "pump":
+        result["legacy_pump"] = is_legacy_dosing_pump(data.device)
+        result["day_options"] = _PUMP_DAY_OPTIONS_BY_MASK
+        result["channels"] = [
+            {
+                "channel": pump_number,
+                "entities": {
+                    part: parts.get(f"dosing_pump_{pump_number}_{suffix}")
+                    for part, (_platform, suffix) in _CHANNEL_PARTS.items()
+                },
+            }
+            for pump_number in range(1, data.containers.pump_count + 1)
+        ]
+    if result["kind"] == "stirrer":
+        master = _master_pump(hass, device)
+        result["linked"] = bool(master)
+        result["master"] = master
+        result["channels"] = [
+            {
+                "channel": number,
+                "entities": {
+                    "switch": parts.get(f"stir_channel_{number}"),
+                    "speed": parts.get(f"stir_channel_{number}_speed"),
+                    "pre_run": parts.get(f"stir_channel_{number}_pre_run"),
+                },
+            }
+            for number in range(1, len(data.stirrer_states) + 1)
+        ]
+    return result
+
+
+@websocket_api.websocket_command({vol.Required("type"): WS_DEVICE_ENTITIES, vol.Required("device_id"): str})
+@callback
+def ws_device_entities(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Answer what the card shows for a device."""
+    result = device_entities(hass, msg["device_id"])
+    if result is None:
+        connection.send_error(msg["id"], "not_found", "No Chihiros device with this ID")
+        return
+    connection.send_result(msg["id"], result)

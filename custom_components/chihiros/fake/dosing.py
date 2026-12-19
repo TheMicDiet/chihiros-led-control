@@ -8,7 +8,8 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Sequence
 
-from ..dosing import normalize_pump_count
+from ..dosing import is_legacy_dosing_pump, normalize_pump_count
+from ..vendor.chihiros_led_control.protocol.dosing import DosingMode, DosingWorkPoint, validate_dydose_schedule
 from ..vendor.chihiros_led_control.protocol.notifications import DosingDailyNotification, DosingTotalsNotification
 from .base import FakeBaseDevice
 
@@ -99,9 +100,11 @@ class FakeDosingDevice(FakeBaseDevice):
         dose_per_day_ml: float | None = None,
         frequency: int | None = None,
         is_first_setting: bool | None = None,
-        mode: object = None,
-        points: Sequence[object] = (),
+        mode: DosingMode | None = None,
+        points: Sequence[DosingWorkPoint] = (),
     ) -> bool | None:
+        if mode is not None and is_legacy_dosing_pump(self):
+            validate_dydose_schedule(mode, points)
         if dose_per_day_ml is None and frequency is not None:
             raise ValueError("A weekday frequency requires a daily volume")
         if dose_per_day_ml is None and is_first_setting is not None:

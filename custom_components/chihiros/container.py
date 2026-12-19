@@ -59,9 +59,11 @@ class PumpScheduleConfig:
     type: str = "single"
     minute: int = 0
     # Timer mode: (time, mL); a slot with 0 mL is unused.
-    timer: list[list[Any]] = field(default_factory=lambda: [["08:00", 0.0] for _ in range(PUMP_TIMER_SLOTS)])
+    timer: list[list[Any]] = field(
+        default_factory=lambda: [[f"{8 + 4 * i:02d}:00", 0.0] for i in range(PUMP_TIMER_SLOTS)]
+    )
     # Free ("custom") mode: (start, end, doses); a window with 0 doses is unused.
-    windows: list[list[Any]] = field(default_factory=lambda: [["08:00", "20:00", 0] for _ in range(PUMP_FREE_WINDOWS)])
+    windows: list[list[Any]] = field(default_factory=lambda: [["08:00", "12:00", 0], ["14:00", "20:00", 0]])
     days: str = "everyday"
 
     def as_dict(self) -> dict[str, Any]:
@@ -471,7 +473,9 @@ class ChihirosContainerDaysLeftSensor(ChihirosContainerEntity, SensorEntity):
         from .dose_estimate import planned_daily_ml
 
         record = self._data.dosing_programming.channels.get(self._pump_idx, {})
-        return self._tracker.days_left(self._pump_idx, planned_daily_ml(record))
+        return self._tracker.days_left(
+            self._pump_idx, planned_daily_ml(record, self._data.dosing_programming.history.legacy_pump)
+        )
 
 
 def container_entities(data: object, platform: str) -> list[Any]:
