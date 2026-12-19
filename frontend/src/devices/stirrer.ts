@@ -1,4 +1,5 @@
 import { html, nothing, type TemplateResult } from 'lit';
+import { live } from 'lit/directives/live.js';
 import { repeat } from 'lit/directives/repeat.js';
 import type { StirrerLayout } from '../ha';
 import type { View } from '../ui';
@@ -48,8 +49,8 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
         <div class=${state === 'off' ? 'lightrow muted' : 'lightrow'}>
           <label for=${`${id}-speed`}>${label}</label>
           ${speedObj && speed !== null ? html`<input id=${`${id}-speed`} type="range"
-            min=${min} max=${max} style=${`--level:${100 * (speed - min) / (max - min)}%`}
-            step=${speedObj.attributes.step ?? 1} .value=${String(speed)}
+            min=${min} max=${max} style=${`--level:${max > min ? 100 * (speed - min) / (max - min) : 0}%`}
+            step=${speedObj.attributes.step ?? 1} .value=${live(String(speed))}
             ?disabled=${!view.available(id) || !view.available(ch.entities.switch)}
             aria-label=${`${t.channel(ch.channel)} ${label}`}
             @input=${(event: Event) => view.previewNumber(id, Number((event.currentTarget as HTMLInputElement).value))}

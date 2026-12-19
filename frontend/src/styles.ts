@@ -131,6 +131,8 @@ export const styles = css`
     .dose-window label:nth-child(3), .dose-window:has(button) label:nth-child(3) { grid-column: auto; }
   }
   .rowlabel { grid-column: 1 / -1; font-size: 14px; margin-top: 4px; }
+  .period-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; grid-column: 1 / -1; }
+  .period-head .rowlabel { margin-top: 0; }
   .switchrow strong { display: block; font-size: 14px; }
   .switchrow span { display: block; font-size: 13px; color: var(--secondary-text-color); }
   .lightrow { display: grid; grid-template-columns: minmax(64px, 22%) minmax(0, 1fr) 4ch;

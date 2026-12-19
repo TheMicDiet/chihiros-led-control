@@ -172,8 +172,7 @@ export class Co2Editor {
         const updated = periods.map((row, j) => j === i ? { ...row, enabled: !row.enabled } : row);
         const conflict = !p.enabled && problem(view, updated, i);
         return html`<div class="switchrow">
-          <div class="grow"><strong>${name} · ${p.start}–${p.end}</strong>
-            <span>${p.enabled ? t.co2Enabled : t.co2Disabled}</span></div>
+          <div class="grow"><strong>${name} · ${p.start}–${p.end}</strong></div>
           ${view.switchButton(`${name} · ${t.co2Enabled}`, p.enabled,
             this.pending || !!this.draft || !!conflict || periods.length > MAX_PERIODS, () => this.apply(view, periods, updated))}
         </div>${conflict ? html`<p class="field-error">${conflict}</p>` : nothing}`;

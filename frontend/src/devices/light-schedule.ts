@@ -24,7 +24,20 @@ export function levelSummary(view: View, levels: LightLevels): string {
 
 function daySummary(view: View, period: LightPeriod): string {
   const days = daysOf(period);
-  return days.length === 7 ? view.t.lightDaily : view.t.weekdays.filter((_, i) => days.includes(DAYS[i])).map(([day]) => day).join(', ');
+  if (days.length === 7) return view.t.lightDaily;
+  const indices = DAYS.map((day, i) => days.includes(day) ? i : -1).filter((i) => i >= 0);
+  const parts: string[] = [];
+  for (let i = 0; i < indices.length; ) {
+    let end = i;
+    while (end + 1 < indices.length && indices[end + 1] === indices[end] + 1) end += 1;
+    if (end - i >= 2) {
+      parts.push(`${view.t.weekdays[indices[i]][0]}–${view.t.weekdays[indices[end]][0]}`);
+    } else {
+      for (let j = i; j <= end; j += 1) parts.push(view.t.weekdays[indices[j]][0]);
+    }
+    i = end + 1;
+  }
+  return parts.join(', ');
 }
 
 function preview(view: View, period: LightPeriod) {
@@ -53,9 +66,18 @@ export function storedLight(view: View, layout: LightLayout): TemplateResult {
       : kind === 'partial' ? t.lightPartial : t.lightUnknown;
     return html`<p class="note">${note}</p>`;
   }
+  const today = DAYS[view.weekdayIndex];
+  const todayPeriod = periods.find((p) => daysOf(p).includes(today));
   return html`<section class="light-plan"><h3>${t.lightSaved}</h3>
-    ${periods.map((p) => html`<div><strong>${daySummary(view, p)} · ${p.start}–${endOf(p)}</strong>
-      <p class="hint">${levelSummary(view, levelsFor(layout, p))}</p>${preview(view, p)}</div>`)}
+    ${periods.map((p) => {
+      const ramp = p.ramp_up_minutes;
+      const start = minutes(p.start);
+      const end = minutes(endOf(p));
+      const fade = ramp ? html`<p class="hint">${t.lightFades(p.start, clock(start + ramp), clock(end - ramp), endOf(p))}</p>` : nothing;
+      return html`<div><strong>${daySummary(view, p)} · ${p.start}–${endOf(p)}</strong>
+        <p class="hint">${levelSummary(view, levelsFor(layout, p))}</p>
+        ${p === todayPeriod ? preview(view, p) : fade}</div>`;
+    })}
   </section>`;
 }
 
@@ -130,7 +152,8 @@ export function lightEditor(view: View, layout: LightLayout) {
   const attrs = view.state(apply)?.attributes;
   const periods = view.lightEdit?.periods ?? attrs?.draft_periods;
   const saved = attrs?.saved_periods;
-  const dirty = view.lightEdit || attrs?.schedule_dirty;
+  const dirty = (!!view.lightEdit && JSON.stringify(view.lightEdit.periods) !== JSON.stringify(saved))
+    || (!view.lightEdit && !!attrs?.schedule_dirty);
   if (!apply || !periods?.length) return html`<p class="hint">${t.unavailable}</p>`;
   const add = () => {
     const weekdays = DAYS.filter((day) => !periods.some((p) => daysOf(p).includes(day)));
@@ -139,8 +162,7 @@ export function lightEditor(view: View, layout: LightLayout) {
   const invalid = periods.some((p) => problem(view, p));
   const summary = periods.map((p) => `${daySummary(view, p)} ${p.start}–${endOf(p)} · ${levelSummary(view, levelsFor(layout, p))}`).join('\n');
   return html`<section class="settings-section"><div><h3>${t.scheduleDraft}</h3>
-    <p class="hint">${t.scheduleHint} ${layout.supports_weekdays ? t.lightDays : t.lightDailyOnly}</p>
-    <p class="hint">${t.lightRampHint}</p></div>
+    <p class="hint">${t.scheduleHint} ${layout.supports_weekdays ? t.lightDays : t.lightDailyOnly} ${t.lightRampHint}</p></div>
     ${periods.map((_, i) => periodEditor(view, layout, periods, i))}
     ${layout.supports_weekdays && periods.length < 7 ? html`<div class="actions"><button
       ?disabled=${periods.some((p) => !p.weekdays.length)} @click=${add}>${t.addLightPeriod}</button></div>` : nothing}
@@ -151,7 +173,7 @@ export function lightEditor(view: View, layout: LightLayout) {
     ${view.lightEdit?.error ? html`<p class="warn" role="alert">${view.lightEdit.error}</p>
       <div class="actions"><button @click=${() => stage(view, periods)}>${t.retryDiscovery}</button></div>` : nothing}
     ${view.command(t.applyLightSchedule, apply, 'chihiros.set_schedule', { periods }, {
-      disabled: invalid || !!view.lightEdit, primary: true, confirm: `${t.replaceConfirm}\n\n${summary}`, success: t.scheduleSaved,
+      disabled: invalid || !!view.lightEdit?.pending || !!view.lightEdit?.error, primary: true, confirm: `${t.replaceConfirm}\n\n${summary}`, success: t.scheduleSaved,
     })}
   </section>`;
 }

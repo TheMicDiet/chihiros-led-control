@@ -10,11 +10,15 @@ function savedSchedule(view: View, p: HeaterLayout['parts']) {
 
   // Stored targets are native Celsius, unlike HA's converted number states.
   const fahrenheit = (view.unit(p.heater_scene_1_temperature) || view.unit(p.heater_temperature)) === '°F';
+  const temps = scenes.map(({ temperature_c }) => temperature_c);
+  const minTemp = Math.min(...temps);
+  const maxTemp = Math.max(...temps);
   const segments = scenes.map(({ start, end, temperature_c }) => {
     const target = fahrenheit ? temperature_c * 9 / 5 + 32 : temperature_c;
     const until = end === '00:00' ? '23:59' : end;
     const title = `${start}–${until} · ${view.fmt(target)} ${fahrenheit ? '°F' : '°C'}`;
-    return { start: minutes(start), end: minutes(until), title };
+    const opacity = maxTemp > minTemp ? 0.45 + 0.55 * (temperature_c - minTemp) / (maxTemp - minTemp) : 1;
+    return { start: minutes(start), end: minutes(until), title, opacity };
   });
   return html`<div class="heater-saved">
     <strong>${t.heaterSaved}</strong>
@@ -34,11 +38,20 @@ export function renderHeater(view: View, layout: HeaterLayout, settings: boolean
     return unit ? `${label} (${unit})` : label;
   };
   if (settings) {
-    const sceneIds = [1, 2, 3, 4, 5].flatMap((n) => [
-      p[`heater_scene_${n}_start`], p[`heater_scene_${n}_end`], p[`heater_scene_${n}_temperature`],
-    ]);
-    const empty = [1, 2, 3, 4, 5].every((n) =>
-      hhmm(view.value(p[`heater_scene_${n}_start`])) === hhmm(view.value(p[`heater_scene_${n}_end`])));
+    const slots = [1, 2, 3, 4, 5].map((n) => {
+      const key = `heater_${n}`;
+      const start = p[`heater_scene_${n}_start`];
+      const end = p[`heater_scene_${n}_end`];
+      const temperature = p[`heater_scene_${n}_temperature`];
+      const ids = [start, end, temperature];
+      const used = hhmm(view.value(start)) !== hhmm(view.value(end));
+      const visible = used || view.blocked(ids) || view.openRows.has(key);
+      return { n, key, start, end, temperature, ids, visible };
+    });
+    const active = slots.filter((slot) => slot.visible);
+    const next = slots.find((slot) => !slot.visible);
+    const sceneIds = slots.flatMap((slot) => slot.ids);
+    const empty = slots.every((slot) => hhmm(view.value(slot.start)) === hhmm(view.value(slot.end)));
     return html`
       ${view.settingsHead()}
       ${savedSchedule(view, p)}
@@ -46,14 +59,21 @@ export function renderHeater(view: View, layout: HeaterLayout, settings: boolean
         <p class="hint">${t.scheduleHint} ${t.unused}</p>
       </div>
       ${draftNotice}
-      ${[1, 2, 3, 4, 5].map((n) => {
+      ${active.length ? active.map(({ n, key, start, end, temperature }) => {
         const context = t.period(n);
-        const temperatureId = p[`heater_scene_${n}_temperature`];
-        return html`<div class="grid3"><b class="rowlabel">${context}</b>
-          ${view.field(t.start, p[`heater_scene_${n}_start`], 'time', { context })}
-          ${view.field(t.end, p[`heater_scene_${n}_end`], 'time', { context })}
-          ${view.field(withUnit(t.temp, temperatureId), temperatureId, 'number', { context })}</div>`;
-      })}
+        return html`<div class="grid3" @focusin=${() => { if (!view.openRows.has(key)) view.setRow(key, true); }}>
+          <div class="period-head"><b class="rowlabel">${context}</b>
+            <button class="icon" aria-label=${t.removePeriod(n)} title=${t.removePeriod(n)}
+              @click=${() => view.clearHeaterRow(key, start, end, temperature)}>${icon('minus')}</button></div>
+          ${view.field(t.start, start, 'time', { context })}
+          ${view.field(t.end, end, 'time', { context })}
+          ${view.field(withUnit(t.temp, temperature), temperature, 'number', { context })}</div>`;
+      }) : html`<p class="hint">${t.noPeriods}</p>`}
+      ${next ? html`<div class="actions"><button ?disabled=${next.ids.some((id) => !view.available(id))}
+        @click=${() => {
+          for (const slot of active) if (!view.openRows.has(slot.key)) view.setRow(slot.key, true);
+          view.setRow(next.key, true);
+        }}>${t.addPeriod}</button></div>` : nothing}
       ${view.pressButton(empty ? t.clearHeater : t.heaterSaveReplace, p.heater_schedule_save, undefined, {
         depends: sceneIds, disabled: sceneIds.some((id) => view.value(id) === null),
         confirm: empty ? t.clearHeaterConfirm : t.heaterReplaceConfirm, success: empty ? t.heaterCleared : t.scheduleSaved,
@@ -104,7 +124,7 @@ export function renderHeater(view: View, layout: HeaterLayout, settings: boolean
       </div>` : nothing}
     </div>
     ${view.feedback(targetId)}
-    <p class="hint">${mode === 'manual' ? t.heaterManualHint : mode === 'auto' ? t.heaterAutoHint : t.heaterUnknownMode}</p>
+    ${mode === 'manual' || mode === 'auto' ? nothing : html`<p class="hint">${t.heaterUnknownMode}</p>`}
     ${power === null ? nothing : html`<div class="meter">
       <div class="meterhead"><span>${t.currentPower}</span><strong>${view.fmt(power, 0)} W${max !== null ? ` / ${view.fmt(max, 0)} W` : ''}</strong></div>
       ${share === null ? nothing : html`<div class="track"><i style=${`width:${(share * 100).toFixed(1)}%`}></i></div>`}

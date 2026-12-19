@@ -105,8 +105,9 @@ marked as estimated when a channel has no pump-reported counter.
 
 **Manual · Fixed lighting** shows the power switch and channel sliders.
 **Auto · Schedule** runs the program already on the lamp. The card shows the
-last program Home Assistant sent, not a live measurement. The simulator also
-shows its calculated output. Switching modes does not send draft changes.
+last program Home Assistant sent, not a live measurement, with a timeline for
+today's active period. The simulator also shows its calculated output.
+Switching modes does not send draft changes.
 
 Open **Settings** to edit the draft. Choose the start, end, ramp length and
 brightness of each channel. On lamps with weekday support, **Add period**
@@ -144,11 +145,11 @@ mode is the last one Home Assistant selected, not a reading from the heater.
   send your draft. If Home Assistant has no record of the program, the heater
   may still have one.
 
-Open **Settings** to compare the last schedule sent with your draft.
-**Save and enable Auto** replaces the entire program with up to five
-non-overlapping periods. Overnight periods are allowed; a midnight end is
-sent as 23:59. Equal start and end times mark a period unused. If all five
-are unused, the card asks before clearing the program and selecting Auto.
+Open **Settings** to compare the last schedule sent with your draft. Use
+**Add period** and the minus buttons to edit up to five non-overlapping
+periods. **Save and enable Auto** replaces the entire program. Overnight
+periods are allowed; a midnight end is sent as 23:59. Removing all periods
+clears the program and selects Auto after confirmation.
 
 Changing **Configured power** selects Manual. **Automatic power increase**
 lets the heater raise its wattage in either mode. It is not an on/off switch.

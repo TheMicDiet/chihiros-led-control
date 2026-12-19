@@ -132,7 +132,7 @@ function weekdays(view: View, id: EntityId, options: PumpLayout['day_options']):
           if (next) view.selectOption(id, next);
         }}>${label}</button>`;
     })}</div>
-    ${selected > 0 ? html`<p class="hint">${t.atLeastOneDay}</p>` : nothing}
+    ${selected > 0 && (selected & (selected - 1)) === 0 ? html`<p class="hint">${t.atLeastOneDay}</p>` : nothing}
     ${view.feedback(id)}
   </fieldset>`;
 }
@@ -179,8 +179,8 @@ function channelView(view: View, ch: Channel, index: number): TemplateResult {
   const written = attributes?.schedule_type;
   const draft = attributes?.schedule_dirty;
   const ring = share === null ? '#e8ebef' : share < LOW ? '#dc6803' : view.colors?.[index] || COLORS[index % COLORS.length];
-  const liquid = view.state(e.liquid)?.state;
-  const name = !liquid || liquid === 'unknown' || liquid === 'unavailable' ? t.pump(ch.channel) : liquid;
+  const liquid = view.value(e.liquid);
+  const name = liquid || t.pump(ch.channel);
   const status = on ? [t.scheduleOn, written && modeName(view, written)].filter(Boolean).join(' · ')
     : schedule === 'off' ? t.off : t.unavailable;
   return html`<article><div class="row"><div class="ring">

@@ -26,7 +26,7 @@ export function renderLight(view: View, layout: LightLayout, settings: boolean):
           ?disabled=${!view.available(p.auto_mode)}
           @click=${() => {
             if (!selected) view.run(p.auto_mode, auto ? 'switch.turn_on' : 'switch.turn_off', {},
-              { confirm: acclimOn ? t.manualOverride : undefined });
+              { confirm: !auto && acclimOn ? t.manualOverride : undefined });
           }}>${auto ? t.lampAuto : t.lampManual}</button>`;
       })}
     </div>${view.feedback(p.auto_mode)}</fieldset>`;
@@ -41,7 +41,6 @@ export function renderLight(view: View, layout: LightLayout, settings: boolean):
 
   if (settings) return html`
     ${view.settingsHead()}
-    ${mode}
     ${temporaryOn ? temporaryControl(view, layout) : nothing}
     ${schedule?.saved_kind !== 'scene' ? storedLight(view, layout) : nothing}
     ${lightEditor(view, layout)}
@@ -86,14 +85,14 @@ export function renderLight(view: View, layout: LightLayout, settings: boolean):
     ${mode}
     ${temporaryOn ? nothing : manual
       ? repeat(lights, (id) => id, (id) => html`${lightSliders(view, layout, id, anyOn)}${view.feedback(id)}`)
-      : autoState === 'on' ? html`${storedLight(view, layout)}<p class="hint">${t.lampAutoHint}</p>`
+      : autoState === 'on' ? storedLight(view, layout)
       : html`<p class="note">${t.lightModeUnknown}</p>`}
     ${simulated && autoState === 'on' && !temporaryOn ? html`<p class="note"><strong>${t.simulatedLight}</strong><br>
       ${levelSummary(view, simulated)}</p>` : nothing}
     ${notice}
     ${programStatus}
     ${temporaryControl(view, layout)}
-    ${fan ? view.switchControl(t.fan, fan, fanBits.join(' · '), fanState?.attributes.preset_mode === 'Auto' ? { confirm: t.fanManualConfirm } : undefined) : nothing}`;
+    ${fan ? view.switchControl(t.fan, fan, fanBits.join(' · '), fanState?.attributes.preset_mode === 'Auto' ? { confirm: t.fanOffAutoConfirm } : undefined) : nothing}`;
 }
 
 function temporaryControl(view: View, layout: LightLayout) {
@@ -181,7 +180,7 @@ function lightSliders(view: View, layout: LightLayout, id: string, enabled: bool
   return html`${labels.map((label, index) => html`<div class="lightrow">
     <label for=${`${id}-${index}`}>${label}</label>
     ${pcts && pcts[index] != null ? html`<input id=${`${id}-${index}`} type="range" min="0" max="100"
-      style=${`--level:${pcts[index]}%;${rgb ? `--tone:${tones[index]}` : ''}`} .value=${String(pcts[index])} ?disabled=${!enabled || !view.available(id)}
+      style=${`--level:${pcts[index]}%;${rgb ? `--tone:${tones[index]}` : ''}`} .value=${live(String(pcts[index]))} ?disabled=${!enabled || !view.available(id)}
       aria-label=${`${view.heading} · ${view.t.brightness(label)}`}
       @input=${(event: Event) => view.previewLight(id, pcts, index, Number((event.currentTarget as HTMLInputElement).value))}
       @change=${() => view.commitLight(id)}>` : html`<span></span>`}

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { test, expect } from '@playwright/test';
 
-const origin = 'http://127.0.0.1:8125';
+const origin = `http://127.0.0.1:${process.env.HA_PORT || 8125}`;
 const credentials = { username: 'cardtest', password: process.env.CARD_TEST_PASSWORD || randomUUID() };
 let token;
 let devices;
@@ -333,6 +333,7 @@ test('clearing a liquid name restores the pump label', async ({ page }) => {
   await liquid.blur();
   await pump.getByRole('button', { name: 'Back' }).click();
   await expect(pump.locator('article').first().getByRole('strong')).toHaveText('Pump 1');
+  await expect(pump.locator('article').first().locator('small')).toHaveCount(0);
   expect((await state(channel.liquid)).state).not.toBe('Trace elements');
 });
 
@@ -418,6 +419,7 @@ test('heater Auto uses the last saved program, not the draft or automatic power 
   await settings.click();
   // Cover a full day so the simulated heating state is independent of test time.
   for (const [n, start, end] of [[1, '22:00', '08:00'], [2, '08:00', '22:00']]) {
+    await heater.getByRole('button', { name: 'Add period' }).click();
     await setScheduleField(heater, p[`heater_scene_${n}_start`], start);
     await setScheduleField(heater, p[`heater_scene_${n}_end`], end);
     await setScheduleField(heater, p[`heater_scene_${n}_temperature`], high);
@@ -448,8 +450,10 @@ test('heater Auto uses the last saved program, not the draft or automatic power 
   await expect.poll(async () => (await state(p.heater_measured_power_watts)).state).toBe('30');
 
   await settings.click();
-  await setScheduleField(heater, p.heater_scene_1_end, '22:00');
-  await setScheduleField(heater, p.heater_scene_2_end, '08:00');
+  await heater.getByRole('button', { name: 'Remove period 1' }).click();
+  await expect.poll(async () => (await state(p.heater_scene_1_end)).state.slice(0, 5)).toBe('22:00');
+  await heater.getByRole('button', { name: 'Remove period 2' }).click();
+  await expect.poll(async () => (await state(p.heater_scene_2_end)).state.slice(0, 5)).toBe('08:00');
   page.once('dialog', (dialog) => dialog.accept());
   await heater.getByRole('button', { name: 'Clear schedule and select Auto' }).click();
   await expect(heater.getByText(/last cleared the schedule/)).toBeVisible();

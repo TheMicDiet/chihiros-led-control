@@ -31,7 +31,8 @@ export interface View {
   readonly t: Messages;
   readonly heading: string;
   readonly minuteOfDay: number;
-  readonly lightEdit?: { periods: readonly LightPeriod[]; error?: string };
+  readonly weekdayIndex: number;
+  readonly lightEdit?: { readonly periods: readonly LightPeriod[]; readonly pending?: boolean; readonly error?: string };
   stageLight(periods: readonly LightPeriod[], complete: boolean): void;
   readonly colors?: readonly string[];
   state(id: EntityId): EntityState | undefined;
@@ -50,6 +51,7 @@ export interface View {
   options(id: EntityId, cls: "seg" | "chips", labels?: Readonly<Record<string, string>>): TemplateResult;
   readonly openRows: ReadonlySet<string>;
   setRow(id: string, open: boolean, times?: readonly EntityId[]): void;
+  clearHeaterRow(key: string, startId: EntityId, endId: EntityId, tempId: EntityId): void;
   selectOption(id: EntityId, option: string): void;
   fmt(value: unknown, digits?: number): string;
   head(sub: string, available: boolean, control?: TemplateResult): TemplateResult;

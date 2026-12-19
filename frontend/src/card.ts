@@ -36,6 +36,9 @@ interface ActionStatus {
 }
 
 const STEP_DELAY = 1200;
+const WEEKDAY_INDEX: Readonly<Record<string, number>> = {
+  Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6,
+};
 const NUMBER_LOCALES: Readonly<Record<string, string>> = {
   comma_decimal: "en-US",
   decimal_comma: "de-DE",
@@ -70,6 +73,7 @@ class ChihirosCard extends LitElement implements View {
   private settings = false;
   private pumpChannel: number | null = null;
   private timeFormat?: Intl.DateTimeFormat;
+  private weekdayFormat?: Intl.DateTimeFormat;
   private readonly numberFormats = new Map<number, Intl.NumberFormat>();
   private readonly actions = new Map<string, ActionStatus>();
   private clock?: number;
@@ -83,7 +87,7 @@ class ChihirosCard extends LitElement implements View {
   private readonly numberEdits = new Map<string, Edit<number>>();
   private co2?: Co2Editor;
   private readonly lightEdits = new Map<string, Edit<number[]> & { components?: number[] }>();
-  lightEdit?: { periods: readonly LightPeriod[]; error?: string };
+  lightEdit?: { periods: readonly LightPeriod[]; pending?: boolean; error?: string; ackTimer?: number };
   private readonly selectEdits = new Map<string, SelectEdit>();
   private serviceQueue = Promise.resolve(true);
 
@@ -99,6 +103,7 @@ class ChihirosCard extends LitElement implements View {
     this.flushStep();
     this.fieldFocus = undefined;
     window.clearTimeout(this.refreshTimer);
+    window.clearTimeout(this.lightEdit?.ackTimer);
   }
 
   setConfig(config: CardConfig): void {
@@ -118,6 +123,7 @@ class ChihirosCard extends LitElement implements View {
       this.actions.clear();
       this.numberEdits.clear();
       this.lightEdits.clear();
+      window.clearTimeout(this.lightEdit?.ackTimer);
       this.lightEdit = undefined;
       this.co2 = undefined;
       for (const edit of this.selectEdits.values()) window.clearTimeout(edit.ackTimer);
@@ -136,10 +142,21 @@ class ChihirosCard extends LitElement implements View {
     const zoneChanged = previous?.config?.time_zone !== home.config?.time_zone;
     const language = home.locale?.language || home.language;
     const languageChanged = language !== (previous?.locale?.language || previous?.language);
-    if (zoneChanged) this.timeFormat = undefined;
+    if (zoneChanged) {
+      this.timeFormat = undefined;
+      this.weekdayFormat = undefined;
+    }
     if (languageChanged) this.strings = messages(language);
     for (const [id, edit] of this.selectEdits) {
       if (edit.ackTimer !== undefined && home.states[id]?.state === edit.value) this.finishSelect(id, edit);
+    }
+    if (this.lightEdit?.ackTimer !== undefined) {
+      const applyId = this.layout?.parts.light_schedule_apply;
+      const savedDraft = applyId ? home.states[applyId]?.attributes.draft_periods : undefined;
+      if (JSON.stringify(savedDraft) === JSON.stringify(this.lightEdit.periods)) {
+        window.clearTimeout(this.lightEdit.ackTimer);
+        this.lightEdit = undefined;
+      }
     }
     const device = this.config?.device;
     const firmware = this.layout?.parts.firmware_version;
@@ -191,6 +208,14 @@ class ChihirosCard extends LitElement implements View {
     });
     const time = this.timeFormat.format();
     return Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+  }
+
+  get weekdayIndex(): number {
+    this.weekdayFormat ??= new Intl.DateTimeFormat("en-GB", {
+      timeZone: this.home?.config?.time_zone,
+      weekday: "short",
+    });
+    return WEEKDAY_INDEX[this.weekdayFormat.format()] ?? 0;
   }
 
   private registryChanged(previous: HomeAssistant, home: HomeAssistant, device: string): boolean {
@@ -382,6 +407,24 @@ class ChihirosCard extends LitElement implements View {
         }
       }
       if (num(this.value(id)) !== 0 || this.blocked([id])) this.writeField(id, "number", "0", { value: 0 });
+    }
+    this.requestUpdate();
+  }
+
+  clearHeaterRow(key: string, startId: EntityId, endId: EntityId, tempId: EntityId): void {
+    this.clearSaved();
+    this.openRows.delete(key);
+    for (const id of [startId, endId, tempId]) {
+      if (id && (this.errors.has(id) || this.fieldEdits.has(id))) {
+        this.fieldEdits.delete(id);
+        this.errors.delete(id);
+        this.rejectedWrites.delete(id);
+      }
+    }
+    const start = hhmm(this.value(startId)) || "00:00";
+    const end = hhmm(this.value(endId));
+    if (endId && (start !== end || this.blocked([endId]))) {
+      this.writeField(endId, "time", start, { time: `${start}:00` });
     }
     this.requestUpdate();
   }
@@ -597,15 +640,30 @@ class ChihirosCard extends LitElement implements View {
     const id = this.layout?.parts.light_schedule_apply;
     if (!id) return;
     this.clearSaved();
-    const edit: NonNullable<View["lightEdit"]> = { periods };
+    window.clearTimeout(this.lightEdit?.ackTimer);
+    const edit: NonNullable<ChihirosCard["lightEdit"]> = { periods, pending: complete };
     this.lightEdit = edit;
     this.requestUpdate();
     if (!complete) return;
     const status: ActionStatus = { pending: true };
     void this.call("chihiros", "update_light_draft", id, { periods }, [], false, status).then((ok) => {
       if (this.lightEdit !== edit) return;
-      if (ok) this.lightEdit = undefined;
-      else edit.error = status.message ?? this.t.saveFailed;
+      edit.pending = false;
+      if (ok) {
+        const savedDraft = this.state(id)?.attributes.draft_periods;
+        if (JSON.stringify(savedDraft) === JSON.stringify(periods)) {
+          this.lightEdit = undefined;
+        } else {
+          // Wait briefly for HA's state_changed event so the editor does not flicker back.
+          edit.ackTimer = window.setTimeout(() => {
+            if (this.lightEdit !== edit) return;
+            this.lightEdit = undefined;
+            this.requestUpdate();
+          }, 1500);
+        }
+      } else {
+        edit.error = status.message ?? this.t.saveFailed;
+      }
       this.requestUpdate();
     });
   }
