@@ -151,6 +151,10 @@
       "connectable": true
     }
   ],
+  "categories": [
+    "pets",
+    "lighting"
+  ],
   "codeowners": [
     "@TheMicDiet"
   ],
