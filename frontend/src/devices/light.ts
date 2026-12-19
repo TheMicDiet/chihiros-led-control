@@ -3,7 +3,7 @@ import { repeat } from 'lit/directives/repeat.js';
 import { live } from 'lit/directives/live.js';
 import type { EntityId, LightLayout } from '../ha';
 import type { View } from '../ui';
-import { levelSummary, lightEditor, storedLight } from './light-schedule';
+import { lightEditor, storedLight } from './light-schedule';
 
 export function renderLight(view: View, layout: LightLayout, settings: boolean): TemplateResult {
   const t = view.t;
@@ -70,7 +70,6 @@ export function renderLight(view: View, layout: LightLayout, settings: boolean):
   const anyAvailable = lights.some((id) => view.available(id));
   const subtitle = temporaryOn ? t.temporaryActive : acclimOn ? t.acclimatization
     : manual && powerKnown ? (anyOn ? t.lampOn : t.lampOff) : '';
-  const simulated = view.state(p.auto_mode)?.attributes.simulated_levels;
   const fan = p.fan;
   const fanState = view.state(fan);
   const rpm = view.value(p.fan_rpm);
@@ -88,8 +87,6 @@ export function renderLight(view: View, layout: LightLayout, settings: boolean):
       ? repeat(lights, (id) => id, (id) => html`${lightSliders(view, layout, id, anyOn)}${view.feedback(id)}`)
       : autoState === 'on' ? storedLight(view, layout)
       : html`<p class="note">${t.lightModeUnknown}</p>`}
-    ${simulated && autoState === 'on' && !temporaryOn ? html`<p class="note"><strong>${t.simulatedLight}</strong><br>
-      ${levelSummary(view, simulated)}</p>` : nothing}
     ${notice}
     ${programStatus}
     ${temporaryControl(view, layout)}

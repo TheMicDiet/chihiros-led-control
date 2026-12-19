@@ -605,7 +605,6 @@ test('light schedule separates weekday RGBW levels, active Auto and later draft 
   await expect(lamp.getByText(/Draft differs/)).toBeVisible();
   await back.click();
   await expect(lamp.getByText('Red 75% · Green 40% · Blue 90% · White 30%', { exact: true })).toBeVisible();
-  await expect(lamp.getByText(/Simulated output/)).toBeVisible();
   await expect(lamp.getByRole('slider')).toHaveCount(0);
   await manual.click();
   await expect(lamp.getByRole('slider')).toHaveCount(4);

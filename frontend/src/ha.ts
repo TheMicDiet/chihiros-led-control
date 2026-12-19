@@ -35,7 +35,6 @@ export interface EntityState {
     readonly saved_periods?: readonly LightPeriod[] | null;
     readonly saved_kind?: "scene" | "curve" | "cleared" | "partial" | "unknown";
     readonly operation?: string;
-    readonly simulated_levels?: LightLevels;
     readonly can_start?: boolean;
     readonly restore_target?: { mode: string } | null;
     readonly start_percent?: number | null;

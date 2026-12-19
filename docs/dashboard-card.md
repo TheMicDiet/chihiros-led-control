@@ -106,8 +106,7 @@ marked as estimated when a channel has no pump-reported counter.
 **Manual · Fixed lighting** shows the power switch and channel sliders.
 **Auto · Schedule** runs the program already on the lamp. The card shows the
 last program Home Assistant sent, not a live measurement, with a timeline for
-today's active period. The simulator also shows its calculated output.
-Switching modes does not send draft changes.
+today's active period. Switching modes does not send draft changes.
 
 Open **Settings** to edit the draft. Choose the start, end, ramp length and
 brightness of each channel. On lamps with weekday support, **Add period**
