@@ -48,11 +48,12 @@ STIR_POINT_SCHEMA = vol.Schema(
 
 _CHANNEL_VALIDATOR = vol.All(vol.Coerce(int), vol.Range(min=1, max=STIRRER_CHANNEL_MAX))
 
+STIRRER_MAX_POINTS = 720
 STIR_SCHEDULE_SCHEMA = vol.Schema(
     {
         **DEVICE_SELECTOR_SCHEMA,
         vol.Required(ATTR_CHANNEL): _CHANNEL_VALIDATOR,
-        vol.Required(ATTR_STIR_POINTS): vol.All([dict], vol.Length(min=1), [STIR_POINT_SCHEMA]),
+        vol.Required(ATTR_STIR_POINTS): vol.All([dict], vol.Length(min=1, max=STIRRER_MAX_POINTS), [STIR_POINT_SCHEMA]),
         vol.Exclusive(ATTR_WEEKDAYS, "repeat"): vol.All(list, [vol.In(WEEKDAY_VALUES)]),
         vol.Exclusive(ATTR_FREQUENCY, "repeat"): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
         vol.Optional(ATTR_ACTIVE, default=True): vol.Boolean(),

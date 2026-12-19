@@ -20,6 +20,7 @@ from __future__ import annotations
 import datetime
 import functools
 import logging
+import math
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -28,6 +29,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.service import async_register_admin_service
 
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .dosing import deserialize_points, is_legacy_dosing_pump, serialize_points
@@ -81,13 +83,22 @@ ATTR_DELAY = "delay"
 ATTR_DAILY_ML = "daily_ml"
 
 MINUTES_PER_DAY = 24 * 60
+DOSING_SCHEDULE_MAX_POINTS = 48
 DOSE_MODES = ("single", "auto", "free", "timer")
 MONDAY_FIRST_SETTINGS_WRITTEN = "monday_first_settings_written"
+
+
+def _finite_float(value: float) -> float:
+    """Reject NaN and infinite floats before range validation."""
+    if not math.isfinite(value):
+        raise vol.Invalid("Value must be a finite number")
+    return value
+
 
 DOSE_POINT_SCHEMA = vol.Schema(
     {
         vol.Required("start"): vol.Any(str, datetime.time),
-        vol.Optional("ml"): vol.All(vol.Coerce(float), vol.Range(min=0, max=DOSE_VOLUME_MAX_ML)),
+        vol.Optional("ml"): vol.All(vol.Coerce(float), _finite_float, vol.Range(min=0, max=DOSE_VOLUME_MAX_ML)),
         vol.Optional("end"): vol.Any(str, datetime.time),
         vol.Optional("count"): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
     }
@@ -98,13 +109,17 @@ SET_DOSING_SCHEDULE_SCHEMA = vol.Schema(
         **DEVICE_SELECTOR_SCHEMA,
         vol.Required(ATTR_CHANNEL): vol.All(vol.Coerce(int), vol.Range(min=1, max=8)),
         vol.Required(ATTR_MODE): vol.All(vol.Lower, vol.In(DOSE_MODES)),
-        vol.Required(ATTR_POINTS): vol.All([dict], vol.Length(min=1), [DOSE_POINT_SCHEMA]),
+        vol.Required(ATTR_POINTS): vol.All(
+            [dict], vol.Length(min=1, max=DOSING_SCHEDULE_MAX_POINTS), [DOSE_POINT_SCHEMA]
+        ),
         vol.Exclusive(ATTR_WEEKDAYS, "repeat"): vol.All(list, [vol.In(WEEKDAY_VALUES)]),
         vol.Exclusive(ATTR_FREQUENCY, "repeat"): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
         vol.Optional(ATTR_ACTIVE, default=True): vol.Boolean(),
         # When omitted, the pump client queries and then uses the channel's cached counter.
         vol.Optional(ATTR_FIRST_SETTING): vol.Boolean(),
-        vol.Optional(ATTR_DAILY_ML): vol.All(vol.Coerce(float), vol.Range(min=0, max=DOSE_VOLUME_MAX_ML)),
+        vol.Optional(ATTR_DAILY_ML): vol.All(
+            vol.Coerce(float), _finite_float, vol.Range(min=0, max=DOSE_VOLUME_MAX_ML)
+        ),
     }
 )
 
@@ -766,7 +781,8 @@ async def _async_mirror_stirrer(hass: HomeAssistant, call: ServiceCall) -> None:
 
 def async_register_stirrer_link_services(hass: HomeAssistant) -> None:
     """Register the stirrer master/link services."""
-    hass.services.async_register(
+    async_register_admin_service(
+        hass,
         DOMAIN,
         SERVICE_SET_STIRRER_MASTER,
         functools.partial(_async_set_stirrer_master, hass),

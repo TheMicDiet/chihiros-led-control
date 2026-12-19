@@ -162,7 +162,7 @@ async def _async_broadcast_calibration_frame(
         await async_broadcast_frame_to_linked_stirrers(hass, chihiros_data.device.address, frame, action)
     except HomeAssistantError as ex:
         _LOGGER.warning(
-            "Calibration %s on %s succeeded, but broadcasting to linked stirrers failed: %s",
+            "Calibration %s on %r succeeded, but broadcasting to linked stirrers failed: %s",
             action,
             chihiros_data.device.name,
             ex,
@@ -244,7 +244,7 @@ class DosingCalibrationFlowMixin:
                 await _async_send_calibration_run(self.hass, self._calibration_data, self._calibration_pump)
             except Exception as ex:  # noqa: BLE001 — wizard steps must not crash on failure
                 _LOGGER.warning(
-                    "Calibration run for pump %d on %s failed: %s",
+                    "Calibration run for pump %d on %r failed: %s",
                     self._calibration_pump + 1,
                     self._calibration_data.device.name,
                     ex,
@@ -272,7 +272,7 @@ class DosingCalibrationFlowMixin:
                 )
             except Exception as ex:  # noqa: BLE001 — wizard steps must re-show the form on failure
                 _LOGGER.warning(
-                    "Recording the measured volume for pump %d on %s failed: %s",
+                    "Recording the measured volume for pump %d on %r failed: %s",
                     self._calibration_pump + 1,
                     self._calibration_data.device.name,
                     ex,
@@ -289,7 +289,7 @@ class DosingCalibrationFlowMixin:
                 await _async_run_test_dose(self.hass, self._calibration_data, self._calibration_pump)
             except Exception as ex:  # noqa: BLE001 — wizard steps must not crash on failure
                 _LOGGER.warning(
-                    "Test dose for pump %d on %s failed: %s",
+                    "Test dose for pump %d on %r failed: %s",
                     self._calibration_pump + 1,
                     self._calibration_data.device.name,
                     ex,

@@ -13,6 +13,7 @@ having restarted from zero, so the container keeps counting down.
 from __future__ import annotations
 
 import datetime
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from itertools import islice
@@ -263,6 +264,8 @@ class DosingContainerTracker:
 
     async def async_set_size(self, pump_idx: int, size_ml: float) -> None:
         """Set the container size; a first size also marks the container full."""
+        if not math.isfinite(size_ml):
+            raise ValueError("Container size must be finite")
         container = self._containers[pump_idx]
         container.size_ml = size_ml
         if container.filled_ml is None:
@@ -288,6 +291,8 @@ class DosingContainerTracker:
 
     async def async_set_remaining(self, pump_idx: int, remaining_ml: float) -> None:
         """Set the current content directly, e.g. after a partial refill."""
+        if not math.isfinite(remaining_ml):
+            raise ValueError("Remaining volume must be finite")
         container = self._containers[pump_idx]
         self._reset(pump_idx, remaining_ml)
         if remaining_ml >= 1 and (container.size_ml is None or remaining_ml > container.size_ml):
