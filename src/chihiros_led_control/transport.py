@@ -330,6 +330,8 @@ class BleTransport:
         if isawaitable(prelude):
             prelude = await prelude
         await self._write_frames(prelude)
+        if prelude and self._active_boundary is not None and self._active_boundary.write_delay is not None:
+            await asyncio.sleep(self._batch_delay(self._active_boundary))
 
     async def _abort_connection(self, client: BleakClientWithServiceCache) -> None:
         """Tear down partial connection state after failed setup."""

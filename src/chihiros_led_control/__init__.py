@@ -1,6 +1,12 @@
 """Chihiros LED control library."""
 
-from .devices import ChihirosDevice, ChihirosDosingPump, ChihirosHeater, ChihirosMagStirrer
+from .devices import (
+    ChihirosCo2Controller,
+    ChihirosDevice,
+    ChihirosDosingPump,
+    ChihirosHeater,
+    ChihirosMagStirrer,
+)
 from .exceptions import UnsupportedDeviceError
 from .factory import (
     create_device,
@@ -12,6 +18,7 @@ from .factory import (
 from .models import DeviceKind, DeviceModel, LedControllerMode, LedFeature, LedLevelScale, LedProtocol
 
 __all__ = [
+    "ChihirosCo2Controller",
     "ChihirosDevice",
     "ChihirosDosingPump",
     "ChihirosHeater",

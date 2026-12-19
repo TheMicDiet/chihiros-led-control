@@ -242,3 +242,26 @@ def test_cli_surfaces_failed_dose_without_repeating_it() -> None:
     assert [frame[6:-1].hex(" ") for frame in peripheral.ble.writes if frame[5] == 27] == ["00 00 02 00 19"]
     assert peripheral.ble.connections == 1
     assert not peripheral.ble.is_connected
+
+
+def test_co2_schedule_rejects_overlapping_windows_before_connecting() -> None:
+    """Overlapping CO2 windows fail locally without opening BLE."""
+    peripheral = BluetoothPeripheral("DYPCO2-test")
+    result = RUNNER.invoke(
+        app,
+        ["co2", "schedule", ADDRESS, "08:00", "10:00", "09:00", "11:00"],
+        obj=peripheral.access,
+    )
+    assert result.exit_code == 2
+    assert "overlap" in unstyle(result.output)
+    assert peripheral.ble.connections == 0
+    assert peripheral.ble.writes == []
+
+
+def test_cli_strips_control_sequences_from_wrong_family_error() -> None:
+    """ANSI escape sequences in advertised names are sanitized in BadParameter errors."""
+    peripheral = BluetoothPeripheral("DYMIXR\x1b[31m-evil")
+    result = RUNNER.invoke(app, ["dosing", "dose", ADDRESS, "1", "2.5"], obj=peripheral.access)
+    assert result.exit_code == 2
+    assert "\x1b" not in result.output
+    assert "not a dosing pump" in unstyle(result.output)

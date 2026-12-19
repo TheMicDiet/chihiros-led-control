@@ -138,6 +138,11 @@ function weekdays(view: View, id: EntityId, options: PumpLayout['day_options']):
   </fieldset>`;
 }
 
+function withUnit(view: View, label: string, id: EntityId): string {
+  const unit = view.unit(id);
+  return unit ? `${label} (${unit})` : label;
+}
+
 function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
   const { t } = view;
   const e = ch.entities;
@@ -151,8 +156,8 @@ function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
     <section class="settings-section">
       <div><h3>${t.container}</h3><p class="hint">${t.immediateHint}</p></div>
       ${view.field(t.liquid, e.liquid, 'text')}
-      <div class="grid2">${view.field(t.containerSize, e.container_size, 'number')}
-        ${view.field(t.remaining, e.container_remaining, 'number')}</div>
+      <div class="grid2">${view.field(withUnit(view, t.containerSize, e.container_size), e.container_size, 'number')}
+        ${view.field(withUnit(view, t.remaining, e.container_remaining), e.container_remaining, 'number')}</div>
       ${view.command(t.refilled, e.container_refilled, 'button.press', {}, {
         disabled: !size,
         confirm: t.refillConfirm(view.value(e.liquid) || t.pump(ch.channel)),
@@ -173,12 +178,18 @@ function channelView(view: View, ch: Channel, index: number): TemplateResult {
   const e = ch.entities;
   const size = num(view.value(e.container_size));
   const remaining = num(view.value(e.container_remaining));
-  const share = size && remaining !== null ? Math.max(0, Math.min(1, remaining / size)) : null;
+  const remUnit = view.unit(e.container_remaining) || 'mL';
+  const sizeUnit = view.unit(e.container_size) || 'mL';
+  const pct = num(view.state(e.container_remaining)?.attributes.percent);
+  const share = pct !== null ? Math.max(0, Math.min(1, pct / 100))
+    : size && remaining !== null && remUnit === sizeUnit ? Math.max(0, Math.min(1, remaining / size)) : null;
   const days = num(view.value(e.days_left));
   let level = t.noSize;
-  if (share !== null) {
+  if (share !== null && size !== null && remaining !== null) {
     const lasts = days === null ? '' : ` · ${(share < LOW ? t.lastsLow : t.lasts)(Math.round(days))}`;
-    level = `${view.fmt(remaining, 0)} / ${view.fmt(size, 0)} mL${lasts}`;
+    level = remUnit === sizeUnit
+      ? `${view.fmt(remaining, 0)} / ${view.fmt(size, 0)} ${remUnit}${lasts}`
+      : `${view.fmt(remaining, 1)} ${remUnit} / ${view.fmt(size, 1)} ${sizeUnit}${lasts}`;
   }
   const schedule = view.value(e.schedule);
   const on = schedule === 'on';

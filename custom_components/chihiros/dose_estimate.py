@@ -19,7 +19,7 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.util import dt as dt_util
 
-from .dose_history import MAX_DOSE_CATCH_UP, DosingSchedulePeriod
+from .dose_history import MAX_DOSE_CATCH_UP, DosingSchedulePeriod, effective_monday_first_frequency
 from .dosing import ScheduledDose, deserialize_points
 from .vendor.chihiros_led_control.protocol.dosing import DosingWorkPoint
 
@@ -82,19 +82,31 @@ def planned_daily_ml(record: dict[str, Any], legacy_pump: bool) -> float | None:
     return daily_ml * (frequency & 127).bit_count() / 7
 
 
+def _day_doses(
+    period: DosingSchedulePeriod,
+    day: datetime.date,
+    events: list[tuple[int, float]],
+) -> Iterator[ScheduledDose]:
+    midnight = dt_util.start_of_local_day(day)
+    for minute, volume in events:
+        at = midnight + datetime.timedelta(minutes=minute)
+        if volume and period.start < at.timestamp() <= period.end:
+            yield ScheduledDose(period.channel, at, volume)
+
+
 def _period_doses(period: DosingSchedulePeriod, legacy_pump: bool) -> Iterator[ScheduledDose]:
     """Enumerate slots within the already clipped program interval."""
-    frequency = period.record["frequency"]
+    frequency = effective_monday_first_frequency(period.record, legacy_pump)
+    if frequency is None:
+        return
     points = deserialize_points(period.record.get("points", []))
-    day = datetime.datetime.fromtimestamp(period.start, dt_util.DEFAULT_TIME_ZONE).date()
+    events = list(_dose_events(period.record, points, legacy_pump))
+    # Start one day earlier so overnight free-mode windows (minute >= 1440) count past midnight.
+    day = datetime.datetime.fromtimestamp(period.start, dt_util.DEFAULT_TIME_ZONE).date() - datetime.timedelta(days=1)
     last_day = datetime.datetime.fromtimestamp(period.end, dt_util.DEFAULT_TIME_ZONE).date()
     while day <= last_day:
         if frequency & (64 >> day.weekday()):
-            midnight = dt_util.start_of_local_day(day)
-            for minute, volume in _dose_events(period.record, points, legacy_pump):
-                at = midnight + datetime.timedelta(minutes=minute)
-                if volume and period.start < at.timestamp() <= period.end:
-                    yield ScheduledDose(period.channel, at, volume)
+            yield from _day_doses(period, day, events)
         day += datetime.timedelta(days=1)
 
 

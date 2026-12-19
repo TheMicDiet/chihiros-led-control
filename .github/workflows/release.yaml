@@ -63,12 +63,16 @@ jobs:
           echo "created=true" >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub release
-        if: steps.tag.outputs.created == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
           SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists. Skipping."
+            exit 0
+          fi
           notes=()
           if [[ -f "docs/releases/$TAG.md" ]]; then
             notes=(--notes-file "docs/releases/$TAG.md")

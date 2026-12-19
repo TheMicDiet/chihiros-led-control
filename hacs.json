@@ -1,4 +1,5 @@
 {
   "name": "Chihiros",
-  "content_in_root": false
+  "content_in_root": false,
+  "homeassistant": "2025.11.0"
 }

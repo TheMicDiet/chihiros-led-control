@@ -1062,10 +1062,10 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "bleak", specifier = ">=2" },
-    { name = "bleak-retry-connector", specifier = "==4.7.1" },
-    { name = "rich", marker = "extra == 'cli'", specifier = "==15.0.0" },
-    { name = "typer", marker = "extra == 'cli'", specifier = "==0.29.5" },
+    { name = "bleak", specifier = ">=3.0.2" },
+    { name = "bleak-retry-connector", specifier = ">=4.7.1,<5" },
+    { name = "rich", marker = "extra == 'cli'", specifier = ">=15.0.0,<16" },
+    { name = "typer", marker = "extra == 'cli'", specifier = ">=0.29.5,<1" },
 ]
 provides-extras = ["cli"]
 

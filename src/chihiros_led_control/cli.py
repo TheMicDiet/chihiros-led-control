@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, time
+from typing import Annotated
 
 import typer
 from bleak import BleakScanner
@@ -14,12 +15,11 @@ from bleak.backends.device import BLEDevice
 from rich import print
 from rich.markup import escape
 from rich.table import Table
-from typing_extensions import Annotated
 
 from .devices import ChihirosCo2Controller, ChihirosDevice, ChihirosDosingPump, ChihirosHeater, ChihirosMagStirrer
 from .factory import detect_model, get_device_from_address
 from .models import DeviceKind, LedControllerMode
-from .protocol.co2 import CO2_MAX_WINDOWS, Co2Window, validate_schedule_window
+from .protocol.co2 import CO2_MAX_WINDOWS, Co2Window, validate_schedule_window, validate_schedule_windows
 from .protocol.dosing import (
     DOSE_VOLUME_MAX_ML,
     MANUAL_DOSE_VOLUME_MAX_ML,
@@ -77,6 +77,11 @@ def _bluetooth_access() -> BluetoothAccess:
     return _current_bluetooth_access.get() or BluetoothAccess()
 
 
+def _safe_error_name(name: str | None) -> str:
+    """Strip control characters from a peer name for plain-text error messages."""
+    return "".join(char if char.isprintable() else "?" for char in (name or ""))
+
+
 def _run_device_func(device_address: str, command: DeviceCommand) -> None:
     """Run an LED-only command, rejecting every other device family."""
 
@@ -84,7 +89,7 @@ def _run_device_func(device_address: str, command: DeviceCommand) -> None:
         dev = await _bluetooth_access().connect(device_address)
         try:
             if getattr(dev, "device_kind", None) is not DeviceKind.LED:
-                raise typer.BadParameter(f"{dev.name} is not a light")
+                raise typer.BadParameter(f"{_safe_error_name(dev.name)} is not a light")
             await command(dev)
         finally:
             await dev.disconnect()
@@ -99,7 +104,7 @@ def _run_dosing_func(device_address: str, command: DosingDeviceCommand) -> None:
         dev = await _bluetooth_access().connect(device_address)
         try:
             if getattr(dev, "device_kind", None) is not DeviceKind.DOSING_PUMP:
-                raise typer.BadParameter(f"{dev.name} is not a dosing pump")
+                raise typer.BadParameter(f"{_safe_error_name(dev.name)} is not a dosing pump")
             try:
                 await command(dev)
             except ValueError as ex:
@@ -117,7 +122,7 @@ def _run_stirrer_func(device_address: str, command: StirrerDeviceCommand) -> Non
         dev = await _bluetooth_access().connect(device_address)
         try:
             if getattr(dev, "device_kind", None) is not DeviceKind.MAG_STIRRER:
-                raise typer.BadParameter(f"{dev.name} is not a magnetic stirrer")
+                raise typer.BadParameter(f"{_safe_error_name(dev.name)} is not a magnetic stirrer")
             await command(dev)
         finally:
             await dev.disconnect()
@@ -132,7 +137,7 @@ def _run_heater_func(device_address: str, command: HeaterDeviceCommand) -> None:
         dev = await _bluetooth_access().connect(device_address)
         try:
             if getattr(dev, "device_kind", None) is not DeviceKind.HEATER:
-                raise typer.BadParameter(f"{dev.name} is not a heater")
+                raise typer.BadParameter(f"{_safe_error_name(dev.name)} is not a heater")
             await command(dev)
         finally:
             await dev.disconnect()
@@ -147,7 +152,7 @@ def _run_co2_func(device_address: str, command: Co2DeviceCommand) -> None:
         dev = await _bluetooth_access().connect(device_address)
         try:
             if getattr(dev, "device_kind", None) is not DeviceKind.CO2_CONTROLLER:
-                raise typer.BadParameter(f"{dev.name} is not a CO2 controller")
+                raise typer.BadParameter(f"{_safe_error_name(dev.name)} is not a CO2 controller")
             try:
                 await command(dev)
             except ValueError as ex:
@@ -383,6 +388,10 @@ def co2_schedule(
     if disable:
         _run_co2_func(device_address, lambda dev: dev.replace_schedule((), disabled=windows))
     else:
+        try:
+            validate_schedule_windows(windows)
+        except ValueError as ex:
+            raise typer.BadParameter(str(ex)) from ex
         _run_co2_func(device_address, lambda dev: dev.replace_schedule(windows))
 
 
@@ -523,7 +532,7 @@ def dosing_totals(device_address: str) -> None:
         await dev.query_dosed_totals()
         notification = dev.last_dosing_totals_notification
         if notification is None:
-            raise typer.BadParameter(f"{dev.name} did not report lifetime totals")
+            raise typer.BadParameter(f"{_safe_error_name(dev.name)} did not report lifetime totals")
         table = Table("Channel", "Total (mL)")
         for channel, micro_liters in enumerate(notification.total_dosed_ul, start=1):
             table.add_row(str(channel), f"{micro_liters / 1000:.1f}")
@@ -541,7 +550,7 @@ def dosing_today(device_address: str) -> None:
         await dev.query_dosed_today()
         notification = dev.last_dosing_daily_notification
         if notification is None:
-            raise typer.BadParameter(f"{dev.name} did not report today's volumes")
+            raise typer.BadParameter(f"{_safe_error_name(dev.name)} did not report today's volumes")
         table = Table("Channel", "Today (mL)")
         for channel, micro_liters in enumerate(notification.dose_use_in_day_ul, start=1):
             table.add_row(str(channel), f"{micro_liters / 1000:.1f}")

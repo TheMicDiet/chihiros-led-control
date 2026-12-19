@@ -80,4 +80,4 @@ npm run test:e2e
 
 ## Releases
 
-Successful pushes to `main` create an automatic GitHub release after the `HA Validation` workflow passes. The release workflow reads `custom_components/chihiros/manifest.json`, creates a tag named `v<version>`, and uses GitHub generated release notes. If that tag already exists, the release is skipped.
+Successful pushes to `main` create an automatic GitHub release after the `HA Validation` workflow passes. The release workflow reads `custom_components/chihiros/manifest.json`, creates a tag named `v<version>`, and prepends `docs/releases/v<version>.md` (when present) to GitHub's generated release notes. If that tag already exists, it still ensures the release exists.

@@ -3385,3 +3385,201 @@ def test_pump_schedule_minimum_per_dose() -> None:
     config.type = "free"
     config.windows[0][2] = 3
     assert schedule_service_data(config, "09:00", 0.6)["daily_ml"] == 0.6
+
+
+def test_hacs_json_declares_minimum_home_assistant_version() -> None:
+    """HACS metadata prevents installing v1.0.0 on unsupported HA cores."""
+    import json
+    from pathlib import Path
+
+    hacs = json.loads((Path(__file__).resolve().parents[1] / "hacs.json").read_text(encoding="utf-8"))
+    assert hacs["homeassistant"] == "2025.11.0"
+
+
+async def test_container_units_stay_milliliters_under_us_customary(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Container size and remaining stay in mL under US Customary units so ratios match."""
+    from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
+
+    ha.config.units = US_CUSTOMARY_SYSTEM
+    proxy.advertise(PUMP, "DYTDOS-test", ScriptedResponder())
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    size = _entity(ha, entry, "number", "dosing_pump_1_container_size")
+    remaining = _entity(ha, entry, "number", "dosing_pump_1_container_remaining")
+    days_left = _entity(ha, entry, "sensor", "dosing_pump_1_container_days_left")
+    await _call(ha, "number", "set_value", entity_id=size, value=500)
+    await _call(ha, "number", "set_value", entity_id=remaining, value=250)
+    assert ha.states.get(size).attributes["unit_of_measurement"] == "mL"
+    assert ha.states.get(remaining).attributes["unit_of_measurement"] == "mL"
+    assert ha.states.get(remaining).attributes["percent"] == 50
+    await _call(ha, "number", "set_value", entity_id=remaining, value=0)
+    assert ha.states.is_state(days_left, "0.0")
+
+
+async def test_legacy_sunday_first_upgrade_seeds_monday_and_estimates_on_monday(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Unmigrated v0.19.4 DYDOSE Sunday-first masks map Mon (0x20) to Mon, not Tue."""
+    from custom_components.chihiros.dose_estimate import scheduled_doses
+
+    proxy.advertise(PUMP, "DYDOSE-test", ScriptedResponder())
+    await _pump_store(ha, "programming").async_save(
+        {
+            "channels": {
+                "0": {
+                    "active": True,
+                    "mode": "single",
+                    "frequency": 0x20,
+                    "frequency_sunday_first": True,
+                    "dose_per_day_ml": 2.0,
+                    "points": [{"start_hour": 9, "start_minute": 0, "volume_ml": 2.0}],
+                }
+            }
+        }
+    )
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    switch = _entity(ha, entry, "switch", "dosing_pump_1_schedule")
+    days = _entity(ha, entry, "select", "dosing_pump_1_schedule_days")
+    assert ha.states.is_state(days, "monday")
+    assert ha.states.get(switch).attributes["saved_schedule"]["days"] == "monday"
+    data = ha.data[DOMAIN][entry.entry_id]
+    # 2026-01-05 is a Monday in UTC.
+    mon_start = datetime(2026, 1, 5, 0, 0, tzinfo=dt_util.UTC)
+    tue_end = datetime(2026, 1, 6, 23, 59, tzinfo=dt_util.UTC)
+    period_start = mon_start.timestamp()
+    data.dosing_programming.history._started[0] = period_start
+    doses = list(scheduled_doses(data, mon_start, tue_end))
+    assert [dose.at.date().isoformat() for dose in doses] == ["2026-01-05"]
+
+
+async def test_overnight_free_window_counts_post_midnight_dose(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Overnight free-mode windows still count doses after 00:00 when catch-up starts at midnight."""
+    from custom_components.chihiros.dose_estimate import scheduled_doses
+
+    proxy.advertise(PUMP, "DYTDOS-test", ScriptedResponder())
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    await _call(
+        ha,
+        DOMAIN,
+        "set_dosing_schedule",
+        entry_id=entry.entry_id,
+        channel=1,
+        mode="free",
+        daily_ml=3.0,
+        points=[{"start": "23:00", "end": "02:00", "count": 3}],
+    )
+    data = ha.data[DOMAIN][entry.entry_id]
+    tz = dt_util.DEFAULT_TIME_ZONE
+    day1_start = datetime(2026, 1, 5, 22, 0, tzinfo=tz)
+    midnight = datetime(2026, 1, 6, 0, 0, tzinfo=tz)
+    day2_end = datetime(2026, 1, 6, 3, 0, tzinfo=tz)
+    data.dosing_programming.history._started[0] = day1_start.timestamp()
+    doses = list(scheduled_doses(data, midnight, day2_end))
+    assert [dose.at.strftime("%Y-%m-%d %H:%M") for dose in doses] == ["2026-01-06 01:00"]
+
+
+async def test_redundant_auto_switch_preserves_acclimatization(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Calling switch.turn_on on Auto while acclimatizing keeps the baseline and plan intact."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYWPRO60-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    auto_switch = _entity(ha, entry, "switch", "auto_mode")
+    acclim_switch = _entity(ha, entry, "switch", "light_acclimatization")
+    baseline = [{"start": "08:00", "end": "19:00", "brightness": 80}]
+    await _call(ha, DOMAIN, "set_schedule", entry_id=entry.entry_id, periods=baseline)
+    data = ha.data[DOMAIN][entry.entry_id]
+    managed = list(data.light_schedule.managed_periods)
+    await _call(ha, "number", "set_value", entity_id=_entity(ha, entry, "number", "light_acclim_start"), value=25)
+    await _call(ha, "switch", "turn_on", entity_id=acclim_switch)
+    assert data.light_schedule.acclimation.active is True
+    await _call(ha, "switch", "turn_on", entity_id=auto_switch)
+    assert data.light_schedule.acclimation.active is True
+    assert data.light_schedule.managed_periods == managed
+
+
+async def test_stir_schedule_rejects_more_than_48_points(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """chihiros.set_stir_schedule rejects schedules exceeding the 48-point protocol cap."""
+    proxy.advertise(STIRRER, "DYMIXR-test", ScriptedResponder())
+    entry = await _add_device(ha, STIRRER, stirrer_channel_count=2)
+    points = [{"start": f"{minute // 60:02d}:{minute % 60:02d}", "minutes": 1} for minute in range(0, 98, 2)]
+    with pytest.raises(vol.Invalid):
+        await _call(ha, DOMAIN, "set_stir_schedule", entry_id=entry.entry_id, channel=1, points=points)
+
+
+async def test_add_and_remove_schedule_accept_empty_weekdays_as_everyday(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """add_schedule and remove_schedule treat weekdays: [] as everyday."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYWPRO60-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    await _call(
+        ha,
+        DOMAIN,
+        "add_schedule",
+        entry_id=entry.entry_id,
+        start="09:00",
+        end="17:00",
+        brightness=50,
+        weekdays=[],
+    )
+    assert ble.writes
+    ble.writes.clear()
+    await _call(
+        ha,
+        DOMAIN,
+        "remove_schedule",
+        entry_id=entry.entry_id,
+        start="09:00",
+        end="17:00",
+        weekdays=[],
+    )
+    assert ble.writes
+
+
+async def test_corrupt_stores_load_without_crashing_and_heater_drafts_stay_available(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Corrupt persisted snapshots degrade cleanly and heater drafts stay editable offline."""
+    proxy.advertise(PUMP, "DYTDOS-test", ScriptedResponder())
+    await _pump_store(ha, "daily_totals").async_save(
+        {
+            "totals_ml": ["bad", True, float("nan")],
+            "container_estimated_ul": "oops",
+            "containers": {"channels": [{"size_ml": True, "consumed_ul": "bad"}]},
+        }
+    )
+    await _pump_store(ha, "programming").async_save(
+        {
+            "channels": {"bad": {}, "0": "not-a-dict"},
+            "schedule_started": {"bad": 1, "0": True},
+            "schedule_history": ["bad", [0, 1, 2]],
+        }
+    )
+    pump_entry = await _add_device(ha, PUMP, pump_count=2)
+    assert pump_entry.state.value == "loaded"
+
+    proxy.advertise(HEATER, "DYHET-test", ScriptedResponder())
+    heater_store = Store(ha, 1, f"chihiros_heater_schedule_{HEATER.lower().replace(':', '_')}")
+    await heater_store.async_save(
+        {"scenes": [{"start": "99:99", "end": "00:00", "temperature": "hot"}], "saved_scenes": [{"bad": 1}]}
+    )
+    heater_entry = await _add_device(ha, HEATER)
+    start = _entity(ha, heater_entry, "time", "heater_scene_1_start")
+    temp = _entity(ha, heater_entry, "number", "heater_scene_1_temperature")
+    assert ha.states.get(start).state != "unavailable"
+    assert ha.states.get(temp).state != "unavailable"
+
+
+async def test_frontend_keeps_light_kind_when_light_entity_disabled(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Disabling a lamp's light entity does not turn its card into an unsupported device."""
+    from custom_components.chihiros import frontend
+
+    proxy.advertise(LIGHT, "DYNC2N-test", ScriptedResponder())
+    entry = await _add_device(ha, LIGHT)
+    light_entity_id = _entity(ha, entry, "light", "white")
+    registry = er.async_get(ha)
+    device_id = registry.async_get(light_entity_id).device_id
+    registry.async_update_entity(light_entity_id, disabled_by=er.RegistryEntryDisabler.USER)
+    result = frontend.device_entities(ha, device_id)
+    assert result["kind"] == "light"
+    assert result["lights"] == []

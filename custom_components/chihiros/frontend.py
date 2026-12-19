@@ -77,7 +77,7 @@ class ChihirosCardAsset(HomeAssistantView):
 
     @staticmethod
     async def get(request: web.Request) -> web.FileResponse:
-        """Allow browsers to reuse the bundle after validating its ETag."""
+        """Allow browsers to reuse the bundle after validating its Last-Modified timestamp."""
         return web.FileResponse(CARD_DIR / CARD_FILE, headers={hdrs.CACHE_CONTROL: "no-cache"})
 
 
@@ -88,25 +88,26 @@ async def async_register_card(hass: HomeAssistant) -> None:
         hass.http.register_view(ChihirosCardAsset())
 
 
-def _device_data(hass: HomeAssistant, device_id: str) -> tuple[dr.DeviceEntry, Any] | None:
+def _device_data(hass: HomeAssistant, device_id: str) -> tuple[str, dr.DeviceEntry, Any] | None:
     registry = dr.async_get(hass)
     for entry_id, data in hass.data.get(DOMAIN, {}).items():
         for device in dr.async_entries_for_config_entry(registry, entry_id):
             if device.id == device_id:
-                return device, data
+                return entry_id, device, data
     return None
 
 
-def _kind(data: Any, lights: list[str]) -> str:
-    if isinstance(data, DosingChihirosData):
-        return "pump"
-    if isinstance(data, HeaterChihirosData):
-        return "heater"
-    if isinstance(data, Co2ChihirosData):
-        return "co2"
-    if isinstance(data, StirrerChihirosData):
-        return "stirrer"
-    return "light" if lights else "other"
+_KIND_BY_DATA: tuple[tuple[type[Any], str], ...] = (
+    (DosingChihirosData, "pump"),
+    (HeaterChihirosData, "heater"),
+    (Co2ChihirosData, "co2"),
+    (StirrerChihirosData, "stirrer"),
+    (LedChihirosData, "light"),
+)
+
+
+def _kind(data: Any) -> str:
+    return next((kind for cls, kind in _KIND_BY_DATA if isinstance(data, cls)), "other")
 
 
 def _light_options(data: LedChihirosData) -> dict[str, Any]:
@@ -124,11 +125,9 @@ def _light_options(data: LedChihirosData) -> dict[str, Any]:
     }
 
 
-def _master_pump(hass: HomeAssistant, device: dr.DeviceEntry) -> str | None:
+def _master_pump(hass: HomeAssistant, entry_id: str) -> str | None:
     """Identify the linked pump even if its own integration entry is currently offline."""
-    if device.config_entry_id is None:
-        return None
-    entry = hass.config_entries.async_get_entry(device.config_entry_id)
+    entry = hass.config_entries.async_get_entry(entry_id)
     if entry and entry.domain == DOMAIN:
         return entry.data.get(CONF_MASTER_ADDRESS)
     return None
@@ -143,7 +142,7 @@ def device_entities(hass: HomeAssistant, device_id: str) -> dict[str, Any] | Non
     found = _device_data(hass, device_id)
     if found is None:
         return None
-    device, data = found
+    entry_id, device, data = found
     prefix = f"{data.coordinator.address}_"
     entries = er.async_entries_for_device(er.async_get(hass), device.id, include_disabled_entities=True)
     parts = {
@@ -156,7 +155,7 @@ def device_entities(hass: HomeAssistant, device_id: str) -> dict[str, Any] | Non
         for entry in entries
         if entry.platform == DOMAIN and entry.domain == "light" and entry.disabled_by is None
     )
-    result = {"kind": _kind(data, lights), "name": device.name_by_user or device.name, "parts": parts, "lights": lights}
+    result = {"kind": _kind(data), "name": device.name_by_user or device.name, "parts": parts, "lights": lights}
     if result["kind"] == "light":
         result.update(_light_options(data))
     if result["kind"] == "pump":
@@ -173,7 +172,7 @@ def device_entities(hass: HomeAssistant, device_id: str) -> dict[str, Any] | Non
             for pump_number in range(1, data.containers.pump_count + 1)
         ]
     if result["kind"] == "stirrer":
-        master = _master_pump(hass, device)
+        master = _master_pump(hass, entry_id)
         result["linked"] = bool(master)
         result["master"] = master
         result["channels"] = [

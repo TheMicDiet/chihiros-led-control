@@ -80,20 +80,21 @@ class ChihirosAutoManualSwitch(PassiveBluetoothCoordinatorEntity[ChihirosDataUpd
         """Select manual mode without changing the saved schedule."""
         await self._async_command(MODE_MANUAL)
 
+    def _is_redundant_mode(self, mode: str) -> bool:
+        return self.coordinator.commanded_mode == mode and not self._data.light_schedule.temporary.active
+
     async def _async_command(self, mode: str) -> None:
         try:
             async with self.coordinator.async_mode_command(mode):
+                redundant = self._is_redundant_mode(mode)
                 if mode == MODE_AUTO:
                     controller = self._data.light_schedule.auto_controller or self._device.controller_mode
                     await self._device.enable_auto_mode(dt_util.now(), controller_mode=controller)
                     self._data.light_schedule.auto_controller = controller
                 else:
                     await self._device.set_manual_mode()
-                    if (
-                        self.coordinator.commanded_mode == MODE_MANUAL
-                        and not self._data.light_schedule.temporary.active
-                    ):
-                        return  # A redundant mode selection did not change known channel levels.
+                if redundant:
+                    return  # A redundant mode selection must not clear acclimatization or manual levels.
                 self._data.light_schedule.supersede(self._data)
         except Exception as ex:
             raise HomeAssistantError(f"Failed to switch the schedule of {self._device.name}") from ex

@@ -22,7 +22,7 @@ from .service_utils import (
     resolve_service_device,
 )
 from .stirrer import STIRRER_CHANNEL_MAX, stirrer_client
-from .vendor.chihiros_led_control.protocol.dosing import DosingWorkPoint
+from .vendor.chihiros_led_control.protocol.dosing import DOSING_SCHEDULE_MAX_POINTS, DosingWorkPoint
 from .vendor.chihiros_led_control.protocol.stirrer import (
     stirrer_dosage_for_minutes,
     validate_stirrer_work_points,
@@ -48,7 +48,7 @@ STIR_POINT_SCHEMA = vol.Schema(
 
 _CHANNEL_VALIDATOR = vol.All(vol.Coerce(int), vol.Range(min=1, max=STIRRER_CHANNEL_MAX))
 
-STIRRER_MAX_POINTS = 720
+STIRRER_MAX_POINTS = DOSING_SCHEDULE_MAX_POINTS
 STIR_SCHEDULE_SCHEMA = vol.Schema(
     {
         **DEVICE_SELECTOR_SCHEMA,
@@ -112,7 +112,10 @@ async def _async_set_stir_schedule(hass: HomeAssistant, call: ServiceCall) -> No
     frequency = frequency_from_service_data(call.data)
     active = bool(call.data[ATTR_ACTIVE])
     async with data.dosing_programming.channel_lock(channel):
-        await stirrer_client(data.device).set_stir_schedule(channel, points, frequency=frequency, active=active)
+        try:
+            await stirrer_client(data.device).set_stir_schedule(channel, points, frequency=frequency, active=active)
+        except ValueError as ex:
+            raise HomeAssistantError(str(ex)) from ex
         await data.dosing_programming.async_record(
             channel,
             {

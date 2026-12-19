@@ -23,14 +23,14 @@ keywords = ["chihiros", "bluetooth", "lib"]
 
 requires-python = ">=3.13.2"
 dependencies = [
-    "bleak>=2",
-    "bleak-retry-connector==4.7.1",
+    "bleak>=3.0.2",
+    "bleak-retry-connector>=4.7.1,<5",
 ]
 
 [project.optional-dependencies]
 cli = [
-    "rich==15.0.0",
-    "typer==0.29.5",
+    "rich>=15.0.0,<16",
+    "typer>=0.29.5,<1",
 ]
 
 [dependency-groups]

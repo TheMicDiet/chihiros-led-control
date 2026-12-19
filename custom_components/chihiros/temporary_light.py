@@ -64,8 +64,13 @@ class TemporaryLight:
 
     def load(self, saved: dict[str, Any]) -> None:
         """Load a previously persisted session without commanding the lamp."""
-        snapshot = saved.get("temporary") or {}
-        deadline = dt_util.parse_datetime(snapshot.get("deadline", ""))
+        snapshot = saved.get("temporary")
+        if not isinstance(snapshot, dict):
+            return
+        raw_deadline = snapshot.get("deadline")
+        if not isinstance(raw_deadline, str):
+            return
+        deadline = dt_util.parse_datetime(raw_deadline)
         target = snapshot.get("target")
         if deadline is None or deadline.tzinfo is None or not isinstance(target, dict):
             return

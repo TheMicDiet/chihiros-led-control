@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 from collections.abc import Iterable
 from dataclasses import dataclass, field, fields
 from datetime import datetime, timedelta
@@ -73,10 +74,15 @@ class _ChannelTotals:
 
 
 def _counter_value(value: object, cycles: bool) -> float | int:
+    if isinstance(value, bool):
+        return 0
     try:
-        return round(float(value)) if cycles else float(value)
+        parsed = float(value)
     except (TypeError, ValueError, OverflowError):
         return 0
+    if not math.isfinite(parsed):
+        return 0
+    return round(parsed) if cycles else parsed
 
 
 @dataclass
@@ -103,7 +109,6 @@ class DosingDailyTotals:
             STORAGE_VERSION,
             f"{STORAGE_KEY}_{self.address.lower().replace(':', '_')}",
             atomic_writes=True,
-            serialize_in_event_loop=True,
         )
         self.pump_count = normalize_pump_count(self.pump_count)
         self._date = self._today()
