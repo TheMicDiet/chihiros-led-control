@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 
 import voluptuous as vol
 from homeassistant.core import HomeAssistant, ServiceCall
@@ -21,12 +22,19 @@ SERVICE_SET_CONTAINER_REMAINING = "set_container_remaining"
 ATTR_ML = "ml"
 ATTR_PUMP = "pump"
 
+def _finite_float(value: float) -> float:
+    """Reject NaN and infinite floats before range validation or storage."""
+    if not math.isfinite(value):
+        raise vol.Invalid("Value must be a finite number")
+    return value
+
+
 DOSE_ML_SCHEMA = vol.Schema(
     {
         **DEVICE_SELECTOR_SCHEMA,
         vol.Required(ATTR_PUMP): vol.All(vol.Coerce(int), vol.Range(min=1, max=8)),
         vol.Required(ATTR_ML): vol.All(
-            vol.Coerce(float), vol.Range(min=MANUAL_DOSE_VOLUME_MIN_ML, max=MANUAL_DOSE_VOLUME_MAX_ML)
+            vol.Coerce(float), _finite_float, vol.Range(min=MANUAL_DOSE_VOLUME_MIN_ML, max=MANUAL_DOSE_VOLUME_MAX_ML)
         ),
     }
 )
@@ -43,7 +51,7 @@ SET_CONTAINER_REMAINING_SCHEMA = vol.Schema(
     {
         **DEVICE_SELECTOR_SCHEMA,
         vol.Required(ATTR_PUMP): vol.All(vol.Coerce(float), vol.Range(min=1, max=8), _whole_pump_number),
-        vol.Required(ATTR_ML): vol.All(vol.Coerce(float), vol.Range(min=0, max=CONTAINER_MAX_ML)),
+        vol.Required(ATTR_ML): vol.All(vol.Coerce(float), _finite_float, vol.Range(min=0, max=CONTAINER_MAX_ML)),
     }
 )
 

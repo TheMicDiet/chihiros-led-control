@@ -81,7 +81,7 @@ class ChihirosConfigFlow(ConfigFlow, domain=DOMAIN):
         # confirm step).
         self._entry_title = device.name or discovery_info.name
         self._entry_address = discovery_info.address
-        _LOGGER.debug("async_step_bluetooth - discovered device %s", discovery_info.name)
+        _LOGGER.debug("async_step_bluetooth - discovered device %r", discovery_info.name)
         if needs_device_type(discovery_info.name):
             return await self.async_step_fallback_config()
         if is_dosing_capable(device):
@@ -463,7 +463,7 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
             await async_mirror_pump_to_stirrer(master_data, stirrer_data, channel_count=channel_count)
         except Exception as ex:  # noqa: BLE001 — linking must succeed even if replay does not
             _LOGGER.warning(
-                "Linked %s to %s, but replaying the pump programming failed: %s",
+                "Linked %r to %r, but replaying the pump programming failed: %s",
                 stirrer_data.device.name,
                 master_data.device.name,
                 ex,

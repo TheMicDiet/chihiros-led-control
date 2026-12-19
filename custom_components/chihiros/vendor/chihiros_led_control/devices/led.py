@@ -543,8 +543,12 @@ class ChihirosDevice(BaseChihirosDevice):
         """Replace raw model-unit points using reset, custom mode and paced writes."""
         if not points:
             raise ValueError("Auto curve must contain at least one point")
+        channel_counts: dict[int, int] = {}
         for channel, minutes, level in points:
             self._validate_auto_point(channel, minutes, level)
+            channel_counts[channel] = channel_counts.get(channel, 0) + 1
+            if channel_counts[channel] > 1440:
+                raise ValueError(f"Auto curve channel {channel} supports at most 1440 points")
         commands_to_send = [
             bytes(
                 commands.create_auto_point_command(

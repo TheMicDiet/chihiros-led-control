@@ -68,11 +68,16 @@ SET_SCHEDULE_SCHEMA = vol.Schema(
     {**DEVICE_SELECTOR_SCHEMA, vol.Required(ATTR_PERIODS): vol.All(list, [vol.Schema(SCHEDULE_PERIOD_SCHEMA)])}
 )
 # Auto-curve points are per-channel [minutes, level] pairs; minutes are since midnight.
+AUTO_CURVE_MAX_POINTS_PER_CHANNEL = 1440
 AUTO_CURVE_POINT_SCHEMA = vol.All([vol.Coerce(int)], vol.Length(min=2, max=2))
 SET_AUTO_CURVE_SCHEMA = vol.Schema(
     {
         **DEVICE_SELECTOR_SCHEMA,
-        vol.Required(ATTR_CURVE): {vol.Coerce(int): vol.All(list, [AUTO_CURVE_POINT_SCHEMA])},
+        vol.Required(ATTR_CURVE): {
+            vol.Coerce(int): vol.All(
+                list, vol.Length(min=1, max=AUTO_CURVE_MAX_POINTS_PER_CHANNEL), [AUTO_CURVE_POINT_SCHEMA]
+            )
+        },
     }
 )
 
@@ -353,12 +358,22 @@ def _validate_curve_channels(chihiros_data: ChihirosData, curve: dict[int, list[
     return channel_count
 
 
-def _validate_curve_channel_points(chihiros_data: ChihirosData, channel: int, points: list[list[int]]) -> None:
-    """Validate minutes and percentage levels (not raw model units)."""
+def _validate_curve_point_count(chihiros_data: ChihirosData, channel: int, points: list[list[int]]) -> None:
+    """Reject empty or oversized per-channel auto-curve point lists."""
     if not points:
         raise HomeAssistantError(
             f"Auto curve channel {channel} for {chihiros_data.device.name} must contain at least one point"
         )
+    if len(points) > AUTO_CURVE_MAX_POINTS_PER_CHANNEL:
+        raise HomeAssistantError(
+            f"Auto curve channel {channel} for {chihiros_data.device.name} supports at most "
+            f"{AUTO_CURVE_MAX_POINTS_PER_CHANNEL} points"
+        )
+
+
+def _validate_curve_channel_points(chihiros_data: ChihirosData, channel: int, points: list[list[int]]) -> None:
+    """Validate minutes and percentage levels (not raw model units)."""
+    _validate_curve_point_count(chihiros_data, channel, points)
     for minutes, level in points:
         if not 0 <= minutes <= AUTO_POINT_MAX_MINUTES:
             raise HomeAssistantError(

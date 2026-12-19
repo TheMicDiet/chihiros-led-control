@@ -184,6 +184,9 @@ def validate_dydose_schedule(mode: DosingMode, points: Sequence[DosingWorkPoint]
         raise ValueError("DYDOSE schedules require distinct dose minutes")
 
 
+DOSING_SCHEDULE_MAX_POINTS = 48
+
+
 def create_dosing_schedule_command(
     msg_id: tuple[int, int],
     channel: int,
@@ -200,6 +203,8 @@ def create_dosing_schedule_command(
     _validate_dosing_channel(channel)
     if not points:
         raise ValueError("At least one work point is required")
+    if len(points) > DOSING_SCHEDULE_MAX_POINTS:
+        raise ValueError(f"At most {DOSING_SCHEDULE_MAX_POINTS} work points are supported per channel")
     if mode in (DosingMode.SINGLE, DosingMode.AUTO):
         return [
             create_command_encoding(165, 21, msg_id, [channel, int(mode), *_single_volume_record(point)])
@@ -394,6 +399,7 @@ __all__ = [
     "MANUAL_DOSE_VOLUME_MIN_ML",
     "MANUAL_DOSE_VOLUME_MAX_ML",
     "DOSING_SCHEDULE_MAX_PAYLOAD",
+    "DOSING_SCHEDULE_MAX_POINTS",
     "DosingMode",
     "DosingWorkPoint",
     "split_dose_volume_ml",

@@ -12,6 +12,7 @@ import typer
 from bleak import BleakScanner
 from bleak.backends.device import BLEDevice
 from rich import print
+from rich.markup import escape
 from rich.table import Table
 from typing_extensions import Annotated
 
@@ -223,6 +224,12 @@ def _parse_work_points(points: list[str], dosing_mode: DosingMode) -> list[Dosin
     return [parse_point(point) for point in points]
 
 
+def _safe_terminal_name(value: str | None) -> str:
+    """Strip control characters and escape Rich markup in peer-supplied BLE names."""
+    cleaned = "".join(ch for ch in (value or "") if ch.isprintable())
+    return escape(cleaned)
+
+
 @app.command()
 def list_devices(timeout: Annotated[int, typer.Option()] = 5) -> None:
     """List all bluetooth devices."""
@@ -231,7 +238,7 @@ def list_devices(timeout: Annotated[int, typer.Option()] = 5) -> None:
     for device in discovered_devices:
         model = detect_model(device.name)
         model_name = "???" if model.fallback else model.name
-        table.add_row(device.name, device.address, model_name)
+        table.add_row(_safe_terminal_name(device.name), device.address, model_name)
     print("Discovered the following devices:")
     print(table)
 
@@ -510,7 +517,7 @@ def dosing_totals(device_address: str) -> None:
         table = Table("Channel", "Total (mL)")
         for channel, micro_liters in enumerate(notification.total_dosed_ul, start=1):
             table.add_row(str(channel), f"{micro_liters / 1000:.1f}")
-        print(f"Lifetime dosed volumes for {dev.name}:")
+        print(f"Lifetime dosed volumes for {_safe_terminal_name(dev.name)}:")
         print(table)
 
     _run_dosing_func(device_address, command)
@@ -528,7 +535,7 @@ def dosing_today(device_address: str) -> None:
         table = Table("Channel", "Today (mL)")
         for channel, micro_liters in enumerate(notification.dose_use_in_day_ul, start=1):
             table.add_row(str(channel), f"{micro_liters / 1000:.1f}")
-        print(f"Volumes dosed today for {dev.name}:")
+        print(f"Volumes dosed today for {_safe_terminal_name(dev.name)}:")
         print(table)
 
     _run_dosing_func(device_address, command)
@@ -745,7 +752,7 @@ def heater_status(device_address: str) -> None:
         table.add_row("Runtime", f"{status.work_time_hours} h" if status is not None else "unknown")
         alarms = dev.heater_alarms
         table.add_row("Alarms", ", ".join(alarms) if alarms else ("none" if status is not None else "unknown"))
-        print(f"Status for {dev.name}:")
+        print(f"Status for {_safe_terminal_name(dev.name)}:")
         print(table)
 
     _run_heater_func(device_address, command)
