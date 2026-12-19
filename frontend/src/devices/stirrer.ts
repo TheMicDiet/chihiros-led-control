@@ -45,7 +45,7 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
       const min = speedObj?.attributes.min ?? 1;
       const max = speedObj?.attributes.max ?? 100;
       return html`${view.switchControl(t.channel(ch.channel), ch.entities.switch, status)}
-        <div class="lightrow">
+        <div class=${state === 'off' ? 'lightrow muted' : 'lightrow'}>
           <label for=${`${id}-speed`}>${label}</label>
           ${speedObj && speed !== null ? html`<input id=${`${id}-speed`} type="range"
             min=${min} max=${max} style=${`--level:${100 * (speed - min) / (max - min)}%`}

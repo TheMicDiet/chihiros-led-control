@@ -143,6 +143,7 @@ export const styles = css`
     --track: linear-gradient(to right, var(--fill) var(--level), var(--divider-color) var(--level));
     appearance: none; margin: 0; padding: 0; border: 0; background: transparent; cursor: pointer;
   }
+  .lightrow.muted input[type=range] { --tone: color-mix(in srgb, var(--secondary-text-color) 65%, var(--divider-color)); }
   input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: 4px; background: var(--track); }
   input[type=range]::-moz-range-track { height: 6px; border-radius: 4px; background: var(--track); }
   input[type=range]::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -5px;
