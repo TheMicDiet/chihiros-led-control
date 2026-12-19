@@ -177,6 +177,7 @@ class LightScheduleStore:
     async def async_flush(self) -> None:
         """Persist pending edits before unload."""
         if self._dirty:
+            self._dirty = False
             await self._store.async_save(self._storage_data())
 
 

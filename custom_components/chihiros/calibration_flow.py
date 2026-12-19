@@ -21,6 +21,7 @@ step is local-only (no wire frame) and has no HA equivalent.
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any
 
 import voluptuous as vol
@@ -109,12 +110,22 @@ def _pump_schema(pump_count: int) -> vol.Schema:
     return vol.Schema({vol.Required(ATTR_PUMP): vol.In(options)})
 
 
+def _finite_float(value: Any) -> float:
+    """Reject NaN and infinite values before range validation."""
+    if isinstance(value, bool):
+        raise vol.Invalid("Expected a number")
+    result = float(value)
+    if not math.isfinite(result):
+        raise vol.Invalid("Expected a finite number")
+    return result
+
+
 def _measure_schema() -> vol.Schema:
     """Return the measured-volume schema (the app asks for the nearest 0.05 mL)."""
     return vol.Schema(
         {
             vol.Required(ATTR_VOLUME_ML): vol.All(
-                vol.Coerce(float), vol.Range(min=MIN_MEASURED_VOLUME, max=MAX_MEASURED_VOLUME)
+                _finite_float, vol.Range(min=MIN_MEASURED_VOLUME, max=MAX_MEASURED_VOLUME)
             )
         }
     )

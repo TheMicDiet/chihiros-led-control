@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from bleak.backends.device import BLEDevice
 from bleak_retry_connector import BleakError
-from click import unstyle
 from dosing_frames import dydose_daily_frame
 from typer.testing import CliRunner
 
@@ -25,6 +26,12 @@ from chihiros_led_control.testing import ScriptedTransport
 pytestmark = pytest.mark.component
 RUNNER = CliRunner()
 ADDRESS = "AA:BB:CC:DD:EE:FF"
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def unstyle(text: str) -> str:
+    """Strip ANSI escape codes from CLI output."""
+    return _ANSI_RE.sub("", text)
 
 
 class BluetoothPeripheral:
@@ -235,3 +242,26 @@ def test_cli_surfaces_failed_dose_without_repeating_it() -> None:
     assert [frame[6:-1].hex(" ") for frame in peripheral.ble.writes if frame[5] == 27] == ["00 00 02 00 19"]
     assert peripheral.ble.connections == 1
     assert not peripheral.ble.is_connected
+
+
+def test_co2_schedule_rejects_overlapping_windows_before_connecting() -> None:
+    """Overlapping CO2 windows fail locally without opening BLE."""
+    peripheral = BluetoothPeripheral("DYPCO2-test")
+    result = RUNNER.invoke(
+        app,
+        ["co2", "schedule", ADDRESS, "08:00", "10:00", "09:00", "11:00"],
+        obj=peripheral.access,
+    )
+    assert result.exit_code == 2
+    assert "overlap" in unstyle(result.output)
+    assert peripheral.ble.connections == 0
+    assert peripheral.ble.writes == []
+
+
+def test_cli_strips_control_sequences_from_wrong_family_error() -> None:
+    """ANSI escape sequences in advertised names are sanitized in BadParameter errors."""
+    peripheral = BluetoothPeripheral("DYMIXR\x1b[31m-evil")
+    result = RUNNER.invoke(app, ["dosing", "dose", ADDRESS, "1", "2.5"], obj=peripheral.access)
+    assert result.exit_code == 2
+    assert "DYMIXR?[31m-evil" in unstyle(result.output)  # the escape byte itself was replaced
+    assert "not a dosing pump" in unstyle(result.output)

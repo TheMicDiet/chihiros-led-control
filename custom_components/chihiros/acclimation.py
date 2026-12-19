@@ -21,6 +21,18 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
+def _is_valid_snapshot(started: object, start_percent: object, days: object) -> bool:
+    if not isinstance(started, str):
+        return False
+    try:
+        date.fromisoformat(started)
+    except ValueError:
+        return False
+    if isinstance(start_percent, bool) or not isinstance(start_percent, int) or not 0 <= start_percent <= 100:
+        return False
+    return not isinstance(days, bool) and isinstance(days, int) and days > 0
+
+
 def _scale_periods(periods: list[dict[str, Any]], percent: int) -> list[dict[str, Any]]:
     """Scale percentages from the original schedule, never from a previous step."""
     if percent == 100:
@@ -74,12 +86,21 @@ class Acclimation:
 
     def load(self, saved: dict[str, Any]) -> None:
         """Restore our snapshot without issuing device commands."""
-        snapshot = saved.get("acclimation") or {}
-        self._started = snapshot.get("started")
-        self._start_percent = snapshot.get("start_percent", 0)
-        self._days = snapshot.get("days", 0)
-        self._percent = snapshot.get("percent")
-        self._error = snapshot.get("error")
+        snapshot = saved.get("acclimation")
+        if not isinstance(snapshot, dict):
+            return
+        started = snapshot.get("started")
+        start_percent = snapshot.get("start_percent")
+        days = snapshot.get("days")
+        if not _is_valid_snapshot(started, start_percent, days):
+            return
+        self._started = started
+        self._start_percent = start_percent
+        self._days = days
+        percent = snapshot.get("percent")
+        self._percent = percent if isinstance(percent, int) and not isinstance(percent, bool) else None
+        error = snapshot.get("error")
+        self._error = error if isinstance(error, str) else None
 
     def dump(self) -> dict[str, Any]:
         """Keep progress separate from the managed baseline and write history."""
@@ -167,6 +188,9 @@ class Acclimation:
 
     async def _write_step(self, data: LedChihirosData, percent: int) -> None:
         store = data.light_schedule
+        if not store.managed_periods:
+            self.cancel()
+            raise HomeAssistantError("Acclimation requires an accepted full light schedule")
         periods = _scale_periods(store.managed_periods, percent)
         try:
             if self._error or periods != store.last_sent.attributes["periods"]:

@@ -144,11 +144,13 @@ class _Container:
         if not isinstance(data, dict):
             return cls()
         # Fold the former split-store estimate into consumption once on upgrade.
-        baseline = float(data.get("estimate_baseline_ul") or 0)
+        baseline = _float_or_none(data.get("estimate_baseline_ul")) or 0.0
+        consumed = _float_or_none(data.get("consumed_ul")) or 0.0
+        extra = max(0.0, estimated_ul - baseline)
         return cls(
             size_ml=_float_or_none(data.get("size_ml")),
             filled_ml=_float_or_none(data.get("filled_ml")),
-            consumed_ul=float(data.get("consumed_ul") or 0) + max(0, estimated_ul - baseline),
+            consumed_ul=consumed + extra,
             last_counter_ul=_int_or_none(data.get("last_counter_ul")),
             refilled=data.get("refilled") if isinstance(data.get("refilled"), str) else None,
             liquid=data.get("liquid") if isinstance(data.get("liquid"), str) else None,
@@ -156,11 +158,16 @@ class _Container:
 
 
 def _float_or_none(value: object) -> float | None:
-    return float(value) if isinstance(value, int | float) else None
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int | float) and math.isfinite(value):
+        return float(value)
+    return None
 
 
 def _int_or_none(value: object) -> int | None:
-    return int(value) if isinstance(value, int | float) else None
+    number = _float_or_none(value)
+    return int(number) if number is not None else None
 
 
 @dataclass
@@ -225,9 +232,10 @@ class DosingContainerTracker:
         drafts = stored.get("drafts", channels)
         # A smaller configured count hides channels, but must not delete their records.
         if isinstance(channels, list):
-            estimates = totals.get("container_estimated_ul", [])
+            raw_estimates = totals.get("container_estimated_ul")
+            estimates = raw_estimates if isinstance(raw_estimates, list) else []
             self._containers[: len(channels)] = [
-                _Container.from_dict(channel, estimates[i] if i < len(estimates) else 0)
+                _Container.from_dict(channel, (_float_or_none(estimates[i]) or 0.0) if i < len(estimates) else 0.0)
                 for i, channel in enumerate(channels)
             ]
         if isinstance(drafts, list):
@@ -342,11 +350,18 @@ class DosingContainerTracker:
     def days_left(self, pump_idx: int, planned_daily_ml: float | None = None) -> float | None:
         """Estimate the days left from the planned daily use, else the average use since the last refill."""
         remaining = self.remaining_ml(pump_idx)
-        if remaining is not None and planned_daily_ml:
+        if remaining is None:
+            return None
+        if remaining <= 0:
+            return 0.0
+        if planned_daily_ml:
             return round(remaining / planned_daily_ml, 1)
+        return self._observed_days_left(pump_idx, remaining)
+
+    def _observed_days_left(self, pump_idx: int, remaining: float) -> float | None:
         refilled = self.refilled(pump_idx)
         consumed_ul = self._containers[pump_idx].consumed_ul
-        if remaining is None or refilled is None or consumed_ul <= 0:
+        if refilled is None or consumed_ul <= 0:
             return None
         elapsed = dt_util.utcnow() - refilled
         if elapsed < MIN_RATE_PERIOD:
@@ -392,7 +407,7 @@ class ChihirosContainerSizeNumber(ChihirosContainerEntity, NumberEntity):
     _attr_native_max_value = CONTAINER_MAX_ML
     _attr_native_step = 1
     _attr_native_unit_of_measurement = UnitOfVolume.MILLILITERS
-    _attr_device_class = NumberDeviceClass.VOLUME
+    _attr_device_class = NumberDeviceClass.VOLUME_STORAGE
     _attr_icon = "mdi:bottle-tonic-outline"
     _attr_entity_category = EntityCategory.CONFIG
 

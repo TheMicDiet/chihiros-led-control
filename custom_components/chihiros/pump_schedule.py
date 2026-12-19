@@ -36,6 +36,7 @@ from .container import (
     PumpScheduleConfig,
     PumpScheduleDraft,
 )
+from .dose_history import effective_monday_first_frequency
 from .dosing import serialize_points
 from .master_slave_services import SERVICE_SET_CHANNEL_ACTIVE, async_apply_dosing_draft, build_work_points
 from .pump_weekdays import PUMP_DAY_OPTIONS
@@ -109,12 +110,20 @@ _DAYS_BY_FREQUENCY = {
 }
 
 
-def _seed_draft(draft: PumpScheduleDraft, record: dict[str, Any]) -> None:
+def _needs_monday_first_migration(record: dict[str, Any], legacy_pump: bool) -> bool:
+    return (
+        legacy_pump
+        and record.get("frequency_sunday_first") is True
+        and record.get("monday_first_settings_written") is not True
+    )
+
+
+def _seed_draft(draft: PumpScheduleDraft, record: dict[str, Any], *, legacy_pump: bool = False) -> None:
     """Import representable accepted programs without dropping service-only data."""
     draft.initialized = True
     mode = record.get("mode")
     points = record.get("points", [])
-    days = _DAYS_BY_FREQUENCY.get(record.get("frequency"))
+    days = _DAYS_BY_FREQUENCY.get(effective_monday_first_frequency(record, legacy_pump))
     if mode not in PUMP_SCHEDULE_TYPES or not points or days is None or record.get("dose_per_day_ml") is None:
         draft.unsupported = True
         return
@@ -164,11 +173,15 @@ class _PumpScheduleEntity(ChihirosContainerEntity):
         return self._draft.schedule
 
     @property
+    def _legacy_pump(self) -> bool:
+        return self._data.dosing_programming.history.legacy_pump
+
+    @property
     def _draft(self) -> PumpScheduleDraft:
         draft = self._tracker.draft(self._pump_idx)
         record = self._record()
         if not draft.initialized and record.get("mode"):
-            _seed_draft(draft, record)
+            _seed_draft(draft, record, legacy_pump=self._legacy_pump)
             self._tracker.async_update_channel(self._pump_idx)
         return draft
 
@@ -189,7 +202,9 @@ class _PumpScheduleEntity(ChihirosContainerEntity):
         self._async_changed()
 
 
-def _draft_dirty(draft: PumpScheduleDraft, record: dict[str, Any]) -> bool:
+def _draft_dirty(draft: PumpScheduleDraft, record: dict[str, Any], *, legacy_pump: bool = False) -> bool:
+    if _needs_monday_first_migration(record, legacy_pump):
+        return True
     if draft.unsupported:
         return False
     if not record.get("mode"):
@@ -203,7 +218,7 @@ def _draft_dirty(draft: PumpScheduleDraft, record: dict[str, Any]) -> bool:
     return (
         built["mode"] != record.get("mode")
         or built["daily_ml"] != record.get("dose_per_day_ml")
-        or frequency_from_service_data(built) != record.get("frequency")
+        or frequency_from_service_data(built) != effective_monday_first_frequency(record, legacy_pump)
         or sorted(points, key=order) != sorted(record.get("points", []), key=order)
     )
 
@@ -222,6 +237,8 @@ def _schedule_cache_key(draft: PumpScheduleDraft, record: dict[str, Any]) -> tup
         tuple(map(tuple, config.windows)),
         record.get("mode"),
         record.get("frequency"),
+        record.get("frequency_sunday_first"),
+        record.get("monday_first_settings_written"),
         record.get("dose_per_day_ml"),
         tuple(tuple(point.items()) for point in record.get("points", ())),
     )
@@ -247,21 +264,22 @@ class ChihirosPumpScheduleSwitch(_PumpScheduleEntity, SwitchEntity):
         draft = self._tracker.draft(self._pump_idx)
         key = _schedule_cache_key(draft, record)
         if getattr(self, "_schedule_key", None) != key:
+            legacy_pump = self._legacy_pump
             accepted = PumpScheduleDraft()
             if record.get("mode"):
-                _seed_draft(accepted, record)
+                _seed_draft(accepted, record, legacy_pump=legacy_pump)
             current = draft if draft.initialized else accepted
             saved = None
             if record.get("mode"):
                 saved = {
                     "type": record["mode"],
-                    "days": _DAYS_BY_FREQUENCY.get(record.get("frequency")),
+                    "days": _DAYS_BY_FREQUENCY.get(effective_monday_first_frequency(record, legacy_pump)),
                     "daily_ml": record.get("dose_per_day_ml"),
                     "points": [point.copy() for point in record.get("points", [])],
                 }
             self._schedule_attributes = {
                 "schedule_type": record.get("mode"),
-                "schedule_dirty": _draft_dirty(current, record),
+                "schedule_dirty": _draft_dirty(current, record, legacy_pump=legacy_pump),
                 "schedule_editable": not accepted.unsupported,
                 "saved_schedule": saved,
             }

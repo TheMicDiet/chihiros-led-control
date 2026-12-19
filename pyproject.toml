@@ -1,8 +1,8 @@
 [build-system]
 requires = [
-    "setuptools==78.1.1",
-    "setuptools_scm[toml]==8.2.0",
-    "wheel==0.46.2",
+    "setuptools==84.2.1",
+    "setuptools_scm[toml]==10.3.4",
+    "wheel==0.48.0",
 ]
 build-backend = "setuptools.build_meta"
 
@@ -23,42 +23,41 @@ keywords = ["chihiros", "bluetooth", "lib"]
 
 requires-python = ">=3.13.2"
 dependencies = [
-    "bleak>=2",
-    "bleak-retry-connector==4.6.1",
+    "bleak>=3.0.2",
+    "bleak-retry-connector>=4.7.1,<5",
 ]
 
 [project.optional-dependencies]
 cli = [
-    "click<8.2",
-    "rich==13.9.4",
-    "typer==0.15.2",
+    "rich>=15.0.0,<16",
+    "typer>=0.29.5,<1",
 ]
 
 [dependency-groups]
 test = [
-    "click<8.2",
-    "pytest==9.0.0",
+    "pytest==9.2.0",
     "pytest-asyncio",
-    "pytest-cov==7.0.0",
-    "rich==13.9.4",
-    "typer==0.15.2",
+    "pytest-cov==7.1.0",
+    "rich==15.0.0",
+    "typer==0.29.5",
 ]
 dev = [
     {include-group = "ha-test"},
     {include-group = "lint"},
 ]
 lint = [
-    "doc8==1.1.1",
-    "pre-commit==3.7.1",
-    "ruff==0.15.16",
+    "doc8==2.0.0",
+    "pre-commit==4.7.0",
+    "ruff==0.17.8",
 ]
 ha-test = [
     {include-group = "test"},
-    "aiousbwatcher",
-    "habluetooth",
-    "homeassistant==2025.12.1",
-    "pyserial",
-    "serialx[esphome]",
+    "aiohasupervisor; python_full_version >= '3.14.2'",
+    "aiousbwatcher; python_full_version >= '3.14.2'",
+    "habluetooth; python_full_version >= '3.14.2'",
+    "homeassistant==2026.12.2; python_full_version >= '3.14.2'",
+    "pyserial; python_full_version >= '3.14.2'",
+    "serialx[esphome]; python_full_version >= '3.14.2'",
 ]
 
 [project.urls]

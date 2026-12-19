@@ -474,3 +474,22 @@ async def test_co2_clock_is_created_after_connection_and_on_retry(schedule: bool
         assert transport.connections == 2
     finally:
         await controller.disconnect()
+
+
+@pytest.mark.unit
+def test_co2_controller_exported_from_top_level_package() -> None:
+    """Library users can import ChihirosCo2Controller from chihiros_led_control."""
+    from chihiros_led_control import ChihirosCo2Controller as Exported
+
+    assert Exported is ChihirosCo2Controller
+
+
+@pytest.mark.component
+async def test_co2_replace_schedule_validates_disabled_windows() -> None:
+    """Invalid or excessive disabled windows fail locally before connecting."""
+    transport = ScriptedTransport(name="DYPCO2-test", realtime=False)
+    controller = ChihirosCo2Controller(ScriptedBLEDevice(transport.name, transport.address), transport=transport)
+    with pytest.raises(ValueError, match="before End"):
+        await controller.replace_schedule((), disabled=[(datetime.time(21, 0), datetime.time(6, 0))])
+    assert transport.connections == 0
+    assert transport.writes == []

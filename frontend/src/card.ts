@@ -812,11 +812,13 @@ declare global {
 
 if (!customElements.get("chihiros-card")) {
   customElements.define("chihiros-card", ChihirosCard);
-  customElements.define("chihiros-pump-card", class extends ChihirosCard {});
   (window.customCards ??= []).push({
     type: "chihiros-card",
     name: "Chihiros",
     description: "Dosing pump, lamp, heater, CO2 controller or stirrer: levels, schedules and settings in one card.",
     documentationURL: "https://github.com/TheMicDiet/chihiros-led-control",
   });
+}
+if (!customElements.get("chihiros-pump-card")) {
+  customElements.define("chihiros-pump-card", class extends ChihirosCard {});
 }

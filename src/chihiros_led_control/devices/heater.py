@@ -67,8 +67,6 @@ class ChihirosHeater(BaseChihirosDevice):
         if isinstance(parsed, HeaterTemperatureNotification):
             self.last_heater_temperature_notification = parsed
         elif isinstance(parsed, HeaterPowerNotification):
-            if not 0 <= parsed.power_watts <= commands.HEATER_MAX_POWER_WATTS:
-                return
             self.last_heater_power_notification = parsed
             self._power_watts = parsed.power_watts
             self._power_notification_sequence += 1

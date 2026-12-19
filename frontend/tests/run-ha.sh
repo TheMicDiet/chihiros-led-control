@@ -5,7 +5,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 config=$(mktemp -d "${TMPDIR:-/tmp}/chihiros-ha-e2e.XXXXXXXX")
 container="chihiros-card-e2e-$$"
 port=${HA_PORT:-8125}
-image=${HA_IMAGE:-ghcr.io/home-assistant/home-assistant:2026.6.3}
+image=${HA_IMAGE:-ghcr.io/home-assistant/home-assistant:2026.12.2}
 cleanup() {
   if [[ ${KEEP_HA:-0} == 1 ]]; then
     echo "Home Assistant retained: container=$container config=$config port=$port"

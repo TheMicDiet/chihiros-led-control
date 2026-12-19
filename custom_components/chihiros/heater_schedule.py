@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import math
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -63,6 +64,45 @@ def heater_schedule_store(hass: HomeAssistant, address: str) -> Store[dict[str, 
     return Store(hass, STORAGE_VERSION, f"{STORAGE_KEY}_{address.lower().replace(':', '_')}")
 
 
+def _load_scene_draft(item: object) -> _Scene | None:
+    if not isinstance(item, dict):
+        return None
+    start = str(item.get("start", "00:00"))
+    end = str(item.get("end", "00:00"))
+    raw_temp = item.get("temperature", SCENE_DEFAULT_TEMPERATURE_C)
+    if isinstance(raw_temp, bool):
+        return None
+    try:
+        datetime.time.fromisoformat(start)
+        datetime.time.fromisoformat(end)
+        temperature = float(raw_temp)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(temperature):
+        return None
+    return _Scene(start, end, temperature)
+
+
+def _load_saved_scenes(raw: object) -> tuple[HeaterScene, ...] | None:
+    if not isinstance(raw, list):
+        return None
+    scenes: list[HeaterScene] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            return None
+        try:
+            scenes.append(
+                HeaterScene(
+                    datetime.time.fromisoformat(item["start"]),
+                    datetime.time.fromisoformat(item["end"]),
+                    float(item["temperature_c"]),
+                )
+            )
+        except (KeyError, TypeError, ValueError):
+            return None
+    return tuple(scenes)
+
+
 class HeaterScheduleStore:
     """Load and save one heater's schedule."""
 
@@ -74,24 +114,16 @@ class HeaterScheduleStore:
 
     async def async_load(self) -> None:
         """Load known scenes, ignoring anything else."""
-        data = await self._store.async_load() or {}
-        for index, item in enumerate(data.get("scenes", [])[:HEATER_MAX_SCENES]):
-            if isinstance(item, dict):
-                self.schedule.scenes[index] = _Scene(
-                    str(item.get("start", "00:00")),
-                    str(item.get("end", "00:00")),
-                    float(item.get("temperature", SCENE_DEFAULT_TEMPERATURE_C)),
-                )
-        saved = data.get("saved_scenes")
-        if saved is not None:
-            self.saved_scenes = tuple(
-                HeaterScene(
-                    datetime.time.fromisoformat(item["start"]),
-                    datetime.time.fromisoformat(item["end"]),
-                    item["temperature_c"],
-                )
-                for item in saved
-            )
+        data = await self._store.async_load()
+        if not isinstance(data, dict):
+            return
+        raw_scenes = data.get("scenes", [])
+        if isinstance(raw_scenes, list):
+            for index, item in enumerate(raw_scenes[:HEATER_MAX_SCENES]):
+                scene = _load_scene_draft(item)
+                if scene is not None:
+                    self.schedule.scenes[index] = scene
+        self.saved_scenes = _load_saved_scenes(data.get("saved_scenes"))
 
     def saved_program(self) -> list[dict[str, str | float]] | None:
         """Serialize the last daily program sent by HA, distinct from device readback."""
@@ -181,7 +213,8 @@ class ChihirosHeaterScheduleSaveButton(_HeaterScheduleEntity, ButtonEntity):
         """Expose the last program sent separately from the editable draft."""
         return {
             "saved_heater_schedule": self._store.saved_program(),
-            "schedule_dirty": self._store.schedule.to_device() != (self._store.saved_scenes or ()),
+            "schedule_dirty": self._store.saved_scenes is None
+            or self._store.schedule.to_device() != self._store.saved_scenes,
         }
 
     async def async_press(self) -> None:
@@ -218,6 +251,11 @@ class ChihirosHeaterSceneTime(_HeaterScheduleEntity, TimeEntity):
         self._attr_icon = "mdi:clock-start" if is_start else "mdi:clock-end"
 
     @property
+    def available(self) -> bool:
+        """Keep draft times editable while Bluetooth is disconnected."""
+        return True
+
+    @property
     def native_value(self) -> datetime.time:
         """Return the scene time."""
         return datetime.time.fromisoformat(getattr(self._store.schedule.scenes[self._index], self._field))
@@ -252,6 +290,11 @@ class ChihirosHeaterSceneTemperature(_HeaterScheduleEntity, NumberEntity):
         )
         self._attr_translation_placeholders = {"scene": str(index + 1)}
         self._index = index
+
+    @property
+    def available(self) -> bool:
+        """Keep draft temperatures editable while Bluetooth is disconnected."""
+        return True
 
     @property
     def native_value(self) -> float:

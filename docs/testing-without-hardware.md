@@ -59,7 +59,9 @@ setup; see [home-assistant-docker.md](home-assistant-docker.md)).
 
 The roster currently covers:
 
-- `DYDOSE` dosing pump (2/4/8 channels, manual doses, lifetime/daily counters)
+- `DYDOSE` legacy dosing pump (2/4 channels, manual doses, lifetime/daily counters)
+- `DYTDOS` dosing pump (2/4/8 channels, manual doses, lifetime/daily counters)
+- `DYCO2`, `DYPCO2`, and `DYAPRCO2` CO₂ controllers (multi-window daily schedules)
 - `DYVVD3` WRGB VIVID III (fan manual speed, temperature auto mode, start/stop
   temperature numbers, RPM/temperature sensors)
 - `DYNW60` WRGB II, `DYWPRO60` WRGB II Pro, `DYNA2` A II
@@ -100,6 +102,7 @@ import asyncio
 from chihiros_led_control import ChihirosDevice
 from chihiros_led_control.models import DeviceModel, LedSpec, WHITE_CHANNELS
 from chihiros_led_control.testing import ScriptedBLEDevice, ScriptedTransport
+
 
 async def run() -> None:
     transport = ScriptedTransport()

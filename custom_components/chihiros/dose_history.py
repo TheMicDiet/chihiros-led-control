@@ -22,6 +22,54 @@ class DosingSchedulePeriod(NamedTuple):
     record: dict[str, Any]
 
 
+def effective_monday_first_frequency(record: dict[str, Any], legacy_pump: bool) -> int | None:
+    """Return a record's weekday mask in Monday-first bit order."""
+    frequency = record.get("frequency")
+    if frequency is None:
+        return None
+    if (
+        legacy_pump
+        and record.get("frequency_sunday_first") is True
+        and record.get("monday_first_settings_written") is not True
+    ):
+        return ((frequency << 1) & 0x7E) | ((frequency >> 6) & 0x01)
+    return frequency
+
+
+def _parse_channel_key(key: object) -> int | None:
+    try:
+        return int(key)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
+def _is_number(value: object) -> bool:
+    return not isinstance(value, bool) and isinstance(value, int | float)
+
+
+def _load_closed_period(item: object, cutoff: float) -> DosingSchedulePeriod | None:
+    if not isinstance(item, list | tuple) or len(item) != 4:
+        return None
+    channel, start, end, record = item
+    valid_channel = not isinstance(channel, bool) and isinstance(channel, int)
+    if not (valid_channel and _is_number(start) and _is_number(end) and isinstance(record, dict)):
+        return None
+    if end <= cutoff:
+        return None
+    return DosingSchedulePeriod(channel, float(start), float(end), record)
+
+
+def _load_started(raw: object) -> dict[int, float]:
+    if not isinstance(raw, dict):
+        return {}
+    started: dict[int, float] = {}
+    for key, at in raw.items():
+        channel = _parse_channel_key(key)
+        if channel is not None and not isinstance(at, bool) and isinstance(at, int | float):
+            started[channel] = float(at)
+    return started
+
+
 def _program_key(record: dict[str, Any]) -> tuple[Any, ...]:
     if not record.get("active") or not record.get("mode") or not record.get("frequency"):
         return ()
@@ -58,19 +106,34 @@ class DoseHistory:
         """Restore programs and report whether undated records need saving."""
         now = dt_util.utcnow().timestamp()
         cutoff = now - MAX_DOSE_CATCH_UP.total_seconds()
-        self._closed = [DosingSchedulePeriod(*p) for p in stored.get("schedule_history", []) if p[2] > cutoff]
-        self._started = {int(channel): at for channel, at in stored.get("schedule_started", {}).items()}
+        raw_history = stored.get("schedule_history", [])
+        self._closed = (
+            [period for item in raw_history if (period := _load_closed_period(item, cutoff)) is not None]
+            if isinstance(raw_history, list)
+            else []
+        )
+        self._started = _load_started(stored.get("schedule_started", {}))
         migrate = self.legacy_pump and "schedule_started" not in stored
+        return self._load_channels(stored.get("channels", {}), migrate=migrate, now=now)
+
+    def _load_channel(self, channel: int, record: dict[str, Any], *, migrate: bool, now: float) -> bool:
+        # Without a write date the latch may still cover the next midnight slot.
+        if migrate and _INHIBITED_THROUGH not in record:
+            record = self.accepted(record)
+        self.channels[channel] = record
+        if channel not in self._started and _program_key(record):
+            self._started[channel] = now
+            return True
+        return False
+
+    def _load_channels(self, raw_channels: object, *, migrate: bool, now: float) -> bool:
+        if not isinstance(raw_channels, dict):
+            return migrate
         changed = migrate
-        for key, record in stored.get("channels", {}).items():
-            channel = int(key)
-            # Without a write date the latch may still cover the next midnight slot.
-            if migrate and _INHIBITED_THROUGH not in record:
-                record = self.accepted(record)
-            self.channels[channel] = record
-            if channel not in self._started and _program_key(record):
-                self._started[channel] = now
-                changed = True
+        for key, record in raw_channels.items():
+            channel = _parse_channel_key(key)
+            if channel is not None and isinstance(record, dict):
+                changed = self._load_channel(channel, record, migrate=migrate, now=now) or changed
         return changed
 
     def as_dict(self) -> dict[str, Any]:

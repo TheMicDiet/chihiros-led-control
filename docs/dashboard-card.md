@@ -24,6 +24,13 @@ No separate Marketplace download is needed. Add your device to the integration f
 
 ### YAML alternative
 
+```yaml
+lovelace:
+  resources:
+    - url: /chihiros_static/chihiros-card.js
+      type: module
+```
+
 Existing `custom:chihiros-pump-card` configurations still work. For new
 cards, use `custom:chihiros-card` for all device types.
 
@@ -44,7 +51,7 @@ English, German and Hungarian. The sliders icon opens **Settings**; on a pump, u
 the icon on the channel you want to edit. The back arrow returns to the
 main view without discarding changes already stored in Home Assistant.
 Leave a field to send its value. Correct highlighted fields before saving
-or enabling a period. Timelines show drafts unless marked as scheduled.
+or enabling a period. Timelines show the last saved schedule, not unapplied drafts.
 
 ## Dosing pump
 
@@ -103,8 +110,8 @@ marked as estimated when a channel has no pump-reported counter.
 
 <img src="images/dashboard/light.png" width="408" alt="WRGB II Pro in Auto, with separate weekday and weekend lighting periods, channel levels and fade times.">
 
-**Manual · Fixed lighting** shows the power switch and channel sliders.
-**Auto · Schedule** runs the program already on the lamp. The card shows the
+**Manual** shows the power switch and channel sliders.
+**Auto** runs the program already on the lamp. The card shows the
 last program Home Assistant sent, not a live measurement, with a timeline for
 today's active period. Switching modes does not send draft changes.
 
@@ -138,10 +145,10 @@ Fan settings, temperature protection and the indicator LED take effect immediate
 **Water temperature** and **Current power** are measurements. The highlighted
 mode is the last one Home Assistant selected, not a reading from the heater.
 
-- **Manual · Fixed temperature** maintains one target. Use **−** or **+** to
+- **Manual** maintains one target. Use **−** or **+** to
   change it. The target is a setting, not a measurement. Selecting Manual
   leaves the stored schedule intact.
-- **Auto · Schedule** runs the program already on the heater. It does **not**
+- **Auto** runs the program already on the heater. It does **not**
   send your draft. If Home Assistant has no record of the program, the heater
   may still have one.
 

@@ -44,14 +44,17 @@ export function renderHeater(view: View, layout: HeaterLayout, settings: boolean
       const end = p[`heater_scene_${n}_end`];
       const temperature = p[`heater_scene_${n}_temperature`];
       const ids = [start, end, temperature];
-      const used = hhmm(view.value(start)) !== hhmm(view.value(end));
+      const startVal = view.value(start);
+      const endVal = view.value(end);
+      const used = startVal !== null && endVal !== null && hhmm(startVal) !== hhmm(endVal);
+      const available = ids.every((id) => Boolean(id) && view.available(id));
       const visible = used || view.blocked(ids) || view.openRows.has(key);
-      return { n, key, start, end, temperature, ids, visible };
+      return { n, key, start, end, temperature, ids, used, available, visible };
     });
     const active = slots.filter((slot) => slot.visible);
-    const next = slots.find((slot) => !slot.visible);
-    const sceneIds = slots.flatMap((slot) => slot.ids);
-    const empty = slots.every((slot) => hhmm(view.value(slot.start)) === hhmm(view.value(slot.end)));
+    const next = slots.find((slot) => !slot.visible && slot.available);
+    const activeIds = active.flatMap((slot) => slot.ids);
+    const empty = slots.every((slot) => !slot.used);
     return html`
       ${view.settingsHead()}
       ${savedSchedule(view, p, false)}
@@ -69,13 +72,13 @@ export function renderHeater(view: View, layout: HeaterLayout, settings: boolean
           ${view.field(t.end, end, 'time', { context })}
           ${view.field(withUnit(t.temp, temperature), temperature, 'number', { context })}</div>`;
       }) : html`<p class="hint">${t.noPeriods}</p>`}
-      ${next ? html`<div class="actions"><button ?disabled=${next.ids.some((id) => !view.available(id))}
+      ${next ? html`<div class="actions"><button ?disabled=${!next.available}
         @click=${() => {
           for (const slot of active) if (!view.openRows.has(slot.key)) view.setRow(slot.key, true);
           view.setRow(next.key, true);
         }}>${t.addPeriod}</button></div>` : nothing}
       ${view.pressButton(empty ? t.clearHeater : t.heaterSaveReplace, p.heater_schedule_save, undefined, {
-        depends: sceneIds, disabled: sceneIds.some((id) => view.value(id) === null),
+        depends: activeIds, disabled: activeIds.some((id) => view.value(id) === null),
         confirm: empty ? t.clearHeaterConfirm : undefined, success: empty ? t.heaterCleared : t.scheduleSaved,
       })}
       <div class="settings-section">

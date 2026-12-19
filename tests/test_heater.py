@@ -17,6 +17,7 @@ from chihiros_led_control.protocol.heater import (
     create_heater_backlight_schedule_command,
     create_heater_calibrate_command,
     create_heater_protector_temperature_command,
+    create_heater_scene_command,
     create_heater_set_command,
     encode_heater_power_watts,
     heater_alarm_names,
@@ -784,3 +785,27 @@ def test_heater_validates_before_touching_the_device() -> None:
         assert transport.writes == []
 
     asyncio.run(run())
+
+
+@pytest.mark.unit
+def test_heater_scene_rejects_zero_length_midnight_normalization() -> None:
+    """23:59 to 00:00 normalizes to a zero-length scene and cannot be encoded."""
+    scene = HeaterScene(datetime.time(23, 59), datetime.time(0, 0), 25.0)
+    with pytest.raises(ValueError, match="midnight normalization"):
+        create_heater_scene_command((0, 0), scene)
+
+
+@pytest.mark.component
+async def test_heater_out_of_range_power_notification_is_dropped_before_callbacks() -> None:
+    """Invalid configured power (> 2000 W) is ignored at parse time and never dispatched."""
+    transport = ScriptedTransport(realtime=False, name="DYHET-test")
+    device = _make_heater(transport)
+    received: list[object] = []
+    device.add_notification_callback(received.append)
+    bad_frame = bytes([0x5B, 0, 0, 0, 0, 0x0B, 0, 0, 0, 0, 0, 0, 0xFF, 0, 0, 0, 1, 0])
+    transport.expect(90, 4, [1], respond=lambda _frame: [bad_frame])
+    await device.query_status()
+    await device.disconnect()
+    assert received == []
+    assert device.last_heater_power_notification is None
+    assert device.power_watts == 200

@@ -166,6 +166,7 @@ def create_heater_set_command(
 
 def create_heater_scene_command(msg_id: tuple[int, int], scene: HeaterScene) -> bytearray:
     """Encode one automatic-mode scene like the app's ``setLedNewScene``."""
+    next(_weekly_scene_intervals(scene))
     whole, hundredths = split_heater_temperature(scene.temperature_c)
     return create_add_auto_setting_command(msg_id, scene.start, scene.end, [whole, hundredths], 0, scene.weekdays)
 
@@ -258,6 +259,17 @@ def create_heater_backlight_schedule_command(msg_id: tuple[int, int], schedule: 
     )
 
 
+def _parse_power_notification(data: bytes | bytearray) -> HeaterPowerNotification | None:
+    power_watts = data[12] * 10
+    if not 0 <= power_watts <= HEATER_MAX_POWER_WATTS:
+        return None
+    return HeaterPowerNotification(
+        power_watts=power_watts,
+        heating_time_seconds=int.from_bytes(data[13:17], "big"),
+        raw=bytes(data),
+    )
+
+
 def parse_notification(data: bytes | bytearray):
     """Parse exact-length heater measurement, status and configured-power frames."""
     if len(data) < 7 or data[0] != 0x5B:
@@ -276,11 +288,7 @@ def parse_notification(data: bytes | bytearray):
             raw=bytes(data),
         )
     if mode == 0x0B and len(data) == 18:
-        return HeaterPowerNotification(
-            power_watts=data[12] * 10,
-            heating_time_seconds=int.from_bytes(data[13:17], "big"),
-            raw=bytes(data),
-        )
+        return _parse_power_notification(data)
     return None
 
 

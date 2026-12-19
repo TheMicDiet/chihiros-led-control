@@ -132,7 +132,9 @@ async def _explicit_schedule(
 async def _async_add_schedule_service(call: ServiceCall) -> None:
     """Add one schedule period to the selected light."""
     data = _resolve_light(call)
-    period = call.data
+    period = dict(call.data)
+    if period.get(ATTR_WEEKDAYS) == []:
+        period[ATTR_WEEKDAYS] = None
     validate_schedule_period(data, period)
     async with _explicit_schedule(data):
         await data.device.add_setting(
@@ -149,9 +151,9 @@ async def _async_add_schedule_service(call: ServiceCall) -> None:
 async def _async_remove_schedule_service(call: ServiceCall) -> None:
     """Remove one schedule period from the selected light."""
     data = _resolve_light(call)
-    period = call.data
+    period = dict(call.data)
     if period.get(ATTR_WEEKDAYS) == []:
-        raise HomeAssistantError("A schedule period must select at least one weekday")
+        period[ATTR_WEEKDAYS] = None
     start = parse_schedule_time(period[ATTR_START])
     end = parse_schedule_time(period[ATTR_END])
     validate_time_range(start, end)

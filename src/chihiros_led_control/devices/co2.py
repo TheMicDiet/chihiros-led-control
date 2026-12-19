@@ -81,6 +81,8 @@ class ChihirosCo2Controller(BaseChihirosDevice):
         enabled_windows = tuple(windows)
         disabled_windows = tuple(disabled)
         commands.validate_schedule_windows(enabled_windows)
+        for start, end in disabled_windows:
+            commands.validate_schedule_window(start, end)
         await self._write_schedule(enabled_windows, disabled_windows)
 
     async def query_status(self) -> None:
