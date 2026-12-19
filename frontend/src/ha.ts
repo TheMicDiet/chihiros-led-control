@@ -79,6 +79,7 @@ type Channel<Part extends string> = {
 export type PumpChannel = Channel<PumpPart>;
 export type PumpEntities = PumpChannel["entities"];
 export type PumpLayout = Layout<"pump"> & {
+  readonly legacy_pump: boolean;
   readonly channels: readonly PumpChannel[];
   /** Existing select options indexed by weekday mask, with Monday in bit 0. */
   readonly day_options?: readonly (string | null)[];

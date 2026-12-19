@@ -100,12 +100,197 @@ test.beforeAll(async () => {
     co2: await addDevice('11'),
     stirrer: await addDevice('0F', { stirrer_channel_count: 2 }),
     fan: await addDevice('05'),
+    generic: await addDevice('14', { pump_count: 2 }),
   };
   await ws({ type: 'lovelace/resources/create', res_type: 'module', url: '/chihiros_static/chihiros-card.js' });
   await ws({ type: 'lovelace/dashboards/create', url_path: 'chihiros-cards', title: 'Chihiros', icon: 'mdi:fishbowl', show_in_sidebar: true, require_admin: false });
   await ws({ type: 'lovelace/config/save', url_path: 'chihiros-cards', config: { title: 'Chihiros', views: [{ title: 'Overview', path: 'overview', type: 'masonry', cards: Object.entries(devices).map(([name, device]) => ({ type: 'custom:chihiros-card', device: device.id, title: `Test ${name}` })) }] } });
 });
 test.beforeEach(async ({ page }) => { await login(page); });
+
+// Channel 2 is reserved for these journeys; clear every optional row so each
+// case starts independently of the schedule left by the preceding case.
+async function pumpScheduleEditor(page) {
+  const pump = await card(page, 'Test pump');
+  const e = devices.pump.layout.channels[1].entities;
+  if ((await state(e.schedule)).state === 'on') await service('switch', 'turn_off', { entity_id: e.schedule });
+  for (let slot = 1; slot <= 4; slot++) {
+    await service('number', 'set_value', { entity_id: e[`timer_${slot}_ml`], value: 0 });
+  }
+  for (let window = 1; window <= 2; window++) {
+    await service('number', 'set_value', { entity_id: e[`window_${window}_count`], value: 0 });
+  }
+  await service('select', 'select_option', { entity_id: e.days, option: 'monday' });
+  await pump.getByRole('button', { name: 'Pump 2 settings' }).click();
+  await expect(pump.getByRole('button', { name: 'Monday' })).toHaveAttribute('aria-pressed', 'true');
+  return { pump, e, save: pump.getByRole('button', { name: 'Save schedule' }) };
+}
+
+async function setScheduleField(pump, id, value) {
+  const input = field(pump, id);
+  await input.fill(String(value));
+  await input.blur();
+  if (value.includes(':')) {
+    await expect.poll(async () => (await state(id)).state.slice(0, 5)).toBe(value);
+  } else {
+    await expect.poll(async () => Number((await state(id)).state)).toBe(Number(value));
+  }
+}
+
+async function selectScheduleMode(pump, e, label, mode) {
+  await pump.getByRole('button', { name: label, exact: true }).click();
+  await expect.poll(async () => (await state(e.schedule_type)).state).toBe(mode);
+}
+
+async function savePausedSchedule(pump, e, mode) {
+  await expect(pump.getByRole('button', { name: 'Save schedule' })).toBeEnabled();
+  await pump.getByRole('button', { name: 'Save schedule' }).click();
+  await expect.poll(async () => (await state(e.schedule)).attributes.schedule_dirty).toBe(false);
+  await expect.poll(async () => (await state(e.schedule)).attributes.saved_schedule?.type).toBe(mode);
+  const saved = await state(e.schedule);
+  expect(saved.state).toBe('off');
+  return saved.attributes.saved_schedule;
+}
+
+test('pump 2 once daily saves its selected weekdays while paused', async ({ page }) => {
+  test.setTimeout(60_000);
+  const { pump, e } = await pumpScheduleEditor(page);
+  await selectScheduleMode(pump, e, 'Once daily', 'single');
+  await setScheduleField(pump, e.dose_time, '07:35');
+  await setScheduleField(pump, e.daily_dose, '2.5');
+  await pump.getByRole('button', { name: 'Tuesday' }).click();
+  await expect(pump.getByRole('button', { name: 'Tuesday' })).toHaveAttribute('aria-pressed', 'true');
+  const saved = await savePausedSchedule(pump, e, 'single');
+  expect(saved.days).toBe('monday_tuesday');
+  expect(saved.daily_ml).toBe(2.5);
+  expect(saved.points).toHaveLength(1);
+  expect(saved.points[0]).toMatchObject({ start_hour: 7, start_minute: 35, volume_ml: 2.5 });
+  await pump.getByRole('button', { name: 'Back' }).click();
+  await pump.getByRole('button', { name: 'Pump 2 settings' }).click();
+  await expect(pump.getByRole('button', { name: 'Monday' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(pump.getByRole('button', { name: 'Tuesday' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('pump 2 hourly validates and displays the quantized delivered volume', async ({ page }) => {
+  test.setTimeout(60_000);
+  const { pump, e, save } = await pumpScheduleEditor(page);
+  await selectScheduleMode(pump, e, 'Hourly', 'auto');
+  await setScheduleField(pump, e.hourly_minute, '17');
+  await setScheduleField(pump, e.daily_dose, '4.7');
+  await expect(save).toBeDisabled();
+  await setScheduleField(pump, e.daily_dose, '5');
+  await expect(pump.getByText('24 × 0.2 mL = 4.8 mL', { exact: false })).toBeVisible();
+  await expect(pump.getByText(/5 mL requested/)).toBeVisible();
+  await pump.locator('summary').click();
+  const times = pump.locator('.dose-times span');
+  await expect(times).toHaveCount(24);
+  await expect(times.first()).toHaveText('00:17');
+  await expect(times.last()).toHaveText('23:17');
+  await expect(save).toBeEnabled();
+  await setScheduleField(pump, e.daily_dose, '4.8');
+  await expect(pump.getByText('24 × 0.2 mL = 4.8 mL', { exact: false })).toBeVisible();
+  await expect(pump.getByText(/5 mL requested/)).toHaveCount(0);
+  await expect(pump.getByText(/4.8 mL requested/)).toHaveCount(0);
+  const saved = await savePausedSchedule(pump, e, 'auto');
+  expect(saved.days).toBe('monday');
+  expect(saved.daily_ml).toBe(4.8);
+  expect(saved.points).toHaveLength(1);
+  expect(saved.points[0]).toMatchObject({ start_hour: 0, start_minute: 17 });
+});
+
+test('pump 2 fixed times adds blank rows, rejects duplicates, and removes doses', async ({ page }) => {
+  test.setTimeout(60_000);
+  const { pump, e, save } = await pumpScheduleEditor(page);
+  await selectScheduleMode(pump, e, 'Fixed times', 'timer');
+  await expect(field(pump, e.timer_1_ml)).toHaveValue(/^0(?:\.0+)?$/);
+  await expect(field(pump, e.timer_2_ml)).toHaveCount(0);
+  await expect(save).toBeDisabled();
+  await pump.getByRole('button', { name: 'Add dose', exact: true }).click();
+  await expect(field(pump, e.timer_2_ml)).toHaveValue(/^0(?:\.0+)?$/);
+  await expect(field(pump, e.timer_3_ml)).toHaveCount(0);
+  await setScheduleField(pump, e.timer_1_time, '08:15');
+  await setScheduleField(pump, e.timer_1_ml, '0.1');
+  await expect(save).toBeDisabled();
+  await setScheduleField(pump, e.timer_1_ml, '1.2');
+  await setScheduleField(pump, e.timer_2_time, '08:15');
+  await setScheduleField(pump, e.timer_2_ml, '0.8');
+  await expect(save).toBeDisabled();
+  await setScheduleField(pump, e.timer_2_time, '18:45');
+  const saved = await savePausedSchedule(pump, e, 'timer');
+  expect(saved.days).toBe('monday');
+  expect(saved.daily_ml).toBe(2);
+  expect(saved.points).toHaveLength(2);
+  expect(saved.points[0]).toMatchObject({ start_hour: 8, start_minute: 15, volume_ml: 1.2 });
+  expect(saved.points[1]).toMatchObject({ start_hour: 18, start_minute: 45, volume_ml: 0.8 });
+  await pump.getByRole('button', { name: 'Remove dose 2' }).click();
+  await expect.poll(async () => Number((await state(e.timer_2_ml)).state)).toBe(0);
+  await expect(field(pump, e.timer_2_ml)).toHaveCount(0);
+  const afterRemoval = await savePausedSchedule(pump, e, 'timer');
+  expect(afterRemoval.points).toHaveLength(1);
+  expect(afterRemoval.points[0]).toMatchObject({ start_hour: 8, start_minute: 15, volume_ml: 1.2 });
+});
+
+test('pump 2 windows validate dose times and limits, and remove windows', async ({ page }) => {
+  test.setTimeout(60_000);
+  const { pump, e, save } = await pumpScheduleEditor(page);
+  await selectScheduleMode(pump, e, 'Windows', 'free');
+  await expect(field(pump, e.window_1_count)).toHaveValue(/^0(?:\.0+)?$/);
+  await expect(field(pump, e.window_2_count)).toHaveCount(0);
+  await expect(save).toBeDisabled();
+  await setScheduleField(pump, e.daily_dose, '5');
+  await setScheduleField(pump, e.window_1_start, '08:00');
+  await setScheduleField(pump, e.window_1_end, '08:20');
+  await setScheduleField(pump, e.window_1_count, '3');
+  await expect(save).toBeDisabled();
+  await setScheduleField(pump, e.window_1_end, '20:00');
+  await expect(pump.getByText('3 × 1.6 mL = 4.8 mL', { exact: false })).toBeVisible();
+  const times = pump.locator('.dose-times');
+  await expect(times).toContainText('08:00');
+  await expect(times).toContainText('14:00');
+  await expect(times).toContainText('20:00');
+  await pump.getByRole('button', { name: 'Add window', exact: true }).click();
+  await expect(field(pump, e.window_2_count)).toHaveValue(/^0(?:\.0+)?$/);
+  await setScheduleField(pump, e.window_2_start, '14:00');
+  await setScheduleField(pump, e.window_2_end, '18:00');
+  await setScheduleField(pump, e.window_2_count, '2');
+  await expect(save).toBeDisabled();
+  await setScheduleField(pump, e.window_2_start, '21:00');
+  await setScheduleField(pump, e.window_2_end, '22:00');
+  await setScheduleField(pump, e.daily_dose, '0.9');
+  await expect(save).toBeDisabled();
+  await setScheduleField(pump, e.daily_dose, '10');
+  await setScheduleField(pump, e.window_1_count, '24');
+  await expect(save).toBeDisabled();
+  await setScheduleField(pump, e.window_1_count, '3');
+  await setScheduleField(pump, e.daily_dose, '5');
+  const saved = await savePausedSchedule(pump, e, 'free');
+  expect(saved.days).toBe('monday');
+  expect(saved.daily_ml).toBe(5);
+  expect(saved.points).toHaveLength(2);
+  expect(saved.points[0]).toMatchObject({ start_hour: 8, start_minute: 0, duration_minutes: 720, number: 3 });
+  expect(saved.points[1]).toMatchObject({ start_hour: 21, start_minute: 0, duration_minutes: 60, number: 2 });
+  await pump.getByRole('button', { name: 'Remove window 2' }).click();
+  await expect.poll(async () => Number((await state(e.window_2_count)).state)).toBe(0);
+  await expect(field(pump, e.window_2_count)).toHaveCount(0);
+  const afterRemoval = await savePausedSchedule(pump, e, 'free');
+  expect(afterRemoval.points).toHaveLength(1);
+  expect(afterRemoval.points[0]).toMatchObject({ start_hour: 8, start_minute: 0, duration_minutes: 720, number: 3 });
+});
+
+test('generic pump keeps estimated window timing without DYDOSE rounding', async ({ page }) => {
+  const pump = await card(page, 'Test generic');
+  const e = devices.generic.layout.channels[0].entities;
+  await pump.getByRole('button', { name: 'Pump 1 settings' }).click();
+  await selectScheduleMode(pump, e, 'Windows', 'free');
+  await setScheduleField(pump, e.daily_dose, '5');
+  await setScheduleField(pump, e.window_1_start, '08:00');
+  await setScheduleField(pump, e.window_1_end, '20:00');
+  await setScheduleField(pump, e.window_1_count, '3');
+  await expect(pump.getByText('Estimated schedule')).toBeVisible();
+  await expect(pump.getByText('3 × 1.667 mL ≈ 5 mL')).toBeVisible();
+  await expect(pump.locator('.dose-times span')).toHaveText(['08:00', '12:00', '16:00']);
+  await expect(pump.getByText(/5 mL requested/)).toHaveCount(0);
+});
 
 test('invalid schedule draft cannot save or enable the previous values', async ({ page }) => {
   const pump = await card(page, 'Test pump');

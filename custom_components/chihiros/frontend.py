@@ -20,6 +20,7 @@ from homeassistant.helpers import entity_registry as er
 
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .coordinator import ATTR_FIRMWARE_VERSION
+from .dosing import is_legacy_dosing_pump
 from .models import Co2ChihirosData, DosingChihirosData, HeaterChihirosData, LedChihirosData, StirrerChihirosData
 from .pump_weekdays import PUMP_DAY_OPTIONS
 
@@ -155,6 +156,7 @@ def device_entities(hass: HomeAssistant, device_id: str) -> dict[str, Any] | Non
     if result["kind"] == "light":
         result.update(_light_options(data))
     if result["kind"] == "pump":
+        result["legacy_pump"] = is_legacy_dosing_pump(data.device)
         result["day_options"] = _PUMP_DAY_OPTIONS_BY_MASK
         result["channels"] = [
             {

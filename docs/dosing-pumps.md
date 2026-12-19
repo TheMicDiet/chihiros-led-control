@@ -171,6 +171,14 @@ query when resuming saved daily settings, supply `first_setting` in YAML.
 Legacy pumps have 24 slots per channel. Single mode uses `daily_ml` for its
 one dose, auto divides it across 24 hourly doses, and free mode divides it
 across the programmed dose count. Timer mode uses each slot's own volume.
+In auto and free modes the pump rounds each dose down to a whole tenth
+of a milliliter. For example, 5 mL divided across 24 hours schedules
+24 doses of 0.2 mL, or 4.8 mL. Home Assistant uses the scheduled total
+for dose and container estimates.
+
 Keep free-mode windows within one day and their combined dose count within
-24 slots. See [legacy firmware behavior](protocol.md#legacy-dydose--dydosed-firmware)
-for details.
+24 slots. One dose runs at the start. With multiple doses, the pump divides
+the duration by the number of gaps and rounds each gap down to whole minutes.
+Three doses from 08:00 to 20:00 run at 08:00, 14:00 and 20:00. The final dose
+can fall before the end if the gaps do not divide evenly. See
+[legacy firmware behavior](protocol.md#legacy-dydose--dydosed-firmware).

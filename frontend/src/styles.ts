@@ -42,7 +42,7 @@ export const styles = css`
   a { color: var(--primary-color); font-size: 14px; padding: 8px 0; text-underline-offset: 3px; }
   input[aria-invalid=true] { border-color: var(--error-color); }
   .field-error { color: var(--error-color); font-size: 13px; font-weight: 500; }
-  .grid2:has(.field-error), .grid3:has(.field-error), .slot:has(.field-error) { align-items: start; }
+  :is(.grid2, .grid3, .slot, .dose-window):has(.field-error) { align-items: start; }
   input { caret-color: var(--primary-color); }
   ::selection { background: var(--selection); color: var(--primary-text-color); }
   :is(button, input):focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
@@ -90,11 +90,27 @@ export const styles = css`
   .opt.sel, .weekdays button[aria-pressed=true] { border-color: var(--primary-color); background: var(--selection); font-weight: 650; }
   .seg .opt.sel { background: var(--card-background-color); }
   .weekdays button[aria-disabled=true] { cursor: default; }
-  .grid2, .grid3, .slot { display: grid; align-items: end; gap: 10px; }
+  .grid2, .grid3, .slot, .dose-window { display: grid; align-items: end; gap: 10px; }
   .grid2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid3 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 80px; gap: 8px; }
-  .slot { grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
-  .slot b { padding-bottom: 12px; }
+  .slot, .dose-window { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+  .slot:has(button) { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 44px; }
+  .dose-window label:nth-child(3) { grid-column: 1 / -1; }
+  .dose-window:has(button) label:nth-child(3) { grid-column: 1; }
+  .dose-window button { justify-self: end; }
+  .dose-window + .dose-window { padding-top: 12px; border-top: 1px solid var(--divider-color); }
+  .dose-preview { display: grid; gap: 6px; font-size: 14px; }
+  .dose-times { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  .dose-times span { white-space: nowrap; }
+  .dose-preview summary { cursor: pointer; line-height: 44px; }
+  .seg + .hint { margin-top: 8px; }
+  @container (max-width: 430px) {
+    .seg { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @container (min-width: 410px) {
+    .dose-window { grid-template-columns: repeat(2, minmax(0, 1fr)) 80px auto; }
+    .dose-window label:nth-child(3), .dose-window:has(button) label:nth-child(3) { grid-column: auto; }
+  }
   .rowlabel { grid-column: 1 / -1; font-size: 14px; margin-top: 4px; }
   .switchrow strong { display: block; font-size: 14px; }
   .switchrow span { display: block; font-size: 13px; color: var(--secondary-text-color); }
@@ -136,7 +152,6 @@ export const styles = css`
   .meter .track { margin-top: 6px; }
   .meter .track i { display: block; height: 100%; background: #ea580c; }
   @container (max-width: 335px) {
-    .seg { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .grid3 label:last-child { grid-column: 1 / -1; }
     .row { gap: 7px; }

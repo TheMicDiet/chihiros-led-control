@@ -63,17 +63,30 @@ confirm the result, check the pump before dosing again to avoid a double dose.
 
 ### Set up a dosing schedule
 
-<img src="images/dashboard/pump-settings.png" width="408" alt="Pump 1 editor with Monday, Wednesday and Friday selected, a single 5 mL dose at 10:00, and confirmation that saving left the channel paused.">
+<img src="images/dashboard/pump-settings.png" width="408" alt="Pump schedule editor showing three doses at 08:00, 14:00 and 20:00. The pump rounds a requested 5 mL down to three 1.6 mL doses.">
 
-1. Open the channel's settings. Choose **Single**, **24 hours**, **Timer**
-   or **Custom**. Select at least one weekday.
-2. Set the time and amount. Check the summary above **Save schedule**.
-   In the example, the pump will dispense 5 mL once on each selected day,
-   not 5 mL spread over the week.
-   Allow at least 0.2 mL per dose (4.8 mL/day for hourly dosing).
-3. Select **Save schedule** to send the draft to the pump. If the channel
-   was paused, it stays paused. Return to the main view and turn on the
-   channel's schedule switch when you're ready.
+Select the days to run. The daily amount applies **on each selected day**,
+not across the week.
+
+| Card option | Pump mode | What to set |
+| --- | --- | --- |
+| Once daily | Single | One time and the full daily amount. |
+| Hourly | 24 hours | Daily amount and the minute of each hour. Minimum 4.8 mL per day. |
+| Fixed times | Timer | A time and amount for each dose. **Add dose** allows up to four. |
+| Windows | Custom | A daily amount split equally between all doses. Set the start, end and dose count. **Add window** allows a second window. |
+
+Use the minus button to remove a row. Each dose must be at least 0.2 mL.
+Windows must last at least 30 minutes and end on the same day. Set up to
+24 doses in total, with no two doses at the same minute.
+
+Check the times and total above **Save schedule**. On legacy DYDOSE pumps,
+a 5 mL request split into three doses gives 1.6 mL each, or 4.8 mL on
+each selected day. The card warns when rounding reduces the total.
+Other pumps show estimated times and amounts for split doses.
+
+Select **Save schedule** to apply the draft. If the channel was paused,
+it stays paused. Return to the main view and turn on the channel's
+schedule switch when you're ready.
 
 **Container** and **Manual dosing** settings take effect independently of
 **Save schedule**. Changing **Manual dose** sets the amount for the next

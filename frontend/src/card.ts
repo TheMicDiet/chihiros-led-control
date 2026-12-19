@@ -77,6 +77,7 @@ class ChihirosCard extends LitElement implements View {
   private stepId?: string;
   private fieldFocus?: { input: HTMLInputElement; original: string };
   private readonly fieldEdits = new Map<string, string>();
+  readonly openRows = new Set<string>();
   private readonly errors = new Map<string, string>();
   private readonly rejectedWrites = new Set<string>();
   private readonly numberEdits = new Map<string, Edit<number>>();
@@ -108,6 +109,7 @@ class ChihirosCard extends LitElement implements View {
       this.pumpChannel = null;
       this.fieldFocus = undefined;
       this.fieldEdits.clear();
+      this.openRows.clear();
       this.errors.clear();
       this.rejectedWrites.clear();
       window.clearTimeout(this.refreshTimer);
@@ -256,6 +258,8 @@ class ChihirosCard extends LitElement implements View {
   value(id: EntityId): string | null {
     const state = this.state(id)?.state;
     if (state === undefined || state === "unavailable") return null;
+    const input = this.fieldFocus?.input;
+    if (this.pumpChannel && input && id === input.dataset.entity) return input.validity.valid ? input.value : null;
     const pending = id && !this.errors.has(id) ? this.fieldEdits.get(id) ?? this.selectEdits.get(id)?.value : undefined;
     return pending ?? (state === "unknown" ? null : state);
   }
@@ -287,6 +291,7 @@ class ChihirosCard extends LitElement implements View {
   private back(): void {
     this.settings = false;
     this.pumpChannel = null;
+    this.openRows.clear();
     this.requestUpdate();
   }
 
@@ -339,9 +344,34 @@ class ChihirosCard extends LitElement implements View {
       maxlength=${kind === "text" ? attr?.max ?? nothing : nothing}
       step=${numeric ? attr?.step ?? options.step ?? "any" : nothing} ?required=${kind !== "text"}
       .value=${focused ? noChange : live(value)} ?disabled=${options.disabled || !this.available(id)}
-      @focus=${this.focusField} @blur=${(event: FocusEvent) => this.blurField(event, options)}>
+      @focus=${this.focusField} @input=${this.pumpChannel ? this.updatePreview : nothing}
+      @blur=${(event: FocusEvent) => this.blurField(event, options)}>
       ${error ? html`<span id="${id}-error" class="field-error" role="alert">${error}</span>` : nothing}
     </label>`;
+  }
+
+  private updatePreview(): void {
+    this.clearSaved();
+    this.requestUpdate();
+  }
+
+  setRow(id: string, open: boolean, times: readonly EntityId[] = []): void {
+    this.clearSaved();
+    if (open) {
+      this.openRows.add(id);
+    } else {
+      this.openRows.delete(id);
+      // Removing a row discards invalid local time edits, never the other rows.
+      for (const time of times) {
+        if (time && this.errors.has(time)) {
+          this.fieldEdits.delete(time);
+          this.errors.delete(time);
+          this.rejectedWrites.delete(time);
+        }
+      }
+      if (num(this.value(id)) !== 0 || this.blocked([id])) this.writeField(id, "number", "0", { value: 0 });
+    }
+    this.requestUpdate();
   }
 
   private focusField(event: FocusEvent): void {
@@ -372,9 +402,13 @@ class ChihirosCard extends LitElement implements View {
     }
     const data: ServiceData = input.type === "time"
       ? { time: `${value}:00` } : { value: input.type === "number" ? input.valueAsNumber : value };
+    this.writeField(id, input.type, value, data);
+  }
+
+  private writeField(id: string, domain: string, value: string, data: ServiceData): void {
     this.errors.delete(id);
     this.fieldEdits.set(id, value);
-    void this.call(input.type, "set_value", id, data, [], true).then((ok) => {
+    void this.call(domain, "set_value", id, data, [], true).then((ok) => {
       if (this.fieldEdits.get(id) !== value) return;
       if (ok) {
         this.fieldEdits.delete(id);
@@ -482,13 +516,13 @@ class ChihirosCard extends LitElement implements View {
       }}>${pending ? this.t.sendingDose : this.t.doseNow(ml)}</button>`;
   }
 
-  options(id: EntityId, cls: "seg" | "chips"): TemplateResult {
+  options(id: EntityId, cls: "seg" | "chips", labels?: Readonly<Record<string, string>>): TemplateResult {
     const state = this.state(id);
     const value = this.value(id);
     return html`<div class=${cls}>${state?.attributes.options?.map((option) => {
       const selected = value === option;
       return html`<button class="opt ${selected ? "sel" : ""}" aria-pressed=${selected} ?disabled=${!this.available(id)}
-        @click=${() => this.selectOption(id, option)}>${this.label(id, option)}</button>`;
+        @click=${() => this.selectOption(id, option)}>${labels?.[option] ?? this.label(id, option)}</button>`;
     })}</div>${this.feedback(id)}`;
   }
 

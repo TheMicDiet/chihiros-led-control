@@ -1,10 +1,12 @@
 import { lightStrings } from "./devices/light-strings";
+import { pumpStrings } from "./devices/pump-strings";
 import { thermalStrings } from "./devices/thermal-strings";
 
 const TEXT = {
   hu: {
     ...thermalStrings.hu,
     ...lightStrings.hu,
+    ...pumpStrings.hu,
     retryDiscovery: "Újrapróbálkozás",
     updating: "Frissítés…",
     fixFields: "Javítsd a jelzett mezőket a folytatáshoz.",
@@ -12,8 +14,6 @@ const TEXT = {
     externalProgram: "Ez a program csak a chihiros.set_dosing_schedule művelettel szerkeszthető.",
     staysPaused: "Mentés után is szünetel.",
     doseLimits: "Legalább 0,2 mL adagonként.",
-    windowLimits: "Legalább 30 perces időszakok, naponta legfeljebb 24 adag. A 0 kihagyja az időszakot.",
-    hourlyLimit: "Legalább 4,8 mL naponta.",
     manualHint: "A következő kézi adag mennyisége. A módosítás nem indít adagolást.",
     calibrate: "Pumpa kalibrálása",
     calibrateConfirm: "Elindítod a kalibrációs varázslót? A csatornát a varázslóban válaszd ki.",
@@ -86,7 +86,6 @@ const TEXT = {
     hourlyMinute: "Perc minden órában",
     time: "Időpont",
     amount: "Mennyiség (mL)",
-    unusedSlot: "0 mL = nem használt időpont.",
     total: (ml: string) => `Napi összesen: ${ml} mL`,
     start: "Kezdete",
     end: "Vége",
@@ -151,6 +150,7 @@ const TEXT = {
   en: {
     ...thermalStrings.en,
     ...lightStrings.en,
+    ...pumpStrings.en,
     retryDiscovery: "Try again",
     updating: "Updating…",
     fixFields: "Correct the highlighted fields before continuing.",
@@ -158,8 +158,6 @@ const TEXT = {
     externalProgram: "This program can only be edited with chihiros.set_dosing_schedule.",
     staysPaused: "Saving keeps this channel paused.",
     doseLimits: "At least 0.2 mL per dose.",
-    windowLimits: "Windows must last at least 30 minutes. Use up to 24 doses a day, or 0 to skip a window.",
-    hourlyLimit: "Set at least 4.8 mL per day.",
     manualHint: "Sets the next manual dose immediately. It won’t dispense liquid.",
     calibrate: "Calibrate pump",
     calibrateConfirm: "Start the pump calibration wizard? Choose the channel in the wizard.",
@@ -232,7 +230,6 @@ const TEXT = {
     hourlyMinute: "Minute of each hour",
     time: "Time",
     amount: "Dose (mL)",
-    unusedSlot: "0 mL = unused time.",
     total: (ml: string) => `Daily total: ${ml} mL`,
     start: "Start",
     end: "End",
@@ -297,6 +294,7 @@ const TEXT = {
   de: {
     ...thermalStrings.de,
     ...lightStrings.de,
+    ...pumpStrings.de,
     retryDiscovery: "Erneut versuchen",
     updating: "Wird aktualisiert…",
     fixFields: "Korrigiere zuerst die markierten Felder.",
@@ -304,8 +302,6 @@ const TEXT = {
     externalProgram: "Dieser Zeitplan lässt sich nur mit chihiros.set_dosing_schedule bearbeiten.",
     staysPaused: "Der Kanal bleibt nach dem Speichern pausiert.",
     doseLimits: "Mindestens 0,2 mL pro Dosis.",
-    windowLimits: "Zeitfenster ab 30 Minuten, insgesamt bis zu 24 Dosen täglich. 0 überspringt das Zeitfenster.",
-    hourlyLimit: "Mindestens 4,8 mL täglich einstellen.",
     manualHint: "Legt die nächste manuelle Dosis sofort fest, ohne Flüssigkeit zu dosieren.",
     calibrate: "Pumpe kalibrieren",
     calibrateConfirm: "Kalibrierung starten? Den Kanal wählst du im Assistenten.",
@@ -378,7 +374,6 @@ const TEXT = {
     hourlyMinute: "Minute je Stunde",
     time: "Uhrzeit",
     amount: "Dosis (mL)",
-    unusedSlot: "0 mL = ungenutzte Uhrzeit.",
     total: (ml: string) => `Tagesmenge: ${ml} mL`,
     start: "Start",
     end: "Ende",

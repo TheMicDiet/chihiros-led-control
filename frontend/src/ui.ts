@@ -45,7 +45,9 @@ export interface View {
   pressButton(label: string, id: EntityId, pausedId?: EntityId, options?: ActionOptions): TemplateResult | typeof nothing;
   doseButton(id: EntityId, volumeId: EntityId, name: string, channel: number): TemplateResult;
   feedback(id: EntityId): TemplateResult | typeof nothing;
-  options(id: EntityId, cls: "seg" | "chips"): TemplateResult;
+  options(id: EntityId, cls: "seg" | "chips", labels?: Readonly<Record<string, string>>): TemplateResult;
+  readonly openRows: ReadonlySet<string>;
+  setRow(id: string, open: boolean, times?: readonly EntityId[]): void;
   selectOption(id: EntityId, option: string): void;
   fmt(value: unknown, digits?: number): string;
   head(sub: string, available: boolean, control?: TemplateResult): TemplateResult;

@@ -1988,6 +1988,97 @@ async def test_upgrade_with_undated_daily_write(
     assert [dose.at for dose in doses] == expected
 
 
+@pytest.mark.parametrize("name,legacy", [("DYDOSE-test", True), ("DYTDOS-test", False)])
+async def test_saved_schedule_estimates_use_pump_profile(
+    ha: HomeAssistant, proxy: PeripheralProxy, local_midnight: datetime, name: str, legacy: bool
+) -> None:
+    """Historical and current programs use the device's actual schedule arithmetic after reload."""
+    from custom_components.chihiros.dose_estimate import planned_daily_ml, scheduled_doses
+
+    proxy.advertise(PUMP, name, ScriptedResponder())
+    start = local_midnight - timedelta(minutes=1)
+    change = local_midnight + timedelta(hours=1)
+    record = _midnight_program(5.19)
+    record.update(
+        mode="free",
+        points=[
+            {"start_hour": 0, "start_minute": 0, "duration_minutes": 31, "number": 3},
+            {"start_hour": 0, "start_minute": 40, "duration_minutes": 30, "number": 1},
+        ],
+    )
+    current = _midnight_program(5.19)
+    current.update(mode="auto", points=[{"start_hour": 0, "start_minute": 5, "volume_ml": 0.22}])
+    await _pump_store(ha, "programming").async_save(
+        {
+            "channels": {"0": current},
+            "schedule_started": {"0": change.timestamp()},
+            "schedule_history": [[0, start.timestamp(), change.timestamp(), record]],
+        }
+    )
+    await _pump_store(ha, "containers").async_save(
+        {"channels": [{"size_ml": 100, "filled_ml": 100, "refilled": start.isoformat()}]}
+    )
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    data = ha.data[DOMAIN][entry.entry_id]
+    doses = list(scheduled_doses(data, start, change + timedelta(minutes=6)))
+    assert [dose.at for dose in doses] == [
+        local_midnight + timedelta(minutes=minute)
+        for minute in ([0, 15, 30, 40, 65] if legacy else [0, 10, 20, 40, 65])
+    ]
+    assert [dose.volume_ml for dose in doses] == pytest.approx([1.2] * 4 + [0.2] if legacy else [5.19 / 4] * 4 + [0.22])
+    assert planned_daily_ml(record, legacy) == pytest.approx(4.8 if legacy else 5.19)
+    assert planned_daily_ml(current, legacy) == pytest.approx(4.8 if legacy else 5.28)
+    days = _entity(ha, entry, "sensor", "dosing_pump_1_container_days_left")
+    assert float(ha.states.get(days).state) == pytest.approx(20.8 if legacy else 18.9)
+    card = importlib.import_module(f"custom_components.{DOMAIN}.frontend")
+    schedule = _entity(ha, entry, "switch", "dosing_pump_1_schedule")
+    assert card.device_entities(ha, er.async_get(ha).async_get(schedule).device_id)["legacy_pump"] is legacy
+
+
+@pytest.mark.parametrize(
+    "mode,points,daily,expected",
+    [
+        ("single", [{"start_hour": 8, "start_minute": 0, "volume_ml": 1.99}], 3.19, 3.1),
+        ("timer", [{"start_hour": 8, "start_minute": 0, "volume_ml": 1.99}], 3.19, 1.9),
+    ],
+)
+def test_legacy_planned_volume_uses_wire_tenths(mode: str, points: list[dict], daily: float, expected: float) -> None:
+    """Single uses daily volume; timer uses the slot volume, both at wire precision."""
+    from custom_components.chihiros.dose_estimate import planned_daily_ml
+
+    record = {"active": True, "frequency": 127, "mode": mode, "points": points, "dose_per_day_ml": daily}
+    assert planned_daily_ml(record, True) == pytest.approx(expected)
+    assert planned_daily_ml(record, False) == pytest.approx(1.99)
+
+
+async def test_legacy_paused_editor_rejects_duplicate_expanded_minutes(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Reject duplicate free slots before writing a paused draft, but allow interleaving."""
+    pump = ScriptedResponder()
+    proxy.advertise(PUMP, "DYDOSE-test", pump)
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    schedule_type = _entity(ha, entry, "select", "dosing_pump_1_schedule_type")
+    daily_dose = _entity(ha, entry, "number", "dosing_pump_1_daily_dose")
+    await _call(ha, "select", "select_option", entity_id=schedule_type, option="free")
+    await _call(ha, "number", "set_value", entity_id=daily_dose, value=4)
+    for index, start, end in ((1, "08:00:00", "09:00:00"), (2, "08:30:00", "09:30:00")):
+        for part, value in (("start", start), ("end", end)):
+            entity = _entity(ha, entry, "time", f"dosing_pump_1_window_{index}_{part}")
+            await _call(ha, "time", "set_value", entity_id=entity, time=value)
+        entity = _entity(ha, entry, "number", f"dosing_pump_1_window_{index}_count")
+        await _call(ha, "number", "set_value", entity_id=entity, value=3)
+    save = _entity(ha, entry, "button", "dosing_pump_1_schedule_save")
+    before = list(pump.writes)
+    with pytest.raises(HomeAssistantError, match="distinct dose minutes"):
+        await _call(ha, "button", "press", entity_id=save)
+    assert pump.writes == before
+    entity = _entity(ha, entry, "time", "dosing_pump_1_window_2_start")
+    await _call(ha, "time", "set_value", entity_id=entity, time="08:32:00")
+    await _call(ha, "button", "press", entity_id=save)
+
+
 async def test_fractional_custom_doses_survive_reload(
     ha: HomeAssistant, proxy: PeripheralProxy, local_midnight: datetime
 ) -> None:
@@ -2174,6 +2265,7 @@ async def test_card_is_served_and_finds_each_devices_entities(ha: HomeAssistant,
 
     layout = card.device_entities(ha, registry.async_get(schedule).device_id)
     assert layout["kind"] == "pump"
+    assert layout["legacy_pump"] is False
     assert [channel["channel"] for channel in layout["channels"]] == [1, 2]
     assert layout["channels"][0]["entities"]["schedule"] == schedule
     assert layout["channels"][1]["entities"]["dosed_today"] == _entity(
