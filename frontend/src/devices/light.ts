@@ -101,11 +101,12 @@ function temporaryControl(view: View, layout: LightLayout) {
   const session = view.state(id);
   const attrs = session?.attributes;
   if (session?.state !== 'on') {
+    if (!attrs?.can_start) return nothing;
     const level = view.fmt(view.value(p.light_temporary_brightness), 0);
     const minutes = view.fmt(view.value(p.light_temporary_minutes), 0);
-    return html`${view.command(`${t.temporary(minutes)} · ${level}%`, id, 'switch.turn_on', {}, {
-      disabled: !attrs?.can_start, depends: [p.light_temporary_brightness, p.light_temporary_minutes],
-    })}${attrs && !attrs.can_start ? html`<p class="hint">${t.temporaryNeedsState}</p>` : nothing}`;
+    return view.command(`${t.temporary(minutes)} · ${level}%`, id, 'switch.turn_on', {}, {
+      depends: [p.light_temporary_brightness, p.light_temporary_minutes],
+    });
   }
   const remaining = attrs?.deadline ? Math.max(0, Math.ceil((Date.parse(attrs.deadline) - Date.now()) / 60_000)) : 0;
   return html`<div>
