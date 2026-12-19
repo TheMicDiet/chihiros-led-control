@@ -27,7 +27,7 @@ from .dosing import (
     is_legacy_dosing_pump,
 )
 from .dosing_services import async_register_dosing_service, async_remove_dosing_service
-from .fake import FakeHeaterDevice
+from .fake import FakeHeaterDevice, FakeLedDevice
 from .frontend import async_register_card
 from .heater_schedule import async_create_heater_schedule, heater_schedule_store
 from .led_controls import LightScheduleStore, light_schedule_store
@@ -98,6 +98,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _async_start_family_data(hass, entry, data)
         if isinstance(data, HeaterChihirosData) and isinstance(data.device, FakeHeaterDevice):
             data.device.async_start_simulation(coordinator.commanded_mode, data.heater_schedule.saved_scenes)
+            entry.async_on_unload(async_track_time_change(hass, data.device.async_advance_minute, second=0))
+        elif isinstance(data, LedChihirosData) and isinstance(data.device, FakeLedDevice):
+            data.device.async_start_simulation(coordinator.commanded_mode, data.light_schedule)
             entry.async_on_unload(async_track_time_change(hass, data.device.async_advance_minute, second=0))
         cleanup.pop_all()
     return True

@@ -1,4 +1,26 @@
 {
+    "services": {
+        "update_light_draft": {
+            "name": "Update light schedule draft",
+            "description": "Replace the local light schedule draft without writing to the device.",
+            "fields": {
+                "device_id": {
+                    "name": "Device",
+                    "description": "Chihiros device."
+                },
+                "entry_id": {
+                    "name": "Config entry ID"
+                },
+                "address": {
+                    "name": "Bluetooth address"
+                },
+                "periods": {
+                    "name": "Periods",
+                    "description": "Up to seven draft periods. Empty weekday lists mean no days; omitted weekdays mean every day."
+                }
+            }
+        }
+    },
     "config": {
         "abort": {
             "already_configured": "Device is already configured",

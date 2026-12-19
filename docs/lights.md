@@ -5,13 +5,16 @@
 ## Light schedules
 
 **Schedule** runs the program already stored on the lamp; switching it off
-selects manual mode. On lamps that support scenes, configure the start, end,
-brightness and ramp, then press **Replace light schedule** to replace the
-stored program with one daily scene and select Auto. A single brightness
-value targets white, or the first channel if there is no white channel.
-For separate weekday periods, per-channel
-levels, or a custom curve, use the actions below. The **Reported schedule** sensor
-shows only what the lamp reports.
+selects manual mode. Use the [lamp card](dashboard-card.md#lamp) to set
+per-channel brightness, times and sunrise/sunset ramps. Models that support
+weekday selection can use different periods on different days. Each day
+can belong to at most one period. Both fades must fit inside the period.
+
+The native time, ramp and brightness entities edit the first period of the
+same draft. A single brightness value targets white, or the first channel
+if there is no white channel. Changing it preserves the other channels.
+**Replace light schedule** sends the entire draft, not just the first period,
+and selects Auto. The **Reported schedule** sensor shows only what the lamp reports.
 **Last sent by HA** shows when Home Assistant last completed a schedule write
 and lists the action and requested settings in its attributes. It stays
 readable offline and after restart. It does not show drafts, live mode,
@@ -40,7 +43,9 @@ Switch acclimatization off to restore the original levels early. A failed
 step pauses updates; check `error` and call `switch.turn_on` to retry.
 
 A new manual light command, mode selection or full schedule replacement
-ends both controls without restoring over your new command. Stop Temporary
+ends both controls without restoring over your new command. Switching to
+Manual during acclimatization leaves the reduced program on the lamp. To
+keep the original program, stop acclimatization first. Stop Temporary
 light before adding, removing or resetting scenes. During acclimatization,
 edit schedules in HA only: HA cannot detect edits in My Chihiros and the
 next step can overwrite them.
@@ -53,6 +58,10 @@ The integration provides services for changing the auto mode schedule from
 - `chihiros.add_schedule`: add one schedule period.
 - `chihiros.remove_schedule`: remove one schedule period.
 - `chihiros.reset_schedule`: remove all schedule periods.
+- `chihiros.update_light_draft`: stage one to seven periods locally without
+  programming the lamp. Use the same `periods` format as `set_schedule`.
+  Omitting `weekdays` selects every day. An empty list selects none and
+  must be corrected before saving.
 - `chihiros.set_schedule`: replace the complete schedule.
 - `chihiros.set_auto_curve`: replace the device's stored auto curve with the
   vendor app's per-point `0x5A/0x06` format (channel id → list of
@@ -72,7 +81,7 @@ data:
   periods:
     - start: "08:00"
       end: "12:00"
-      brightness: 40
+      levels: {red: 40, green: 35, blue: 50, white: 60}
       ramp_up_minutes: 30
       weekdays:
         - monday

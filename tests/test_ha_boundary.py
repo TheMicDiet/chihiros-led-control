@@ -2409,6 +2409,8 @@ async def test_card_is_served_and_finds_each_devices_entities(ha: HomeAssistant,
     assert layout["lights"] == [_entity(ha, light, "light", "rgbw")]
     assert layout["parts"]["auto_mode"] == auto
     assert layout["parts"]["light_schedule_apply"] == _entity(ha, light, "button", "light_schedule_apply")
+    assert layout["scene_channels"] == ["red", "green", "blue", "white"]
+    assert layout["supports_weekdays"] is True
     assert layout["parts"]["light_temporary_light"] == _entity(ha, light, "switch", "light_temporary_light")
 
     proxy.advertise(CO2, "DYPCO2-test", ScriptedResponder())
@@ -2447,18 +2449,25 @@ async def test_temporary_light_manual_restore_and_override(ha: HomeAssistant, pr
     minutes = _entity(ha, entry, "number", "light_temporary_minutes")
     await _call(ha, "number", "set_value", entity_id=brightness, value=35)
     await _call(ha, "number", "set_value", entity_id=minutes, value=5)
+    assert ha.states.get(temporary).attributes["can_start"] is False
     with pytest.raises(HomeAssistantError, match="known complete state"):
         await _call(ha, "switch", "turn_on", entity_id=temporary)
     assert not _payloads(ble, 7)
     await _call(ha, "light", "turn_on", entity_id=light, rgbw_color=[255, 0, 0, 128])
     original = _payloads(ble, 7)
     await _call(ha, "switch", "turn_off", entity_id=_entity(ha, entry, "switch", "auto_mode"))
+    assert ha.states.get(temporary).attributes["can_start"] is True
     before = dt_util.utcnow()
     await _call(ha, "switch", "turn_on", entity_id=temporary)
     deadline = dt_util.parse_datetime(ha.states.get(temporary).attributes["deadline"])
     assert before + timedelta(minutes=5) <= deadline <= dt_util.utcnow() + timedelta(minutes=5)
+    assert ha.states.get(temporary).attributes["brightness"] == 35
+    assert ha.states.get(temporary).attributes["restore_target"]["mode"] == "manual"
+    await _call(ha, "number", "set_value", entity_id=brightness, value=65)
+    assert ha.states.get(temporary).attributes["brightness"] == 35
     assert sorted(_payloads(ble, 7)[-4:]) == ["00 23", "01 23", "02 23", "03 23"]
     await _call(ha, "switch", "turn_on", entity_id=temporary)
+    assert ha.states.get(temporary).attributes["brightness"] == 65
     await _call(ha, "switch", "turn_off", entity_id=temporary)
     assert _payloads(ble, 7)[-4:] == original
     await _call(ha, "switch", "turn_on", entity_id=temporary)
@@ -2516,6 +2525,7 @@ async def test_temporary_light_failed_extension_and_entry_removal(ha: HomeAssist
     with pytest.raises(HomeAssistantError, match="Failed to apply temporary light"):
         await _call(ha, "switch", "turn_on", entity_id=temporary)
     assert ha.states.get(temporary).attributes["deadline"] == deadline
+    assert ha.states.get(temporary).attributes["brightness"] is None
     await ha.config_entries.async_remove(entry.entry_id)
     ble.writes.clear()
     entry = await _add_device(ha, LIGHT)
@@ -2591,6 +2601,7 @@ async def test_acclimatization_preserves_program(ha: HomeAssistant, proxy: Perip
     temporary = _entity(ha, entry, "switch", "light_temporary_light")
     sent = _entity(ha, entry, "sensor", "last_schedule_sent")
     await _call(ha, "switch", "turn_on", entity_id=_entity(ha, entry, "switch", "auto_mode"))
+    assert ha.states.get(acclim).attributes["can_start"] is False
     with pytest.raises(HomeAssistantError, match="full light schedule"):
         await _call(ha, "switch", "turn_on", entity_id=acclim)
     periods = [
@@ -2610,8 +2621,12 @@ async def test_acclimatization_preserves_program(ha: HomeAssistant, proxy: Perip
     await _call(ha, "switch", "turn_on", entity_id=acclim)
     assert _payloads(ble, 25)[-2].startswith("08 0f 13 1e 0f 40 14 0a 00 0f")
     assert ha.states.get(sent).attributes["periods"][1]["brightness"] == 25
+    apply = _entity(ha, entry, "button", "light_schedule_apply")
+    assert ha.states.get(apply).attributes["saved_periods"][1]["brightness"] == 100
+    assert ha.states.get(acclim).attributes["can_start"] is True
     assert ha.states.is_state(acclim, "on")
     await _call(ha, "switch", "turn_on", entity_id=temporary)
+    assert ha.states.get(acclim).attributes["can_start"] is False
     with pytest.raises(HomeAssistantError, match="temporary"):
         await _call(ha, "switch", "turn_off", entity_id=acclim)
     await _call(ha, "switch", "turn_off", entity_id=temporary)
@@ -2619,6 +2634,12 @@ async def test_acclimatization_preserves_program(ha: HomeAssistant, proxy: Perip
     await _call(ha, "switch", "turn_off", entity_id=acclim)
     assert _payloads(ble, 25)[-2:] == original
     assert ha.states.is_state(acclim, "off")
+    await _call(ha, "switch", "turn_on", entity_id=acclim)
+    mode = _entity(ha, entry, "switch", "auto_mode")
+    await _call(ha, "switch", "turn_off", entity_id=mode)
+    await _call(ha, "switch", "turn_on", entity_id=mode)
+    assert ha.states.is_state(acclim, "off")
+    assert ha.states.get(apply).attributes["saved_periods"][1]["brightness"] == 25
     await _call(ha, "switch", "turn_on", entity_id=acclim)
     await _call(ha, DOMAIN, "set_auto_curve", entry_id=entry.entry_id, curve={"0": [[480, 50]]})
     assert ha.states.is_state(acclim, "off")
@@ -2829,6 +2850,106 @@ async def test_light_scene_draft_only_writes_on_explicit_replace(ha: HomeAssista
     assert ha.states.is_state(schedule_sensor, "unknown")
     assert _schedule_payloads(ble) == []
     assert _payloads(ble, 6) == []
+    assert ha.states.get(replace).attributes["saved_kind"] == "curve"
+    before = list(ble.writes)
+    with pytest.raises(HomeAssistantError, match="does not support weekday selection"):
+        await _call(
+            ha,
+            DOMAIN,
+            "set_schedule",
+            entry_id=entry.entry_id,
+            periods=[{"start": "08:00", "end": "17:00", "weekdays": ["sunday"]}],
+        )
+    assert ble.writes == before
+
+
+async def test_light_weekday_draft_preserves_channels_and_saved_program(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Drafts survive reload; only a validated replacement touches the lamp."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYWPRO60-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    apply = _entity(ha, entry, "button", "light_schedule_apply")
+    primary = _entity(ha, entry, "number", "light_brightness")
+    selector = {"device_id": er.async_get(ha).async_get(apply).device_id}
+    levels = {"red": 80, "green": 45, "blue": 25, "white": 60}
+    morning = {"start": "08:00", "end": "10:00", "ramp_up_minutes": 60, "brightness": levels, "weekdays": ["monday"]}
+    evening = {"start": "20:00", "end": "00:00", "ramp_up_minutes": 15, "brightness": 55, "weekdays": ["sunday"]}
+    assert ha.states.get(apply).attributes["saved_kind"] == "unknown"
+    ble.writes.clear()
+    await _call(ha, DOMAIN, "update_light_draft", **selector, periods=[morning, evening])
+    assert not ble.writes
+    assert float(ha.states.get(primary).state) == 60
+    assert ha.states.get(apply).attributes["schedule_dirty"] is True
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.get(apply).attributes["draft_periods"] == [morning, evening]
+    await _call(ha, "button", "press", entity_id=apply)
+    assert [payload[:29] for payload in _payloads(ble, 25)] == [
+        "08 00 0a 00 3c 40 50 2d 19 3c",
+        "14 00 17 3b 0f 01 ff ff ff 37",
+    ]
+    assert ha.states.get(apply).attributes["schedule_dirty"] is False
+    await _call(ha, "number", "set_value", entity_id=primary, value=75)
+    assert ha.states.get(apply).attributes["draft_periods"][0]["brightness"] == {**levels, "white": 75}
+    assert ha.states.get(apply).attributes["saved_periods"] == [morning, evening]
+    assert ha.states.get(apply).attributes["schedule_dirty"] is True
+    ble.writes.clear()
+    for changes, error in (
+        ({"ramp_up_minutes": 61}, "ramp"),
+        ({"weekdays": []}, "at least one weekday"),
+        ({"weekdays": ["sunday"]}, "only one schedule period"),
+        ({"start": "22:00"}, "before end"),
+        ({"start": "00:00", "end": "00:00"}, "different start"),
+        ({"start": "23:59", "end": "00:00"}, "before end"),
+    ):
+        await _call(ha, DOMAIN, "update_light_draft", **selector, periods=[{**morning, **changes}, evening])
+        with pytest.raises(HomeAssistantError, match=error):
+            await _call(ha, "button", "press", entity_id=apply)
+    assert not ble.writes
+    assert ha.states.get(apply).attributes["saved_periods"] == [morning, evening]
+    await _call(ha, DOMAIN, "reset_schedule", **selector)
+    assert ha.states.get(apply).attributes["saved_periods"] == []
+    ble.expect(165, 25, fail=True)
+    with pytest.raises(HomeAssistantError, match="Failed to replace"):
+        await _call(ha, DOMAIN, "set_schedule", **selector, periods=[morning])
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.get(apply).attributes["saved_kind"] == "partial"
+    assert ha.states.get(apply).attributes["saved_periods"] is None
+
+
+async def test_fake_light_schedule_and_overrides_follow_local_clock(ha: HomeAssistant) -> None:
+    """The simulator follows weekdays, ramps, manual levels and curve interpolation."""
+    from custom_components.chihiros.fake import create_fake_device
+    from custom_components.chihiros.vendor.chihiros_led_control.devices.led import LedSchedule
+    from custom_components.chihiros.vendor.chihiros_led_control.weekday_encoding import WeekdaySelect
+
+    lamp = create_fake_device("FA:CE:C0:00:00:02")
+    monday = datetime(2026, 1, 5, 8)
+    sunset = monday.replace(hour=20)
+    await lamp.replace_settings([LedSchedule(monday, sunset, {"red": 80, "white": 60}, 60, [WeekdaySelect.monday])])
+    for minute, red in ((0, 0), (30, 40), (60, 80), (690, 40), (720, 0), (1500, 0)):
+        lamp.async_advance_minute(monday + timedelta(minutes=minute))
+        assert lamp.simulated_levels["red"] == red
+    lamp.async_advance_minute(monday.replace(hour=10))
+    assert lamp.simulated_levels == {"red": 80, "green": 0, "blue": 0, "white": 60}
+    assert [(p.hour, p.minute) for p in lamp.last_schedule_snapshot_notification.points] == [
+        (8, 0),
+        (9, 0),
+        (19, 0),
+        (20, 0),
+    ]
+    await lamp.set_brightness({"red": 25})
+    lamp.async_advance_minute(monday)
+    assert lamp.simulated_levels["red"] == 25
+    await lamp.set_auto_curve([(0, 480, 20), (0, 600, 80)])
+    lamp.async_advance_minute(monday.replace(hour=9))
+    assert lamp.simulated_levels["red"] == 50
+    await lamp.reset_settings()
+    assert not any(lamp.simulated_levels.values())
+    assert lamp.last_schedule_snapshot_notification.points == ()
 
 
 async def test_hidden_pump_container_and_draft_survive_count_changes(ha: HomeAssistant, proxy: PeripheralProxy) -> None:

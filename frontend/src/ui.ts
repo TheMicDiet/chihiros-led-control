@@ -1,6 +1,6 @@
 import { html, nothing, svg } from "lit";
 import type { TemplateResult } from "lit";
-import type { EntityId, EntityState, ServiceData } from "./ha";
+import type { EntityId, EntityState, LightPeriod, ServiceData } from "./ha";
 import type { Messages } from "./strings";
 
 export interface Segment {
@@ -31,6 +31,8 @@ export interface View {
   readonly t: Messages;
   readonly heading: string;
   readonly minuteOfDay: number;
+  readonly lightEdit?: { periods: readonly LightPeriod[]; error?: string };
+  stageLight(periods: readonly LightPeriod[], complete: boolean): void;
   readonly colors?: readonly string[];
   state(id: EntityId): EntityState | undefined;
   value(id: EntityId): string | null;
@@ -62,8 +64,8 @@ export interface View {
   commitNumber(id: EntityId): void;
   lightValues(id: string): readonly number[] | undefined;
   previewLight(id: string, values: readonly number[], index: number, value: number): void;
-  commitLight(id: string, confirm?: string): void;
-  lampPower(lights: readonly string[], on: boolean, confirm?: string): void;
+  commitLight(id: string): void;
+  lampPower(lights: readonly string[], on: boolean): void;
 }
 
 export function num(value: unknown): number | null {

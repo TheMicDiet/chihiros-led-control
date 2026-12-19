@@ -101,22 +101,33 @@ marked as estimated when a channel has no pump-reported counter.
 
 ## Lamp
 
-<img src="images/dashboard/light.png" width="408" alt="WRGB II Pro in manual mode with separate red, green, blue and white sliders and a draft from 08:00 to 20:00.">
+<img src="images/dashboard/light.png" width="408" alt="WRGB II Pro in Auto, with separate weekday and weekend lighting periods, channel levels and fade times.">
 
-In Manual mode, use the header switch for power and the sliders for brightness.
-**Lamp Auto** runs the stored program, not the **Schedule draft**. During
-Auto or temporary lighting the sliders show manual settings, not live output.
-Taking manual control can cancel temporary light and acclimatization.
+**Manual · Fixed lighting** shows the power switch and channel sliders.
+**Auto · Schedule** runs the program already on the lamp. The card shows the
+last program Home Assistant sent, not a live measurement. The simulator also
+shows its calculated output. Switching modes does not send draft changes.
 
-**Replace light schedule** overwrites the program with one daily scene on
-the indicated channel and selects Auto. End at midnight with `00:00`; other
-overnight ranges aren't supported. For a short override, use **Temporary
-light**. Check the remaining time and any recovery message before starting
-another override. See [light schedules](lights.md) for multichannel scenes,
-temporary light and acclimatization.
+Open **Settings** to edit the draft. Choose the start, end, ramp length and
+brightness of each channel. On lamps with weekday support, **Add period**
+lets you give different days different settings. Selecting a day moves it
+to that period. Leave a day unselected for no scheduled lighting that day.
+Other lamps use one period every day. **Use saved schedule** discards your
+edits and restores the last complete schedule to the editor without writing
+to the lamp.
+
+The same ramp applies at sunrise and sunset. Both must fit in the period.
+An end of `00:00` is sent as `23:59`; other overnight ranges aren't supported.
+**Save and enable Auto** replaces the entire program, including any custom
+curve, after confirmation.
+
+**Temporary light** shows its brightness, remaining time and what it will
+restore. **Acclimatization** gradually increases the saved levels. It requires
+Auto and a complete scene program sent by Home Assistant. See
+[light schedules](lights.md) for timer recovery and advanced actions.
 
 On compatible lamps, **Fan Auto** uses the start and stop temperatures,
-independently of Lamp Auto. Choose **Fan Manual** for the speed slider.
+independently of the lighting schedule. Choose **Fan Manual** for the speed slider.
 Fan settings, temperature protection and the indicator LED take effect immediately.
 
 ## Heater

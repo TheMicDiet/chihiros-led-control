@@ -15,6 +15,7 @@ from homeassistant.util import dt as dt_util
 from .const import DOMAIN
 from .coordinator import MODE_AUTO, MODE_MANUAL, ChihirosDataUpdateCoordinator
 from .entity import chihiros_device_info, chihiros_unique_id
+from .fake import FakeLedDevice
 from .models import LedChihirosData
 
 
@@ -63,6 +64,13 @@ class ChihirosAutoManualSwitch(PassiveBluetoothCoordinatorEntity[ChihirosDataUpd
         if self.coordinator.mode_uncertain:
             return None
         return self.coordinator.commanded_mode == MODE_AUTO
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Distinguish simulator output from hardware measurements."""
+        if isinstance(self._device, FakeLedDevice):
+            return {"simulated_levels": self._device.simulated_levels}
+        return {}
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Run the stored schedule without programming scenes."""

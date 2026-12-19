@@ -72,6 +72,11 @@ The roster currently covers:
   RGB+APLUS, `DYREE` RGB VIVID, `DYRGBV` RGB VIVID II, `DYSEA` SEA_LED,
   `DYONE` Commander X, `DYTWO` X300, `DYNLED` Commander 4
 
+Simulated lamps calculate their channel levels each minute in Home Assistant's
+time zone. Auto uses the programmed weekday, sunrise and sunset ramps or a
+custom curve. Manual and temporary light override it. The simulated schedule
+sensor shows points for the current day; editing a draft does not affect them.
+
 The simulated heater adjusts measured power immediately and water temperature
 once a minute. Manual uses the fixed target. Auto uses the last saved periods
 in Home Assistant's time zone, not draft edits. The simulator draws no power

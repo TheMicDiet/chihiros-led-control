@@ -23,6 +23,7 @@ from .coordinator import ATTR_FIRMWARE_VERSION
 from .dosing import is_legacy_dosing_pump
 from .models import Co2ChihirosData, DosingChihirosData, HeaterChihirosData, LedChihirosData, StirrerChihirosData
 from .pump_weekdays import PUMP_DAY_OPTIONS
+from .vendor.chihiros_led_control.models import supports_weekdays
 
 CARD_URL = f"/{DOMAIN}_static"
 CARD_FILE = "chihiros-card.js"
@@ -116,6 +117,8 @@ def _light_options(data: LedChihirosData) -> dict[str, Any]:
     firmware = data.coordinator.data.get(ATTR_FIRMWARE_VERSION)
     return {
         "scene_channel": primary,
+        "scene_channels": sorted(channels, key=channels.__getitem__),
+        "supports_weekdays": data.device.model.supports_weekdays and supports_weekdays(data.device.name),
         "scene_supported": minimum is not None and (firmware is None or firmware >= minimum),
         "min_fan_speed": data.device.model.min_fan_speed,
     }

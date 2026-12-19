@@ -1,4 +1,26 @@
 {
+    "services": {
+        "update_light_draft": {
+            "name": "Világítási ütemterv piszkozatának frissítése",
+            "description": "A helyi világítási piszkozat cseréje az eszköz módosítása nélkül.",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                },
+                "entry_id": {
+                    "name": "Konfigurációs bejegyzés azonosítója"
+                },
+                "address": {
+                    "name": "Bluetooth-cím"
+                },
+                "periods": {
+                    "name": "Időszakok",
+                    "description": "Legfeljebb hét piszkozat-időszak. Az üres naplista egyetlen napot sem jelent; elhagyva minden nap érvényes."
+                }
+            }
+        }
+    },
     "entity": {
         "light": {
             "white": {

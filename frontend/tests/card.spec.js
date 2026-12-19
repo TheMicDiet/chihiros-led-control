@@ -495,18 +495,25 @@ test('fan temperature uses the Home Assistant Fahrenheit unit', async ({ page })
   await expect.poll(async () => (await state(devices.fan.layout.parts.fan)).attributes.percentage).toBe(100);
 });
 
+async function lightField(lamp, name, value, period = 1) {
+  const input = lamp.getByLabel(`Period ${period} · ${name}`, { exact: true });
+  await input.fill(String(value));
+  await input.blur();
+}
+
 test('cancelling light replacement keeps manual mode and rejects overnight drafts', async ({ page }) => {
   const fan = await card(page, 'Test fan');
   const parts = devices.fan.layout.parts;
   await service('switch', 'turn_off', { entity_id: parts.auto_mode });
   await fan.getByRole('button', { name: 'Settings · Test fan' }).click();
-  const replace = fan.getByRole('button', { name: 'Replace light schedule' });
-  await field(fan, parts.light_on_time).fill('10:00');
-  await field(fan, parts.light_off_time).fill('08:00');
-  await field(fan, parts.light_off_time).blur();
+  const replace = fan.getByRole('button', { name: 'Save and enable Auto' });
+  await lightField(fan, 'Start', '10:00');
+  await lightField(fan, 'End', '08:00');
   await expect(replace).toBeDisabled();
-  await field(fan, parts.light_off_time).fill('00:00');
-  await field(fan, parts.light_off_time).blur();
+  await lightField(fan, 'End', '10:00');
+  await expect(replace).toBeDisabled();
+  await lightField(fan, 'End', '00:00');
+  await expect(replace).toBeEnabled();
   const dialogPromise = page.waitForEvent('dialog');
   const click = replace.click();
   const dialog = await dialogPromise;
@@ -522,11 +529,89 @@ test('temporary light distinguishes manual settings from current output', async 
   await service('light', 'turn_off', { entity_id: parts.rgbw });
   await lamp.getByRole('button', { name: /Temporary light · 15 min/ }).click();
   await expect(lamp.getByText(/min remaining/)).toBeVisible();
-  await expect(lamp.getByText(/Last manual setting/)).toBeVisible();
+  await expect(lamp.getByText(/Restores the previous manual levels/)).toBeVisible();
+  await expect(lamp.getByText(/min remaining · 50%/)).toBeVisible();
+  await expect(lamp.getByRole('slider')).toHaveCount(0);
   await expect(lamp.getByRole('switch', { name: 'Test fan · Lamp', exact: true })).toHaveCount(0);
   await lamp.getByRole('button', { name: 'End temporary light' }).click();
   await expect.poll(async () => (await state(parts.light_temporary_light)).state).toBe('off');
   expect((await state(parts.rgbw)).state).toBe('off');
+});
+
+test('light schedule separates weekday RGBW levels, active Auto and later draft changes', async ({ page }) => {
+  const lamp = await card(page, 'Test fan');
+  const p = devices.fan.layout.parts;
+  const settings = lamp.getByRole('button', { name: 'Settings · Test fan' });
+  const back = lamp.getByRole('button', { name: 'Back', exact: true });
+  const auto = lamp.getByRole('button', { name: 'Auto · Schedule' });
+  const manual = lamp.getByRole('button', { name: 'Manual · Fixed lighting' });
+  const acclim = lamp.getByRole('switch', { name: /Acclimatization/ });
+  const save = lamp.getByRole('button', { name: 'Save and enable Auto' });
+  await auto.click();
+  await expect(lamp.getByText(/no schedule on record/)).toBeVisible();
+  await settings.click();
+  await expect(acclim).toBeDisabled();
+  await lightField(lamp, 'Start', '08:00');
+  await lightField(lamp, 'End', '10:00');
+  await lightField(lamp, 'Ramp (min)', 61);
+  await expect(lamp.getByText(/at most 60 min/)).toBeVisible();
+  await expect(save).toBeDisabled();
+  await lightField(lamp, 'Ramp (min)', 30);
+  await expect(lamp.getByText('Sunrise 08:00–08:30 · Sunset 09:30–10:00')).toBeVisible();
+  await lightField(lamp, 'Red (%)', 101);
+  await expect(save).toBeDisabled();
+  for (const [name, level] of Object.entries({ Red: 75, Green: 40, Blue: 62, White: 30 })) {
+    await lightField(lamp, `${name} (%)`, level);
+  }
+  await lamp.getByRole('button', { name: 'Add period' }).click();
+  await expect(save).toBeDisabled();
+  await lamp.getByRole('button', { name: 'Period 2 · Saturday' }).click();
+  await lamp.getByRole('button', { name: 'Period 2 · Sunday' }).click();
+  await expect(lamp.getByRole('button', { name: 'Period 1 · Sunday' })).toHaveAttribute('aria-pressed', 'false');
+  await lightField(lamp, 'End', '19:30', 2);
+  await lightField(lamp, 'Blue (%)', 90, 2);
+  await expect(save).toBeEnabled();
+  const confirm = page.waitForEvent('dialog');
+  const click = save.click();
+  const dialog = await confirm;
+  expect(dialog.message()).toContain('Sat, Sun 08:00–19:30');
+  expect(dialog.message()).toContain('Blue 90%');
+  await dialog.accept();
+  await click;
+  await expect(acclim).toBeEnabled();
+  const saved = (await state(p.light_schedule_apply)).attributes.saved_periods;
+  expect(saved[0].brightness).toEqual({ red: 75, green: 40, blue: 62, white: 30 });
+  expect(saved[1].weekdays).toEqual(['saturday', 'sunday']);
+  expect(saved[1].brightness.blue).toBe(90);
+  await acclim.click();
+  await expect(lamp.getByText(/50% of scheduled levels/)).toBeVisible();
+  await acclim.click();
+  await expect(acclim).toHaveAttribute('aria-checked', 'false');
+  await lightField(lamp, 'Blue (%)', 10, 2);
+  await expect(lamp.getByText(/Draft differs/)).toBeVisible();
+  await back.click();
+  await expect(lamp.getByText('Red 75% · Green 40% · Blue 90% · White 30%', { exact: true })).toBeVisible();
+  await expect(lamp.getByText(/Simulated output/)).toBeVisible();
+  await expect(lamp.getByRole('slider')).toHaveCount(0);
+  await manual.click();
+  await expect(lamp.getByRole('slider')).toHaveCount(4);
+  await auto.click();
+  await expect(lamp.getByText('Red 75% · Green 40% · Blue 90% · White 30%', { exact: true })).toBeVisible();
+  await lamp.getByRole('button', { name: /Temporary light · 15 min · 50%/ }).click();
+  await expect(lamp.getByText(/Returns to Auto/)).toBeVisible();
+  await lamp.getByRole('button', { name: 'End temporary light' }).click();
+  await expect(auto).toHaveAttribute('aria-pressed', 'true');
+  await settings.click();
+  await expect(lamp.getByLabel('Period 2 · Blue (%)')).toHaveValue('10');
+  await lamp.getByRole('button', { name: 'Remove period 2' }).click();
+  await expect(lamp.getByLabel('Period 2 · Blue (%)')).toHaveCount(0);
+  await expect.poll(async () => (await state(p.light_schedule_apply)).attributes.draft_periods.length).toBe(1);
+  expect((await state(p.light_schedule_apply)).attributes.saved_periods).toEqual(saved);
+  page.once('dialog', (dialog) => dialog.accept());
+  await lamp.getByRole('button', { name: 'Use saved schedule' }).click();
+  await expect(lamp.getByLabel('Period 2 · Blue (%)')).toHaveValue('90');
+  await expect(lamp.getByText(/Draft differs/)).toHaveCount(0);
+  expect((await state(p.light_schedule_apply)).attributes.draft_periods).toEqual(saved);
 });
 
 test('CO₂ periods appear and disappear without reloading the dashboard', async ({ page }) => {

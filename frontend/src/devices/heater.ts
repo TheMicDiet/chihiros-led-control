@@ -90,7 +90,7 @@ export function renderHeater(view: View, layout: HeaterLayout, settings: boolean
   return html`
     ${view.head(status, view.available(tempId))}
     ${alarm && alarm !== 'ok' ? html`<p class="warn">${t.alarm(view.label(p.heater_alarms, alarm))}</p>` : nothing}
-    ${p.heater_mode ? html`<fieldset class="heater-mode"><legend>${t.heaterMode}</legend>
+    ${p.heater_mode ? html`<fieldset class="mode-picker"><legend>${t.heaterMode}</legend>
       ${view.options(p.heater_mode, 'chips', { manual: t.heaterManualLabel, auto: t.heaterAutoLabel })}
     </fieldset>` : nothing}
     <div class="big">

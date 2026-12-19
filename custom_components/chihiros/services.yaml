@@ -242,6 +242,32 @@ set_container_remaining:
           mode: box
           unit_of_measurement: mL
 
+update_light_draft:
+  name: Update light schedule draft
+  description: Replace the local light schedule draft without writing to the device.
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    entry_id:
+      name: Config entry ID
+      selector:
+        text:
+    address:
+      name: Bluetooth address
+      selector:
+        text:
+    periods:
+      name: Periods
+      description: Up to seven draft periods. Empty weekday lists mean no days; omitted weekdays mean every day.
+      required: true
+      selector:
+        object:
+
 set_schedule:
   name: Set schedule
   description: Replace auto mode schedule periods on a Chihiros light. Only one period per weekday is supported.

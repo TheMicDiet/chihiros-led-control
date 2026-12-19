@@ -13,6 +13,16 @@ export interface SavedSchedule {
   }[];
 }
 
+export type LightLevels = Readonly<Record<string, number>>;
+
+export interface LightPeriod {
+  readonly start: string;
+  readonly end: string;
+  readonly ramp_up_minutes: number;
+  readonly weekdays: readonly string[];
+  readonly brightness: number | LightLevels;
+}
+
 export interface EntityState {
   readonly state: string;
   readonly attributes: {
@@ -21,6 +31,15 @@ export interface EntityState {
     readonly saved_schedule?: SavedSchedule | null;
     readonly saved_heater_schedule?: readonly { start: string; end: string; temperature_c: number }[] | null;
     readonly schedule_dirty?: boolean;
+    readonly draft_periods?: readonly LightPeriod[];
+    readonly saved_periods?: readonly LightPeriod[] | null;
+    readonly saved_kind?: "scene" | "curve" | "cleared" | "partial" | "unknown";
+    readonly operation?: string;
+    readonly simulated_levels?: LightLevels;
+    readonly can_start?: boolean;
+    readonly restore_target?: { mode: string } | null;
+    readonly start_percent?: number | null;
+    readonly duration_days?: number | null;
     readonly schedule_editable?: boolean;
     readonly source?: string;
     readonly error?: string | null;
@@ -44,7 +63,7 @@ export interface EntityState {
   };
 }
 
-export type ServiceData = Record<string, string | number | readonly number[]>;
+export type ServiceData = Record<string, string | number | readonly number[] | readonly LightPeriod[]>;
 
 export interface HomeAssistant {
   readonly states: Readonly<Record<string, EntityState | undefined>>;
@@ -92,6 +111,8 @@ export type StirrerLayout = Layout<"stirrer"> & {
 };
 export type LightLayout = Layout<"light"> & {
   readonly scene_channel?: string;
+  readonly scene_channels: readonly string[];
+  readonly supports_weekdays: boolean;
   readonly scene_supported?: boolean;
   readonly min_fan_speed?: number;
 };

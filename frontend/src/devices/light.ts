@@ -2,7 +2,8 @@ import { html, nothing, type TemplateResult } from 'lit';
 import { repeat } from 'lit/directives/repeat.js';
 import { live } from 'lit/directives/live.js';
 import type { EntityId, LightLayout } from '../ha';
-import { hhmm, minutes, num, type View } from '../ui';
+import type { View } from '../ui';
+import { levelSummary, lightEditor, storedLight } from './light-schedule';
 
 export function renderLight(view: View, layout: LightLayout, settings: boolean): TemplateResult {
   const t = view.t;
@@ -13,80 +14,63 @@ export function renderLight(view: View, layout: LightLayout, settings: boolean):
   const acclim = view.state(p.light_acclimatization);
   const temporaryOn = temporary?.state === 'on';
   const acclimOn = acclim?.state === 'on';
-  const override = autoState === 'on' || temporaryOn || acclimOn;
-  const on = hhmm(view.value(p.light_on_time));
-  const off = hhmm(view.value(p.light_off_time));
-  const invalidTime = !!on && !!off && on >= (off === '00:00' ? '23:59' : off);
-  const primary = layout.scene_channel;
-  const channel = primary && ({ white: t.colors.W, red: t.colors.R, green: t.colors.G, blue: t.colors.B } as Record<string, string>)[primary] || primary;
-  const scheduleFields = [p.light_on_time, p.light_off_time, p.light_ramp_minutes, p.light_brightness];
-  const scheduleDisabled = !on || !off || invalidTime || layout.scene_supported === false ||
-    scheduleFields.some((id) => !view.available(id));
-  const temporaryOptions = { depends: [p.light_temporary_brightness, p.light_temporary_minutes] };
-  const autoOptions = temporaryOn || acclimOn
-    ? { confirm: autoState === 'off' ? t.autoReplace : t.manualOverride }
-    : undefined;
-  const deadline = temporaryOn && temporary?.attributes.deadline;
+  const manual = !p.auto_mode || autoState === 'off';
+  const schedule = view.state(p.light_schedule_apply)?.attributes;
+  const dirty = view.lightEdit || schedule?.schedule_dirty;
+  const notice = dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing;
+  const mode = !p.auto_mode || temporaryOn ? nothing : html`
+    <fieldset class="mode-picker"><legend>${t.lightMode}</legend><div class="chips">
+      ${[false, true].map((auto) => {
+        const selected = autoState === (auto ? 'on' : 'off');
+        return html`<button class="opt ${selected ? 'sel' : ''}" aria-pressed=${selected}
+          ?disabled=${!view.available(p.auto_mode)}
+          @click=${() => {
+            if (!selected) view.run(p.auto_mode, auto ? 'switch.turn_on' : 'switch.turn_off', {},
+              { confirm: acclimOn ? t.manualOverride : undefined });
+          }}>${auto ? t.lampAuto : t.lampManual}</button>`;
+      })}
+    </div>${view.feedback(p.auto_mode)}</fieldset>`;
   const programStatus = html`
-    ${deadline ? html`<p class="hint">${t.temporaryDeadline(Math.max(0, Math.ceil((Date.parse(deadline) - Date.now()) / 60_000)))}</p>` : nothing}
-    ${temporary?.attributes.error ? html`<p class="hint" role="alert">${t.programError(temporary.attributes.error)}</p>
-      ${p.light_temporary_light ? view.command(t.retryTemporary, p.light_temporary_light, 'switch.turn_off') : nothing}` : nothing}
-    ${acclimOn && acclim?.attributes.percent != null ? html`<p class="hint">${t.acclimProgress(view.fmt(acclim.attributes.percent, 0))}</p>` : nothing}
-    ${acclim?.attributes.error ? html`<p class="hint" role="alert">${t.programError(acclim.attributes.error)}</p>
-      ${p.light_acclimatization ? view.command(t.retryAcclim, p.light_acclimatization, 'switch.turn_on') : nothing}` : nothing}`;
+    ${acclimOn && acclim?.attributes.percent != null ? html`<p class="note">
+      ${t.acclimProgress(view.fmt(acclim.attributes.percent, 0))}
+      ${temporaryOn ? t.acclimPaused : nothing}</p>` : nothing}
+    ${acclim?.attributes.error ? html`<p class="warn" role="alert">${t.programError(acclim.attributes.error)}</p>
+      ${view.command(t.retryAcclim, p.light_acclimatization, 'switch.turn_on', {}, {
+        disabled: !acclim.attributes.can_start,
+      })}` : nothing}`;
 
-  if (settings) {
-    const apply = p.light_schedule_apply;
-    return html`
-      ${view.settingsHead()}
-      ${view.switchControl(t.lampAuto, p.auto_mode, t.lampAutoHint, autoOptions)}
-      ${layout.scene_supported === false ? html`<p class="hint">${t.sceneUnsupported}</p>` : nothing}
-      ${apply ? html`<section class="settings-section">
-        <div><h3>${t.scheduleDraft}</h3><p class="hint">${t.scheduleHint}</p>
-          ${channel ? html`<p class="hint">${t.sceneChannel(channel)}</p>` : nothing}</div>
-        <div class="grid2">
-          ${view.field(t.start, p.light_on_time, 'time')}
-          ${view.field(t.end, p.light_off_time, 'time')}
-          ${view.field(t.ramp, p.light_ramp_minutes, 'number')}
-          ${view.field(t.level, p.light_brightness, 'number')}
-        </div>
-        ${invalidTime ? html`<p class="hint" role="alert">${t.invalidLightTime}</p>` : nothing}
-        ${view.pressButton(t.applyLightSchedule, apply, undefined, { depends: scheduleFields, disabled: scheduleDisabled, confirm: t.replaceConfirm, success: t.scheduleSaved })}
-      </section>` : nothing}
-      <section class="settings-section">
-        ${view.switchControl(t.acclimatization, p.light_acclimatization, t.acclimRequirements, {
-          depends: [p.light_acclim_weeks, p.light_acclim_start], disabled: temporaryOn || (!acclimOn && autoState !== 'on'),
-        })}
-        <p class="hint">${t.stagedSettings}</p>
-        <div class="grid2">
-          ${p.light_acclim_weeks ? view.field(t.acclimWeeks, p.light_acclim_weeks, 'number') : nothing}
-          ${p.light_acclim_start ? view.field(t.acclimStart, p.light_acclim_start, 'number') : nothing}
-          ${view.field(t.temporaryDuration, p.light_temporary_minutes, 'number')}
-          ${view.field(t.temporaryBrightness, p.light_temporary_brightness, 'number')}
-        </div>
-        ${programStatus}
-      </section>
-      ${fanSettings(view, layout)}`;
-  }
+  if (settings) return html`
+    ${view.settingsHead()}
+    ${mode}
+    ${temporaryOn ? temporaryControl(view, layout) : nothing}
+    ${schedule?.saved_kind !== 'scene' ? storedLight(view, layout) : nothing}
+    ${lightEditor(view, layout)}
+    ${p.light_acclimatization && layout.scene_supported ? html`<section class="settings-section">
+      ${view.switchControl(t.acclimatization, p.light_acclimatization, t.acclimRequirements, {
+        depends: [p.light_acclim_weeks, p.light_acclim_start], disabled: temporaryOn || (!acclimOn && !acclim?.attributes.can_start),
+      })}
+      ${acclimOn ? html`<p class="hint">${t.activeAcclim(view.fmt(acclim?.attributes.start_percent), view.fmt(acclim?.attributes.duration_days))}</p>` : nothing}
+      ${programStatus}
+      <div class="grid2">
+        ${view.field(t.acclimWeeks, p.light_acclim_weeks, 'number', { disabled: acclimOn })}
+        ${view.field(t.acclimStart, p.light_acclim_start, 'number', { disabled: acclimOn })}
+      </div>
+    </section>` : nothing}
+    ${p.light_temporary_light ? html`<section class="settings-section">
+      <div><h3>${t.temporaryActive}</h3><p class="hint">${t.stagedSettings}</p></div>
+      <div class="grid2">
+        ${view.field(t.temporaryDuration, p.light_temporary_minutes, 'number')}
+        ${view.field(t.temporaryBrightness, p.light_temporary_brightness, 'number')}
+      </div>
+    </section>` : nothing}
+    ${fanSettings(view, layout)}`;
 
   const anyOn = lights.some((id) => view.state(id)?.state === 'on');
-  const allOff = lights.length > 0 && lights.every((id) => view.state(id)?.state === 'off');
-  const powerKnown = anyOn || allOff;
+  const powerKnown = anyOn || (lights.length > 0 && lights.every((id) => view.state(id)?.state === 'off'));
   const anyAvailable = lights.some((id) => view.available(id));
-  const subtitle = [powerKnown && !override ? (anyOn ? t.lampOn : t.lampOff) : '',
-    temporaryOn ? t.temporaryActive : autoState === 'on' ? t.lampAuto : autoState === 'off' ? t.manualMode : '',
-    acclimOn ? t.acclimatization : ''].filter(Boolean).join(' · ');
-  const level = view.value(p.light_brightness);
-  const ramp = num(view.value(p.light_ramp_minutes)) ?? 0;
-  const plan = on && off ? (level !== null ? t.lightPlan(on, off, view.fmt(level, 0)) : `${on}–${off}`) : '';
-  const a = minutes(on);
-  const b = off === '00:00' ? 1439 : minutes(off);
-  const r = Math.min(ramp, (b - a) / 2);
-  const segments = [
-    { start: a, end: (a + r) % 1440, opacity: 0.45, title: plan },
-    { start: (a + r) % 1440, end: (b - r + 1440) % 1440, title: plan },
-    { start: (b - r + 1440) % 1440, end: b, opacity: 0.45, title: plan },
-  ].filter((segment) => segment.start !== segment.end);
+  const subtitle = temporaryOn ? t.temporaryActive : acclimOn ? t.acclimatization
+    : manual && powerKnown ? (anyOn ? t.lampOn : t.lampOff) : '';
+  const simulated = view.state(p.auto_mode)?.attributes.simulated_levels;
   const fan = p.fan;
   const fanState = view.state(fan);
   const rpm = view.value(p.fan_rpm);
@@ -97,22 +81,41 @@ export function renderLight(view: View, layout: LightLayout, settings: boolean):
     fanTemp !== null ? `${view.fmt(fanTemp)} ${view.unit(p.fan_temperature_celsius)}` : ''].filter(Boolean);
 
   return html`
-    ${view.head(subtitle, anyAvailable, powerKnown && !override
-      ? view.switchButton(t.lamp, anyOn, !anyAvailable, () => view.lampPower(lights, anyOn, override ? t.manualOverride : undefined))
-      : undefined)}
-    ${override ? html`<p class="hint">${t.lastManual}</p>` : nothing}
-    ${repeat(lights, (id) => id, (id) => html`${lightSliders(view, layout, id, anyOn, override ? t.manualOverride : undefined)}${view.feedback(id)}`)}
-    ${fan ? view.switchControl(t.fan, fan, fanBits.join(' · '), fanState?.attributes.preset_mode === 'Auto' ? { confirm: t.fanManualConfirm } : undefined) : nothing}
-    ${view.switchControl(t.lampAuto, p.auto_mode, undefined, autoOptions)}
-    ${layout.scene_supported === false ? html`<p class="hint">${t.sceneUnsupported}</p>` : nothing}
-    ${on && off && !invalidTime && layout.scene_supported !== false ? html`<div><p class="hint">${t.scheduleDraft} · ${plan}${channel ? ` · ${channel}` : ''}</p>${view.timeline(segments, '#eab308')}</div>` : nothing}
-    ${p.light_temporary_light ? html`<div class="actions">
-      <button class=${temporaryOn ? 'active' : ''} aria-pressed=${temporaryOn}
-        ?disabled=${!view.available(p.light_temporary_light) || (!temporaryOn && view.blocked(temporaryOptions.depends))}
-        @click=${() => view.toggle(p.light_temporary_light, temporaryOptions)}>
-        ${temporaryOn ? t.stopTemporary : t.temporary(view.fmt(view.value(p.light_temporary_minutes), 0))}</button>
-    </div>${view.feedback(p.light_temporary_light)}` : nothing}
-    ${programStatus}`;
+    ${view.head(subtitle, anyAvailable, powerKnown && manual && !temporaryOn
+      ? view.switchButton(t.lamp, anyOn, !anyAvailable, () => view.lampPower(lights, anyOn)) : undefined)}
+    ${mode}
+    ${temporaryOn ? nothing : manual
+      ? repeat(lights, (id) => id, (id) => html`${lightSliders(view, layout, id, anyOn)}${view.feedback(id)}`)
+      : autoState === 'on' ? html`${storedLight(view, layout)}<p class="hint">${t.lampAutoHint}</p>`
+      : html`<p class="note">${t.lightModeUnknown}</p>`}
+    ${simulated && autoState === 'on' && !temporaryOn ? html`<p class="note"><strong>${t.simulatedLight}</strong><br>
+      ${levelSummary(view, simulated)}</p>` : nothing}
+    ${notice}
+    ${programStatus}
+    ${temporaryControl(view, layout)}
+    ${fan ? view.switchControl(t.fan, fan, fanBits.join(' · '), fanState?.attributes.preset_mode === 'Auto' ? { confirm: t.fanManualConfirm } : undefined) : nothing}`;
+}
+
+function temporaryControl(view: View, layout: LightLayout) {
+  const { t } = view;
+  const p = layout.parts;
+  const id = p.light_temporary_light;
+  if (!id) return nothing;
+  const session = view.state(id);
+  const attrs = session?.attributes;
+  if (session?.state !== 'on') {
+    const level = view.fmt(view.value(p.light_temporary_brightness), 0);
+    const minutes = view.fmt(view.value(p.light_temporary_minutes), 0);
+    return html`${view.command(`${t.temporary(minutes)} · ${level}%`, id, 'switch.turn_on', {}, {
+      disabled: !attrs?.can_start, depends: [p.light_temporary_brightness, p.light_temporary_minutes],
+    })}${attrs && !attrs.can_start ? html`<p class="hint">${t.temporaryNeedsState}</p>` : nothing}`;
+  }
+  const remaining = attrs?.deadline ? Math.max(0, Math.ceil((Date.parse(attrs.deadline) - Date.now()) / 60_000)) : 0;
+  return html`<div>
+    ${attrs?.error ? html`<p class="warn" role="alert">${t.programError(attrs.error)}</p>`
+      : html`<strong>${t.temporaryDeadline(remaining)}${attrs?.brightness != null ? ` · ${attrs.brightness}%` : ''}</strong>`}
+    <p class="hint">${attrs?.restore_target?.mode === 'auto' ? t.restoreAuto : t.restoreManual}</p>
+  </div>${view.command(attrs?.error ? t.retryTemporary : t.stopTemporary, id, 'switch.turn_off')}`;
 }
 
 function fanSettings(view: View, layout: LightLayout): TemplateResult | typeof nothing {
@@ -156,7 +159,7 @@ function fanSettings(view: View, layout: LightLayout): TemplateResult | typeof n
   </section>`;
 }
 
-function lightSliders(view: View, layout: LightLayout, id: string, enabled: boolean, confirm?: string): TemplateResult | typeof nothing {
+function lightSliders(view: View, layout: LightLayout, id: string, enabled: boolean): TemplateResult | typeof nothing {
   const state = view.state(id);
   if (!state) return nothing;
   const modes = state.attributes.supported_color_modes || [];
@@ -181,7 +184,7 @@ function lightSliders(view: View, layout: LightLayout, id: string, enabled: bool
       style=${`--level:${pcts[index]}%;${rgb ? `--tone:${tones[index]}` : ''}`} .value=${String(pcts[index])} ?disabled=${!enabled || !view.available(id)}
       aria-label=${`${view.heading} · ${view.t.brightness(label)}`}
       @input=${(event: Event) => view.previewLight(id, pcts, index, Number((event.currentTarget as HTMLInputElement).value))}
-      @change=${() => view.commitLight(id, confirm)}>` : html`<span></span>`}
+      @change=${() => view.commitLight(id)}>` : html`<span></span>`}
     <output>${pcts?.[index] != null ? `${pcts[index]}%` : '—'}</output>
   </div>`)}`;
 }

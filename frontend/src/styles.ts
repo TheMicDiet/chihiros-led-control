@@ -86,8 +86,15 @@ export const styles = css`
   .opt, .weekdays button { min-height: 44px; padding: 0; border: 1px solid var(--divider-color);
     border-radius: 9px; background: var(--card-background-color); font-size: 13px; }
   .chips .opt { padding: 0 16px; }
-  .heater-mode .chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .heater-mode .opt { padding: 6px 8px; text-wrap: balance; }
+  .mode-picker .chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mode-picker .opt { padding: 6px 8px; text-wrap: balance; }
+  .light-plan { display: grid; gap: 10px; font-size: 14px; }
+  .scene-levels { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; align-items: end; }
+  @container (max-width: 355px) {
+    .scene-levels:has(:nth-child(4)) { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .light-plan .timeline { margin-top: 6px; }
+  article .field-error { margin: 0; }
   .heater-saved { font-size: 14px; }
   .heater-saved p { margin: 4px 0; }
   .seg .opt { background: transparent; border-color: transparent; overflow-wrap: anywhere; }

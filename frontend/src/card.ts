@@ -6,7 +6,7 @@ import { renderHeater } from "./devices/heater";
 import { renderLight } from "./devices/light";
 import { renderPump } from "./devices/pump";
 import { renderStirrer } from "./devices/stirrer";
-import type { DeviceLayout, EntityId, EntityState, HomeAssistant, ServiceData } from "./ha";
+import type { DeviceLayout, EntityId, EntityState, HomeAssistant, LightPeriod, ServiceData } from "./ha";
 import { messages } from "./strings";
 import { styles } from "./styles";
 import { hhmm, icon, num } from "./ui";
@@ -82,6 +82,7 @@ class ChihirosCard extends LitElement implements View {
   private readonly rejectedWrites = new Set<string>();
   private readonly numberEdits = new Map<string, Edit<number>>();
   private readonly lightEdits = new Map<string, Edit<number[]> & { components?: number[] }>();
+  lightEdit?: { periods: readonly LightPeriod[]; error?: string };
   private readonly selectEdits = new Map<string, SelectEdit>();
   private serviceQueue = Promise.resolve(true);
 
@@ -116,6 +117,7 @@ class ChihirosCard extends LitElement implements View {
       this.actions.clear();
       this.numberEdits.clear();
       this.lightEdits.clear();
+      this.lightEdit = undefined;
       for (const edit of this.selectEdits.values()) window.clearTimeout(edit.ackTimer);
       this.selectEdits.clear();
       window.clearTimeout(this.clock);
@@ -455,7 +457,7 @@ class ChihirosCard extends LitElement implements View {
     if (this.actions.get(id)?.pending || options.disabled || this.blocked(options.depends ?? [])) return;
     if (options.confirm && !window.confirm(options.confirm)) return;
     this.flushStep();
-    const status: ActionStatus = { pending: true, schedule: service === "button.press" && !!success };
+    const status: ActionStatus = { pending: true, schedule: (service === "button.press" && !!success) || service === "chihiros.set_schedule" };
     this.actions.set(id, status);
     this.requestUpdate();
     const [domain, action] = service.split(".");
@@ -509,7 +511,7 @@ class ChihirosCard extends LitElement implements View {
       aria-label=${`${this.t.doseNow(ml)} · ${this.heading} · ${this.t.pump(channel)} · ${name}`}
       @click=${() => {
         if (id && device && amount !== null) {
-          void this.sendAction(id, "chihiros.dose_ml", { device_id: device, pump: channel, ml: amount },
+          void this.sendAction(id, "chihiros.dose_ml", { pump: channel, ml: amount },
             { confirm: this.t.doseConfirm(`${name} · ${this.t.pump(channel)}`, ml), depends: [volumeId] },
             () => this.t.doseSent(ml), this.t.doseFailed);
         }
@@ -581,8 +583,24 @@ class ChihirosCard extends LitElement implements View {
     this.run(id, `${id.split(".", 1)[0]}.${on ? "turn_off" : "turn_on"}`, {}, on ? { ...options, depends: [] } : options);
   }
 
-  lampPower(lights: readonly string[], on: boolean, confirm?: string): void {
-    if (confirm && !window.confirm(confirm)) return;
+  stageLight(periods: readonly LightPeriod[], complete: boolean): void {
+    const id = this.layout?.parts.light_schedule_apply;
+    if (!id) return;
+    this.clearSaved();
+    const edit: NonNullable<View["lightEdit"]> = { periods };
+    this.lightEdit = edit;
+    this.requestUpdate();
+    if (!complete) return;
+    const status: ActionStatus = { pending: true };
+    void this.call("chihiros", "update_light_draft", id, { periods }, [], false, status).then((ok) => {
+      if (this.lightEdit !== edit) return;
+      if (ok) this.lightEdit = undefined;
+      else edit.error = status.message ?? this.t.saveFailed;
+      this.requestUpdate();
+    });
+  }
+
+  lampPower(lights: readonly string[], on: boolean): void {
     for (const id of lights) {
       this.run(id, on ? "light.turn_off" : "light.turn_on");
     }
@@ -654,14 +672,9 @@ class ChihirosCard extends LitElement implements View {
     this.requestUpdate();
   }
 
-  commitLight(id: string, confirm?: string): void {
+  commitLight(id: string): void {
     const edit = this.lightEdits.get(id);
     if (!edit || edit.submitted) return;
-    if (confirm && !window.confirm(confirm)) {
-      this.lightEdits.delete(id);
-      this.requestUpdate();
-      return;
-    }
     const pcts = edit.value;
     if ((edit.components ?? pcts).every((p) => p === 0)) {
       this.submitEdit(this.lightEdits, id, edit, "light", "turn_off", {});
@@ -692,7 +705,7 @@ class ChihirosCard extends LitElement implements View {
     depends: readonly EntityId[] = [], draft = false, status?: ActionStatus): Promise<boolean> {
     const home = this.home;
     const device = this.config?.device;
-    if (!id || !home) return Promise.resolve(false);
+    if (!id || !home || !device) return Promise.resolve(false);
     // Re-check dependencies *inside* the queue: the preceding blur may have failed.
     this.serviceQueue = this.serviceQueue.then(async () => {
       if (device !== this.config?.device) return false;
@@ -701,7 +714,7 @@ class ChihirosCard extends LitElement implements View {
         return false;
       }
       try {
-        await home.callService(domain, service, domain === "chihiros" ? data : { entity_id: id, ...data });
+        await home.callService(domain, service, domain === "chihiros" ? { device_id: device, ...data } : { entity_id: id, ...data });
         if (draft && device === this.config?.device) {
           this.rejectedWrites.delete(id);
           if (!this.fieldEdits.has(id)) this.errors.delete(id);
