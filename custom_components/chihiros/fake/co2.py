@@ -9,7 +9,12 @@ import asyncio
 import datetime
 from collections.abc import Callable, Sequence
 
-from ..vendor.chihiros_led_control.protocol.co2 import Co2Window, validate_schedule_windows
+from ..vendor.chihiros_led_control.protocol.co2 import (
+    Co2Window,
+    create_cancel_override_command,
+    create_temporary_override_command,
+    validate_schedule_windows,
+)
 from .base import FakeBaseDevice
 
 
@@ -39,6 +44,16 @@ class FakeCo2Device(FakeBaseDevice):
 
     async def query_status(self) -> None:
         """Do not publish status; the real controller has no readback."""
+
+    async def set_temporary_override(
+        self, duration_minutes: int, *, on: bool, duration_seconds: int = 0
+    ) -> None:
+        create_temporary_override_command((0, 0), duration_minutes, on=on, duration_seconds=duration_seconds)
+        await asyncio.sleep(0)
+
+    async def cancel_temporary_override(self) -> None:
+        create_cancel_override_command((0, 0))
+        await asyncio.sleep(0)
 
 
 __all__ = ["FakeCo2Device"]

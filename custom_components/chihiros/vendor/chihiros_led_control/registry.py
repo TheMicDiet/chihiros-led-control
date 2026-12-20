@@ -15,6 +15,7 @@ from .models import (
     Co2ControllerSpec,
     DeviceModel,
     DosingPumpSpec,
+    FanSpec,
     HeaterSpec,
     LedFeature,
     LedProtocol,
@@ -54,6 +55,7 @@ MAG_STIRRER = DeviceModel("Mag Stirrer", ("DYMIXR",), MagStirrerSpec())
 HEATER = DeviceModel("Heater", ("DYHET", "DYH1T"), HeaterSpec())
 CO2_CONTROLLER = DeviceModel("CO2 Controller", ("DYPCO2", "DYAPRCO2"), Co2ControllerSpec(replay_on_availability=True))
 LEGACY_CO2_CONTROLLER = DeviceModel("CO2 Controller", ("DYCO2",), Co2ControllerSpec())
+COOLING_FAN = DeviceModel("Cooling Fan", ("DYFAN", "DYNFAN"), FanSpec())
 
 SUPPORTED_MODELS: tuple[DeviceModel, ...] = (
     _led("Z Light TINY", ("DYSSD", "DYZSD"), Z_LIGHT_TINY_CHANNELS),
@@ -120,6 +122,7 @@ SUPPORTED_MODELS: tuple[DeviceModel, ...] = (
     HEATER,
     CO2_CONTROLLER,
     LEGACY_CO2_CONTROLLER,
+    COOLING_FAN,
 )
 
 GENERIC_MODELS_BY_DEVICE_TYPE = MappingProxyType({"white": GENERIC_WHITE, "rgb": GENERIC_RGB, "wrgb": GENERIC_WRGB})

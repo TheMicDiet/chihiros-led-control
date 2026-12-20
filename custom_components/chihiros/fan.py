@@ -21,6 +21,7 @@ from .coordinator import ATTR_FAN_RPM, ChihirosDataUpdateCoordinator
 from .entity import chihiros_device_info, chihiros_unique_id
 from .models import ChihirosData
 from .runtime import LedChihirosClient, has_led_feature
+from .standalone_fan import standalone_fan_entities
 from .vendor.chihiros_led_control.models import LedFeature
 
 _LOGGER = logging.getLogger(__name__)
@@ -34,6 +35,10 @@ async def async_setup_entry(
 ) -> None:
     """Set up the fan platform for fan-equipped Chihiros devices."""
     chihiros_data: ChihirosData = hass.data[DOMAIN][entry.entry_id]
+    standalone = standalone_fan_entities(chihiros_data, "fan")
+    if standalone:
+        async_add_entities(standalone)
+        return
     if not has_led_feature(chihiros_data.device, LedFeature.FAN):
         return
     device = cast(LedChihirosClient, chihiros_data.device)

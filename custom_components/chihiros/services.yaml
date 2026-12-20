@@ -903,7 +903,7 @@ co2_temporary_override:
           max: 180
           step: 1
           mode: box
-    on:
+    "on":
       name: On
       description: True to force output on, false to force output off.
       required: true

@@ -26,6 +26,7 @@ from .led_controls import light_control_entities
 from .led_schedule import ChihirosAutoManualSwitch
 from .models import ChihirosData, Co2ChihirosData, LedChihirosData, StirrerChihirosData
 from .runtime import LedChihirosClient, has_led_feature
+from .standalone_fan import standalone_fan_entities
 from .stirrer import ChihirosStirSwitch
 from .vendor.chihiros_led_control.models import LedFeature
 
@@ -44,6 +45,7 @@ async def async_setup_entry(
         return
     entities = _accessory_switches(chihiros_data)
     entities.extend(container_entities(chihiros_data, "switch"))
+    entities.extend(standalone_fan_entities(chihiros_data, "switch"))
     if isinstance(chihiros_data, LedChihirosData):
         entities.append(ChihirosAutoManualSwitch(chihiros_data))
         entities.extend(light_control_entities(chihiros_data, "switch"))

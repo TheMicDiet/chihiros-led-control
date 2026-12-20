@@ -91,6 +91,17 @@ class FakeDosingDevice(FakeBaseDevice):
         await asyncio.sleep(0)
         self.dosing_programming_calls.append({"kind": "delay", "enabled": enabled})
 
+    async def reset_total_dosed(self, channel: int) -> None:
+        await asyncio.sleep(0)
+        self._dosed_ml[channel] = 0.0
+        self.dosing_programming_calls.append({"kind": "reset_total", "channel": channel})
+
+    async def set_channel_color(self, channel: int, color: int) -> None:
+        if not 0 <= color <= 255:
+            raise ValueError("Channel color index must be between 0 and 255")
+        await asyncio.sleep(0)
+        self.dosing_programming_calls.append({"kind": "color", "channel": channel, "color": color})
+
     async def program_channel(
         self,
         channel: int,

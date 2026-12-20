@@ -2,6 +2,7 @@ import { LitElement, html, noChange, nothing } from "lit";
 import type { TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 import { Co2Editor } from "./devices/co2";
+import { renderFan } from "./devices/fan";
 import { renderHeater } from "./devices/heater";
 import { renderLight } from "./devices/light";
 import { renderPump } from "./devices/pump";
@@ -344,6 +345,7 @@ class ChihirosCard extends LitElement implements View {
         });
         return this.co2.render(this, layout, this.settings);
       case "stirrer": return renderStirrer(this, layout, this.settings);
+      case "fan": return renderFan(this, layout, this.settings);
       case "other": return html`<p class="note">${this.t.unsupported}</p>`;
     }
   }

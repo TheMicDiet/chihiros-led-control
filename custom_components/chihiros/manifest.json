@@ -6,6 +6,14 @@
   ],
   "bluetooth": [
     {
+      "local_name": "DYFAN*",
+      "connectable": true
+    },
+    {
+      "local_name": "DYNFAN*",
+      "connectable": true
+    },
+    {
       "local_name": "DYSSD*",
       "connectable": true
     },

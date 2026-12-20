@@ -132,4 +132,5 @@ export type LightLayout = Layout<"light"> & {
 };
 export type HeaterLayout = Layout<"heater">;
 export type Co2Layout = Layout<"co2">;
-export type DeviceLayout = PumpLayout | StirrerLayout | LightLayout | HeaterLayout | Co2Layout | Layout<"other">;
+export type FanLayout = Layout<"fan">;
+export type DeviceLayout = PumpLayout | StirrerLayout | LightLayout | HeaterLayout | Co2Layout | FanLayout | Layout<"other">;

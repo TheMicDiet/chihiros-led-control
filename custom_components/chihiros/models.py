@@ -92,3 +92,8 @@ class LedChihirosData(ChihirosData):
 
     device: LedChihirosClient
     light_schedule: LightScheduleStore
+
+
+@dataclass
+class FanChihirosData(ChihirosData):
+    """Data held for a standalone cooling fan entry."""

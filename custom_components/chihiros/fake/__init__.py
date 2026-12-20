@@ -8,6 +8,7 @@ from collections.abc import Iterable
 from .base import FakeBaseDevice
 from .co2 import FakeCo2Device
 from .dosing import FakeDosingDevice
+from .fan import FakeFanDevice
 from .heater import FakeHeaterDevice
 from .led import FakeLedDevice
 from .registry import (
@@ -49,6 +50,7 @@ __all__ = [
     "FakeCo2Device",
     "FakeDevice",
     "FakeDosingDevice",
+    "FakeFanDevice",
     "FakeHeaterDevice",
     "FakeLedDevice",
     "FakeStirrerDevice",

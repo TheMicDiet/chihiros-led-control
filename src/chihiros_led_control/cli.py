@@ -16,7 +16,14 @@ from rich import print
 from rich.markup import escape
 from rich.table import Table
 
-from .devices import ChihirosCo2Controller, ChihirosDevice, ChihirosDosingPump, ChihirosHeater, ChihirosMagStirrer
+from .devices import (
+    ChihirosCo2Controller,
+    ChihirosDevice,
+    ChihirosDosingPump,
+    ChihirosFan,
+    ChihirosHeater,
+    ChihirosMagStirrer,
+)
 from .factory import detect_model, get_device_from_address
 from .models import DeviceKind, LedControllerMode
 from .protocol.co2 import CO2_MAX_WINDOWS, Co2Window, validate_schedule_window, validate_schedule_windows
@@ -40,10 +47,12 @@ dosing_app = typer.Typer(help="Control a Chihiros dosing pump (DYDOSE).")
 stirrer_app = typer.Typer(help="Control a Chihiros magnetic stirrer (DYMIXR).")
 heater_app = typer.Typer(help="Control a Chihiros heater (DYHET).")
 co2_app = typer.Typer(help="Control a Chihiros CO2 controller (DYCO2, DYPCO2, or DYAPRCO2).")
+fan_app = typer.Typer(help="Control a standalone Chihiros cooling fan (DYFAN / DYNFAN).")
 app.add_typer(dosing_app, name="dosing", rich_help_panel="Dosing & stirring")
 app.add_typer(stirrer_app, name="stirrer", rich_help_panel="Dosing & stirring")
 app.add_typer(heater_app, name="heater", rich_help_panel="Heater")
 app.add_typer(co2_app, name="co2", rich_help_panel="CO2")
+app.add_typer(fan_app, name="fan", rich_help_panel="Fan")
 
 DeviceCommand = Callable[[ChihirosDevice], Awaitable[None]]
 DosingDeviceCommand = Callable[[ChihirosDosingPump], Awaitable[None]]
@@ -138,6 +147,21 @@ def _run_heater_func(device_address: str, command: HeaterDeviceCommand) -> None:
         try:
             if getattr(dev, "device_kind", None) is not DeviceKind.HEATER:
                 raise typer.BadParameter(f"{_safe_error_name(dev.name)} is not a heater")
+            await command(dev)
+        finally:
+            await dev.disconnect()
+
+    asyncio.run(_async_func())
+
+
+def _run_fan_func(device_address: str, command: Callable[[ChihirosFan], Awaitable[None]]) -> None:
+    """Run a standalone cooling fan command, rejecting every other device."""
+
+    async def _async_func() -> None:
+        dev = await _bluetooth_access().connect(device_address)
+        try:
+            if getattr(dev, "device_kind", None) is not DeviceKind.FAN:
+                raise typer.BadParameter(f"{_safe_error_name(dev.name)} is not a cooling fan")
             await command(dev)
         finally:
             await dev.disconnect()
@@ -401,6 +425,54 @@ def co2_sync_clock(device_address: str) -> None:
     _run_co2_func(device_address, lambda dev: dev.sync_clock())
 
 
+@co2_app.command("override")
+def co2_override(
+    device_address: str,
+    minutes: Annotated[int, typer.Argument(min=1, max=180)],
+    on: Annotated[bool, typer.Option("--on/--off")] = True,
+    seconds: Annotated[int, typer.Option(min=0, max=59)] = 0,
+) -> None:
+    """Start an APRO CO2 temporary override (1-180 min)."""
+    _run_co2_func(device_address, lambda dev: dev.set_temporary_override(minutes, on=on, duration_seconds=seconds))
+
+
+@co2_app.command("cancel-override")
+def co2_cancel_override(device_address: str) -> None:
+    """Cancel an active APRO CO2 temporary override."""
+    _run_co2_func(device_address, lambda dev: dev.cancel_temporary_override())
+
+
+@fan_app.command("set-speed")
+def fan_set_speed(device_address: str, speed: Annotated[int, typer.Argument(min=0, max=100)]) -> None:
+    """Set manual speed (0-100%) on a standalone cooling fan."""
+    _run_fan_func(device_address, lambda dev: dev.set_speed(speed))
+
+
+@fan_app.command("set-temps")
+def fan_set_temps(
+    device_address: str,
+    low_c: Annotated[int, typer.Argument(min=0, max=100)],
+    high_c: Annotated[int, typer.Argument(min=0, max=100)],
+) -> None:
+    """Set auto-mode low and high temperature thresholds (°C)."""
+    _run_fan_func(device_address, lambda dev: dev.set_temperature_range(low_c, high_c))
+
+
+@fan_app.command("set-alert")
+def fan_set_alert(device_address: str, temp_c: Annotated[int, typer.Argument(min=0, max=100)]) -> None:
+    """Set over-temperature alert threshold (°C)."""
+    _run_fan_func(device_address, lambda dev: dev.set_alert_temperature(temp_c))
+
+
+@fan_app.command("set-eco")
+def fan_set_eco(
+    device_address: str,
+    enable: Annotated[bool, typer.Option("--enable/--disable")] = True,
+) -> None:
+    """Toggle echo mode on a standalone cooling fan."""
+    _run_fan_func(device_address, lambda dev: dev.set_eco_mode(enable))
+
+
 @dosing_app.command("dose")
 def dosing_dose(
     device_address: str,
@@ -522,6 +594,16 @@ def dosing_delay(
 ) -> None:
     """Toggle the pump's device-level dose delay flag."""
     _run_dosing_func(device_address, lambda dev: dev.set_dose_delay(enable))
+
+
+@dosing_app.command("channel-color")
+def dosing_channel_color(
+    device_address: str,
+    channel: Annotated[int, typer.Argument(min=1, max=8)],
+    color: Annotated[int, typer.Argument(min=0, max=255)],
+) -> None:
+    """Set one DYTDOSE channel's indicator color index (0-255)."""
+    _run_dosing_func(device_address, lambda dev: dev.set_channel_color(channel - 1, color))
 
 
 @dosing_app.command("totals")

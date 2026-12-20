@@ -70,6 +70,12 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
   const anyOn = lights.some((id) => view.state(id)?.state === 'on');
   const powerKnown = anyOn || (lights.length > 0 && lights.every((id) => view.state(id)?.state === 'off'));
   const anyAvailable = lights.some((id) => view.available(id));
+  // If a combined RGB/RGBW entity is enabled alongside per-channel entities, avoid duplicate sliders.
+  const combinedLight = lights.find((id) => {
+    const modes = view.state(id)?.attributes.supported_color_modes || [];
+    return modes.includes('rgbw') || modes.includes('rgb');
+  });
+  const sliderLights = combinedLight ? [combinedLight] : lights;
   const subtitle = temporaryOn ? t.temporaryActive : acclimOn ? t.acclimatization
     : manual && powerKnown ? (anyOn ? t.lampOn : t.lampOff) : '';
   const fan = p.fan;
@@ -88,7 +94,7 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
     ${canEditSchedule ? html`<button class="text-action" data-settings-trigger="schedule"
       @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button>` : nothing}
     ${temporaryOn ? nothing : manual
-      ? repeat(lights, (id) => id, (id) => lightSliders(view, layout, id, anyOn))
+      ? repeat(sliderLights, (id) => id, (id) => lightSliders(view, layout, id, anyOn))
       : autoState === 'on' ? storedLight(view, layout)
       : html`<p class="note">${t.lightModeUnknown}</p>`}
     ${lights.map((id) => view.feedback(id))}

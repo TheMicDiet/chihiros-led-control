@@ -49,6 +49,8 @@ export const lightStrings = {
     fanSpeed: 'Manual fan speed', fanMinimum: (value: string | number) => `Nonzero speeds below ${value}% are raised to ${value}%.`,
     fanStart: 'Fan start temperature', fanStop: 'Fan stop temperature', temperatureProtection: 'Temperature protection', indicatorLed: 'Indicator LED',
     fanOffAutoConfirm: 'Turn off the fan and leave Fan Auto?',
+    fanEco: 'Echo mode',
+    fanAlertTemp: 'Alert temperature',
   },
   hu: {
     lightMode: 'Mód', lampManual: 'Kézi', lampAuto: 'Ütemezés',
@@ -100,6 +102,8 @@ export const lightStrings = {
     fanSpeed: 'Kézi ventilátorsebesség', fanMinimum: (value: string | number) => `A nulla feletti, de ${value}% alatti sebesség ${value}%-ra emelkedik.`,
     fanStart: 'Ventilátor indítási hőmérséklete', fanStop: 'Ventilátor leállítási hőmérséklete', temperatureProtection: 'Hővédelem', indicatorLed: 'Jelző LED',
     fanOffAutoConfirm: 'Kikapcsolod a ventilátort és elhagyod az automata módot?',
+    fanEco: 'Echo mód',
+    fanAlertTemp: 'Riasztási hőmérséklet',
   },
   de: {
     lightMode: 'Modus', lampManual: 'Manuell', lampAuto: 'Beleuchtungsplan',
@@ -151,5 +155,7 @@ export const lightStrings = {
     fanSpeed: 'Manuelle Lüfterdrehzahl', fanMinimum: (value: string | number) => `Drehzahlen über null und unter ${value}% werden auf ${value}% erhöht.`,
     fanStart: 'Lüfter-Starttemperatur', fanStop: 'Lüfter-Stopptemperatur', temperatureProtection: 'Überhitzungsschutz', indicatorLed: 'Anzeige-LED',
     fanOffAutoConfirm: 'Lüfter ausschalten und Lüfter-Automatik beenden?',
+    fanEco: 'Echo-Modus',
+    fanAlertTemp: 'Alarmtemperatur',
   },
 } as const;

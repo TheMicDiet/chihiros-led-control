@@ -43,6 +43,7 @@ from .models import (
     ChihirosData,
     Co2ChihirosData,
     DosingChihirosData,
+    FanChihirosData,
     HeaterChihirosData,
     LedChihirosData,
     StirrerChannelState,
@@ -167,6 +168,8 @@ async def _async_create_other_data(
     if is_device_kind(client, DeviceKind.HEATER):
         store = await async_create_heater_schedule(hass, coordinator.address)
         return HeaterChihirosData(entry.title, client, coordinator, heater_schedule=store)
+    if is_device_kind(client, DeviceKind.FAN):
+        return FanChihirosData(entry.title, client, coordinator)
     if is_device_kind(client, DeviceKind.LED):
         return await _async_create_led_data(hass, entry, coordinator)
     return ChihirosData(entry.title, client, coordinator)

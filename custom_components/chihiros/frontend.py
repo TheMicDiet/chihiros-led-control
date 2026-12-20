@@ -21,7 +21,14 @@ from homeassistant.helpers import entity_registry as er
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .coordinator import ATTR_FIRMWARE_VERSION
 from .dosing import is_legacy_dosing_pump
-from .models import Co2ChihirosData, DosingChihirosData, HeaterChihirosData, LedChihirosData, StirrerChihirosData
+from .models import (
+    Co2ChihirosData,
+    DosingChihirosData,
+    FanChihirosData,
+    HeaterChihirosData,
+    LedChihirosData,
+    StirrerChihirosData,
+)
 from .pump_weekdays import PUMP_DAY_OPTIONS
 from .vendor.chihiros_led_control.models import supports_weekdays
 
@@ -105,6 +112,7 @@ _KIND_BY_DATA: tuple[tuple[type[Any], str], ...] = (
     (HeaterChihirosData, "heater"),
     (Co2ChihirosData, "co2"),
     (StirrerChihirosData, "stirrer"),
+    (FanChihirosData, "fan"),
     (LedChihirosData, "light"),
 )
 

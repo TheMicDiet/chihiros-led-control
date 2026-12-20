@@ -48,12 +48,10 @@ def test_manifest_bluetooth_matchers_exclude_unsupported_families() -> None:
     unsupported = (
         "DYCHIL",  # chiller
         "DYECO",  # eco device
-        "DYFAN",  # cooling fan
         "DYGATE",  # gateway
         "DYPWR",  # power outlet
         "DYPWSK",  # power socket
         "DYNDOC",  # doctor
-        "DYNFAN",  # new-gen cooling fan
         "DYNGATE",  # new-gen gateway
         "DYNCO2",  # new-gen CO2
         "DYNSCO2",  # smart CO2

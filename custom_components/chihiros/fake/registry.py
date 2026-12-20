@@ -18,6 +18,7 @@ from ..vendor.chihiros_led_control.models import (
 )
 from ..vendor.chihiros_led_control.registry import (
     CO2_CONTROLLER,
+    COOLING_FAN,
     DOSING_PUMP,
     DYDOSE_PUMP,
     HEATER,
@@ -27,6 +28,7 @@ from ..vendor.chihiros_led_control.registry import (
 from .base import FakeBaseDevice
 from .co2 import FakeCo2Device
 from .dosing import FakeDosingDevice
+from .fan import FakeFanDevice
 from .heater import FakeHeaterDevice
 from .led import FakeLedDevice
 from .stirrer import FakeStirrerDevice
@@ -180,11 +182,18 @@ FAKE_DEVICES = (
     FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:12", "DYAPRCO2-fake", CO2_CONTROLLER),
     FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:13", "DYCO2-fake", LEGACY_CO2_CONTROLLER),
     FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:14", "DYTDOS-fake", DOSING_PUMP),
+    FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:15", "DYFAN-fake", COOLING_FAN),
 )
 FAKE_DEVICES_BY_ADDRESS = {device.address: device for device in FAKE_DEVICES}
 
 FakeDevice: TypeAlias = (
-    FakeBaseDevice | FakeLedDevice | FakeDosingDevice | FakeStirrerDevice | FakeHeaterDevice | FakeCo2Device
+    FakeBaseDevice
+    | FakeLedDevice
+    | FakeDosingDevice
+    | FakeStirrerDevice
+    | FakeHeaterDevice
+    | FakeCo2Device
+    | FakeFanDevice
 )
 
 
@@ -193,6 +202,7 @@ _FAKE_FACTORIES: dict[DeviceKind, type[FakeBaseDevice]] = {
     DeviceKind.MAG_STIRRER: FakeStirrerDevice,
     DeviceKind.HEATER: FakeHeaterDevice,
     DeviceKind.CO2_CONTROLLER: FakeCo2Device,
+    DeviceKind.FAN: FakeFanDevice,
 }
 
 
