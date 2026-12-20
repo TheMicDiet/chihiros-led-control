@@ -108,12 +108,14 @@ marked as estimated when a channel has no pump-reported counter.
 
 ## Lamp
 
-<img src="images/dashboard/light.png" width="408" alt="WRGB II Pro in Auto, with separate weekday and weekend lighting periods, channel levels and fade times.">
+<img src="images/dashboard/light.png" width="408" alt="WRGB II Pro with separate weekday and weekend lighting periods, channel levels and fade times.">
 
 **Manual** shows the power switch and channel sliders.
-**Auto** runs the program already on the lamp. The card shows the
+**Schedule** runs the program already on the lamp. The card shows the
 last program Home Assistant sent, not a live measurement, with a timeline for
 today's active period. Switching modes does not send draft changes.
+Neither mode is selected until Home Assistant has a record of a successful
+mode command.
 
 Open **Settings** to edit the draft. Choose the start, end, ramp length and
 brightness of each channel. On lamps with weekday support, **Add period**
@@ -125,13 +127,13 @@ to the lamp.
 
 The same ramp applies at sunrise and sunset. Both must fit in the period.
 An end of `00:00` is sent as `23:59`; other overnight ranges aren't supported.
-**Save and enable Auto** replaces the entire program. It asks for
+**Save and enable schedule** replaces the entire program. It asks for
 confirmation when overwriting a custom curve or ending temporary light or
 acclimatization.
 
 **Temporary light** shows its brightness, remaining time and what it will
 restore. **Acclimatization** gradually increases the saved levels. It requires
-Auto and a complete scene program sent by Home Assistant. See
+an enabled schedule and a complete scene program sent by Home Assistant. See
 [light schedules](lights.md) for timer recovery and advanced actions.
 
 On compatible lamps, **Fan Auto** uses the start and stop temperatures,

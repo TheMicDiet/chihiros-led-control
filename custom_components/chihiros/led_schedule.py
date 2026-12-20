@@ -1,4 +1,4 @@
-"""Lamp Auto Mode runs the stored program without replacing it."""
+"""The lamp Schedule switch runs the stored program without replacing it."""
 
 from __future__ import annotations
 
@@ -60,10 +60,9 @@ class ChihirosAutoManualSwitch(PassiveBluetoothCoordinatorEntity[ChihirosDataUpd
 
     @property
     def is_on(self) -> bool | None:
-        """Start the toggle off, but don't claim Off after an interrupted mode write."""
-        if self.coordinator.mode_uncertain:
-            return None
-        return self.coordinator.commanded_mode == MODE_AUTO
+        """Report the last successfully commanded mode, if known."""
+        mode = self.coordinator.commanded_mode
+        return None if mode is None else mode == MODE_AUTO
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

@@ -81,7 +81,6 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
         self.data: dict[str, Any] = {}
         self.dosing_counter_observer: Callable[[Sequence[int] | None], None] | None = None
         self.commanded_mode: str | None = None
-        self.mode_uncertain = False
         self._mode_store: Store[str | None] | None = None
         self._mode_dirty = False
         self._command_lock = asyncio.Lock()
@@ -108,11 +107,9 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
             saved = await self._mode_store.async_load()
         except HomeAssistantError:
             _LOGGER.warning("%s: Could not restore the last commanded mode", self.address, exc_info=True)
-            self.mode_uncertain = True
             return
         if saved in MODES:
             self.commanded_mode = saved
-        self.mode_uncertain = saved == "unknown"
 
     @asynccontextmanager
     async def async_device_command(self) -> AsyncIterator[None]:
@@ -139,10 +136,9 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
     @callback
     def async_record_mode(self, mode: str | None) -> None:
         """Record a completed mode change or uncertainty under the command lock."""
-        if self.commanded_mode == mode and self.mode_uncertain == (mode is None):
+        if self.commanded_mode == mode:
             return
         self.commanded_mode = mode
-        self.mode_uncertain = mode is None
         if self._mode_store is not None:
             self._mode_dirty = True
             self._mode_store.async_delay_save(lambda: self.commanded_mode or "unknown")

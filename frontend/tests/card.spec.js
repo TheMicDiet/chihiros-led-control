@@ -530,9 +530,15 @@ async function lightField(lamp, name, value, period = 1) {
 test('light editor rejects overnight drafts without leaving manual mode', async ({ page }) => {
   const fan = await card(page, 'Test fan');
   const parts = devices.fan.layout.parts;
-  await service('switch', 'turn_off', { entity_id: parts.auto_mode });
+  const manual = fan.getByRole('button', { name: 'Manual', exact: true });
+  const schedule = fan.getByRole('button', { name: 'Schedule', exact: true });
+  await expect(fan.getByText('Mode unknown. Select Manual or Schedule to take control.')).toBeVisible();
+  await expect(manual).toHaveAttribute('aria-pressed', 'false');
+  await expect(schedule).toHaveAttribute('aria-pressed', 'false');
+  await manual.click();
+  await expect(manual).toHaveAttribute('aria-pressed', 'true');
   await fan.getByRole('button', { name: 'Settings · Test fan' }).click();
-  const replace = fan.getByRole('button', { name: 'Save and enable Auto' });
+  const replace = fan.getByRole('button', { name: 'Save and enable schedule' });
   await lightField(fan, 'Start', '10:00');
   await lightField(fan, 'End', '08:00');
   await expect(replace).toBeDisabled();
@@ -558,16 +564,16 @@ test('temporary light distinguishes manual settings from current output', async 
   expect((await state(parts.rgbw)).state).toBe('off');
 });
 
-test('light schedule separates weekday RGBW levels, active Auto and later draft changes', async ({ page }) => {
+test('light schedule separates weekday RGBW levels, active schedule and later draft changes', async ({ page }) => {
   const lamp = await card(page, 'Test fan');
   const p = devices.fan.layout.parts;
   const settings = lamp.getByRole('button', { name: 'Settings · Test fan' });
   const back = lamp.getByRole('button', { name: 'Back', exact: true });
-  const auto = lamp.getByRole('button', { name: 'Auto', exact: true });
+  const schedule = lamp.getByRole('button', { name: 'Schedule', exact: true });
   const manual = lamp.getByRole('button', { name: 'Manual', exact: true });
   const acclim = lamp.getByRole('switch', { name: /Acclimatization/ });
-  const save = lamp.getByRole('button', { name: 'Save and enable Auto' });
-  await auto.click();
+  const save = lamp.getByRole('button', { name: 'Save and enable schedule' });
+  await schedule.click();
   await expect(lamp.getByText(/no schedule on record/)).toBeVisible();
   await settings.click();
   await expect(acclim).toBeDisabled();
@@ -608,12 +614,12 @@ test('light schedule separates weekday RGBW levels, active Auto and later draft 
   await expect(lamp.getByRole('slider')).toHaveCount(0);
   await manual.click();
   await expect(lamp.getByRole('slider')).toHaveCount(4);
-  await auto.click();
+  await schedule.click();
   await expect(lamp.getByText('Red 75% · Green 40% · Blue 90% · White 30%', { exact: true })).toBeVisible();
   await lamp.getByRole('button', { name: /Temporary light · 15 min · 50%/ }).click();
-  await expect(lamp.getByText(/Returns to Auto/)).toBeVisible();
+  await expect(lamp.getByText(/Resumes the schedule/)).toBeVisible();
   await lamp.getByRole('button', { name: 'End temporary light' }).click();
-  await expect(auto).toHaveAttribute('aria-pressed', 'true');
+  await expect(schedule).toHaveAttribute('aria-pressed', 'true');
   await settings.click();
   await expect(lamp.getByLabel('Period 2 · Blue (%)')).toHaveValue('10');
   await lamp.getByRole('button', { name: 'Remove period 2' }).click();

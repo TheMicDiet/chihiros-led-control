@@ -32,7 +32,7 @@ set_co2_schedule:
 
 add_schedule:
   name: Add schedule period
-  description: Add one auto mode schedule period to a Chihiros light.
+  description: Add one schedule period to a Chihiros light.
   fields:
     device_id:
       name: Device
@@ -117,7 +117,7 @@ add_schedule:
 
 remove_schedule:
   name: Remove schedule period
-  description: Remove one auto mode schedule period from a Chihiros light.
+  description: Remove one schedule period from a Chihiros light.
   fields:
     device_id:
       name: Device
@@ -172,7 +172,7 @@ remove_schedule:
 
 reset_schedule:
   name: Reset schedule
-  description: Remove all auto mode schedule periods from a Chihiros light.
+  description: Remove all schedule periods from a Chihiros light.
   fields:
     device_id:
       name: Device
@@ -302,7 +302,7 @@ update_light_draft:
 
 set_schedule:
   name: Set schedule
-  description: Replace auto mode schedule periods on a Chihiros light. Only one period per weekday is supported.
+  description: Replace schedule periods on a Chihiros light. Only one period per weekday is supported.
   fields:
     device_id:
       name: Device

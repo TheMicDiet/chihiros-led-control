@@ -185,7 +185,7 @@ async def test_auto_mode_restores_command_but_not_schedule_inference(ha: HomeAss
     auto = _entity(ha, entry, "switch", "auto_mode")
     schedule = _entity(ha, entry, "sensor", "schedule_points")
     assert ha.states.get(schedule).attributes["points"][0]["time"] == "09:00"
-    assert ha.states.is_state(auto, "off")
+    assert ha.states.is_state(auto, "unknown")
     assert [frame[5] for frame in ble.writes] == [4, 9, 4]  # auth, clock sync, status query
 
     await _call(ha, DOMAIN, "set_auto_curve", entry_id=entry.entry_id, curve={"0": [[480, 50]]})
