@@ -187,10 +187,10 @@ export function lightEditor(view: View, layout: LightLayout) {
       if (window.confirm(t.discardLightDraft)) stage(view, saved);
     }}>${t.useSavedLight}</button></div>` : nothing}
     ${view.lightEdit?.error ? html`<p class="warn" role="alert">${view.lightEdit.error}</p>
-      <div class="actions"><button @click=${() => stage(view, periods)}>${t.retryDiscovery}</button></div>` : nothing}
+      <div class="actions"><button @click=${() => stage(view, periods)}>${t.retryDraft}</button></div>` : nothing}
     ${view.command(t.applyLightSchedule, apply, 'chihiros.set_schedule', { periods }, {
       disabled: invalid || !!view.lightEdit?.pending || !!view.lightEdit?.error, primary: true,
-      confirm: needsConfirm ? t.replaceConfirm : undefined, success: t.scheduleSaved,
+      confirm: needsConfirm ? t.replaceConfirm : undefined, success: t.scheduleSaved, schedule: true,
     })}
   </section>`;
 }

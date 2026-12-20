@@ -163,7 +163,7 @@ calibration, use a separate thermometer and confirm the measured temperature.
 <img src="images/dashboard/co2.png" width="408" alt="CO₂ schedule with two enabled periods, 08:00–12:00 and 15:00–20:00, totaling nine hours daily.">
 
 The overview shows the saved daily periods, total scheduled time, next start
-and, during a period, its end time. The marker uses Home Assistant's time zone.
+and, during a period, its end time. The marker and **Now** label use Home Assistant's time zone.
 Switches enable periods, not the valve. **The controller does not report
 valve position or CO₂ concentration.**
 
@@ -188,12 +188,12 @@ See [CO₂ schedule recovery](co2.md#schedule-recovery-and-bluetooth-outages).
 
 ## Magnetic stirrer
 
-<img src="images/dashboard/stirrer.png" width="408" alt="Channel 1 running at speed 14 and channel 2 stopped with a set speed of 20.">
+<img src="images/dashboard/stirrer.png" width="408" alt="Two stirrer channels with speed settings of 14 and 20.">
 
 Each channel has its own switch and speed slider. **Set speed** on a stopped
 channel is the configured speed, not a running motor. The stirrer doesn't
-report its state, so **Running** and **Stopped** reflect Home Assistant's
-last command. Speed ranges from 0 to 20.
+report its motor state, so **Last command: On/Off** shows what Home Assistant
+last requested, not whether the motor is turning. Speed ranges from 0 to 20.
 
 **Pre-run** is not a manual runtime. Under **Settings → Devices & services →
 Chihiros**, select **Configure** for the stirrer, then **Master pump**.

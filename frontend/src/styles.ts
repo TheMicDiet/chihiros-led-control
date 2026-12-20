@@ -66,12 +66,22 @@ export const styles = css`
   .icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8;
     stroke-linecap: round; stroke-linejoin: round; }
   .actions .tune, .tune { border: 0; background: transparent; }
-  .actions .primary { color: #fff; background: color-mix(in srgb, var(--primary-color) 72%, black);
+  /* The fallback keeps white text above 4.5:1 even with a white accent. */
+  .actions .primary { color: #fff; background: #304757;
+    background: color-mix(in srgb, var(--primary-color, #03a9f4) 45%, black);
     border-color: transparent; font-size: 14px; }
+  @supports (color: contrast-color(black)) and (color: color(from red srgb r g b / 1)) {
+    .actions .primary {
+      --action-fill: color-mix(in srgb, color(from var(--primary-color, #03a9f4) srgb r g b / 1) 72%, black);
+      background: var(--action-fill);
+      color: contrast-color(var(--action-fill));
+    }
+  }
   .links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
   .stack { display: flex; flex-direction: column; gap: 12px; }
   @media (hover: hover) {
     button:not(.switch):not(:disabled):hover { box-shadow: inset 0 0 0 24px color-mix(in srgb, currentColor 7%, transparent); }
+    .actions .primary:not(:disabled):hover { box-shadow: inset 0 0 0 2px color-mix(in srgb, currentColor 30%, transparent); }
   }
   fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
   legend, label { font-size: 13px; font-weight: 600; color: var(--secondary-text-color); }
@@ -175,6 +185,7 @@ export const styles = css`
     border-bottom: 0; border-top: 6px solid var(--primary-text-color); }
   .hours { display: flex; justify-content: space-between; font-size: 12px; margin-top: 5px;
     color: var(--secondary-text-color); }
+  .timeline-time { display: block; text-align: end; font-size: 12px; color: var(--secondary-text-color); }
   .meterhead { display: flex; justify-content: space-between; font-size: 13px; color: var(--secondary-text-color); }
   .meterhead strong { color: var(--primary-text-color); }
   .meter .track { margin-top: 6px; }

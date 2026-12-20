@@ -31,7 +31,7 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
   const states = channels.map((ch) => view.state(ch.entities.switch)?.state);
   const known = states.every((state) => state === 'on' || state === 'off');
   const subtitle = known && channels.length
-    ? t.runningCount(states.filter((state) => state === 'on').length, channels.length)
+    ? t.commandCount(states.filter((state) => state === 'on').length, channels.length)
     : t.stirChannels(channels.length);
   return html`${view.head(subtitle, channels.some((ch) => view.available(ch.entities.switch)))}
     <p class="hint">${t.commanded}</p>
@@ -40,7 +40,7 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
       const speedObj = view.state(id);
       const speed = view.numberValue(id);
       const state = view.state(ch.entities.switch)?.state;
-      const status = state === 'on' ? t.running : state === 'off' ? t.stopped : '';
+      const status = state === 'on' || state === 'off' ? t.lastCommand(state === 'on') : '';
       const label = state === 'off' ? t.setSpeed : t.speed;
       const min = speedObj?.attributes.min ?? 1;
       const max = speedObj?.attributes.max ?? 100;

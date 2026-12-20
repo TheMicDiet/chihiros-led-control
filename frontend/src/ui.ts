@@ -25,6 +25,8 @@ export interface ActionOptions {
   success?: string;
   disabled?: boolean;
   primary?: boolean;
+  schedule?: boolean;
+  failure?: string;
 }
 
 export interface View {

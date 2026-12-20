@@ -81,7 +81,7 @@ export function renderHeater(view: View, layout: HeaterLayout, settings: boolean
         <summary>${t.heaterMoreActions}</summary>
         ${view.command(t.clearHeater, p.heater_schedule_save, 'button.press', {}, {
           depends: activeIds, disabled: activeIds.some((id) => view.value(id) === null),
-          confirm: t.clearHeaterConfirm, success: t.heaterCleared,
+          confirm: t.clearHeaterConfirm, success: t.heaterCleared, schedule: true,
         })}
       </details>` : view.pressButton(t.heaterSaveReplace, p.heater_schedule_save, undefined, {
         depends: activeIds, disabled: activeIds.some((id) => view.value(id) === null),

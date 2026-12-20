@@ -377,7 +377,13 @@ async function confirmCo2(page, button, accept = true) {
 test('CO₂ can pause a saved period without applying or dropping an invalid draft', async ({ page }) => {
   const co2 = await card(page, 'Test co2');
   const parts = devices.co2.layout.parts;
+  const now = new Date();
+  await page.clock.setFixedTime(now);
+  const { time_zone: timeZone } = await request('/api/config');
+  const clock = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now);
   await service('switch', 'turn_on', { entity_id: parts.co2_schedule });
+  await expect(co2.getByText(`Now: ${clock}`, { exact: true })).toBeVisible();
+  await expect(co2.getByRole('img', { name: `09:00–17:00, Now: ${clock}` })).toBeVisible();
   await co2.getByRole('button', { name: 'Settings · Test co2' }).click();
   const end = co2.getByLabel('Period 1 · End');
   const save = co2.getByRole('button', { name: 'Save schedule' });
@@ -428,7 +434,30 @@ test('cancelling a heater schedule clear preserves Manual mode', async ({ page }
   await service('select', 'select_option', { entity_id: parts.heater_mode, option: 'manual' });
   await heater.getByRole('button', { name: 'Settings · Test heater' }).click();
   const clear = heater.getByRole('button', { name: 'Clear schedule and select Auto' });
-  await expect(heater.getByRole('button', { name: 'Add period' })).toBeEnabled();
+  const add = heater.getByRole('button', { name: 'Add period' });
+  await expect(add).toBeEnabled();
+  for (const accent of ['#FFD600', '#FFF', '#000', 'rgb(255 214 0 / 10%)']) {
+    await heater.evaluate((element, value) => element.style.setProperty('--primary-color', value), accent);
+    await add.hover();
+    const contrast = await add.evaluate((element) => {
+      const ctx = document.createElement('canvas').getContext('2d');
+      const luminance = (color) => {
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 1, 1);
+        const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, (byte) => {
+          const value = byte / 255;
+          return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const style = getComputedStyle(element);
+      const [dark, light] = [luminance(style.color), luminance(style.backgroundColor)].sort((a, b) => a - b);
+      return (light + 0.05) / (dark + 0.05);
+    });
+    expect(contrast, `primary button contrast with ${accent}`).toBeGreaterThanOrEqual(4.5);
+  }
+  await heater.evaluate((element) => element.style.removeProperty('--primary-color'));
   await expect(clear).toBeHidden();
   await heater.getByText('More actions', { exact: true }).press('Enter');
   await expect(clear).toBeVisible();
@@ -464,7 +493,14 @@ test('heater Auto uses the last saved program, not the draft or automatic power 
     await setScheduleField(heater, p[`heater_scene_${n}_temperature`], high);
   }
   await expect(dirty).toBeVisible();
-  await heater.getByRole('button', { name: 'Save and enable Auto' }).click();
+  const save = heater.getByRole('button', { name: 'Save and enable Auto' });
+  await setScheduleField(heater, p.heater_scene_2_end, '23:00');
+  await save.click();
+  await expect(heater.getByRole('alert')).toHaveText(/Schedule update not confirmed.*before saving again/);
+  expect((await state(p.heater_mode)).state).toBe('manual');
+  expect((await state(p.heater_scene_2_end)).state.slice(0, 5)).toBe('23:00');
+  await setScheduleField(heater, p.heater_scene_2_end, '22:00');
+  await save.click();
   await expect(saved).toBeVisible();
   await expect(dirty).toHaveCount(0);
   await setScheduleField(heater, p.heater_scene_1_temperature, low);
@@ -520,6 +556,52 @@ test('confirmation doses the displayed amount even if another client changes the
   await expect.poll(async () => (Number((await state(channel.dosed_today)).state) - Number(before.state)) * mlPerFluidOunce)
     .toBeCloseTo(2.5, 1);
   await expect(pump.getByText('0.0845 fl. oz. dosed today')).toBeVisible();
+});
+
+test('a lost dose acknowledgement tells the operator to check the pump without resending', async ({ page }) => {
+  // Forward real HA traffic, but lose the first dose acknowledgment after HA executes it.
+  let dropped = false;
+  await page.routeWebSocket('**/api/websocket', (client) => {
+    const server = client.connectToServer();
+    let doseId;
+    client.onMessage((data) => {
+      const msg = JSON.parse(data.toString());
+      if (msg.type === 'call_service' && msg.domain === 'chihiros' && msg.service === 'dose_ml') doseId = msg.id;
+      server.send(data);
+    });
+    server.onMessage((data) => {
+      const msg = JSON.parse(data.toString());
+      if (!dropped && doseId !== undefined && msg.id === doseId && msg.type === 'result' && msg.success) {
+        dropped = true;
+        void client.close({ code: 1011, reason: 'Connection lost' });
+        return;
+      }
+      client.send(data);
+    });
+  });
+  const channel = devices.generic.layout.channels[0].entities;
+  await service('number', 'set_value', { entity_id: channel.dose_volume, value: 2.5 });
+  const before = Number((await state(channel.dosed_today)).state);
+  await page.reload();
+  await expect(page.locator('chihiros-card h2')).toHaveCount(Object.keys(devices).length);
+  const pump = await card(page, 'Test generic');
+  page.once('dialog', (dialog) => dialog.accept());
+  await pump.getByRole('button', { name: /Dose now · 2.5 mL · Test generic · Pump 1/ }).click();
+  await expect(pump.getByRole('alert')).toHaveText('Dose not confirmed. Check the pump before dosing again.');
+  await expect(pump.getByRole('button', { name: /retry/i })).toHaveCount(0);
+  await expect.poll(async () => (Number((await state(channel.dosed_today)).state) - before) * 29.5735295625).toBeCloseTo(2.5, 1);
+});
+
+test('stirrer reports both channel commands rather than motor motion', async ({ page }) => {
+  const stirrer = await card(page, 'Test stirrer');
+  const first = stirrer.getByRole('switch', { name: /Channel 1/ });
+  await expect(stirrer.getByText('Last commands: 0 on · 2 off')).toBeVisible();
+  await first.click();
+  await expect(stirrer.getByText('Last commands: 1 on · 1 off')).toBeVisible();
+  await expect(stirrer.getByText('Last command: On', { exact: true })).toBeVisible();
+  await expect(stirrer.getByText('Last command: Off', { exact: true })).toBeVisible();
+  await first.click();
+  await expect(first).toHaveAttribute('aria-checked', 'false');
 });
 
 test('linking a pump unlocks pre-run without a page reload', async ({ page }) => {
