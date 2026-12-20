@@ -151,7 +151,7 @@ def _device_options(data: Any, device: dr.DeviceEntry) -> dict[str, Any]:
         return _light_options(data)
     if kind == "co2":
         raw_name = (device.name or "").upper()
-        return {"supports_override": raw_name.startswith(("DYAPRCO2", "DYPCO2"))}
+        return {"supports_override": raw_name.startswith("DYAPRCO2")}
     return {}
 
 
