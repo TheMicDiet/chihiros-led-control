@@ -169,9 +169,13 @@ function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
       })}
       <div class="switchrow">
         <div class="grow"><strong>${t.volumeAlert}</strong><span>${t.volumeAlertHint}</span></div>
-        ${view.switchButton(`${t.pump(ch.channel)} · ${t.volumeAlert}`, view.volumeAlertEnabled(e.schedule), false,
-          () => view.setVolumeAlertEnabled(e.schedule, !view.volumeAlertEnabled(e.schedule)))}
+        ${view.switchButton(`${t.pump(ch.channel)} · ${t.volumeAlert}`, saved?.volume_alert !== false,
+          !view.available(e.schedule) || view.actionState(`volume_alert_${ch.channel}`) === 'pending',
+          () => view.run(e.schedule, 'chihiros.set_volume_alert',
+            { channel: ch.channel, enabled: saved?.volume_alert === false },
+            { feedbackKey: `volume_alert_${ch.channel}` }))}
       </div>
+      ${view.feedback(`volume_alert_${ch.channel}`)}
     </section>
     <section class="settings-section">
       <h3>${t.manualDosing}</h3>
@@ -188,11 +192,6 @@ function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
           !view.available(e.schedule), () => view.run(e.schedule, 'chihiros.set_channel_active', {
             channel: ch.channel, enable: view.value(e.schedule) === 'on', compensate: !saved?.compensate,
           }))}
-      </div>
-      <p class="hint">${t.doseDelayHint}</p>
-      <div class="actions">
-        <button ?disabled=${!view.available(e.dose)} @click=${() => view.run(e.dose, 'chihiros.set_dose_delay', { enabled: true })}>${t.doseDelayOn}</button>
-        <button ?disabled=${!view.available(e.dose)} @click=${() => view.run(e.dose, 'chihiros.set_dose_delay', { enabled: false })}>${t.doseDelayOff}</button>
       </div>
       ${!layout.legacy_pump ? html`
         <div class="settings-section">
@@ -232,7 +231,7 @@ function channelView(view: View, ch: Channel, index: number): TemplateResult {
   const share = pct !== null ? Math.max(0, Math.min(1, pct / 100))
     : size && remaining !== null && remUnit === sizeUnit ? Math.max(0, Math.min(1, remaining / size)) : null;
   const days = num(view.value(e.days_left));
-  const alertEnabled = view.volumeAlertEnabled(e.schedule);
+  const alertEnabled = view.state(e.schedule)?.attributes.volume_alert !== false;
   let level = t.noSize;
   if (share !== null && size !== null && remaining !== null) {
     const lasts = days === null ? '' : ` · ${(alertEnabled && share < LOW ? t.lastsLow : t.lasts)(Math.round(days))}`;
@@ -291,7 +290,20 @@ export function renderPump(view: View, layout: PumpLayout, channel: number | nul
   }
   const amount = Array.from(totals, ([unit, value]) => `${view.fmt(value, unit === 'mL' ? 1 : 4)} ${unit}`).join(' + ');
   const total = !amount ? t.waitingReadings : estimated ? t.estimatedToday(amount) : t.dosedToday(amount);
+  const doseDelayTarget = channels.find((ch) => view.available(ch.entities.schedule))?.entities.schedule
+    ?? channels[0]?.entities.schedule;
+  const doseDelayOn = !!view.state(doseDelayTarget)?.attributes.dose_delay;
+  const doseDelayPending = view.actionState('dose_delay') === 'pending';
   return html`${view.head(`${t.channels(channels.length)} · ${total}`, available)}
     ${available ? nothing : html`<p class="note">${t.unavailableNote}</p>`}
-    ${repeat(channels, (ch) => ch.channel, (ch, index) => channelView(view, ch, index))}`;
+    ${repeat(channels, (ch) => ch.channel, (ch, index) => channelView(view, ch, index))}
+    ${doseDelayTarget ? html`<section class="settings-section">
+      <div class="switchrow">
+        <div class="grow"><strong>${t.doseDelay}</strong><span>${t.doseDelayHint}</span></div>
+        ${view.switchButton(t.doseDelay, doseDelayOn, doseDelayPending || !view.available(doseDelayTarget),
+          () => view.run(doseDelayTarget, 'chihiros.set_dose_delay', { enabled: !doseDelayOn },
+            { success: doseDelayOn ? t.doseDelayDisabled : t.doseDelayEnabled, feedbackKey: 'dose_delay' }))}
+      </div>
+      ${view.feedback('dose_delay')}
+    </section>` : nothing}`;
 }

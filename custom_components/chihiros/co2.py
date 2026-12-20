@@ -150,7 +150,34 @@ class Co2Schedule:
         self._resync: asyncio.Task[None] | None = None
         self._cancel_retry: Callable[[], None] | None = None
         self._retry_delay = CO2_RESYNC_FIRST_RETRY
+        self._override_until: datetime.datetime | None = None
+        self._override_on: bool | None = None
         self._unsubscribes = [client.add_schedule_interruption_callback(self._async_interrupted)]
+
+    @property
+    def override_state(self) -> tuple[str, bool] | None:
+        """Return active temporary override (ISO UTC deadline, on) or None when expired."""
+        if self._override_until is None or self._override_on is None:
+            return None
+        if self._override_until <= datetime.datetime.now(datetime.UTC):
+            self._override_until = None
+            self._override_on = None
+            return None
+        return (self._override_until.isoformat(), self._override_on)
+
+    def set_override_state(self, minutes: int, *, on: bool, seconds: int = 0) -> None:
+        """Record an accepted temporary override and notify listeners."""
+        self._override_until = datetime.datetime.now(datetime.UTC) + datetime.timedelta(
+            minutes=minutes, seconds=seconds
+        )
+        self._override_on = on
+        self._coordinator.async_update_listeners()
+
+    def clear_override_state(self) -> None:
+        """Clear the active temporary override and notify listeners."""
+        self._override_until = None
+        self._override_on = None
+        self._coordinator.async_update_listeners()
 
     @property
     def rows(self) -> Mapping[int, Co2ScheduleRow]:
@@ -648,14 +675,17 @@ class ChihirosCo2ScheduleSwitch(ChihirosCo2Entity, SwitchEntity):
         return self._schedule.is_on(self._row_id)
 
     @property
-    def extra_state_attributes(self) -> dict[str, str] | None:
-        """Expose the schedule times for automations."""
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Expose the schedule times and active temporary override for automations."""
         if (row := self._schedule.rows.get(self._row_id)) is None:
             return None
-        return {
+        attrs: dict[str, Any] = {
             "on_time": row.start.isoformat(timespec="minutes"),
             "off_time": row.end.isoformat(timespec="minutes"),
         }
+        if (override := self._schedule.override_state) is not None:
+            attrs["override_until"], attrs["override_on"] = override
+        return attrs
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Write the daily on/off slots."""

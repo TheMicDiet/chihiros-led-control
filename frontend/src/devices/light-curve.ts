@@ -128,6 +128,7 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
   });
   const remove = () => stage(Object.fromEntries(Object.entries(draft)
     .map(([id, points]) => [id, points.filter(([time]) => time !== minute)] as const).filter(([, points]) => points.length)));
+  const pointCount = new Set(series.flatMap(({ points }) => points.map(([time]) => time))).size;
   const confirm = attrs?.saved_kind !== 'curve' || view.state(p.light_temporary_light)?.state === 'on'
     || view.state(p.light_acclimatization)?.state === 'on';
   return html`<section class="stack">
@@ -138,6 +139,7 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
     </div>
     ${view.curveTimeDraft !== undefined ? html`<p class="field-error" id="curve-time-error" role="alert">${t.curveTimeHelp}</p>` : nothing}
     ${source.curve_time_step === 30 ? html`<p class="hint">${t.curveTimeRounded}</p>` : nothing}
+    ${source.curve_time_step === 30 && pointCount > 14 ? html`<p class="warn" role="alert">${t.curvePointLimit(pointCount)}</p>` : nothing}
     <div class="curve-sliders">
       ${series.map(({ id, name, level, has, canAdd }) => html`<label class="curve-slider" data-channel=${name}>
         <span>${view.label(editor, name)}</span>

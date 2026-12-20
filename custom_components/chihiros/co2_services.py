@@ -80,9 +80,11 @@ async def _async_co2_temporary_override(call: ServiceCall) -> None:
     data = resolve_service_device(call.hass, call.data)
     if not isinstance(data, Co2ChihirosData):
         raise HomeAssistantError(f"{data.device.name} is not a CO2 controller")
-    await data.device.set_temporary_override(
-        int(call.data["minutes"]), on=bool(call.data["on"]), duration_seconds=int(call.data["seconds"])
-    )
+    minutes = int(call.data["minutes"])
+    seconds = int(call.data["seconds"])
+    on = bool(call.data["on"])
+    await data.device.set_temporary_override(minutes, on=on, duration_seconds=seconds)
+    data.co2_schedule.set_override_state(minutes, on=on, seconds=seconds)
 
 
 async def _async_co2_cancel_override(call: ServiceCall) -> None:
@@ -90,6 +92,7 @@ async def _async_co2_cancel_override(call: ServiceCall) -> None:
     if not isinstance(data, Co2ChihirosData):
         raise HomeAssistantError(f"{data.device.name} is not a CO2 controller")
     await data.device.cancel_temporary_override()
+    data.co2_schedule.clear_override_state()
 
 
 def async_register_co2_service(hass: HomeAssistant) -> None:

@@ -284,7 +284,12 @@ class ChihirosPumpScheduleSwitch(_PumpScheduleEntity, SwitchEntity):
                 "saved_schedule": saved,
             }
             self._schedule_key = key
-        return self._schedule_attributes
+        programming = self._data.dosing_programming
+        return {
+            **self._schedule_attributes,
+            "dose_delay": bool(programming.device_settings.get("dose_delay", False)) if programming else False,
+            "volume_alert": bool(self._record().get("volume_alert", True)),
+        }
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Resume an accepted schedule without programming a draft."""

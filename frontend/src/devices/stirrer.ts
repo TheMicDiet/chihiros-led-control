@@ -137,7 +137,7 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
     </label>
     <div class="switchrow">
       <div class="grow"><strong>${t.stirScheduleActive}</strong></div>
-      ${view.switchButton(t.stirScheduleActive, draft.active, !view.available(firstSwitch),
+      ${view.switchButton(t.stirScheduleActive, draft.active, !view.available(selectedChannel.entities.switch ?? firstSwitch),
         () => view.setStirScheduleDraft({ active: !draft.active }))}
     </div>
     <fieldset>

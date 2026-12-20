@@ -1,7 +1,7 @@
 import { html, nothing, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
 import type { EntityId, FanLayout } from '../ha';
-import { icon, num, type FanPeriodDraft, type View } from '../ui';
+import { icon, minutes, num, type FanPeriodDraft, type View } from '../ui';
 
 const MAX_FAN_PERIODS = 5;
 
@@ -34,13 +34,11 @@ function renderScheduleSection(
     if (!allValid) return;
     view.run(id, 'chihiros.set_fan_schedule', {
       periods: draft.map((p) => ({ start: p.start, end: p.end, speed: Number(p.speed), weekdays: p.weekdays })),
-    }, { success: t.fanScheduleSaved, schedule: true });
-    view.setFanScheduleDraft(undefined);
+    }, { success: t.fanScheduleSaved, schedule: true, feedbackKey: 'fan_schedule' });
   };
   const clear = () => {
     view.run(id, 'chihiros.set_fan_schedule', { periods: [] },
-      { success: t.fanScheduleCleared, schedule: true });
-    view.setFanScheduleDraft(undefined);
+      { success: t.fanScheduleCleared, schedule: true, feedbackKey: 'fan_schedule' });
   };
   return html`<section class="settings-section">
     <div><h3>${t.fanSchedule}</h3><p class="hint">${t.fanScheduleHint}</p></div>
@@ -82,10 +80,10 @@ function renderScheduleSection(
     </div>` : nothing}
     ${view.switchControl(t.fanEco, ecoId)}
     <div class="actions">
-      <button class="primary" ?disabled=${!available || !allValid} @click=${save}>${t.fanScheduleSave}</button>
-      ${saved.length ? html`<button ?disabled=${!available} @click=${clear}>${t.fanScheduleClear}</button>` : nothing}
+      <button class="primary" ?disabled=${!available || !allValid || view.actionState('fan_schedule') === 'pending'} @click=${save}>${t.fanScheduleSave}</button>
+      ${saved.length ? html`<button ?disabled=${!available || view.actionState('fan_schedule') === 'pending'} @click=${clear}>${t.fanScheduleClear}</button>` : nothing}
     </div>
-    ${view.feedback(id)}
+    ${view.feedback('fan_schedule')}
   </section>`;
 }
 
@@ -119,7 +117,7 @@ export function renderFan(view: View, layout: FanLayout, settings: boolean): Tem
             ?disabled=${!available} @click=${() => {
               if (!current) view.run(id, 'fan.set_preset_mode', { preset_mode: preset });
             }}>${preset === 'Auto' ? t.fanAuto : t.fanManual}</button>`;
-        })}</div>` : nothing}
+        })}</div>${view.feedback(id)}` : nothing}
         <div class="grid2">
           ${p.fan_low_temp ? view.field(withUnit(t.fanStop, p.fan_low_temp), p.fan_low_temp, 'number') : nothing}
           ${p.fan_high_temp ? view.field(withUnit(t.fanStart, p.fan_high_temp), p.fan_high_temp, 'number') : nothing}
@@ -133,13 +131,58 @@ export function renderFan(view: View, layout: FanLayout, settings: boolean): Tem
       ${renderScheduleSection(view, id, p.fan_eco_mode, available)}`;
   }
   const bits = [
-    auto ? t.fanAuto : state?.attributes.preset_mode === 'Manual' ? t.fanManual : '',
+    auto ? t.fanAuto : saved.length ? t.fanSchedule : state?.attributes.preset_mode === 'Manual' ? t.fanManual : '',
     !auto && percentage != null ? `${view.fmt(percentage, 0)}%` : '',
-    saved.length ? `${saved[0].start}–${saved[0].end} · ${saved[0].speed}%` : '',
     temp !== null ? `${view.fmt(temp)} ${unit}` : '',
   ].filter(Boolean);
+  const ecoOn = view.value(p.fan_eco_mode) === 'on';
+  const todayBit = 1 << view.weekdayIndex;
+  const yesterdayBit = 1 << ((view.weekdayIndex + 6) % 7);
+  const nowMin = view.minuteOfDay;
+  const timelineSegments = saved.flatMap((period) => {
+    const mask = period.weekdays || 127;
+    const start = minutes(period.start);
+    const end = minutes(period.end);
+    const title = `${period.start}–${period.end} · ${period.speed}%`;
+    const active = !auto && (start < end
+      ? ((mask & todayBit) !== 0 && nowMin >= start && nowMin < end)
+      : (((mask & todayBit) !== 0 && nowMin >= start) || ((mask & yesterdayBit) !== 0 && nowMin < end)));
+    const opacity = active ? 1 : 0.65;
+    if (end > start) return (mask & todayBit) !== 0 ? [{ start, end, title, opacity }] : [];
+    const parts: { start: number; end: number; title: string; opacity: number }[] = [];
+    if ((mask & yesterdayBit) !== 0 && end > 0) parts.push({ start: 0, end, title, opacity });
+    if ((mask & todayBit) !== 0 && start < 1440) parts.push({ start, end: 1440, title, opacity });
+    return parts;
+  });
+  const activePeriod = !auto ? saved.find((period) => {
+    const mask = period.weekdays || 127;
+    const start = minutes(period.start);
+    const end = minutes(period.end);
+    return start < end
+      ? ((mask & todayBit) !== 0 && nowMin >= start && nowMin < end)
+      : (((mask & todayBit) !== 0 && nowMin >= start) || ((mask & yesterdayBit) !== 0 && nowMin < end));
+  }) : undefined;
   return html`
     ${view.head(bits.join(' · '), available)}
+    ${presets.length ? html`<div class="mode-picker" role="group" aria-label=${t.fan}>
+      <div class="chips">
+        ${presets.map((preset) => {
+          const current = state?.attributes.preset_mode === preset;
+          return html`<button class="opt ${current ? 'sel' : ''}" aria-pressed=${current}
+            ?disabled=${!available} @click=${() => {
+              if (!current) view.run(id, 'fan.set_preset_mode', { preset_mode: preset });
+            }}>${preset === 'Auto' ? t.fanAuto : t.fanManual}</button>`;
+        })}
+      </div>
+    </div>` : nothing}
+    <button class="text-action" data-settings-trigger="fan-schedule"
+      @click=${() => view.open(undefined, 'fan-schedule')}>${t.fanSchedule}</button>
+    ${saved.length ? html`<section class="light-plan">
+      <h3>${t.savedProgram}${ecoOn ? ` · ${t.fanEco}` : ''}</h3>
+      ${activePeriod ? html`<p class="note">${activePeriod.start}–${activePeriod.end} · ${activePeriod.speed}%</p>` : nothing}
+      ${saved.map((period) => html`<p class="hint">${period.start}–${period.end} · ${period.speed}%</p>`)}
+      ${timelineSegments.length ? view.timeline(timelineSegments, '#0284c7') : nothing}
+    </section>` : nothing}
     ${view.switchControl(t.fan, id, undefined, auto ? { confirm: t.fanOffAutoConfirm } : undefined)}
     ${percentage != null && !auto ? html`<div class="lightrow">
       <label for=${`${id}-speed`}>${t.fanSpeed}</label>

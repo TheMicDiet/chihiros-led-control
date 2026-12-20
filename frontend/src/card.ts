@@ -599,25 +599,26 @@ class ChihirosCard extends LitElement implements View {
 
   private async sendAction(id: string, service: string, data: ServiceData, options: ActionOptions,
     success?: () => string): Promise<void> {
-    if (this.actions.get(id)?.pending || options.disabled || this.blocked(options.depends ?? [])) return;
+    const statusKey = options.feedbackKey ?? id;
+    if (this.actions.get(statusKey)?.pending || options.disabled || this.blocked(options.depends ?? [])) return;
     if (options.confirm && !(await this.confirm(options.confirm, options.confirmLabel, options.destructive))) return;
     this.flushStep();
     const status: ActionStatus = { pending: true, schedule: options.schedule };
-    this.actions.set(id, status);
+    this.actions.set(statusKey, status);
     this.requestUpdate();
     const [domain, action] = service.split(".");
     const ok = await this.call(domain, action, id, data, {
       status, depends: options.depends, failure: options.failure ?? (options.schedule ? this.t.saveFailed : undefined),
     });
-    if (this.actions.get(id) !== status) return;
+    if (this.actions.get(statusKey) !== status) return;
     status.pending = false;
     status.failed = !ok;
     if (ok) status.message = success?.() ?? options.success;
-    if (!status.message) this.actions.delete(id);
+    if (!status.message) this.actions.delete(statusKey);
     this.requestUpdate();
     if (ok && status.message) window.setTimeout(() => {
-      if (this.actions.get(id) === status) {
-        this.actions.delete(id);
+      if (this.actions.get(statusKey) === status) {
+        this.actions.delete(statusKey);
         this.requestUpdate();
       }
     }, 6000);
@@ -756,25 +757,6 @@ class ChihirosCard extends LitElement implements View {
 
   setFanScheduleDraft(periods?: readonly FanPeriodDraft[]): void {
     this.fanScheduleDraft = periods;
-    this.requestUpdate();
-  }
-
-  volumeAlertEnabled(id: EntityId): boolean {
-    if (!id) return true;
-    try {
-      return window.localStorage.getItem(`chihiros:volume_alert:${id}`) !== "0";
-    } catch {
-      return true;
-    }
-  }
-
-  setVolumeAlertEnabled(id: EntityId, enabled: boolean): void {
-    if (!id) return;
-    try {
-      window.localStorage.setItem(`chihiros:volume_alert:${id}`, enabled ? "1" : "0");
-    } catch {
-      // Storage may be unavailable in restricted browser contexts.
-    }
     this.requestUpdate();
   }
 

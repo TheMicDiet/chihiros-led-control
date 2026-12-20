@@ -73,37 +73,31 @@ export function renderHeater(view: View, layout: HeaterLayout, settings: boolean
           ${view.field(t.end, end, 'time', { context })}
           ${view.field(withUnit(t.temp, temperature), temperature, 'number', { context })}</div>`;
       }) : html`<p class="hint">${t.noPeriods}</p>`}
-      ${next ? html`<div class="actions"><button class=${empty ? 'primary' : nothing} ?disabled=${!next.available}
+      ${next ? html`<div class="actions"><button class=${active.length ? nothing : 'primary'} ?disabled=${!next.available}
         @click=${() => {
           for (const slot of active) if (!view.openRows.has(slot.key)) view.setRow(slot.key, true);
           view.setRow(next.key, true);
         }}>${t.addPeriod}</button></div>` : nothing}
-      ${empty ? html`<details class="heater-more-actions">
+      ${active.length ? html`${view.pressButton(t.heaterSaveReplace, p.heater_schedule_save, undefined, {
+        depends: activeIds, disabled: empty || activeIds.some((id) => view.value(id) === null),
+      })}` : nothing}
+      <details class="heater-more-actions">
         <summary>${t.heaterMoreActions}</summary>
-        ${view.command(t.clearHeater, p.heater_schedule_save, 'button.press', {}, {
+        ${empty ? view.command(t.clearHeater, p.heater_schedule_save, 'button.press', {}, {
           depends: activeIds, disabled: activeIds.some((id) => view.value(id) === null),
           confirm: t.clearHeaterConfirm, success: t.heaterCleared, schedule: true,
-        })}
+        }) : nothing}
         ${p.heater_reset_work_time ? view.command(t.heaterResetRuntime, p.heater_reset_work_time, 'button.press', {}, {
           confirm: t.heaterResetRuntimeConfirm, confirmLabel: t.heaterResetRuntime, destructive: true,
           success: t.heaterRuntimeResetDone,
         }) : nothing}
-      </details>` : html`${view.pressButton(t.heaterSaveReplace, p.heater_schedule_save, undefined, {
-        depends: activeIds, disabled: activeIds.some((id) => view.value(id) === null),
-      })}
+      </details>
       ${runtimeHours !== null ? html`<div class="meter">
         <div class="meterhead"><span>${t.heaterRuntime(view.fmt(runtimeHours, 0))}</span>
           <strong>${Math.round(Math.min(1, runtimeHours / 2160) * 100)}%</strong></div>
         <div class="track"><i style=${`width:${Math.min(100, runtimeHours / 2160 * 100).toFixed(1)}%`}></i></div>
         ${runtimeHours > 1944 ? html`<p class="warn">${t.heaterCleanWarning}</p>` : nothing}
       </div>` : nothing}
-      ${p.heater_reset_work_time ? html`<details class="heater-more-actions">
-        <summary>${t.heaterMoreActions}</summary>
-        ${view.command(t.heaterResetRuntime, p.heater_reset_work_time, 'button.press', {}, {
-          confirm: t.heaterResetRuntimeConfirm, confirmLabel: t.heaterResetRuntime, destructive: true,
-          success: t.heaterRuntimeResetDone,
-        })}
-      </details>` : nothing}`}
       <div class="settings-section">
         <p class="hint">${t.immediateHint} ${t.heaterManualWarning}</p>
         <div class="grid2">
@@ -119,7 +113,7 @@ export function renderHeater(view: View, layout: HeaterLayout, settings: boolean
                 if (!current) view.run(p.heater_power, 'number.set_value', { value: watts });
               }}>${watts} W</button>`;
           })}
-        </div>` : nothing}
+        </div>${view.feedback(p.heater_power)}` : nothing}
         ${view.switchControl(t.autoPower, p.heater_auto_heating, t.heaterPowerHint)}
       </div>
       <div class="settings-section">

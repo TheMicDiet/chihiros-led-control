@@ -59,6 +59,10 @@ export interface EntityState {
     readonly duration_days?: number | null;
     readonly schedule_editable?: boolean;
     readonly compensate?: boolean;
+    readonly dose_delay?: boolean;
+    readonly volume_alert?: boolean;
+    readonly override_until?: string;
+    readonly override_on?: boolean;
     readonly source?: string;
     readonly error?: string | null;
     readonly alarms?: readonly string[];

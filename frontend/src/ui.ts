@@ -29,6 +29,7 @@ export interface ActionOptions {
   primary?: boolean;
   schedule?: boolean;
   failure?: string;
+  feedbackKey?: string;
 }
 
 export interface StirPointDraft {
@@ -64,8 +65,6 @@ export interface View {
   setStirScheduleDraft(patch: Partial<StirScheduleDraft>): void;
   readonly fanScheduleDraft?: readonly FanPeriodDraft[];
   setFanScheduleDraft(periods?: readonly FanPeriodDraft[]): void;
-  volumeAlertEnabled(id: EntityId): boolean;
-  setVolumeAlertEnabled(id: EntityId, enabled: boolean): void;
   chooseCurveMinute(minute: number): void;
   setCurveTimeDraft(draft?: string): void;
   chooseCurveTab(curve: boolean): void;

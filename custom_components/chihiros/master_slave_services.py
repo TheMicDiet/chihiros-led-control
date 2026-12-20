@@ -63,6 +63,7 @@ _LOGGER = logging.getLogger(__name__)
 SERVICE_SET_DOSING_SCHEDULE = "set_dosing_schedule"
 SERVICE_SET_CHANNEL_ACTIVE = "set_channel_active"
 SERVICE_SET_DOSE_DELAY = "set_dose_delay"
+SERVICE_SET_VOLUME_ALERT = "set_volume_alert"
 SERVICE_RESET_DOSING_CHANNEL = "reset_dosing_channel"
 SERVICE_RESET_TOTAL_DOSED = "reset_total_dosed"
 SERVICE_SET_DOSING_CHANNEL_COLOR = "set_dosing_channel_color"
@@ -514,6 +515,19 @@ async def _async_set_dose_delay(hass: HomeAssistant, call: ServiceCall) -> None:
             data.coordinator.async_update_listeners()
 
 
+async def _async_set_volume_alert(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Persist one pump channel's low-container alert preference in Home Assistant."""
+    data = resolve_service_device(hass, call.data)
+    _ensure_programmable(data)
+    channel = int(call.data[ATTR_CHANNEL]) - 1
+    enabled = bool(call.data[ATTR_ENABLED])
+    async with data.dosing_programming.channel_lock(channel):
+        try:
+            await data.dosing_programming.async_record(channel, {"volume_alert": enabled})
+        finally:
+            data.coordinator.async_update_listeners()
+
+
 async def _async_reset_dosing_channel(hass: HomeAssistant, call: ServiceCall) -> None:
     """Reset one pump channel, drop its record, and broadcast the reset frame."""
     data = resolve_service_device(hass, call.data)
@@ -745,6 +759,18 @@ def async_register_pump_services(hass: HomeAssistant) -> None:
     )
     hass.services.async_register(
         DOMAIN,
+        SERVICE_SET_VOLUME_ALERT,
+        functools.partial(_async_set_volume_alert, hass),
+        schema=vol.Schema(
+            {
+                **DEVICE_SELECTOR_SCHEMA,
+                vol.Required(ATTR_CHANNEL): vol.All(vol.Coerce(int), vol.Range(min=1, max=8)),
+                vol.Required(ATTR_ENABLED): vol.Boolean(),
+            }
+        ),
+    )
+    hass.services.async_register(
+        DOMAIN,
         SERVICE_SET_DOSING_CHANNEL_COLOR,
         functools.partial(_async_set_dosing_channel_color, hass),
         schema=vol.Schema(
@@ -763,6 +789,7 @@ def async_remove_pump_services(hass: HomeAssistant) -> None:
         SERVICE_SET_DOSING_SCHEDULE,
         SERVICE_SET_CHANNEL_ACTIVE,
         SERVICE_SET_DOSE_DELAY,
+        SERVICE_SET_VOLUME_ALERT,
         SERVICE_RESET_DOSING_CHANNEL,
         SERVICE_RESET_TOTAL_DOSED,
         SERVICE_SET_DOSING_CHANNEL_COLOR,
