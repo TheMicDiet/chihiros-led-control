@@ -33,6 +33,7 @@ SERVICE_RESET_SCHEDULE = "reset_schedule"
 SERVICE_SET_SCHEDULE = "set_schedule"
 SERVICE_SET_AUTO_CURVE = "set_auto_curve"
 SERVICE_UPDATE_LIGHT_DRAFT = "update_light_draft"
+SERVICE_UPDATE_LIGHT_CURVE_DRAFT = "update_light_curve_draft"
 
 ATTR_BRIGHTNESS = "brightness"
 ATTR_CURVE = "curve"
@@ -77,7 +78,7 @@ UPDATE_LIGHT_DRAFT_SCHEMA = vol.Schema(
 # Auto-curve points are per-channel [minutes, level] pairs; minutes are since midnight.
 AUTO_CURVE_MAX_POINTS_PER_CHANNEL = 1440
 AUTO_CURVE_POINT_SCHEMA = vol.All([vol.Coerce(int)], vol.Length(min=2, max=2))
-SET_AUTO_CURVE_SCHEMA = vol.Schema(
+AUTO_CURVE_SCHEMA = vol.Schema(
     {
         **DEVICE_SELECTOR_SCHEMA,
         vol.Required(ATTR_CURVE): {
@@ -234,8 +235,23 @@ async def _async_write_auto_curve(data: ChihirosData, points: list[tuple[int, in
 
 async def _async_set_auto_curve_service(call: ServiceCall) -> None:
     """Replace the device's auto curve with 0x5A/0x06 points (app format)."""
+    await async_apply_auto_curve(_resolve_light(call), call.data[ATTR_CURVE])
+
+
+async def _async_update_light_curve_draft_service(call: ServiceCall) -> None:
+    """Stage custom points in Home Assistant without sending BLE commands."""
     data = _resolve_light(call)
     curve = call.data[ATTR_CURVE]
+    if curve:
+        validate_auto_curve(data, curve)
+    data.light_schedule.draft_curve = {str(channel): points for channel, points in curve.items()}
+    data.light_schedule.async_changed()
+    await data.light_schedule.async_flush()
+    data.coordinator.async_update_listeners()
+
+
+async def async_apply_auto_curve(data: LedChihirosData, curve: dict[int, list[list[int]]]) -> None:
+    """Validate and replace the whole curve from an action or a native editor save."""
     validate_auto_curve(data, curve)
     points = [
         (channel, minutes, cast(LedSpec, data.device.model.spec).percent_to_level(channel, level))
@@ -244,7 +260,10 @@ async def _async_set_auto_curve_service(call: ServiceCall) -> None:
     ]
     async with _explicit_schedule(data, replacement=True, saved_kind="curve"):
         await _async_write_auto_curve(data, points)
-        _record_write(data, SERVICE_SET_AUTO_CURVE, curve={str(channel): points for channel, points in curve.items()})
+        accepted = {str(channel): channel_points for channel, channel_points in curve.items()}
+        if data.light_schedule.draft_curve is None:
+            data.light_schedule.draft_curve = accepted
+        _record_write(data, SERVICE_SET_AUTO_CURVE, curve=accepted)
     await async_refresh_status(data)
 
 
@@ -253,8 +272,9 @@ _SCHEDULE_SERVICE_REGISTRATIONS = (
     (SERVICE_REMOVE_SCHEDULE, _async_remove_schedule_service, REMOVE_SCHEDULE_SCHEMA),
     (SERVICE_RESET_SCHEDULE, _async_reset_schedule_service, RESET_SCHEDULE_SCHEMA),
     (SERVICE_SET_SCHEDULE, _async_set_schedule_service, SET_SCHEDULE_SCHEMA),
-    (SERVICE_SET_AUTO_CURVE, _async_set_auto_curve_service, SET_AUTO_CURVE_SCHEMA),
+    (SERVICE_SET_AUTO_CURVE, _async_set_auto_curve_service, AUTO_CURVE_SCHEMA),
     (SERVICE_UPDATE_LIGHT_DRAFT, _async_update_light_draft_service, UPDATE_LIGHT_DRAFT_SCHEMA),
+    (SERVICE_UPDATE_LIGHT_CURVE_DRAFT, _async_update_light_curve_draft_service, AUTO_CURVE_SCHEMA),
 )
 
 
@@ -267,14 +287,7 @@ def async_register_schedule_services(hass: HomeAssistant) -> None:
 
 def async_remove_schedule_services(hass: HomeAssistant) -> None:
     """Remove all registered schedule services."""
-    for service in (
-        SERVICE_ADD_SCHEDULE,
-        SERVICE_REMOVE_SCHEDULE,
-        SERVICE_RESET_SCHEDULE,
-        SERVICE_SET_SCHEDULE,
-        SERVICE_SET_AUTO_CURVE,
-        SERVICE_UPDATE_LIGHT_DRAFT,
-    ):
+    for service, _, _ in _SCHEDULE_SERVICE_REGISTRATIONS:
         if hass.services.has_service(DOMAIN, service):
             hass.services.async_remove(DOMAIN, service)
 

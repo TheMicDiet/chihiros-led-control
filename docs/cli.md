@@ -101,6 +101,7 @@ chihirosctl dosing schedule "$device" 1 08:00:5.5 20:00:5.5
 chihirosctl dosing active "$device" 1 --disable
 chihirosctl dosing calibrate "$device" 1 --seconds 5
 chihirosctl dosing reset "$device" 1
+chihirosctl dosing channel-color "$device" 1 3
 
 # read the pump's counters back
 chihirosctl dosing totals "$device"
@@ -150,4 +151,20 @@ chihirosctl co2 schedule "$device" 08:00 10:00 12:30 19:00
 chihirosctl co2 schedule "$device" 08:00 10:00 12:30 19:00 --disable
 # Sync the clock without changing the slots
 chihirosctl co2 sync-clock "$device"
+# Start or cancel a temporary override on APRO (DYAPRCO2) controllers
+chihirosctl co2 override "$device" 30 --on
+chihirosctl co2 cancel-override "$device"
+```
+
+## Standalone cooling fans
+
+```bash
+# Set manual fan speed (0-100%)
+chihirosctl fan set-speed "$device" 60
+# Set auto-mode stop/start temperature thresholds (°C)
+chihirosctl fan set-temps "$device" 24 28
+# Set over-temperature alert threshold (°C)
+chihirosctl fan set-alert "$device" 35
+# Toggle eco mode
+chihirosctl fan set-eco "$device" --enable
 ```

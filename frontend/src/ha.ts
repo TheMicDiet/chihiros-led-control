@@ -14,6 +14,7 @@ export interface SavedSchedule {
 }
 
 export type LightLevels = Readonly<Record<string, number>>;
+export type LightCurve = Readonly<Record<string, readonly (readonly [number, number])[]>>;
 
 export interface LightPeriod {
   readonly start: string;
@@ -29,8 +30,26 @@ export interface EntityState {
     readonly options?: readonly string[];
     readonly schedule_type?: string | null;
     readonly saved_schedule?: SavedSchedule | null;
+    readonly saved_stir_schedule?: {
+      readonly active: boolean;
+      readonly frequency: number;
+      readonly points: readonly { readonly start: string; readonly minutes: number }[];
+    } | null;
+    readonly saved_fan_schedule?: readonly {
+      readonly start: string;
+      readonly end: string;
+      readonly speed: number;
+      readonly weekdays: number;
+    }[];
     readonly saved_heater_schedule?: readonly { start: string; end: string; temperature_c: number }[] | null;
     readonly schedule_dirty?: boolean;
+    readonly curve_dirty?: boolean;
+    readonly draft_point_count?: number;
+    readonly saved_point_count?: number | null;
+    readonly saved_curve?: LightCurve | null;
+    readonly curve_time_step?: number;
+    readonly curve_channels?: Readonly<Record<string, number>>;
+    readonly draft_curve?: LightCurve;
     readonly draft_periods?: readonly LightPeriod[];
     readonly saved_periods?: readonly LightPeriod[] | null;
     readonly saved_kind?: "scene" | "curve" | "cleared" | "partial" | "unknown";
@@ -40,8 +59,14 @@ export interface EntityState {
     readonly start_percent?: number | null;
     readonly duration_days?: number | null;
     readonly schedule_editable?: boolean;
+    readonly compensate?: boolean;
+    readonly dose_delay?: boolean;
+    readonly volume_alert?: boolean;
+    readonly override_until?: string;
+    readonly override_on?: boolean;
     readonly source?: string;
     readonly error?: string | null;
+    readonly alarms?: readonly string[];
     readonly deadline?: string | null;
     readonly percent?: number | null;
     readonly on_time?: string;
@@ -69,7 +94,7 @@ export interface Co2Period {
   readonly enabled: boolean;
 }
 
-export type ServiceData = Record<string, string | number | readonly number[] | readonly LightPeriod[] | readonly Co2Period[]>;
+export type ServiceData = Record<string, boolean | string | number | readonly number[] | readonly LightPeriod[] | readonly Co2Period[] | readonly { readonly start: string; readonly minutes: number }[] | readonly { readonly start: string; readonly end: string; readonly speed: number; readonly weekdays: number }[] | LightCurve>;
 
 export interface HomeAssistant {
   readonly states: Readonly<Record<string, EntityState | undefined>>;
@@ -123,5 +148,8 @@ export type LightLayout = Layout<"light"> & {
   readonly min_fan_speed?: number;
 };
 export type HeaterLayout = Layout<"heater">;
-export type Co2Layout = Layout<"co2">;
-export type DeviceLayout = PumpLayout | StirrerLayout | LightLayout | HeaterLayout | Co2Layout | Layout<"other">;
+export type Co2Layout = Layout<"co2"> & {
+  readonly supports_override?: boolean;
+};
+export type FanLayout = Layout<"fan">;
+export type DeviceLayout = PumpLayout | StirrerLayout | LightLayout | HeaterLayout | Co2Layout | FanLayout | Layout<"other">;

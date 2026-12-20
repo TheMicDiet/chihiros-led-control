@@ -159,7 +159,7 @@ class Acclimation:
             raise HomeAssistantError("Cannot change acclimation during a temporary light override")
         mode = data.coordinator.commanded_mode
         if mode != MODE_AUTO and not (mode is None and self.active and self._error):
-            raise HomeAssistantError("Acclimation requires the light to be in auto mode")
+            raise HomeAssistantError("Turn on Schedule before starting acclimatization")
 
     def _create_plan(self, data: LedChihirosData) -> None:
         baseline = data.light_schedule.managed_periods

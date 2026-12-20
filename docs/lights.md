@@ -14,11 +14,31 @@ The native time, ramp and brightness entities edit the first period of the
 same draft. A single brightness value targets white, or the first channel
 if there is no white channel. Changing it preserves the other channels.
 **Replace light schedule** sends the entire draft, not just the first period,
-and selects Auto. The **Reported schedule** sensor shows only what the lamp reports.
+and turns on **Schedule**. The **Reported schedule** sensor shows only what the lamp reports.
 **Last sent by HA** shows when Home Assistant last completed a schedule write
 and lists the action and requested settings in its attributes. It stays
 readable offline and after restart. It does not show drafts, live mode,
 changes from My Chihiros, or whether the lamp still has the program.
+
+## Custom curves
+
+On the lamp card, open **Edit schedule → Custom curve**. Pick a time on the graph and
+adjust the channel sliders. The lines connect draft points; they are not lamp
+readback. You can also enter the time as `HH:MM` (`25:00` is 01:00 the next day).
+
+On the native Home Assistant device page, select a **Curve draft channel** and
+**Curve draft point**, or press **Add curve draft point**. Edit its minutes from
+midnight and brightness (0–100%), or press **Remove curve draft point**. Minutes
+range from 0 to 2880. SeaLed controllers use exact minutes; BleLed and NewBleLed
+controllers round to the nearest half hour.
+
+The card and native entities share one draft per lamp. You can edit it while
+the lamp is offline, without changing its scene draft or sending BLE commands.
+**Replace and enable light curve** sends the entire curve, requires at least
+one point, replaces the lamp's current program, and turns on **Schedule**.
+**Use last sent curve** restores the draft from Home Assistant's last confirmed
+curve when that curve is still the program on record. It does not read the
+lamp or import curves written by My Chihiros.
 
 ## Temporary light
 
@@ -52,7 +72,7 @@ next step can overwrite them.
 
 ## Schedule actions
 
-The integration provides services for changing the auto mode schedule from
+The integration provides services for changing the light schedule from
 **Developer Tools → Actions** or from automations:
 
 - `chihiros.add_schedule`: add one schedule period.
@@ -63,10 +83,12 @@ The integration provides services for changing the auto mode schedule from
   Omitting `weekdays` selects every day. An empty list selects none and
   must be corrected before saving.
 - `chihiros.set_schedule`: replace the complete schedule.
+- `chihiros.update_light_curve_draft`: stage a custom-curve draft locally
+  without programming the lamp.
 - `chihiros.set_auto_curve`: replace the device's stored auto curve with the
   vendor app's per-point `0x5A/0x06` format (channel id → list of
   `[minutes, level]` percentage pairs). Clears the stored curve and selects
-  custom-curve auto mode before writing points.
+  custom-curve scheduling before writing points.
 
 If only one Chihiros device is configured, `entry_id` and `address` can be
 omitted. If multiple devices are configured, include either the config entry ID
@@ -134,19 +156,19 @@ channels, invalid brightness values, invalid weekdays, empty replacement
 schedules, and multiple replacement periods for the same weekday are rejected.
 Known devices replace the previous period for a weekday when another one is
 written, so `set_schedule` accepts at most one period per weekday. Full schedule
-and curve replacements select their respective auto controller and turn the
+and curve replacements select their respective schedule controller and turn the
 **Schedule** switch on after a successful write. After incremental edits, turn
 the switch on to run the stored schedule.
 
 ## What the controls report
 
-Lights, fans and switches use standard Home Assistant toggles. Without a
-saved state, toggles start off without sending an Off command. For controls
-without device readback, this is a local setting, not a confirmed device
-reading. **Schedule** restores HA's last successful command after a restart
-or reload without sending it to the lamp. It shows `unknown` if a failed
-write may have changed the mode. Stored schedule points don't indicate the active mode, and
-changes made outside Home Assistant aren't reflected in this switch.
+**Schedule** restores HA's last successful mode command after a restart
+or reload without sending it to the lamp. It shows `unknown` before the
+first successful mode command or if a failed write may have changed the mode.
+Stored schedule points don't indicate the active mode, and changes made
+outside Home Assistant aren't reflected in this switch.
+Other light and fan toggles can start off without sending an Off command;
+that default does not confirm the device's state.
 
 The VIVID III **Temperature Protection** and **Indicator LED** switches restore
 Home Assistant's last known values as assumptions, without sending commands.
@@ -167,7 +189,7 @@ unknown firmware retains the existing scene API until capabilities are known.
 
 Lite-class controllers do not support weekday selection; use every day.
 A successful full replacement gives the library an authoritative schedule to
-replay when that Lite device reconnects in auto mode, even if unchanged.
+replay when that Lite device reconnects with scheduling enabled, even if unchanged.
 Incremental edits to an unknown device schedule do not authorize clearing it.
 Replay ownership is in memory, not a backup of schedules written by the app.
 

@@ -11,7 +11,7 @@ locally persisted model state.
 from __future__ import annotations
 
 import logging
-from typing import cast
+from typing import Any, cast
 
 from homeassistant.components.bluetooth.passive_update_coordinator import (
     PassiveBluetoothCoordinatorEntity,
@@ -30,7 +30,7 @@ from .entity import chihiros_device_info, chihiros_unique_id
 from .models import StirrerChannelState, StirrerChihirosData
 from .runtime import StirrerChihirosClient
 from .vendor.chihiros_led_control.models import DeviceKind
-from .vendor.chihiros_led_control.protocol.stirrer import STIRRER_MAX_SPEED
+from .vendor.chihiros_led_control.protocol.stirrer import STIRRER_MAX_SPEED, stirrer_minutes_for_dosage
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -107,6 +107,7 @@ class ChihirosStirSwitch(
         """Initialize the stir switch for one channel."""
         super().__init__(chihiros_data.coordinator)
         self._device = device
+        self._chihiros_data = chihiros_data
         self._coordinator = chihiros_data.coordinator
         self._state = _channel_states(chihiros_data)[channel]
         self._channel = channel
@@ -132,6 +133,29 @@ class ChihirosStirSwitch(
     def is_on(self) -> bool:
         """Return whether the channel is currently stirring."""
         return self._state.running
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose the locally recorded timer schedule for dashboard cards."""
+        record = self._chihiros_data.dosing_programming.channels.get(self._channel)
+        if not record:
+            return {"saved_stir_schedule": None}
+        raw_points = record.get("points") or []
+        points = [
+            {
+                "start": f"{int(point['start_hour']):02d}:{int(point['start_minute']):02d}",
+                "minutes": max(1, round(stirrer_minutes_for_dosage(float(point["volume_ml"])))),
+            }
+            for point in raw_points
+            if "start_hour" in point and "start_minute" in point and "volume_ml" in point
+        ]
+        return {
+            "saved_stir_schedule": {
+                "active": bool(record.get("active", True)),
+                "frequency": int(record.get("frequency", 127)),
+                "points": points,
+            }
+        }
 
     async def async_turn_on(self, **kwargs: object) -> None:
         """Start stirring the channel (unlimited duration)."""

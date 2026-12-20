@@ -42,7 +42,7 @@ transport.py (BLE lifecycle boundary)
 `DeviceModel.spec` separates product identity from behavior. `DeviceKind`,
 `LedProtocol`, and `LedFeature` are discriminators; family selection never
 uses a display name. `ChihirosDevice` remains the public LED client, while
-dosing pumps, magnetic stirrers, heaters, and CO2 controllers are selected as
+dosing pumps, magnetic stirrers, heaters, CO2 controllers, and standalone cooling fans are selected as
 separate family drivers.
 
 `src/chihiros_led_control/` is canonical. The integration vendor copy is
@@ -60,15 +60,15 @@ physical device behavior or caller-initiated retries.
 Applications resolve devices through the package-level exports:
 
 ```python
-from chihiros_led_control import ChihirosDevice, create_device
+from chihiros_led_control import ChihirosDevice, ChihirosFan, create_device
 from chihiros_led_control.devices import ChihirosCo2Controller, ChihirosDosingPump, ChihirosHeater, ChihirosMagStirrer
 from chihiros_led_control.protocol import frame, notifications
-from chihiros_led_control.protocol import co2, dosing, heater, led, stirrer
+from chihiros_led_control.protocol import co2, dosing, fan, heater, led, stirrer
 ```
 
 `protocol.frame` owns framing, message IDs, and checksums. `protocol.notifications`
 owns notification value objects and the parsed-notification union. `protocol.led`,
-`.dosing`, `.stirrer`, `.heater`, and `.co2` own family command and parser behavior. The
+`.dosing`, `.fan`, `.stirrer`, `.heater`, and `.co2` own family command and parser behavior. The
 base driver owns only identity, transport submission, lifecycle, and notification
 dispatch hooks; family drivers own parsing and persistent notification state.
 Shared dosing wire builders support stirrer scheduling and master/slave replay
@@ -114,7 +114,7 @@ Choose how to initialize an entity from what it represents, not its device famil
 | State | Initialization and updates |
 | --- | --- |
 | Device reports (fan RPM, heater alarms, pump counters) | Start `unknown`; publish device data when it arrives. A stored schedule is not a report of the active mode, and zero RPM does not identify the fan preset. |
-| Active operation without readback (LED Mode, heater Mode) | Restore the last successfully commanded mode as assumed; start `unknown` without one. Never infer mode from settings, schedule points, or a driver default. |
+| Active operation without readback (lamp Schedule, heater Mode) | Restore the last successfully commanded mode; start `unknown` without one. Never infer mode from settings, schedule points, or a driver default. |
 | Write-only configuration (display unit, protection switches) | Restore only a valid saved value and mark it assumed; otherwise start `unknown`. Driver defaults used to construct a command do not establish device state. |
 | Home Assistant-owned values (quick-dose amount, local dose totals) | Persist and restore normally. No device confirmation is expected. |
 

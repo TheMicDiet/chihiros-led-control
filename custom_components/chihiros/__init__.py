@@ -43,6 +43,7 @@ from .models import (
     ChihirosData,
     Co2ChihirosData,
     DosingChihirosData,
+    FanChihirosData,
     HeaterChihirosData,
     LedChihirosData,
     StirrerChannelState,
@@ -50,6 +51,7 @@ from .models import (
 )
 from .runtime import Co2ChihirosClient, LedChihirosClient, is_device_kind, resolve_chihiros_runtime
 from .schedule_services import async_register_schedule_services, async_remove_schedule_services
+from .standalone_fan import FanScheduleStore, async_register_fan_service, async_remove_fan_service, fan_schedule_store
 from .stirrer import set_stirrer_pre_run_entities_enabled
 from .stirrer_services import async_register_stirrer_service, async_remove_stirrer_service
 from .vendor.chihiros_led_control.models import DeviceKind
@@ -71,8 +73,8 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Serve the optional Chihiros dashboard resource."""
-    await async_register_card(hass)
+    """Register the optional Chihiros dashboard card."""
+    async_register_card(hass)
     return True
 
 
@@ -167,6 +169,10 @@ async def _async_create_other_data(
     if is_device_kind(client, DeviceKind.HEATER):
         store = await async_create_heater_schedule(hass, coordinator.address)
         return HeaterChihirosData(entry.title, client, coordinator, heater_schedule=store)
+    if is_device_kind(client, DeviceKind.FAN):
+        fan_store = FanScheduleStore(hass, coordinator.address)
+        await fan_store.async_load()
+        return FanChihirosData(entry.title, client, coordinator, fan_store=fan_store)
     if is_device_kind(client, DeviceKind.LED):
         return await _async_create_led_data(hass, entry, coordinator)
     return ChihirosData(entry.title, client, coordinator)
@@ -221,6 +227,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if entry.unique_id is not None:
         await light_schedule_store(hass, entry.unique_id).async_remove()
         await heater_schedule_store(hass, entry.unique_id).async_remove()
+        await fan_schedule_store(hass, entry.unique_id).async_remove()
 
 
 def _async_update_services(hass: HomeAssistant) -> None:
@@ -245,6 +252,14 @@ def _async_update_services(hass: HomeAssistant) -> None:
     else:
         async_remove_stirrer_service(hass)
         async_remove_stirrer_link_services(hass)
+    _sync_fan_service(hass)
+
+
+def _sync_fan_service(hass: HomeAssistant) -> None:
+    if _has_fan_devices(hass):
+        async_register_fan_service(hass)
+    else:
+        async_remove_fan_service(hass)
 
 
 def _has_light_devices(hass: HomeAssistant) -> bool:
@@ -257,3 +272,7 @@ def _has_dosing_devices(hass: HomeAssistant) -> bool:
 
 def _has_stirrer_devices(hass: HomeAssistant) -> bool:
     return any(is_device_kind(data.device, DeviceKind.MAG_STIRRER) for data in hass.data.get(DOMAIN, {}).values())
+
+
+def _has_fan_devices(hass: HomeAssistant) -> bool:
+    return any(is_device_kind(data.device, DeviceKind.FAN) for data in hass.data.get(DOMAIN, {}).values())

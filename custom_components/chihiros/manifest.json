@@ -1,7 +1,18 @@
 {
   "domain": "chihiros",
   "name": "chihiros",
+  "after_dependencies": [
+    "frontend"
+  ],
   "bluetooth": [
+    {
+      "local_name": "DYFAN*",
+      "connectable": true
+    },
+    {
+      "local_name": "DYNFAN*",
+      "connectable": true
+    },
     {
       "local_name": "DYSSD*",
       "connectable": true
@@ -168,5 +179,5 @@
   "iot_class": "assumed_state",
   "issue_tracker": "https://github.com/TheMicDiet/chihiros-led-control/issues",
   "requirements": [],
-  "version": "1.0.0"
+  "version": "1.1.0"
 }

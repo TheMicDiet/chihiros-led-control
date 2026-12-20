@@ -37,8 +37,7 @@
             },
             "user": {
                 "data": {
-                    "device": "Gerät",
-                    "address": "Gerät"
+                    "device": "Gerät"
                 },
                 "description": "Wähle das Chihiros-Gerät aus, mit dem du dich verbinden möchtest."
             }
@@ -559,6 +558,169 @@
                     "description": "Nummer des Pumpenkanals (1–8)."
                 }
             }
+        },
+        "reset_total_dosed": {
+            "name": "Gesamtdosiermenge zurücksetzen",
+            "description": "Setzt den Lebenszeit-Dosierzähler eines Pumpenkanals auf null zurück.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "channel": {
+                    "name": "Pumpenkanal",
+                    "description": "Nummer des Pumpenkanals (1–8)."
+                }
+            }
+        },
+        "set_dosing_channel_color": {
+            "name": "Farbe des Pumpenkanals einstellen",
+            "description": "Legt den Farbindex (0–255) eines DYTDOSE-Pumpenkanals fest.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "channel": {
+                    "name": "Pumpenkanal",
+                    "description": "Nummer des Pumpenkanals (1–8)."
+                },
+                "color": {
+                    "name": "Farbindex",
+                    "description": "Farbindex (0–255)."
+                }
+            }
+        },
+        "set_volume_alert": {
+            "name": "Füllstandswarnung einstellen",
+            "description": "Aktiviert oder deaktiviert die Warnung bei niedrigem Behälterstand für einen Pumpenkanal in Home Assistant.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "channel": {
+                    "name": "Pumpenkanal",
+                    "description": "Nummer des Pumpenkanals (1–8)."
+                },
+                "enabled": {
+                    "name": "Aktiviert",
+                    "description": "True, um Warnungen bei niedrigem Füllstand anzuzeigen."
+                }
+            }
+        },
+        "co2_temporary_override": {
+            "name": "Vorübergehende CO₂-Übersteuerung (APRO)",
+            "description": "Startet eine vorübergehende Ein- oder Ausschaltung für 1–180 Minuten an APRO-CO₂-Steuerungen.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "minutes": {
+                    "name": "Dauer (Minuten)"
+                },
+                "on": {
+                    "name": "Ein",
+                    "description": "True für vorübergehend ein, false für vorübergehend aus."
+                },
+                "seconds": {
+                    "name": "Zusätzliche Sekunden"
+                }
+            }
+        },
+        "co2_cancel_override": {
+            "name": "CO₂-Übersteuerung abbrechen",
+            "description": "Bricht eine aktive vorübergehende Übersteuerung an einer APRO-CO₂-Steuerung ab.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                }
+            }
+        },
+        "update_light_curve_draft": {
+            "name": "Lichtkurven-Entwurf aktualisieren",
+            "description": "Speichert den Entwurf einer benutzerdefinierten Lichtkurve in Home Assistant, ohne ihn an die Lampe zu senden.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "curve": {
+                    "name": "Kurve"
+                }
+            }
+        },
+        "set_fan_schedule": {
+            "name": "Lüfterzeitplan einstellen",
+            "description": "Ersetzt oder löscht zeitgesteuerte Lüftergeschwindigkeiten eines eigenständigen Kühlungslüfters (DYFAN / DYNFAN).",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "periods": {
+                    "name": "Zeiträume",
+                    "description": "Liste von {start, end, speed, weekdays}-Einträgen. Eine leere Liste löscht den Zeitplan."
+                }
+            }
         }
     },
     "entity": {
@@ -601,6 +763,9 @@
             "indicator_led": {
                 "name": "Status-LED"
             },
+            "fan_eco_mode": {
+                "name": "Eco-Modus"
+            },
             "co2_schedule": {
                 "name": "CO₂-Zeitplan"
             },
@@ -633,6 +798,12 @@
             "acclim_weeks": {
                 "name": "Wochen bis zur vollen Helligkeit"
             },
+            "curve_minutes": {
+                "name": "Kurvenpunkt: Minuten seit Mitternacht"
+            },
+            "curve_level": {
+                "name": "Helligkeit des Kurvenpunkts"
+            },
             "schedule_brightness": {
                 "name": "Helligkeit im Beleuchtungsplan"
             },
@@ -644,6 +815,12 @@
             },
             "fan_stop_temperature": {
                 "name": "Ausschalttemperatur des Lüfters"
+            },
+            "fan_alert_temperature": {
+                "name": "Alarmtemperatur"
+            },
+            "fan_calibration_temperature": {
+                "name": "Kalibriertemperatur"
             },
             "heater_temperature": {
                 "name": "Solltemperatur"
@@ -692,6 +869,18 @@
             "replace_light_schedule": {
                 "name": "Beleuchtungsplan ersetzen"
             },
+            "curve_add": {
+                "name": "Punkt zum Kurvenentwurf hinzufügen"
+            },
+            "curve_remove": {
+                "name": "Punkt aus Kurvenentwurf entfernen"
+            },
+            "curve_restore": {
+                "name": "Zuletzt gesendete Kurve verwenden"
+            },
+            "curve_apply": {
+                "name": "Lichtkurve ersetzen und aktivieren"
+            },
             "heater_schedule_save": {
                 "name": "Heizzeitplan speichern"
             },
@@ -711,119 +900,20 @@
                 "name": "Pumpe {pump}: Behälter aufgefüllt"
             }
         },
-        "time": {
-            "schedule_on_time": {
-                "name": "Einschaltzeit im Beleuchtungsplan"
-            },
-            "schedule_off_time": {
-                "name": "Ausschaltzeit im Beleuchtungsplan"
-            },
-            "co2_start": {
-                "name": "Startzeit"
-            },
-            "co2_end": {
-                "name": "Endzeit"
-            },
-            "co2_start_row": {
-                "name": "Zeitplan {period}: Start"
-            },
-            "co2_end_row": {
-                "name": "Zeitplan {period}: Ende"
-            },
-            "heater_scene_on": {
-                "name": "Zeitplan {scene}: Einschaltzeit"
-            },
-            "heater_scene_off": {
-                "name": "Zeitplan {scene}: Ausschaltzeit"
-            },
-            "pump_timer_time": {
-                "name": "Pumpe {pump}: d) Zeitpunkt {slot}"
-            },
-            "pump_window_start": {
-                "name": "Pumpe {pump}: d) Zeitfenster {window} – Beginn"
-            },
-            "pump_window_end": {
-                "name": "Pumpe {pump}: d) Zeitfenster {window} – Ende"
-            },
-            "pump_dose_time": {
-                "name": "Pumpe {pump}: d) Dosierzeit"
-            }
-        },
-        "sensor": {
-            "firmware_version": {
-                "name": "Firmware-Version"
-            },
-            "schedule": {
-                "name": "Gemeldeter Beleuchtungsplan"
-            },
-            "last_schedule_sent": {
-                "name": "Zuletzt von HA gesendet"
-            },
-            "last_notification": {
-                "name": "Letzte Meldung"
-            },
-            "fan_speed": {
-                "name": "Lüfterdrehzahl"
-            },
-            "fan_temperature": {
-                "name": "Temperatur"
-            },
-            "heater_alarms": {
-                "name": "Alarme"
-            },
-            "heater_current_temperature": {
-                "name": "Wassertemperatur"
-            },
-            "heater_measured_power": {
-                "name": "Gemessene Leistung"
-            },
-            "heater_configured_power": {
-                "name": "Eingestellte Leistung"
-            },
-            "heater_runtime": {
-                "name": "Heizdauer"
-            },
-            "pump_container_lasts": {
-                "name": "Pumpe {pump}: Vorrat reicht noch"
-            },
-            "pump_dosed_today": {
-                "name": "Pumpe {pump}: Heute dosiert"
-            },
-            "pump_total": {
-                "name": "Pumpe {pump}: Insgesamt dosiert"
-            },
-            "pump_estimated_total": {
-                "name": "Pumpe {pump}: Geschätzte Gesamtdosiermenge"
-            },
-            "pump_schedule_mode": {
-                "name": "Pumpe {pump}: Dosiermodus",
+        "select": {
+            "curve_channel": {
+                "name": "Kanal des Kurvenentwurfs",
                 "state": {
-                    "single": "Einmalig",
-                    "auto": "Automatisch",
-                    "timer": "Zeitschaltuhr",
-                    "free": "Frei",
-                    "inactive": "Inaktiv"
+                    "white": "Weiß",
+                    "red": "Rot",
+                    "green": "Grün",
+                    "blue": "Blau",
+                    "warm": "Warmweiß"
                 }
             },
-            "pump_ha_doses_today": {
-                "name": "Pumpe {pump}: Heute manuell über HA dosiert"
+            "curve_point": {
+                "name": "Punkt des Kurvenentwurfs"
             },
-            "pump_ha_dose_total": {
-                "name": "Pumpe {pump}: Insgesamt manuell über HA dosiert"
-            },
-            "pump_ha_dose_cycles": {
-                "name": "Pumpe {pump}: Manuelle Dosiervorgänge über HA"
-            },
-            "pump_last_calibration": {
-                "name": "Pumpe {pump}: Letzte Kalibrierung"
-            }
-        },
-        "fan": {
-            "fan": {
-                "name": "Lüfter"
-            }
-        },
-        "select": {
             "heater_temperature_unit": {
                 "name": "Temperatureinheit"
             },
@@ -974,6 +1064,118 @@
                     "monday_wednesday_thursday_friday_saturday_sunday": "Mo, Mi, Do, Fr, Sa, So",
                     "tuesday_wednesday_thursday_friday_saturday_sunday": "Di, Mi, Do, Fr, Sa, So"
                 }
+            }
+        },
+        "time": {
+            "schedule_on_time": {
+                "name": "Einschaltzeit im Beleuchtungsplan"
+            },
+            "schedule_off_time": {
+                "name": "Ausschaltzeit im Beleuchtungsplan"
+            },
+            "co2_start": {
+                "name": "Startzeit"
+            },
+            "co2_end": {
+                "name": "Endzeit"
+            },
+            "co2_start_row": {
+                "name": "Zeitplan {period}: Start"
+            },
+            "co2_end_row": {
+                "name": "Zeitplan {period}: Ende"
+            },
+            "heater_scene_on": {
+                "name": "Zeitplan {scene}: Einschaltzeit"
+            },
+            "heater_scene_off": {
+                "name": "Zeitplan {scene}: Ausschaltzeit"
+            },
+            "pump_timer_time": {
+                "name": "Pumpe {pump}: d) Zeitpunkt {slot}"
+            },
+            "pump_window_start": {
+                "name": "Pumpe {pump}: d) Zeitfenster {window} – Beginn"
+            },
+            "pump_window_end": {
+                "name": "Pumpe {pump}: d) Zeitfenster {window} – Ende"
+            },
+            "pump_dose_time": {
+                "name": "Pumpe {pump}: d) Dosierzeit"
+            }
+        },
+        "sensor": {
+            "firmware_version": {
+                "name": "Firmware-Version"
+            },
+            "schedule": {
+                "name": "Gemeldeter Beleuchtungsplan"
+            },
+            "last_schedule_sent": {
+                "name": "Zuletzt von HA gesendet"
+            },
+            "last_notification": {
+                "name": "Letzte Meldung"
+            },
+            "fan_speed": {
+                "name": "Lüfterdrehzahl"
+            },
+            "fan_temperature": {
+                "name": "Temperatur"
+            },
+            "heater_alarms": {
+                "name": "Alarme"
+            },
+            "heater_current_temperature": {
+                "name": "Wassertemperatur"
+            },
+            "heater_measured_power": {
+                "name": "Gemessene Leistung"
+            },
+            "heater_configured_power": {
+                "name": "Eingestellte Leistung"
+            },
+            "heater_runtime": {
+                "name": "Heizdauer"
+            },
+            "pump_container_lasts": {
+                "name": "Pumpe {pump}: Vorrat reicht noch"
+            },
+            "pump_dosed_today": {
+                "name": "Pumpe {pump}: Heute dosiert"
+            },
+            "pump_total": {
+                "name": "Pumpe {pump}: Insgesamt dosiert"
+            },
+            "pump_estimated_total": {
+                "name": "Pumpe {pump}: Geschätzte Gesamtdosiermenge"
+            },
+            "pump_schedule_mode": {
+                "name": "Pumpe {pump}: Dosiermodus",
+                "state": {
+                    "single": "Einmalig",
+                    "auto": "Automatisch",
+                    "timer": "Zeitschaltuhr",
+                    "free": "Frei",
+                    "inactive": "Inaktiv"
+                }
+            },
+            "pump_ha_doses_today": {
+                "name": "Pumpe {pump}: Heute manuell über HA dosiert"
+            },
+            "pump_ha_dose_total": {
+                "name": "Pumpe {pump}: Insgesamt manuell über HA dosiert"
+            },
+            "pump_ha_dose_cycles": {
+                "name": "Pumpe {pump}: Manuelle Dosiervorgänge über HA"
+            },
+            "pump_last_calibration": {
+                "name": "Pumpe {pump}: Letzte Kalibrierung"
+            }
+        },
+        "fan": {
+            "fan": {
+                "name": "Lüfter"
             }
         },
         "text": {

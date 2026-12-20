@@ -128,6 +128,7 @@ async def _async_set_stir_schedule(hass: HomeAssistant, call: ServiceCall) -> No
                 "first_setting": True,
             },
         )
+        data.coordinator.async_update_listeners()
 
 
 def async_register_stirrer_service(hass: HomeAssistant) -> None:

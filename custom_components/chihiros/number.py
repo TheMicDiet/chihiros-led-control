@@ -30,8 +30,10 @@ from .heater import (
 )
 from .heater_schedule import heater_schedule_entities
 from .led_controls import light_control_entities
+from .led_curve import light_curve_entities
 from .models import ChihirosData, DosingChihirosData, StirrerChihirosData
 from .runtime import DosingChihirosClient, LedChihirosClient, has_led_feature
+from .standalone_fan import standalone_fan_entities
 from .stirrer import ChihirosStirPreRunNumber, ChihirosStirSpeedNumber
 from .vendor.chihiros_led_control.models import LedFeature
 from .vendor.chihiros_led_control.protocol.dosing import MANUAL_DOSE_VOLUME_MAX_ML, MANUAL_DOSE_VOLUME_MIN_ML
@@ -70,7 +72,9 @@ async def async_setup_entry(
     entities.extend(_stirrer_numbers(chihiros_data))
     entities.extend(_heater_numbers(chihiros_data))
     entities.extend(light_control_entities(chihiros_data, "number"))
+    entities.extend(light_curve_entities(chihiros_data, "number"))
     entities.extend(heater_schedule_entities(chihiros_data, "number"))
+    entities.extend(standalone_fan_entities(chihiros_data, "number"))
     if entities:
         async_add_entities(entities)
 

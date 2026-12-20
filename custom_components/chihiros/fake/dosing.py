@@ -21,6 +21,7 @@ class FakeDosingDevice(FakeBaseDevice):
         super().__init__(device_info)
         self.pump_count = normalize_pump_count(pump_count)
         self._dosed_ml = [0.0] * self.pump_count
+        self._lifetime_ml = [0.0] * self.pump_count
         self.last_dosing_totals_notification: DosingTotalsNotification | None = None
         self.last_dosing_daily_notification: DosingDailyNotification | None = None
         self.dosing_programming_calls: list[dict[str, object]] = []
@@ -36,6 +37,7 @@ class FakeDosingDevice(FakeBaseDevice):
     async def dose_ml(self, pump_idx: int, volume_ml: float, *, extra: bool = True) -> bytes:
         await asyncio.sleep(0)
         self._dosed_ml[pump_idx] = round(self._dosed_ml[pump_idx] + volume_ml, 1)
+        self._lifetime_ml[pump_idx] = round(self._lifetime_ml[pump_idx] + volume_ml, 1)
         await self.query_status()
         return b""
 
@@ -91,6 +93,20 @@ class FakeDosingDevice(FakeBaseDevice):
         await asyncio.sleep(0)
         self.dosing_programming_calls.append({"kind": "delay", "enabled": enabled})
 
+    async def reset_total_dosed(self, channel: int) -> None:
+        await asyncio.sleep(0)
+        self._lifetime_ml[channel] = 0.0
+        self.dosing_programming_calls.append({"kind": "reset_total", "channel": channel})
+        await self.query_status()
+
+    async def set_channel_color(self, channel: int, color: int) -> None:
+        if is_legacy_dosing_pump(self):
+            raise ValueError("Channel color is not supported on legacy DYDOSE pumps")
+        if not 0 <= color <= 255:
+            raise ValueError("Channel color index must be between 0 and 255")
+        await asyncio.sleep(0)
+        self.dosing_programming_calls.append({"kind": "color", "channel": channel, "color": color})
+
     async def program_channel(
         self,
         channel: int,
@@ -129,7 +145,7 @@ class FakeDosingDevice(FakeBaseDevice):
         return first_setting
 
     def _dosing_totals_notification(self) -> DosingTotalsNotification:
-        return DosingTotalsNotification(tuple(round(volume * 1000) for volume in self._dosed_ml), raw=b"")
+        return DosingTotalsNotification(tuple(round(volume * 1000) for volume in self._lifetime_ml), raw=b"")
 
     def _dosing_daily_notification(self) -> DosingDailyNotification:
         return DosingDailyNotification(tuple(round(volume * 1000) for volume in self._dosed_ml), raw=b"")

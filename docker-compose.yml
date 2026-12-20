@@ -2,7 +2,7 @@
 
 services:
   homeassistant:
-    image: ghcr.io/home-assistant/home-assistant:stable
+    image: ghcr.io/home-assistant/home-assistant:2026.12.2
     container_name: chihiros-ha-test
     restart: unless-stopped
     ports:

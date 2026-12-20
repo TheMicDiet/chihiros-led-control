@@ -5,36 +5,27 @@ controls its model supports. The screenshots below use simulated devices in
 Home Assistant. The doses, times and temperatures are examples, not recommendations.
 
 [Setup](#add-the-card) · [Dosing pump](#dosing-pump) · [Lamp](#lamp) ·
-[Heater](#heater) · [CO₂ controller](#co2-controller) · [Magnetic stirrer](#magnetic-stirrer)
+[Heater](#heater) · [CO₂ controller](#co2-controller) · [Magnetic stirrer](#magnetic-stirrer) · [Cooling fan](#cooling-fan)
 
 ## Add the card
 
-The optional card comes with the [Chihiros integration](../README.md#home-assistant).
-No separate Marketplace download is needed. Add your device to the integration first.
+The [Chihiros integration](../README.md#home-assistant) registers the optional card
+automatically. No separate download or dashboard resource is needed.
 
-1. As an administrator, open **Settings → Dashboards → ⋮ → Resources**.
-   If **Resources** is hidden, enable **Advanced Mode** in your profile.
-2. Select **Add resource**. Enter `/chihiros_static/chihiros-card.js` and
-   choose **JavaScript module**. Register this resource **once**, even if
-   you have several devices.
-3. Reload the page. Edit your dashboard, select **Add card**, and search
-   for **Chihiros**.
-4. Select your device, optionally give the card a title, and save. Repeat
+1. Add your device to the integration and refresh the Home Assistant page.
+2. Edit your dashboard, select **Add card → By card**, and search for **Chihiros**.
+3. Select your device, optionally give the card a title, and save. Repeat
    this step to add another device.
+
+Existing cards and manually registered resources still work. You can remove
+the old `/chihiros_static/chihiros-card.js` resource entry after upgrading.
 
 ### YAML alternative
 
-```yaml
-lovelace:
-  resources:
-    - url: /chihiros_static/chihiros-card.js
-      type: module
-```
+Use `custom:chihiros-card` for all device types. Existing
+`custom:chihiros-pump-card` configurations still work.
 
-Existing `custom:chihiros-pump-card` configurations still work. For new
-cards, use `custom:chihiros-card` for all device types.
-
-After registering the resource, you can also add a manual card. Open
+To find the device ID, open
 **Settings → Devices & services → Devices**, select the device, and copy the
 ID after `/config/devices/device/` in its URL. Use that ID, not an entity ID
 or Bluetooth address.
@@ -108,30 +99,45 @@ marked as estimated when a channel has no pump-reported counter.
 
 ## Lamp
 
-<img src="images/dashboard/light.png" width="408" alt="WRGB II Pro in Auto, with separate weekday and weekend lighting periods, channel levels and fade times.">
+<img src="images/dashboard/light.png" width="408" alt="WRGB II Pro with separate weekday and weekend lighting periods, channel levels and fade times.">
 
 **Manual** shows the power switch and channel sliders.
-**Auto** runs the program already on the lamp. The card shows the
+**Schedule** runs the program already on the lamp. The card shows the
 last program Home Assistant sent, not a live measurement, with a timeline for
 today's active period. Switching modes does not send draft changes.
+Neither mode is selected until Home Assistant has a record of a successful
+mode command.
 
-Open **Settings** to edit the draft. Choose the start, end, ramp length and
-brightness of each channel. On lamps with weekday support, **Add period**
-lets you give different days different settings. Selecting a day moves it
-to that period. Leave a day unselected for no scheduled lighting that day.
+Open **Edit schedule → Lighting periods** to edit the period draft. Choose the
+start, end, ramp length and brightness of each channel. On lamps with weekday
+support, **Add period**
+lets you give different days different settings. A number under a day shows
+which other period owns it. Selecting the day moves it to the period you're
+editing. Leave a day unassigned for no scheduled lighting that day.
 Other lamps use one period every day. **Use saved schedule** discards your
 edits and restores the last complete schedule to the editor without writing
 to the lamp.
 
 The same ramp applies at sunrise and sunset. Both must fit in the period.
 An end of `00:00` is sent as `23:59`; other overnight ranges aren't supported.
-**Save and enable Auto** replaces the entire program. It asks for
+**Save and enable schedule** replaces the entire program. It asks for
 confirmation when overwriting a custom curve or ending temporary light or
 acclimatization.
 
+Open **Edit schedule → Custom curve** to edit the curve. Tap or drag across the graph
+to pick a time, or enter it in the **Time** field. Adjusting a channel slider
+sets a point for that channel at that time. **Add point** fills in the other
+channels at the selected time; **Remove point** removes that time from all
+channels. **Save and enable curve** replaces the lamp's program and selects
+**Schedule**. **Use last sent curve** restores the draft without changing
+the lamp. Switch to **Lighting periods** to edit the separate period draft.
+
+**Settings** is separate from the schedule editor. It contains temporary
+light, acclimatization, and device-specific controls.
+
 **Temporary light** shows its brightness, remaining time and what it will
 restore. **Acclimatization** gradually increases the saved levels. It requires
-Auto and a complete scene program sent by Home Assistant. See
+an enabled schedule and a complete scene program sent by Home Assistant. See
 [light schedules](lights.md) for timer recovery and advanced actions.
 
 On compatible lamps, **Fan Auto** uses the start and stop temperatures,
@@ -155,8 +161,9 @@ mode is the last one Home Assistant selected, not a reading from the heater.
 Open **Settings** to compare the last schedule sent with your draft. Use
 **Add period** and the minus buttons to edit up to five non-overlapping
 periods. **Save and enable Auto** replaces the entire program. Overnight
-periods are allowed; a midnight end is sent as 23:59. Removing all periods
-clears the program and selects Auto after confirmation.
+periods are allowed; a midnight end is sent as 23:59. To clear the program,
+remove all draft periods, then choose **More actions → Clear schedule and
+select Auto** and confirm.
 
 Changing **Configured power** selects Manual. **Automatic power increase**
 lets the heater raise its wattage in either mode. It is not an on/off switch.
@@ -168,20 +175,26 @@ calibration, use a separate thermometer and confirm the measured temperature.
 <img src="images/dashboard/co2.png" width="408" alt="CO₂ schedule with two enabled periods, 08:00–12:00 and 15:00–20:00, totaling nine hours daily.">
 
 The overview shows the saved daily periods, total scheduled time, next start
-and, during a period, its end time. The marker uses Home Assistant's time zone.
+and, during a period, its end time. The marker and **Now** label use Home Assistant's time zone.
 Switches enable periods, not the valve. **The controller does not report
 valve position or CO₂ concentration.**
 
-In **Settings**, edit times without stopping an active period. Enter `08:30`
-or `0830`. Use **Add period** and the minus buttons to change the list.
+In **Settings**, edit times without stopping an active period. Enter 24-hour
+times (for example `08:30`). Use **Add period** and the minus buttons to change the list.
 New periods start disabled. Up to five periods can be saved, including
 disabled ones. Enabled periods need at least one minute between them and
 cannot cross midnight.
 
+On `DYAPRCO2` controllers, the overview also exposes **Temporary override (APRO)**
+controls backed by `chihiros.co2_temporary_override` and
+`chihiros.co2_cancel_override` (even when zero daily periods are configured).
+
 **Save schedule** applies the full program (it asks for confirmation only
 when removing all periods). Until then, edits stay in this card, even when
-you go back to the overview. Reloading the page discards them. If another
-client changed the schedule, **Discard changes** loads the latest times.
+you go back to the overview. Turning off a saved period there also turns
+it off in the draft without applying any other edits. Save or discard the
+draft before turning periods back on. Reloading the page discards edits.
+If another client changed the schedule, **Discard changes** loads the latest times.
 
 Changing the enabled times replaces the controller's program, including
 any periods set in the vendor app. Editing only disabled periods does not
@@ -191,12 +204,12 @@ See [CO₂ schedule recovery](co2.md#schedule-recovery-and-bluetooth-outages).
 
 ## Magnetic stirrer
 
-<img src="images/dashboard/stirrer.png" width="408" alt="Channel 1 running at speed 14 and channel 2 stopped with a set speed of 20.">
+<img src="images/dashboard/stirrer.png" width="408" alt="Two stirrer channels with speed settings of 14 and 20.">
 
 Each channel has its own switch and speed slider. **Set speed** on a stopped
 channel is the configured speed, not a running motor. The stirrer doesn't
-report its state, so **Running** and **Stopped** reflect Home Assistant's
-last command. Speed ranges from 0 to 20.
+report its motor state, so **Last command: On/Off** shows what Home Assistant
+last requested, not whether the motor is turning. Speed ranges from 0 to 20.
 
 **Pre-run** is not a manual runtime. Under **Settings → Devices & services →
 Chihiros**, select **Configure** for the stirrer, then **Master pump**.
@@ -205,10 +218,23 @@ Allow about 30 seconds for the fields to appear in the card settings.
 Enter 0–999 seconds per channel before scheduled doses. For
 independent operation, use [stirrer timers](stirrers.md#timer-schedules).
 
+## Cooling fan
+
+<img src="images/dashboard/fan.png" width="408" alt="Standalone cooling fan in Timed mode with water temperature and overnight schedule timeline.">
+
+Standalone Chihiros cooling fans (`DYFAN` / `DYNFAN`) support three modes:
+
+- **Manual:** on/off switch and fixed speed slider (0–100%).
+- **Auto:** temperature hysteresis using **Fan stop temperature** and **Fan start temperature**.
+- **Timed:** saved daily or overnight speed periods with a 24-hour timeline and **Eco mode**.
+
+The live water temperature readout is shown across all three modes. **Alert temperature**,
+**Calibration temperature**, and the **Timed schedule** editor live in the card settings.
+
 ## Troubleshooting
 
-- **Card missing or “Custom element doesn't exist”:** Check the resource URL
-  and module type, then reload the browser or reopen the companion app.
+- **Card missing or “Custom element doesn't exist”:** Confirm the Chihiros
+  integration is loaded, then reload the browser or reopen the companion app.
 - **Device not found:** Check that the device is loaded in the Chihiros
   integration. Re-select it in the card editor if you removed and re-added it.
 - **Unavailable:** Check the Bluetooth connection. An unavailable card

@@ -964,7 +964,8 @@ windows; the 40-entry table describes the analyzed firmware, not the software li
 Both version-3 images support midnight wrap and accept `A5/14` temporary
 open, close, and cancel. The app maps DYPCO2 to the Classic screen, which
 does not expose the APRO override.
-The integration and CLI support daily schedules, not temporary overrides.
+The integration and CLI support daily schedules on all three models and
+`A5/14` temporary overrides on `DYAPRCO2` controllers.
 `DYNCO2` and `DYNSCO2` use a different linked-light protocol and are not
 supported.
 

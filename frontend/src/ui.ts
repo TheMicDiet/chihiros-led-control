@@ -22,9 +22,34 @@ export interface FieldOptions {
 export interface ActionOptions {
   depends?: readonly EntityId[];
   confirm?: string;
+  confirmLabel?: string;
+  destructive?: boolean;
   success?: string;
   disabled?: boolean;
   primary?: boolean;
+  schedule?: boolean;
+  failure?: string;
+  feedbackKey?: string;
+  onSuccess?: () => void;
+}
+
+export interface StirPointDraft {
+  readonly start: string;
+  readonly minutes: string;
+}
+
+export interface FanPeriodDraft {
+  readonly start: string;
+  readonly end: string;
+  readonly speed: string;
+  readonly weekdays: number;
+}
+
+export interface StirScheduleDraft {
+  readonly channel: number;
+  readonly active: boolean;
+  readonly frequency: number;
+  readonly points: readonly StirPointDraft[];
 }
 
 export interface View {
@@ -33,7 +58,20 @@ export interface View {
   readonly minuteOfDay: number;
   readonly weekdayIndex: number;
   readonly lightEdit?: { readonly periods: readonly LightPeriod[]; readonly pending?: boolean; readonly error?: string };
-  stageLight(periods: readonly LightPeriod[], complete: boolean): void;
+  readonly lightDayNotice: string;
+  readonly curveMinute: number;
+  readonly curveTimeDraft?: string;
+  readonly curveTab?: boolean;
+  readonly stirScheduleDraft?: StirScheduleDraft;
+  setStirScheduleDraft(draft?: StirScheduleDraft): void;
+  readonly fanScheduleDraft?: readonly FanPeriodDraft[];
+  setFanScheduleDraft(periods?: readonly FanPeriodDraft[]): void;
+  chooseCurveMinute(minute: number): void;
+  setCurveTimeDraft(draft?: string): void;
+  chooseCurveTab(curve: boolean): void;
+  confirm(message: string, confirmLabel?: string, destructive?: boolean): Promise<boolean>;
+  actionState(id: EntityId): 'pending' | 'failed' | undefined;
+  stageLight(periods: readonly LightPeriod[], complete: boolean, dayNotice?: string): void;
   readonly colors?: readonly string[];
   state(id: EntityId): EntityState | undefined;
   value(id: EntityId): string | null;
@@ -44,6 +82,7 @@ export interface View {
   blocked(ids: readonly EntityId[]): boolean;
   command(label: string, id: EntityId, service: string, data?: ServiceData, options?: ActionOptions): TemplateResult;
   run(id: EntityId, service: string, data?: ServiceData, options?: ActionOptions): void;
+  runDevice(feedbackKey: string, service: string, data?: ServiceData, options?: ActionOptions): void;
   switchControl(label: string, id: EntityId, sub?: string, options?: ActionOptions): TemplateResult | typeof nothing;
   pressButton(label: string, id: EntityId, pausedId?: EntityId, options?: ActionOptions): TemplateResult | typeof nothing;
   doseButton(id: EntityId, volumeId: EntityId, name: string, channel: number): TemplateResult;
@@ -59,7 +98,7 @@ export interface View {
   switchButton(label: string, on: boolean, disabled: boolean, onClick: () => void): TemplateResult;
   timeline(segments: readonly Segment[], color: string): TemplateResult;
   toggle(id: EntityId, options?: ActionOptions): void;
-  open(channel?: number): void;
+  open(channel?: number, trigger?: string): void;
   numberValue(id: EntityId): number | null;
   stepNumber(id: EntityId, direction: number): void;
   previewNumber(id: EntityId, value: number): void;

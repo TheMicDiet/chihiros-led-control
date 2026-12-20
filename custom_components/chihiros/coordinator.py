@@ -25,6 +25,7 @@ from .vendor.chihiros_led_control.protocol.notifications import (
     DosingModesNotification,
     DosingTotalsNotification,
     FanStatusNotification,
+    FanTemperatureNotification,
     HeaterPowerNotification,
     HeaterStatusNotification,
     HeaterTemperatureNotification,
@@ -81,7 +82,6 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
         self.data: dict[str, Any] = {}
         self.dosing_counter_observer: Callable[[Sequence[int] | None], None] | None = None
         self.commanded_mode: str | None = None
-        self.mode_uncertain = False
         self._mode_store: Store[str | None] | None = None
         self._mode_dirty = False
         self._command_lock = asyncio.Lock()
@@ -108,11 +108,9 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
             saved = await self._mode_store.async_load()
         except HomeAssistantError:
             _LOGGER.warning("%s: Could not restore the last commanded mode", self.address, exc_info=True)
-            self.mode_uncertain = True
             return
         if saved in MODES:
             self.commanded_mode = saved
-        self.mode_uncertain = saved == "unknown"
 
     @asynccontextmanager
     async def async_device_command(self) -> AsyncIterator[None]:
@@ -139,10 +137,9 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
     @callback
     def async_record_mode(self, mode: str | None) -> None:
         """Record a completed mode change or uncertainty under the command lock."""
-        if self.commanded_mode == mode and self.mode_uncertain == (mode is None):
+        if self.commanded_mode == mode:
             return
         self.commanded_mode = mode
-        self.mode_uncertain = mode is None
         if self._mode_store is not None:
             self._mode_dirty = True
             self._mode_store.async_delay_save(lambda: self.commanded_mode or "unknown")
@@ -265,6 +262,14 @@ def _apply_fan_status_notification(
     coordinator.data[ATTR_LAST_NOTIFICATION] = _notification_to_debug_dict(notification, "fan_status")
 
 
+def _apply_fan_temperature_notification(
+    coordinator: ChihirosDataUpdateCoordinator, notification: FanTemperatureNotification
+) -> None:
+    """Store standalone fan live temperature notification data."""
+    coordinator.data[ATTR_FAN_TEMPERATURE_CELSIUS] = notification.t1_c
+    coordinator.data[ATTR_LAST_NOTIFICATION] = _notification_to_debug_dict(notification, "fan_temperature")
+
+
 def _apply_schedule_snapshot_notification(
     coordinator: ChihirosDataUpdateCoordinator, notification: ScheduleSnapshotNotification
 ) -> None:
@@ -328,9 +333,10 @@ def _apply_heater_status_notification(
     coordinator.data[ATTR_LAST_NOTIFICATION] = _notification_to_debug_dict(notification, "heater_status")
 
 
-_NOTIFICATION_APPLIERS: dict[type, Callable[[ChihirosDataUpdateCoordinator, ParsedNotification], None]] = {
+_NOTIFICATION_APPLIERS: dict[type, Callable[[ChihirosDataUpdateCoordinator, Any], None]] = {
     RuntimeNotification: _apply_runtime_notification,
     FanStatusNotification: _apply_fan_status_notification,
+    FanTemperatureNotification: _apply_fan_temperature_notification,
     ScheduleSnapshotNotification: _apply_schedule_snapshot_notification,
     DosingTotalsNotification: _apply_dosing_totals_notification,
     DosingDailyNotification: _apply_dosing_daily_notification,

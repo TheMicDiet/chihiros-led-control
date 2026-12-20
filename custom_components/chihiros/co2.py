@@ -23,7 +23,7 @@ from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.event import async_call_later, async_track_time_change
+from homeassistant.helpers.event import async_call_later, async_track_point_in_time, async_track_time_change
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
@@ -77,10 +77,15 @@ class _StoredSingleSchedule(_StoredCo2Row):
     needs_clear: bool
 
 
-class _StoredCo2Schedule(TypedDict):
+class _StoredCo2ScheduleRequired(TypedDict):
     rows: dict[str, _StoredCo2Row]
     next_row: int
     pending_clear: list[tuple[str, str]] | None
+
+
+class _StoredCo2Schedule(_StoredCo2ScheduleRequired, total=False):
+    override_until: str
+    override_on: bool
 
 
 def _read_saved_schedule(
@@ -150,7 +155,83 @@ class Co2Schedule:
         self._resync: asyncio.Task[None] | None = None
         self._cancel_retry: Callable[[], None] | None = None
         self._retry_delay = CO2_RESYNC_FIRST_RETRY
+        self._override_until: datetime.datetime | None = None
+        self._override_on: bool | None = None
+        self._cancel_override_expiry: Callable[[], None] | None = None
         self._unsubscribes = [client.add_schedule_interruption_callback(self._async_interrupted)]
+
+    @property
+    def override_state(self) -> tuple[str, bool] | None:
+        """Return active temporary override (ISO UTC deadline, on) or None when expired."""
+        if self._override_until is None or self._override_on is None:
+            return None
+        if self._override_until <= datetime.datetime.now(datetime.UTC):
+            self._override_until = None
+            self._override_on = None
+            self._cancel_override_timer()
+            return None
+        return (self._override_until.isoformat(), self._override_on)
+
+    def _cancel_override_timer(self) -> None:
+        if self._cancel_override_expiry is not None:
+            self._cancel_override_expiry()
+            self._cancel_override_expiry = None
+
+    def _schedule_override_expiry(self) -> None:
+        self._cancel_override_timer()
+        if self._closed or self._override_until is None:
+            return
+        if self._override_until <= datetime.datetime.now(datetime.UTC):
+            self._override_until = None
+            self._override_on = None
+            return
+        self._cancel_override_expiry = async_track_point_in_time(
+            self._hass, self._async_override_expired, self._override_until
+        )
+
+    @callback
+    def _async_override_expired(self, _now: datetime.datetime) -> None:
+        self._cancel_override_expiry = None
+        if self._override_until is not None and self._override_until <= datetime.datetime.now(datetime.UTC):
+            self._override_until = None
+            self._override_on = None
+            self._coordinator.async_update_listeners()
+
+    def _restore_override(self, saved: _StoredCo2Schedule) -> None:
+        raw_until = saved.get("override_until")
+        raw_on = saved.get("override_on")
+        if not isinstance(raw_until, str) or not isinstance(raw_on, bool):
+            return
+        try:
+            deadline = datetime.datetime.fromisoformat(raw_until)
+        except ValueError:
+            return
+        if deadline.tzinfo is None:
+            deadline = deadline.replace(tzinfo=datetime.UTC)
+        if deadline > datetime.datetime.now(datetime.UTC):
+            self._override_until = deadline
+            self._override_on = raw_on
+
+    async def async_set_override_state(self, minutes: int, *, on: bool, seconds: int = 0) -> None:
+        """Persist an accepted temporary override, schedule auto-expiry, and notify listeners."""
+        deadline = datetime.datetime.now(datetime.UTC) + datetime.timedelta(minutes=minutes, seconds=seconds)
+        async with self._lock:
+            self._check_open()
+            self._override_until = deadline
+            self._override_on = on
+            await self._async_save_state(self._stored_state(self._rows, self._pending_clear))
+            self._schedule_override_expiry()
+        self._coordinator.async_update_listeners()
+
+    async def async_clear_override_state(self) -> None:
+        """Clear and persist cancellation of the temporary override and notify listeners."""
+        async with self._lock:
+            self._check_open()
+            self._override_until = None
+            self._override_on = None
+            self._cancel_override_timer()
+            await self._async_save_state(self._stored_state(self._rows, self._pending_clear))
+        self._coordinator.async_update_listeners()
 
     @property
     def rows(self) -> Mapping[int, Co2ScheduleRow]:
@@ -206,6 +287,7 @@ class Co2Schedule:
         )
         self._next_row = saved["next_row"]
         self._rows = rows
+        self._restore_override(saved)
 
     @callback
     def async_start(self) -> None:
@@ -217,12 +299,14 @@ class Co2Schedule:
                 self._hass, self._async_request_resync, hour=resync_time.hour, minute=resync_time.minute, second=0
             )
         )
+        self._schedule_override_expiry()
         self._async_availability_changed()
 
     async def async_close(self) -> None:
         """Stop timers and finish in-flight work before the BLE client disconnects."""
         self._closed = True
         self._async_cancel_retry()
+        self._cancel_override_timer()
         if self._resync is not None:
             self._resync.cancel()
             await asyncio.gather(self._resync, return_exceptions=True)
@@ -503,7 +587,7 @@ class Co2Schedule:
         *,
         next_row: int | None = None,
     ) -> _StoredCo2Schedule:
-        return {
+        state: _StoredCo2Schedule = {
             "rows": {
                 str(row_id): {
                     "enabled": row.enabled,
@@ -521,6 +605,9 @@ class Co2Schedule:
                 ]
             ),
         }
+        if (override := self.override_state) is not None:
+            state["override_until"], state["override_on"] = override
+        return state
 
     async def _async_save_state(
         self, state: _StoredCo2Schedule, *, after_save: Callable[[], None] | None = None
@@ -648,14 +735,17 @@ class ChihirosCo2ScheduleSwitch(ChihirosCo2Entity, SwitchEntity):
         return self._schedule.is_on(self._row_id)
 
     @property
-    def extra_state_attributes(self) -> dict[str, str] | None:
-        """Expose the schedule times for automations."""
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Expose the schedule times and active temporary override for automations."""
         if (row := self._schedule.rows.get(self._row_id)) is None:
             return None
-        return {
+        attrs: dict[str, Any] = {
             "on_time": row.start.isoformat(timespec="minutes"),
             "off_time": row.end.isoformat(timespec="minutes"),
         }
+        if (override := self._schedule.override_state) is not None:
+            attrs["override_until"], attrs["override_on"] = override
+        return attrs
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Write the daily on/off slots."""

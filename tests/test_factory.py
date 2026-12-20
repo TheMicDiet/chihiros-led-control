@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from chihiros_led_control import ChihirosDosingPump, ChihirosMagStirrer
+from chihiros_led_control import ChihirosDosingPump, ChihirosFan, ChihirosMagStirrer
 from chihiros_led_control.exceptions import UnsupportedDeviceError
 from chihiros_led_control.factory import (
     create_device,
@@ -32,7 +32,17 @@ class FakeBLEDevice:
 def test_direct_family_constructors_use_matching_metadata() -> None:
     """Public family constructors default to their matching device profiles."""
     assert ChihirosDosingPump(FakeBLEDevice()).device_kind is DeviceKind.DOSING_PUMP  # type: ignore[arg-type]
+    assert ChihirosFan(FakeBLEDevice()).device_kind is DeviceKind.FAN  # type: ignore[arg-type]
     assert ChihirosMagStirrer(FakeBLEDevice()).device_kind is DeviceKind.MAG_STIRRER  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("name", ["DYFAN1234567890", "DYNFAN1234567890"])
+def test_factory_created_fan_uses_fan_client(name: str) -> None:
+    """Standalone cooling fan advertisements construct ChihirosFan."""
+    device = create_device(FakeBLEDevice(name))  # type: ignore[arg-type]
+    assert isinstance(device, ChihirosFan)
+    assert device.device_kind is DeviceKind.FAN
+    assert device.model_name == "Cooling Fan"
 
 
 def test_detect_model_wrgb2_generation_split() -> None:

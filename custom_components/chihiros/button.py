@@ -15,6 +15,7 @@ from .entity import chihiros_device_info, chihiros_unique_id
 from .heater import ChihirosHeaterResetWorkTimeButton, heater_client
 from .heater_schedule import heater_schedule_entities
 from .led_controls import light_control_entities
+from .led_curve import light_curve_entities
 from .models import ChihirosData, DosingChihirosData
 from .runtime import DosingChihirosClient, is_device_kind
 from .vendor.chihiros_led_control.models import DeviceKind
@@ -44,6 +45,7 @@ async def async_setup_entry(
         )
     entities.extend(heater_schedule_entities(chihiros_data, "button"))
     entities.extend(light_control_entities(chihiros_data, "button"))
+    entities.extend(light_curve_entities(chihiros_data, "button"))
     if entities:
         async_add_entities(entities)
 

@@ -17,6 +17,7 @@ class DeviceKind(StrEnum):
     MAG_STIRRER = "mag_stirrer"
     HEATER = "heater"
     CO2_CONTROLLER = "co2_controller"
+    FAN = "fan"
 
 
 class LedProtocol(StrEnum):
@@ -159,7 +160,22 @@ class Co2ControllerSpec:
     replay_on_availability: bool = False  # Enable only when firmware is known to lose its slots on boot.
 
 
-DeviceSpec: TypeAlias = LedSpec | DosingPumpSpec | MagStirrerSpec | HeaterSpec | Co2ControllerSpec
+@dataclass(frozen=True)
+class FanSpec:
+    """Standalone cooling fan family metadata."""
+
+
+DeviceSpec: TypeAlias = LedSpec | DosingPumpSpec | MagStirrerSpec | HeaterSpec | Co2ControllerSpec | FanSpec
+
+
+_KIND_BY_SPEC: tuple[tuple[type[object], DeviceKind], ...] = (
+    (LedSpec, DeviceKind.LED),
+    (DosingPumpSpec, DeviceKind.DOSING_PUMP),
+    (MagStirrerSpec, DeviceKind.MAG_STIRRER),
+    (Co2ControllerSpec, DeviceKind.CO2_CONTROLLER),
+    (FanSpec, DeviceKind.FAN),
+    (HeaterSpec, DeviceKind.HEATER),
+)
 
 
 @dataclass(frozen=True)
@@ -174,21 +190,15 @@ class DeviceModel:
 
     def __post_init__(self) -> None:
         """Reject untyped metadata at the profile boundary."""
-        if not isinstance(self.spec, (LedSpec, DosingPumpSpec, MagStirrerSpec, HeaterSpec, Co2ControllerSpec)):
-            raise TypeError("spec must be a LedSpec, DosingPumpSpec, MagStirrerSpec, HeaterSpec, or Co2ControllerSpec")
+        if not isinstance(self.spec, tuple(spec for spec, _ in _KIND_BY_SPEC)):
+            raise TypeError(
+                "spec must be a LedSpec, DosingPumpSpec, MagStirrerSpec, HeaterSpec, Co2ControllerSpec, or FanSpec"
+            )
 
     @property
     def device_kind(self) -> DeviceKind:
         """Return the family discriminator derived from the specification."""
-        if isinstance(self.spec, LedSpec):
-            return DeviceKind.LED
-        if isinstance(self.spec, DosingPumpSpec):
-            return DeviceKind.DOSING_PUMP
-        if isinstance(self.spec, MagStirrerSpec):
-            return DeviceKind.MAG_STIRRER
-        if isinstance(self.spec, Co2ControllerSpec):
-            return DeviceKind.CO2_CONTROLLER
-        return DeviceKind.HEATER
+        return next(kind for spec_type, kind in _KIND_BY_SPEC if isinstance(self.spec, spec_type))
 
     @property
     def color_channels(self) -> Mapping[str, int]:

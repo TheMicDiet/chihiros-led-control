@@ -88,6 +88,32 @@ class ChihirosCo2Controller(BaseChihirosDevice):
     async def query_status(self) -> None:
         """Do nothing: the controller has no status readback."""
 
+    @property
+    def supports_temporary_override(self) -> bool:
+        """Return whether this controller supports APRO temporary override frames."""
+        return (self.name or "").upper().startswith("DYAPRCO2")
+
+    def _require_temporary_override(self) -> None:
+        if not self.supports_temporary_override:
+            raise ValueError("Temporary override is only supported on APRO CO2 controllers (DYAPRCO2)")
+
+    async def set_temporary_override(self, duration_minutes: int, *, on: bool, duration_seconds: int = 0) -> None:
+        """Start an APRO CO2 temporary override (1-180 min)."""
+        self._require_temporary_override()
+        commands.create_temporary_override_command((0, 0), duration_minutes, on=on, duration_seconds=duration_seconds)
+        async with self._lock:
+            frame = commands.create_temporary_override_command(
+                self.get_next_msg_id(), duration_minutes, on=on, duration_seconds=duration_seconds
+            )
+            await self._send_command([bytes(frame)], 1, notification_wait=0)
+
+    async def cancel_temporary_override(self) -> None:
+        """Cancel an active APRO CO2 temporary override."""
+        self._require_temporary_override()
+        async with self._lock:
+            frame = commands.create_cancel_override_command(self.get_next_msg_id())
+            await self._send_command([bytes(frame)], 1, notification_wait=0)
+
     def _schedule_frames(self, windows: Sequence[commands.Co2Window], *, enabled: bool) -> Iterator[bytearray]:
         start_value, end_value = (
             (commands.CO2_SLOT_ON, commands.CO2_SLOT_OFF)

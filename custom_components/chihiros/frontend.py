@@ -1,8 +1,8 @@
 """The Chihiros card, served with the integration.
 
-The card (``www/chihiros-card.js``) is available as an optional dashboard
-resource. It uses ``chihiros/device_entities`` to discover which entity
-plays each part, then uses those entities' own states and services.
+Home Assistant loads the bundled card when the frontend is enabled. The card
+uses ``chihiros/device_entities`` to discover which entity plays each part,
+then uses those entities' own states and services.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from typing import Any
 
 import voluptuous as vol
 from aiohttp import hdrs, web
-from homeassistant.components import websocket_api
+from homeassistant.components import frontend, websocket_api
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
@@ -21,7 +21,14 @@ from homeassistant.helpers import entity_registry as er
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .coordinator import ATTR_FIRMWARE_VERSION
 from .dosing import is_legacy_dosing_pump
-from .models import Co2ChihirosData, DosingChihirosData, HeaterChihirosData, LedChihirosData, StirrerChihirosData
+from .models import (
+    Co2ChihirosData,
+    DosingChihirosData,
+    FanChihirosData,
+    HeaterChihirosData,
+    LedChihirosData,
+    StirrerChihirosData,
+)
 from .pump_weekdays import PUMP_DAY_OPTIONS
 from .vendor.chihiros_led_control.models import supports_weekdays
 
@@ -81,11 +88,14 @@ class ChihirosCardAsset(HomeAssistantView):
         return web.FileResponse(CARD_DIR / CARD_FILE, headers={hdrs.CACHE_CONTROL: "no-cache"})
 
 
-async def async_register_card(hass: HomeAssistant) -> None:
-    """Serve the card without loading it into the frontend."""
+@callback
+def async_register_card(hass: HomeAssistant) -> None:
+    """Serve the card and register its module without editing dashboard resources."""
     websocket_api.async_register_command(hass, ws_device_entities)
     if hass.http is not None:
         hass.http.register_view(ChihirosCardAsset())
+        if frontend.DOMAIN in hass.config.components:
+            frontend.add_extra_js_url(hass, ChihirosCardAsset.url)
 
 
 def _device_data(hass: HomeAssistant, device_id: str) -> tuple[str, dr.DeviceEntry, Any] | None:
@@ -102,6 +112,7 @@ _KIND_BY_DATA: tuple[tuple[type[Any], str], ...] = (
     (HeaterChihirosData, "heater"),
     (Co2ChihirosData, "co2"),
     (StirrerChihirosData, "stirrer"),
+    (FanChihirosData, "fan"),
     (LedChihirosData, "light"),
 )
 
@@ -133,6 +144,16 @@ def _master_pump(hass: HomeAssistant, entry_id: str) -> str | None:
     return None
 
 
+def _device_options(data: Any, device: dr.DeviceEntry) -> dict[str, Any]:
+    """Return family-specific metadata included in the card layout response."""
+    kind = _kind(data)
+    if kind == "light":
+        return _light_options(data)
+    if kind == "co2":
+        return {"supports_override": bool(getattr(data.device, "supports_temporary_override", False))}
+    return {}
+
+
 def device_entities(hass: HomeAssistant, device_id: str) -> dict[str, Any] | None:
     """Return a Chihiros device's kind, name and entities; ``None`` for no Chihiros device.
 
@@ -156,8 +177,7 @@ def device_entities(hass: HomeAssistant, device_id: str) -> dict[str, Any] | Non
         if entry.platform == DOMAIN and entry.domain == "light" and entry.disabled_by is None
     )
     result = {"kind": _kind(data), "name": device.name_by_user or device.name, "parts": parts, "lights": lights}
-    if result["kind"] == "light":
-        result.update(_light_options(data))
+    result.update(_device_options(data, device))
     if result["kind"] == "pump":
         result["legacy_pump"] = is_legacy_dosing_pump(data.device)
         result["day_options"] = _PUMP_DAY_OPTIONS_BY_MASK

@@ -8,7 +8,14 @@ from typing import TYPE_CHECKING, Any
 
 from .coordinator import ChihirosDataUpdateCoordinator
 from .dosing import DosingCalibrationTracker, DosingDailyTotals, DosingProgrammingTracker
-from .runtime import BaseChihirosClient, DosingChihirosClient, LedChihirosClient, StirrerChihirosClient
+from .runtime import (
+    BaseChihirosClient,
+    Co2ChihirosClient,
+    DosingChihirosClient,
+    FanChihirosClient,
+    LedChihirosClient,
+    StirrerChihirosClient,
+)
 from .vendor.chihiros_led_control.protocol.stirrer import STIRRER_SPEED_DEFAULT
 
 if TYPE_CHECKING:
@@ -16,6 +23,7 @@ if TYPE_CHECKING:
     from .container import DosingContainerTracker
     from .heater_schedule import HeaterScheduleStore
     from .led_controls import LightScheduleStore
+    from .standalone_fan import FanScheduleStore
 
 
 @dataclass
@@ -76,6 +84,7 @@ class StirrerChihirosData(ChihirosData):
 class Co2ChihirosData(ChihirosData):
     """Data held for a CO2 controller entry."""
 
+    device: Co2ChihirosClient
     co2_schedule: Co2Schedule
 
 
@@ -92,3 +101,30 @@ class LedChihirosData(ChihirosData):
 
     device: LedChihirosClient
     light_schedule: LightScheduleStore
+
+
+@dataclass
+class FanChihirosData(ChihirosData):
+    """Data held for a standalone cooling fan entry."""
+
+    device: FanChihirosClient
+    fan_store: FanScheduleStore
+    fan_temp_pair: dict[str, int] = field(default_factory=lambda: {"low": 25, "high": 28})
+
+    @property
+    def fan_schedule(self) -> list[dict[str, Any]]:
+        """Return the persisted timed schedule periods."""
+        return self.fan_store.periods
+
+    @fan_schedule.setter
+    def fan_schedule(self, value: list[dict[str, Any]]) -> None:
+        self.fan_store.periods = value
+
+    @property
+    def fan_mode(self) -> str:
+        """Return the persisted fan operating mode."""
+        return self.fan_store.mode
+
+    @fan_mode.setter
+    def fan_mode(self, value: str) -> None:
+        self.fan_store.mode = value

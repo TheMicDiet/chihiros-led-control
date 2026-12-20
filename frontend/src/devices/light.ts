@@ -3,9 +3,11 @@ import { repeat } from 'lit/directives/repeat.js';
 import { live } from 'lit/directives/live.js';
 import type { EntityId, LightLayout } from '../ha';
 import type { View } from '../ui';
+import { lightCurveEditor } from './light-curve';
 import { lightEditor, storedLight } from './light-schedule';
 
-export function renderLight(view: View, layout: LightLayout, settings: boolean): TemplateResult {
+export function renderLight(view: View, layout: LightLayout, page: 'overview' | 'schedule' | 'settings'): TemplateResult {
+  if (page === 'schedule') return scheduleEditor(view, layout);
   const t = view.t;
   const p = layout.parts;
   const lights = layout.lights;
@@ -16,7 +18,12 @@ export function renderLight(view: View, layout: LightLayout, settings: boolean):
   const acclimOn = acclim?.state === 'on';
   const manual = !p.auto_mode || autoState === 'off';
   const schedule = view.state(p.light_schedule_apply)?.attributes;
-  const dirty = view.lightEdit || schedule?.schedule_dirty;
+  const curve = view.state(p.light_curve_apply)?.attributes;
+  const canEditSchedule = p.light_curve_channel || (layout.scene_supported && p.light_schedule_apply);
+  const savedKind = curve?.saved_kind ?? schedule?.saved_kind;
+  const dirty = savedKind === 'curve' ? !!curve?.curve_dirty
+    : savedKind === 'scene' ? (!!view.lightEdit || !!schedule?.schedule_dirty)
+    : (!!view.lightEdit || !!schedule?.schedule_dirty || !!curve?.curve_dirty);
   const notice = dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing;
   const mode = !p.auto_mode || temporaryOn ? nothing : html`
     <div class="mode-picker" role="group" aria-label=${t.lightMode}><div class="chips">
@@ -34,16 +41,14 @@ export function renderLight(view: View, layout: LightLayout, settings: boolean):
     ${acclimOn && acclim?.attributes.percent != null ? html`<p class="note">
       ${t.acclimProgress(view.fmt(acclim.attributes.percent, 0))}
       ${temporaryOn ? t.acclimPaused : nothing}</p>` : nothing}
-    ${acclim?.attributes.error ? html`<p class="warn" role="alert">${t.programError(acclim.attributes.error)}</p>
+    ${acclim?.attributes.error ? html`<p class="warn" role="alert">${t.acclimError}</p>
       ${view.command(t.retryAcclim, p.light_acclimatization, 'switch.turn_on', {}, {
         disabled: !acclim.attributes.can_start,
       })}` : nothing}`;
 
-  if (settings) return html`
+  if (page === 'settings') return html`
     ${view.settingsHead()}
     ${temporaryOn ? temporaryControl(view, layout) : nothing}
-    ${schedule?.saved_kind !== 'scene' ? storedLight(view, layout) : nothing}
-    ${lightEditor(view, layout)}
     ${p.light_acclimatization && layout.scene_supported ? html`<section class="settings-section">
       ${view.switchControl(t.acclimatization, p.light_acclimatization,
         !acclimOn && !acclim?.attributes.can_start ? t.acclimRequirements : undefined, {
@@ -68,6 +73,12 @@ export function renderLight(view: View, layout: LightLayout, settings: boolean):
   const anyOn = lights.some((id) => view.state(id)?.state === 'on');
   const powerKnown = anyOn || (lights.length > 0 && lights.every((id) => view.state(id)?.state === 'off'));
   const anyAvailable = lights.some((id) => view.available(id));
+  // If a combined RGB/RGBW entity is enabled alongside per-channel entities, avoid duplicate sliders.
+  const combinedLight = lights.find((id) => {
+    const modes = view.state(id)?.attributes.supported_color_modes || [];
+    return modes.includes('rgbw') || modes.includes('rgb');
+  });
+  const sliderLights = combinedLight ? [combinedLight] : lights;
   const subtitle = temporaryOn ? t.temporaryActive : acclimOn ? t.acclimatization
     : manual && powerKnown ? (anyOn ? t.lampOn : t.lampOff) : '';
   const fan = p.fan;
@@ -84,13 +95,53 @@ export function renderLight(view: View, layout: LightLayout, settings: boolean):
       ? view.switchButton(t.lamp, anyOn, !anyAvailable, () => view.lampPower(lights, anyOn)) : undefined)}
     ${mode}
     ${temporaryOn ? nothing : manual
-      ? repeat(lights, (id) => id, (id) => html`${lightSliders(view, layout, id, anyOn)}${view.feedback(id)}`)
+      ? repeat(sliderLights, (id) => id, (id) => lightSliders(view, layout, id, anyOn))
       : autoState === 'on' ? storedLight(view, layout)
       : html`<p class="note">${t.lightModeUnknown}</p>`}
+    ${lights.map((id) => view.feedback(id))}
     ${notice}
     ${programStatus}
+    ${canEditSchedule ? html`<div class="actions"><button data-settings-trigger="schedule"
+      @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button></div>` : nothing}
     ${temporaryControl(view, layout)}
     ${fan ? view.switchControl(t.fan, fan, fanBits.join(' · '), fanState?.attributes.preset_mode === 'Auto' ? { confirm: t.fanOffAutoConfirm } : undefined) : nothing}`;
+}
+
+function scheduleEditor(view: View, layout: LightLayout): TemplateResult {
+  const { t } = view;
+  const hasCurve = !!layout.parts.light_curve_channel;
+  const hasPeriods = layout.scene_supported && !!layout.parts.light_schedule_apply;
+  const savedKind = view.state(layout.parts.light_curve_apply)?.attributes.saved_kind;
+  const showCurve = hasCurve && (!hasPeriods || (view.curveTab ?? savedKind === 'curve'));
+  const both = hasCurve && hasPeriods;
+  return html`
+    ${view.settingsHead(view.heading, t.editLightSchedule)}
+    ${both ? html`<div class="mode-picker"><div class="chips" role="tablist" aria-label=${t.lightScheduleType}
+      @keydown=${(event: KeyboardEvent) => {
+        const tabs = (event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('[role="tab"]');
+        const index = event.key === 'Home' ? 0 : event.key === 'End' ? 1
+          : event.key === 'ArrowLeft' || event.key === 'ArrowRight' ? Number(event.target === tabs[0]) : -1;
+        if (index < 0) return;
+        event.preventDefault();
+        view.chooseCurveTab(index === 1);
+        tabs[index].focus();
+      }}>
+      ${[false, true].map((curve) => {
+        const selected = showCurve === curve;
+        const id = curve ? 'curve' : 'periods';
+        return html`<button class="opt ${selected ? 'sel' : ''}" role="tab" id=${`${id}-tab`}
+          tabindex=${selected ? 0 : -1} aria-selected=${selected} aria-controls=${`${id}-panel`}
+          @click=${() => view.chooseCurveTab(curve)}>${curve ? t.customLightCurve : t.lightPeriods}</button>`;
+      })}
+    </div></div>` : nothing}
+    ${storedLight(view, layout, true)}
+    ${both ? html`
+      <div id="periods-panel" role="tabpanel" aria-labelledby="periods-tab" ?hidden=${showCurve}>
+        ${showCurve ? nothing : lightEditor(view, layout)}
+      </div>
+      <div id="curve-panel" role="tabpanel" aria-labelledby="curve-tab" ?hidden=${!showCurve}>
+        ${showCurve ? lightCurveEditor(view, layout) : nothing}
+      </div>` : showCurve ? lightCurveEditor(view, layout) : lightEditor(view, layout)}`;
 }
 
 function temporaryControl(view: View, layout: LightLayout) {
@@ -101,7 +152,10 @@ function temporaryControl(view: View, layout: LightLayout) {
   const session = view.state(id);
   const attrs = session?.attributes;
   if (session?.state !== 'on') {
-    if (!attrs?.can_start) return nothing;
+    if (!attrs?.can_start) {
+      const feedback = view.feedback(id);
+      return feedback === nothing && attrs?.error ? html`<p class="warn" role="alert">${t.temporaryError}</p>` : feedback;
+    }
     const level = view.fmt(view.value(p.light_temporary_brightness), 0);
     const minutes = view.fmt(view.value(p.light_temporary_minutes), 0);
     return view.command(`${t.temporary(minutes)} · ${level}%`, id, 'switch.turn_on', {}, {
@@ -110,7 +164,7 @@ function temporaryControl(view: View, layout: LightLayout) {
   }
   const remaining = attrs?.deadline ? Math.max(0, Math.ceil((Date.parse(attrs.deadline) - Date.now()) / 60_000)) : 0;
   return html`<div>
-    ${attrs?.error ? html`<p class="warn" role="alert">${t.programError(attrs.error)}</p>`
+    ${attrs?.error ? html`<p class="warn" role="alert">${t.temporaryError}</p>`
       : html`<strong>${t.temporaryDeadline(remaining)}${attrs?.brightness != null ? ` · ${attrs.brightness}%` : ''}</strong>`}
     <p class="hint">${attrs?.restore_target?.mode === 'auto' ? t.restoreAuto : t.restoreManual}</p>
   </div>${view.command(attrs?.error ? t.retryTemporary : t.stopTemporary, id, 'switch.turn_off')}`;
@@ -130,7 +184,7 @@ function fanSettings(view: View, layout: LightLayout): TemplateResult | typeof n
     return unit ? `${label} (${unit})` : label;
   };
   return html`<section class="settings-section">
-    <h3>${t.fan}</h3><p class="hint">${t.fanAutoHint}</p>
+    <div><h3>${t.fan}</h3><p class="hint">${t.fanImmediate}</p><p class="hint">${t.fanAutoHint}</p></div>
     <div class="chips">${presets.map((preset) => {
       const current = state?.attributes.preset_mode === preset;
       return html`<button class="opt ${current ? 'sel' : ''}" aria-pressed=${current}

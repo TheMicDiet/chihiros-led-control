@@ -21,7 +21,6 @@ function savedSchedule(view: View, p: HeaterLayout['parts'], showTimeline = true
     return { start: minutes(start), end: minutes(until), title, opacity };
   });
   return html`<div class="heater-saved">
-    <strong>${t.heaterSaved}</strong>
     ${segments.map((s) => html`<p>${s.title}</p>`)}
     ${showTimeline ? view.timeline(segments, '#ea580c') : nothing}
   </div>`;
@@ -31,8 +30,16 @@ export function renderHeater(view: View, layout: HeaterLayout, settings: boolean
   const t = view.t;
   const p = layout.parts;
   const mode = view.value(p.heater_mode);
+  const runtimeHours = num(view.value(p.heater_work_time_hours));
+  const savedScenes = view.state(p.heater_schedule_save)?.attributes.saved_heater_schedule;
   const draftChanged = view.state(p.heater_schedule_save)?.attributes.schedule_dirty;
-  const draftNotice = draftChanged ? html`<p class="warn">${t.heaterDraftChanged}</p>` : nothing;
+  const hasDraft = [1, 2, 3, 4, 5].some((n) => {
+    const startVal = view.value(p[`heater_scene_${n}_start`]);
+    const endVal = view.value(p[`heater_scene_${n}_end`]);
+    return startVal !== null && endVal !== null && hhmm(startVal) !== hhmm(endVal);
+  });
+  const draftNotice = draftChanged && (savedScenes != null || hasDraft)
+    ? html`<p class="warn">${t.heaterDraftChanged}</p>` : nothing;
   const withUnit = (label: string, id: EntityId): string => {
     const unit = view.unit(id);
     return unit ? `${label} (${unit})` : label;
@@ -62,31 +69,57 @@ export function renderHeater(view: View, layout: HeaterLayout, settings: boolean
         <p class="hint">${t.scheduleHint}</p>
       </div>
       ${draftNotice}
-      ${active.length ? active.map(({ n, key, start, end, temperature }) => {
-        const context = t.period(n);
+      ${active.length ? active.map(({ key, start, end, temperature }, index) => {
+        const context = t.period(index + 1);
         return html`<div class="grid3" @focusin=${() => { if (!view.openRows.has(key)) view.setRow(key, true); }}>
           <div class="period-head"><b class="rowlabel">${context}</b>
-            <button class="icon" aria-label=${t.removePeriod(n)} title=${t.removePeriod(n)}
+            <button class="icon" aria-label=${t.removePeriod(index + 1)} title=${t.removePeriod(index + 1)}
               @click=${() => view.clearHeaterRow(key, start, end, temperature)}>${icon('minus')}</button></div>
           ${view.field(t.start, start, 'time', { context })}
           ${view.field(t.end, end, 'time', { context })}
           ${view.field(withUnit(t.temp, temperature), temperature, 'number', { context })}</div>`;
       }) : html`<p class="hint">${t.noPeriods}</p>`}
-      ${next ? html`<div class="actions"><button ?disabled=${!next.available}
+      ${next ? html`<div class="actions"><button class=${active.length ? nothing : 'primary'} ?disabled=${!next.available}
         @click=${() => {
           for (const slot of active) if (!view.openRows.has(slot.key)) view.setRow(slot.key, true);
           view.setRow(next.key, true);
         }}>${t.addPeriod}</button></div>` : nothing}
-      ${view.pressButton(empty ? t.clearHeater : t.heaterSaveReplace, p.heater_schedule_save, undefined, {
-        depends: activeIds, disabled: activeIds.some((id) => view.value(id) === null),
-        confirm: empty ? t.clearHeaterConfirm : undefined, success: empty ? t.heaterCleared : t.scheduleSaved,
-      })}
+      ${active.length ? html`${view.pressButton(t.heaterSaveReplace, p.heater_schedule_save, undefined, {
+        depends: activeIds, disabled: empty || activeIds.some((id) => view.value(id) === null),
+      })}` : nothing}
+      <details class="heater-more-actions">
+        <summary>${t.heaterMoreActions}</summary>
+        ${empty ? view.command(t.clearHeater, p.heater_schedule_save, 'button.press', {}, {
+          depends: activeIds, disabled: activeIds.some((id) => view.value(id) === null),
+          confirm: t.clearHeaterConfirm, success: t.heaterCleared, schedule: true,
+        }) : nothing}
+        ${p.heater_reset_work_time ? view.command(t.heaterResetRuntime, p.heater_reset_work_time, 'button.press', {}, {
+          confirm: t.heaterResetRuntimeConfirm, confirmLabel: t.heaterResetRuntime, destructive: true,
+          success: t.heaterRuntimeResetDone,
+        }) : nothing}
+      </details>
+      ${runtimeHours !== null ? html`<div class="meter">
+        <div class="meterhead"><span>${t.heaterRuntime(view.fmt(runtimeHours, 0))}</span>
+          <strong>${Math.round(Math.min(1, runtimeHours / 2160) * 100)}%</strong></div>
+        <div class="track"><i style=${`width:${Math.min(100, runtimeHours / 2160 * 100).toFixed(1)}%`}></i></div>
+        ${runtimeHours > 1944 ? html`<p class="warn">${t.heaterCleanWarning}</p>` : nothing}
+      </div>` : nothing}
       <div class="settings-section">
         <p class="hint">${t.immediateHint} ${t.heaterManualWarning}</p>
         <div class="grid2">
           ${view.field(withUnit(t.heaterConfiguredPower, p.heater_power), p.heater_power, 'number')}
           ${view.field(withUnit(t.protection, p.heater_protector_temperature), p.heater_protector_temperature, 'number')}
         </div>
+        ${p.heater_power ? html`<div class="power-presets" role="group" aria-label=${t.heaterConfiguredPower}>
+          ${[200, 400, 800, 1200, 1600, 2000].map((watts) => {
+            const current = num(view.value(p.heater_power)) === watts;
+            return html`<button type="button" class="opt ${current ? 'sel' : ''}" aria-pressed=${current}
+              ?disabled=${!view.available(p.heater_power) || view.actionState('heater_power_preset') === 'pending'}
+              @click=${() => {
+                if (!current) view.run(p.heater_power, 'number.set_value', { value: watts }, { feedbackKey: 'heater_power_preset' });
+              }}>${watts} W</button>`;
+          })}
+        </div>${view.feedback('heater_power_preset')}` : nothing}
         ${view.switchControl(t.autoPower, p.heater_auto_heating, t.heaterPowerHint)}
       </div>
       <div class="settings-section">
@@ -108,11 +141,17 @@ export function renderHeater(view: View, layout: HeaterLayout, settings: boolean
   const max = num(view.value(p.heater_power_watts)) ?? num(view.value(p.heater_power));
   const share = power !== null && max !== null && max > 0 ? Math.max(0, Math.min(1, power / max)) : null;
   const alarm = view.value(p.heater_alarms);
+  const alarmList = (view.state(p.heater_alarms)?.attributes.alarms as readonly string[] | undefined)
+    ?? (alarm && alarm !== 'ok' ? alarm.split(',').map((item) => item.trim()).filter(Boolean) : []);
   const status = power === null ? (temperature === null ? t.waitingReadings : t.waitingPower)
     : power > 0 ? t.heating(view.fmt(power, 0)) : t.idle;
   return html`
     ${view.head(status, view.available(tempId))}
-    ${alarm && alarm !== 'ok' ? html`<p class="warn">${t.alarm(view.label(p.heater_alarms, alarm))}</p>` : nothing}
+    ${alarmList.map((key) => {
+      const tip = (t.heaterAlarmTips as Readonly<Record<string, string>>)[key];
+      return html`<p class="warn" role="alert">${tip ?? t.alarm(view.label(p.heater_alarms, key))}</p>`;
+    })}
+    ${runtimeHours !== null && runtimeHours > 1944 ? html`<p class="warn">${t.heaterCleanWarning} (${t.heaterRuntime(view.fmt(runtimeHours, 0))})</p>` : nothing}
     ${p.heater_mode ? html`<div class="mode-picker" role="group" aria-label=${t.heaterMode}>
       ${view.options(p.heater_mode, 'chips', { manual: t.heaterManualLabel, auto: t.heaterAutoLabel })}
     </div>` : nothing}

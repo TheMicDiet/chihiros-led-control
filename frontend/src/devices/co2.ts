@@ -12,7 +12,7 @@ function sameProgram(a: Periods, b: Periods): boolean {
 }
 
 function label(view: View, period: Co2Period, index: number): string {
-  return period.row_id ? view.t.period(period.row_id) : view.t.co2New(index + 1);
+  return period.row_id ? view.t.period(index + 1) : view.t.co2New(index + 1);
 }
 
 // The switch carries both times in the same HA state update, even if a time entity is disabled.
@@ -69,6 +69,7 @@ export class Co2Editor {
   private pending = false;
   private error?: string;
   private saved?: Periods;
+  private overrideMinutes = '30';
 
   constructor(private readonly update: () => void, private readonly save: Save) {}
 
@@ -79,9 +80,9 @@ export class Co2Editor {
     this.update();
   }
 
-  private async apply(view: View, expected: Periods, periods: Periods) {
+  private async apply(view: View, expected: Periods, periods: Periods, pausedRow?: number) {
     if (this.pending) return;
-    if (!periods.length && expected.length && !window.confirm(view.t.co2Clear)) return;
+    if (!periods.length && expected.length && !(await view.confirm(view.t.co2Clear, view.t.saveSchedule, true))) return;
     this.pending = true;
     this.saved = undefined;
     this.error = undefined;
@@ -89,8 +90,17 @@ export class Co2Editor {
     this.error = await this.save(expected, periods);
     this.pending = false;
     if (!this.error) {
-      this.draft = undefined;
-      this.saved = periods;
+      const draft = this.draft;
+      if (pausedRow !== undefined && draft) {
+        // Incorporate our own pause without accepting unrelated changes to the saved program.
+        if (sameProgram(draft.expected, expected)) {
+          const edits = draft.periods.map((p) => p.row_id === pausedRow ? { ...p, enabled: false } : p);
+          this.draft = sameProgram(edits, periods) ? undefined : { expected: periods, periods: edits };
+        }
+      } else {
+        this.draft = undefined;
+        this.saved = periods;
+      }
     }
     this.update();
   }
@@ -104,12 +114,11 @@ export class Co2Editor {
     const remove = t.co2Remove(name);
     const errorId = `period-${index}-error`;
     const time = (key: 'start' | 'end', title: string) => html`<label>${title}
-      <input type="text" inputmode="numeric" placeholder="HH:MM" maxlength="5" required .value=${p[key]}
+      <input type="time" required .value=${p[key]}
         aria-label=${`${name} · ${title}`} aria-invalid=${!blank && !!error && (error !== t.co2Time || !validTime(p[key]))}
         aria-describedby=${error ? errorId : nothing}
         ?disabled=${this.pending} @input=${(event: Event) => {
-          const value = (event.currentTarget as HTMLInputElement).value;
-          change({ [key]: value.replace(/^(\d\d)(\d\d)$/, '$1:$2').replace(/^(\d):(\d\d)$/, '0$1:$2') });
+          change({ [key]: (event.currentTarget as HTMLInputElement).value });
         }}></label>`;
     return html`<article class="co2-period">
       <div class="switchrow">
@@ -146,11 +155,11 @@ export class Co2Editor {
       </div>`;
   }
 
-  private overview(view: View, periods: Periods) {
+  private overview(view: View, periods: readonly Required<Co2Period>[]) {
     const { t } = view;
-    if (!periods.length) return html`<div class="actions"><button @click=${() => {
+    if (!periods.length) return html`<div class="actions"><button data-settings-trigger="co2-add" @click=${() => {
       if (!this.draft) this.stage(periods, [{ start: '', end: '', enabled: false }]);
-      view.open();
+      view.open(undefined, 'co2-add');
     }}>${this.draft ? t.scheduleDraft : t.co2Add}</button></div>`;
     return html`${summary(view, periods)}
       <p class="hint">${t.co2Notice}</p>
@@ -161,7 +170,8 @@ export class Co2Editor {
         return html`<div class="switchrow">
           <div class="grow"><strong>${name} · ${p.start}–${p.end}</strong></div>
           ${view.switchButton(`${name} · ${t.co2Enabled}`, p.enabled,
-            this.pending || !!this.draft || !!conflict || periods.length > MAX_PERIODS, () => this.apply(view, periods, updated))}
+            this.pending || (!p.enabled && (!!this.draft || !!conflict)) || periods.length > MAX_PERIODS,
+            () => this.apply(view, periods, updated, p.enabled ? p.row_id : undefined))}
         </div>${conflict ? html`<p class="field-error">${conflict}</p>` : nothing}`;
       })}`;
   }
@@ -176,9 +186,55 @@ export class Co2Editor {
     return html`${head}
       ${!settings && this.draft ? html`<p class="warn">${t.co2Dirty}</p>` : nothing}
       ${settings ? this.editor(view, periods) : this.overview(view, periods)}
+      ${!settings && layout.supports_override ? this.overrideSection(view, layout, unavailable) : nothing}
       ${this.error ? html`<p class="warn" role="alert">${this.error}</p>` : nothing}
       ${this.pending || (settings && this.saved && this.saved.length === periods.length
         && this.saved.every((row, i) => row.start === periods[i].start && row.end === periods[i].end && row.enabled === periods[i].enabled))
         ? html`<p class="note" role="status">${this.pending ? t.updating : t.scheduleSaved}</p>` : nothing}`;
+  }
+
+  private overrideSection(view: View, layout: Co2Layout, unavailable: boolean): TemplateResult {
+    const { t } = view;
+    const attrs = Object.entries(layout.parts)
+      .filter(([key]) => /^co2_schedule(?:_\d+)?$/.test(key))
+      .map(([, id]) => view.state(id)?.attributes)
+      .find((item) => item?.override_until && typeof item.override_on === 'boolean');
+    const deadlineMs = attrs?.override_until ? Date.parse(attrs.override_until) : 0;
+    const remaining = deadlineMs ? Math.max(0, Math.ceil((deadlineMs - Date.now()) / 60_000)) : 0;
+    const active = remaining > 0 && attrs ? { on: Boolean(attrs.override_on) } : undefined;
+    const parsed = Number(this.overrideMinutes);
+    const valid = this.overrideMinutes.trim() !== '' && Number.isInteger(parsed) && parsed >= 1 && parsed <= 180;
+    const overridePending = view.actionState('co2_override') === 'pending';
+    const disabled = unavailable || overridePending;
+    const startOverride = (on: boolean) => {
+      if (!valid || disabled) return;
+      view.runDevice('co2_override', 'chihiros.co2_temporary_override', { minutes: parsed, on }, {
+        success: t.co2OverrideStarted(parsed, on),
+      });
+    };
+    const cancelOverride = () => {
+      if (disabled) return;
+      view.runDevice('co2_override', 'chihiros.co2_cancel_override', {}, {
+        success: t.co2OverrideCancelled,
+      });
+    };
+    return html`<section class="settings-section">
+      <div><h3>${t.co2Override}</h3><p class="hint">${t.co2OverrideHint}</p></div>
+      ${active ? html`<p class="note" role="status">${t.co2OverrideActive(remaining, active.on)}</p>` : nothing}
+      <label>${t.co2OverrideMinutes}
+        <input type="number" min="1" max="180" step="1" .value=${this.overrideMinutes}
+          aria-invalid=${valid ? 'false' : 'true'} ?disabled=${disabled}
+          @input=${(ev: Event) => {
+            this.overrideMinutes = (ev.currentTarget as HTMLInputElement).value;
+            this.update();
+          }}>
+      </label>
+      <div class="actions override-actions">
+        <button ?disabled=${disabled || !valid} @click=${() => startOverride(true)}>${t.co2OverrideOn}</button>
+        <button ?disabled=${disabled || !valid} @click=${() => startOverride(false)}>${t.co2OverrideOff}</button>
+        <button ?disabled=${disabled} @click=${cancelOverride}>${t.co2OverrideCancel}</button>
+      </div>
+      ${view.feedback('co2_override')}
+    </section>`;
   }
 }

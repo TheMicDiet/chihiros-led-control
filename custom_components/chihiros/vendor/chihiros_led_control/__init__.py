@@ -4,6 +4,7 @@ from .devices import (
     ChihirosCo2Controller,
     ChihirosDevice,
     ChihirosDosingPump,
+    ChihirosFan,
     ChihirosHeater,
     ChihirosMagStirrer,
 )
@@ -21,6 +22,7 @@ __all__ = [
     "ChihirosCo2Controller",
     "ChihirosDevice",
     "ChihirosDosingPump",
+    "ChihirosFan",
     "ChihirosHeater",
     "ChihirosMagStirrer",
     "DeviceKind",
