@@ -12,7 +12,6 @@ from ..vendor.chihiros_led_control.protocol.fan import (
     FAN_NOTIFY_HEADER,
     FAN_NOTIFY_TEMPS_MODE,
     FanSchedulePeriod,
-    FanTemperatureNotification,
     create_fan_alert_command,
     create_fan_calibrate_command,
     create_fan_eco_command,
@@ -20,6 +19,7 @@ from ..vendor.chihiros_led_control.protocol.fan import (
     create_fan_reset_schedule_command,
     create_fan_schedule_command,
     create_fan_temperature_command,
+    parse_notification,
 )
 from .base import FakeBaseDevice
 
@@ -39,15 +39,28 @@ class FakeFanDevice(FakeBaseDevice):
         self.schedule: list[FanSchedulePeriod] = []
 
     def _push_temperature(self) -> None:
-        raw = bytes([FAN_NOTIFY_HEADER, 0x00, 0x00, 0x00, 0x00, FAN_NOTIFY_TEMPS_MODE, 0x00, 0x00, 0x00])
-        self._notify_callbacks(
-            FanTemperatureNotification(
-                t1_c=self.current_temp_c,
-                t2_c=self.current_temp_c,
-                t3_c=self.current_temp_c,
-                raw=raw,
-            )
+        t12 = max(0, min(0xFFFF, round(self.current_temp_c * 100)))
+        t3 = max(0, min(0xFFFF, round(self.current_temp_c * 10)))
+        raw = bytes(
+            [
+                FAN_NOTIFY_HEADER,
+                0x01,
+                0x0B,
+                0x00,
+                0x01,
+                FAN_NOTIFY_TEMPS_MODE,
+                (t12 >> 8) & 0xFF,
+                t12 & 0xFF,
+                (t12 >> 8) & 0xFF,
+                t12 & 0xFF,
+                (t3 >> 8) & 0xFF,
+                t3 & 0xFF,
+                0x00,
+            ]
         )
+        notification = parse_notification(raw)
+        if notification is not None:
+            self._notify_callbacks(notification)
 
     async def query_status(self) -> None:
         await asyncio.sleep(0)
