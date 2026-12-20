@@ -42,9 +42,8 @@ CO2_OVERRIDE_MIN_MINUTES = 1
 CO2_OVERRIDE_MAX_MINUTES = 180
 CO2_OVERRIDE_FILL = [CO2_SKIP] * 7
 
-# New/Smart CO2 linked-master frames (0xA5, 0x26 / 0x5A, 0x27).
+# New/Smart CO2 linked-master scene frame (0xA5, 0x26).
 CO2_LINKED_SCENE_COMMAND = 0x26
-CO2_LINKED_MANUAL_COMMAND = 0x27
 CO2_LINKED_STATE_ON = 0x64
 CO2_LINKED_STATE_CANCEL = 0xFF
 
@@ -98,6 +97,8 @@ def create_linked_scene_command(
     if not 1 <= weekdays <= 0x7F:
         raise ValueError("Weekdays mask must be between 1 and 127")
     shifted_start, shifted_end = shift_window_minutes(start, end, offset_minutes)
+    if shifted_start == shifted_end:
+        raise ValueError("Linked CO2 scene start and end times must differ")
     # Exact midnight end encodes as 23:59 per CO2_CONTROL.md.
     end_hour, end_minute = (
         (23, 59)
@@ -107,6 +108,8 @@ def create_linked_scene_command(
             shifted_end.minute,
         )
     )
+    if (shifted_start.hour, shifted_start.minute) == (end_hour, end_minute):
+        raise ValueError("Linked CO2 scene start and end times must differ")
     state = CO2_LINKED_STATE_CANCEL if cancel else CO2_LINKED_STATE_ON
     parameters = [shifted_start.hour, shifted_start.minute, end_hour, end_minute, weekdays, state]
     return create_command_encoding(CO2_OVERRIDE_COMMAND_ID, CO2_LINKED_SCENE_COMMAND, msg_id, parameters)

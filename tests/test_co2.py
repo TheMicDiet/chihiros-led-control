@@ -493,3 +493,33 @@ async def test_co2_replace_schedule_validates_disabled_windows() -> None:
         await controller.replace_schedule((), disabled=[(datetime.time(21, 0), datetime.time(6, 0))])
     assert transport.connections == 0
     assert transport.writes == []
+
+
+@pytest.mark.component
+async def test_co2_temporary_override_apro_only() -> None:
+    """Temporary overrides succeed on DYAPRCO2 and are rejected locally on other CO2 models."""
+    apro_transport = ScriptedTransport(name="DYAPRCO2-test", realtime=False)
+    apro = ChihirosCo2Controller(
+        ScriptedBLEDevice(apro_transport.name, apro_transport.address), transport=apro_transport
+    )
+    try:
+        assert apro.supports_temporary_override is True
+        await apro.set_temporary_override(30, on=True, duration_seconds=15)
+        await apro.cancel_temporary_override()
+        assert [(f[0], f[5], list(f[6:9])) for f in apro_transport.writes if f[0] == 0xA5] == [
+            (0xA5, 0x14, [30, 15, 0x64]),
+            (0xA5, 0x14, [0xFF, 0xFF, 0xFF]),
+        ]
+    finally:
+        await apro.disconnect()
+
+    for prefix in ("DYPCO2", "DYCO2"):
+        transport = ScriptedTransport(name=f"{prefix}-test", realtime=False)
+        controller = ChihirosCo2Controller(ScriptedBLEDevice(transport.name, transport.address), transport=transport)
+        assert controller.supports_temporary_override is False
+        with pytest.raises(ValueError, match="DYAPRCO2"):
+            await controller.set_temporary_override(10, on=True)
+        with pytest.raises(ValueError, match="DYAPRCO2"):
+            await controller.cancel_temporary_override()
+        assert transport.connections == 0
+        assert transport.writes == []

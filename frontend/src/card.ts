@@ -101,9 +101,7 @@ class ChihirosCard extends LitElement implements View {
   curveMinute = 480;
   curveTimeDraft?: string;
   curveTab?: boolean;
-  stirScheduleDraft: StirScheduleDraft = {
-    channel: 1, active: true, frequency: 127, points: [{ start: "08:00", minutes: "10" }],
-  };
+  stirScheduleDraft?: StirScheduleDraft;
   fanScheduleDraft?: readonly FanPeriodDraft[];
   private confirmState?: { message: string; confirmLabel?: string; destructive?: boolean; resolve: (ok: boolean) => void };
   private readonly selectEdits = new Map<string, SelectEdit>();
@@ -138,9 +136,7 @@ class ChihirosCard extends LitElement implements View {
       this.curveMinute = 480;
       this.curveTimeDraft = undefined;
       this.curveTab = undefined;
-      this.stirScheduleDraft = {
-        channel: 1, active: true, frequency: 127, points: [{ start: "08:00", minutes: "10" }],
-      };
+      this.stirScheduleDraft = undefined;
       this.fanScheduleDraft = undefined;
       this.resolveConfirm(false);
       this.fieldFocus = undefined;
@@ -613,7 +609,10 @@ class ChihirosCard extends LitElement implements View {
     if (this.actions.get(statusKey) !== status) return;
     status.pending = false;
     status.failed = !ok;
-    if (ok) status.message = success?.() ?? options.success;
+    if (ok) {
+      status.message = success?.() ?? options.success;
+      options.onSuccess?.();
+    }
     if (!status.message) this.actions.delete(statusKey);
     this.requestUpdate();
     if (ok && status.message) window.setTimeout(() => {
@@ -628,22 +627,30 @@ class ChihirosCard extends LitElement implements View {
     if (id && this.available(id)) void this.sendAction(id, service, data, options);
   }
 
+  runDevice(feedbackKey: string, service: string, data: ServiceData = {}, options: ActionOptions = {}): void {
+    if (this.config?.device && service.startsWith("chihiros.")) {
+      void this.sendAction(feedbackKey, service, data, { ...options, feedbackKey });
+    }
+  }
+
   command(label: string, id: EntityId, service: string, data: ServiceData = {}, options: ActionOptions = {}): TemplateResult {
-    const pending = id && this.actions.get(id)?.pending;
+    const statusKey = options.feedbackKey ?? id;
+    const pending = statusKey && this.actions.get(statusKey)?.pending;
     return html`<div class="actions"><button class=${options.primary ? "primary" : nothing}
       ?disabled=${pending || options.disabled || !this.available(id) || this.blocked(options.depends ?? [])}
       @click=${() => this.run(id, service, data, options)}>${pending ? this.t.updating : label}</button></div>
-      ${this.feedback(id)}`;
+      ${this.feedback(statusKey)}`;
   }
 
   pressButton(label: string, id: EntityId, pausedId?: EntityId, options: ActionOptions = {}): TemplateResult | typeof nothing {
     if (!id) return nothing;
-    const pending = this.actions.get(id)?.pending;
+    const statusKey = options.feedbackKey ?? id;
+    const pending = this.actions.get(statusKey)?.pending;
     return html`<div class="actions"><button class="primary"
       ?disabled=${pending || options.disabled || !this.available(id) || this.blocked(options.depends ?? [])}
       @click=${() => this.sendAction(id, "button.press", {}, { ...options, schedule: true },
         () => options.success ?? (this.value(pausedId) === "off" ? this.t.savedPaused : this.t.scheduleSaved))}>
-      ${pending ? this.t.saving : label}</button></div>${this.feedback(id)}`;
+      ${pending ? this.t.saving : label}</button></div>${this.feedback(statusKey)}`;
   }
 
   doseButton(id: EntityId, volumeId: EntityId, name: string, channel: number): TemplateResult {
@@ -750,8 +757,8 @@ class ChihirosCard extends LitElement implements View {
     this.requestUpdate();
   }
 
-  setStirScheduleDraft(patch: Partial<StirScheduleDraft>): void {
-    this.stirScheduleDraft = { ...this.stirScheduleDraft, ...patch };
+  setStirScheduleDraft(draft?: StirScheduleDraft): void {
+    this.stirScheduleDraft = draft;
     this.requestUpdate();
   }
 
@@ -947,7 +954,7 @@ if (!customElements.get("chihiros-card")) {
   (window.customCards ??= []).push({
     type: "chihiros-card",
     name: "Chihiros",
-    description: "Dosing pump, lamp, heater, CO2 controller or stirrer: levels, schedules and settings in one card.",
+    description: "Dosing pump, lamp, heater, CO2 controller, cooling fan or stirrer: levels, schedules and settings in one card.",
     documentationURL: "https://github.com/TheMicDiet/chihiros-led-control",
   });
 }

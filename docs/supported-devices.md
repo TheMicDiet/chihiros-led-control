@@ -31,7 +31,8 @@ Scene scheduling is available on supported lamps. Other LED models may work but 
 | [Dosing pump](dosing-pumps.md) | `DYDOSE` / `DYDOSED` (four-channel legacy), `DYTDOS` / `DYNDOS` (generic) | Manual doses, schedules, calibration, counters and container levels |
 | [Magnetic stirrer](stirrers.md) | `DYMIXR` | Channel switches, speed, pre-run, timers and pump linking |
 | [Heater](heaters.md) | `DYHET`, `DYH1T` | Temperature, power, protection, calibration, schedules, display units, runtime and alarms |
-| [CO₂ controller](co2.md) | `DYCO2` (Classic), `DYPCO2` (Pro), `DYAPRCO2` (APRO) | Up to five daily periods |
+| [CO₂ controller](co2.md) | `DYCO2` (Classic), `DYPCO2` (Pro), `DYAPRCO2` (APRO) | Up to five daily periods; temporary override on `DYAPRCO2` |
+| Standalone cooling fan | `DYFAN`, `DYNFAN` | Manual speed, auto temperature thresholds, timed schedules, alert, calibration, eco mode, and live temperature sensor |
 
 Before connecting a previously programmed DYDOSE-8, read the [upgrade instructions](dosing-pumps.md#scheduling-a-legacy-dosing-pump) and [legacy firmware limits](protocol.md#legacy-dydose--dydosed-firmware).
 

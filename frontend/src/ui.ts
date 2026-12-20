@@ -30,6 +30,7 @@ export interface ActionOptions {
   schedule?: boolean;
   failure?: string;
   feedbackKey?: string;
+  onSuccess?: () => void;
 }
 
 export interface StirPointDraft {
@@ -61,8 +62,8 @@ export interface View {
   readonly curveMinute: number;
   readonly curveTimeDraft?: string;
   readonly curveTab?: boolean;
-  readonly stirScheduleDraft: StirScheduleDraft;
-  setStirScheduleDraft(patch: Partial<StirScheduleDraft>): void;
+  readonly stirScheduleDraft?: StirScheduleDraft;
+  setStirScheduleDraft(draft?: StirScheduleDraft): void;
   readonly fanScheduleDraft?: readonly FanPeriodDraft[];
   setFanScheduleDraft(periods?: readonly FanPeriodDraft[]): void;
   chooseCurveMinute(minute: number): void;
@@ -81,6 +82,7 @@ export interface View {
   blocked(ids: readonly EntityId[]): boolean;
   command(label: string, id: EntityId, service: string, data?: ServiceData, options?: ActionOptions): TemplateResult;
   run(id: EntityId, service: string, data?: ServiceData, options?: ActionOptions): void;
+  runDevice(feedbackKey: string, service: string, data?: ServiceData, options?: ActionOptions): void;
   switchControl(label: string, id: EntityId, sub?: string, options?: ActionOptions): TemplateResult | typeof nothing;
   pressButton(label: string, id: EntityId, pausedId?: EntityId, options?: ActionOptions): TemplateResult | typeof nothing;
   doseButton(id: EntityId, volumeId: EntityId, name: string, channel: number): TemplateResult;

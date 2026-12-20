@@ -8,7 +8,8 @@ Control Chihiros aquarium equipment over Bluetooth Low Energy with [Home Assista
 - [Dosing pumps](docs/dosing-pumps.md) — calibrate, schedule doses and track liquid levels
 - [Magnetic stirrers](docs/stirrers.md) — set speeds, run timers and link a pump
 - [Heaters](docs/heaters.md) — set temperatures, monitor power and check alarms
-- [CO₂ controllers](docs/co2.md) — schedule daily on/off periods
+- [CO₂ controllers](docs/co2.md) — schedule daily on/off periods (plus temporary overrides on `DYAPRCO2`)
+- [Cooling fans](docs/supported-devices.md#other-devices) — manual speed, auto temperature thresholds, timed schedules, eco mode and probe calibration (`DYFAN` / `DYNFAN`)
 
 [Check your model’s compatibility](docs/supported-devices.md)
 

@@ -83,6 +83,8 @@ The integration provides services for changing the light schedule from
   Omitting `weekdays` selects every day. An empty list selects none and
   must be corrected before saving.
 - `chihiros.set_schedule`: replace the complete schedule.
+- `chihiros.update_light_curve_draft`: stage a custom-curve draft locally
+  without programming the lamp.
 - `chihiros.set_auto_curve`: replace the device's stored auto curve with the
   vendor app's per-point `0x5A/0x06` format (channel id → list of
   `[minutes, level]` percentage pairs). Clears the stored curve and selects

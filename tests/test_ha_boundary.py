@@ -3645,3 +3645,159 @@ async def test_frontend_keeps_light_kind_when_light_entity_disabled(ha: HomeAssi
     result = frontend.device_entities(ha, device_id)
     assert result["kind"] == "light"
     assert result["lights"] == []
+
+
+STANDALONE_FAN = "AA:BB:CC:00:00:15"
+APRO_CO2 = "AA:BB:CC:00:00:12"
+
+
+async def test_standalone_fan_end_to_end_lifecycle(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Standalone DYFAN creates ChihirosFan entities, handles telemetry, persists schedules, and cleans up."""
+    from custom_components.chihiros import frontend
+    from custom_components.chihiros.standalone_fan import fan_schedule_store
+
+    ble = ScriptedResponder()
+    temp_frame = bytes([0x5B, 0x01, 0x0B, 0x00, 0x01, 0x25, 0x09, 0xF6, 0x0A, 0x28, 0x01, 0x18, 0x00])
+    ble.expect(0x5A, 7, respond=lambda _frame: [temp_frame])
+    proxy.advertise(STANDALONE_FAN, "DYFAN-test", ble)
+    entry = await _add_device(ha, STANDALONE_FAN)
+    fan_id = _entity(ha, entry, "fan", "fan")
+    temp_id = _entity(ha, entry, "sensor", "fan_temperature_celsius")
+    low_id = _entity(ha, entry, "number", "fan_low_temp")
+    high_id = _entity(ha, entry, "number", "fan_high_temp")
+    registry = er.async_get(ha)
+    assert registry.async_get_entity_id("sensor", DOMAIN, f"{entry.unique_id}_firmware_version") is None
+    assert registry.async_get_entity_id("sensor", DOMAIN, f"{entry.unique_id}_schedule_points") is None
+
+    await _call(ha, "fan", "turn_on", entity_id=fan_id, percentage=60)
+    assert ha.states.is_state(fan_id, "on")
+    assert ha.states.get(temp_id).state == "25.5"
+
+    await _call(ha, "number", "set_value", entity_id=low_id, value=24)
+    assert ha.states.get(fan_id).attributes["preset_mode"] == "Auto"
+    assert ha.states.is_state(fan_id, "on")
+    assert ha.states.get(low_id).attributes["max"] == 99
+    assert ha.states.get(high_id).attributes["min"] == 1
+
+    await _call(ha, "fan", "turn_on", entity_id=fan_id, percentage=60, preset_mode="Auto")
+    assert ha.states.get(fan_id).attributes["preset_mode"] == "Auto"
+
+    await _call(
+        ha,
+        DOMAIN,
+        "set_fan_schedule",
+        entry_id=entry.entry_id,
+        periods=[{"start": "09:00", "end": "18:00", "speed": 70, "weekdays": 64}],
+    )
+    assert ha.states.get(fan_id).attributes["preset_mode"] == "Timed"
+    assert ha.states.get(fan_id).attributes["saved_fan_schedule"][0]["weekdays"] == 64
+
+    with pytest.raises(vol.Invalid):
+        await _call(
+            ha,
+            DOMAIN,
+            "set_fan_schedule",
+            entry_id=entry.entry_id,
+            periods=[{"start": "25:00", "end": "18:00", "speed": 50}],
+        )
+
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.get(fan_id).attributes["preset_mode"] == "Timed"
+    device_id = er.async_get(ha).async_get(fan_id).device_id
+    assert frontend.device_entities(ha, device_id)["kind"] == "fan"
+
+    assert await ha.config_entries.async_remove(entry.entry_id)
+    await ha.async_block_till_done()
+    assert await fan_schedule_store(ha, STANDALONE_FAN).async_load() is None
+
+
+async def test_dosing_volume_alert_compensate_color_and_reset_total(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Volume alerts stay separate from programming; compensate and channel color guards behave correctly."""
+    ble = ScriptedResponder()
+    proxy.advertise(PUMP, "DYTDOS-test", ble)
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    schedule = _entity(ha, entry, "switch", "dosing_pump_1_schedule")
+
+    with pytest.raises(HomeAssistantError):
+        await _call(ha, DOMAIN, "set_volume_alert", entry_id=entry.entry_id, channel=4, enabled=False)
+    await _call(ha, DOMAIN, "set_volume_alert", entry_id=entry.entry_id, channel=1, enabled=False)
+    assert ha.states.get(schedule).attributes["volume_alert"] is False
+    assert 0 not in ha.data[DOMAIN][entry.entry_id].dosing_programming.channels
+
+    await _call(ha, DOMAIN, "set_channel_active", entry_id=entry.entry_id, channel=1, enable=False, compensate=True)
+    assert ha.states.get(schedule).attributes["compensate"] is True
+
+    await _call(ha, DOMAIN, "reset_dosing_channel", entry_id=entry.entry_id, channel=1)
+    assert ha.states.get(schedule).attributes["volume_alert"] is False
+
+    await _call(ha, DOMAIN, "set_dosing_channel_color", entry_id=entry.entry_id, channel=1, color=2)
+    assert any(frame[5] == 59 for frame in ble.writes)
+    ble.writes.clear()
+    await _call(ha, DOMAIN, "reset_total_dosed", entry_id=entry.entry_id, channel=1)
+    assert any((frame[0], frame[5], frame[6]) == (0xA5, 5, 21) for frame in ble.writes)
+    assert any((frame[0], frame[5], frame[6]) == (0xA5, 4, 4) for frame in ble.writes)
+
+    legacy_addr = "AA:BB:CC:00:00:14"
+    proxy.advertise(legacy_addr, "DYDOSE-test", ScriptedResponder())
+    legacy_entry = await _add_device(ha, legacy_addr, pump_count=2)
+    with pytest.raises(HomeAssistantError, match="DYDOSE"):
+        await _call(ha, DOMAIN, "set_dosing_channel_color", entry_id=legacy_entry.entry_id, channel=1, color=1)
+
+
+async def test_co2_override_apro_only_and_persisted(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """APRO CO2 override persists across reload, reports supports_override, and rejects DYPCO2."""
+    from custom_components.chihiros import frontend
+
+    proxy.advertise(APRO_CO2, "DYAPRCO2-test", ScriptedResponder())
+    apro = await _add_device(ha, APRO_CO2)
+    sw = _entity(ha, apro, "switch", "co2_schedule")
+    dev_id = er.async_get(ha).async_get(sw).device_id
+    assert frontend.device_entities(ha, dev_id)["supports_override"] is True
+
+    await _call(ha, DOMAIN, "co2_temporary_override", entry_id=apro.entry_id, minutes=30, on=True)
+    assert ha.states.get(sw).attributes["override_on"] is True
+    assert "override_until" in ha.states.get(sw).attributes
+
+    assert await ha.config_entries.async_reload(apro.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.get(sw).attributes["override_on"] is True
+
+    await _call(ha, DOMAIN, "co2_cancel_override", entry_id=apro.entry_id)
+    assert "override_until" not in ha.states.get(sw).attributes
+
+    proxy.advertise(CO2, "DYPCO2-test", ScriptedResponder())
+    pro = await _add_device(ha, CO2)
+    pro_sw = _entity(ha, pro, "switch", "co2_schedule")
+    pro_dev_id = er.async_get(ha).async_get(pro_sw).device_id
+    assert frontend.device_entities(ha, pro_dev_id)["supports_override"] is False
+    with pytest.raises(HomeAssistantError, match="DYAPRCO2"):
+        await _call(ha, DOMAIN, "co2_temporary_override", entry_id=pro.entry_id, minutes=15, on=True)
+
+
+async def test_stirrer_saved_schedule_and_curve_button_guards(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Stirrer exposes saved_stir_schedule and curve buttons reject invalid direct presses."""
+    proxy.advertise(STIRRER, "DYMIXR-test", ScriptedResponder())
+    stir_entry = await _add_device(ha, STIRRER, stirrer_channel_count=2)
+    stir_sw = _entity(ha, stir_entry, "switch", "stir_channel_1")
+    await _call(
+        ha,
+        DOMAIN,
+        "set_stir_schedule",
+        entry_id=stir_entry.entry_id,
+        channel=1,
+        active=True,
+        frequency=64,
+        points=[{"start": "08:30", "minutes": 5}],
+    )
+    saved = ha.states.get(stir_sw).attributes["saved_stir_schedule"]
+    assert saved == {"active": True, "frequency": 64, "points": [{"start": "08:30", "minutes": 5}]}
+
+    proxy.advertise(LIGHT, "DYRGBV-test", ScriptedResponder())
+    light_entry = await _add_device(ha, LIGHT)
+    remove = _entity(ha, light_entry, "button", "light_curve_remove")
+    restore = _entity(ha, light_entry, "button", "light_curve_restore")
+    assert ha.states.is_state(remove, "unavailable")
+    assert ha.states.is_state(restore, "unavailable")
+    await _call(ha, "button", "press", entity_id=remove)
+    await _call(ha, "button", "press", entity_id=restore)

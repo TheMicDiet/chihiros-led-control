@@ -45,9 +45,23 @@ function nextFreeStart(points: readonly StirPointDraft[]): string {
 function formatFrequency(view: View, mask: number): string {
   if ((mask & 127) === 127) return view.t.lightDaily;
   return view.t.weekdays
-    .filter((_, index) => (mask & (1 << index)) !== 0)
+    .filter((_, index) => (mask & (0x40 >> index)) !== 0)
     .map(([label]) => label)
     .join(' ');
+}
+
+function draftFromSaved(
+  channel: number,
+  saved?: { readonly active: boolean; readonly frequency: number; readonly points: readonly { readonly start: string; readonly minutes: number }[] } | null,
+) {
+  return saved && saved.points.length
+    ? {
+        channel,
+        active: saved.active,
+        frequency: saved.frequency || 127,
+        points: saved.points.map((point) => ({ start: point.start, minutes: String(point.minutes) })),
+      }
+    : { channel, active: true, frequency: 127, points: [{ start: '08:00', minutes: '10' }] };
 }
 
 function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResult | typeof nothing {
@@ -55,25 +69,23 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
   const channels = layout.channels || [];
   const firstSwitch = channels.find((ch) => ch.entities.switch)?.entities.switch;
   if (!channels.length || !firstSwitch) return nothing;
-  const draft = view.stirScheduleDraft;
+  const initialChannel = channels[0];
+  const initialSaved = view.state(initialChannel.entities.switch)?.attributes.saved_stir_schedule;
+  const draft = view.stirScheduleDraft ?? draftFromSaved(initialChannel.channel, initialSaved);
   const selectedChannel = channels.find((ch) => ch.channel === draft.channel) ?? channels[0];
   const saved = view.state(selectedChannel.entities.switch)?.attributes.saved_stir_schedule;
+  const saving = view.actionState('stir_schedule') === 'pending';
   const allValid = draft.points.length > 0 && draft.points.every(validPoint);
   const overlap = hasOverlap(draft.points);
-  const canSave = view.available(selectedChannel.entities.switch ?? firstSwitch) && allValid && !overlap && draft.frequency > 0;
+  const canSave = !saving && view.available(selectedChannel.entities.switch ?? firstSwitch) && allValid && !overlap && draft.frequency > 0;
+  const updateDraft = (patch: Partial<typeof draft>) => view.setStirScheduleDraft({ ...draft, ...patch });
   const updatePoint = (index: number, patch: Partial<StirPointDraft>) => {
-    view.setStirScheduleDraft({
+    updateDraft({
       points: draft.points.map((point, i) => (i === index ? { ...point, ...patch } : point)),
     });
   };
   const isDirty = (): boolean => {
-    const base = saved && saved.points.length
-      ? {
-          active: saved.active,
-          frequency: saved.frequency || 127,
-          points: saved.points.map((point) => ({ start: point.start, minutes: String(point.minutes) })),
-        }
-      : { active: true, frequency: 127, points: [{ start: '08:00', minutes: '10' }] };
+    const base = draftFromSaved(selectedChannel.channel, saved);
     return draft.active !== base.active
       || draft.frequency !== base.frequency
       || JSON.stringify(draft.points) !== JSON.stringify(base.points);
@@ -83,16 +95,7 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
     const apply = () => {
       const ch = channels.find((item) => item.channel === channel);
       const chSaved = view.state(ch?.entities.switch)?.attributes.saved_stir_schedule;
-      view.setStirScheduleDraft(
-        chSaved && chSaved.points.length
-          ? {
-              channel,
-              active: chSaved.active,
-              frequency: chSaved.frequency || 127,
-              points: chSaved.points.map((point) => ({ start: point.start, minutes: String(point.minutes) })),
-            }
-          : { channel, active: true, frequency: 127, points: [{ start: '08:00', minutes: '10' }] },
-      );
+      view.setStirScheduleDraft(draftFromSaved(channel, chSaved));
     };
     if (!isDirty()) {
       apply();
@@ -114,7 +117,7 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
         frequency: draft.frequency,
         points: draft.points.map((point) => ({ start: point.start, minutes: Number(point.minutes) })),
       },
-      { success: t.stirScheduleSaved, schedule: true, feedbackKey: 'stir_schedule' },
+      { success: t.stirScheduleSaved, schedule: true, feedbackKey: 'stir_schedule', onSuccess: () => view.setStirScheduleDraft(undefined) },
     );
   };
   const savedText = saved && saved.points.length
@@ -138,17 +141,17 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
     <div class="switchrow">
       <div class="grow"><strong>${t.stirScheduleActive}</strong></div>
       ${view.switchButton(t.stirScheduleActive, draft.active, !view.available(selectedChannel.entities.switch ?? firstSwitch),
-        () => view.setStirScheduleDraft({ active: !draft.active }))}
+        () => updateDraft({ active: !draft.active }))}
     </div>
     <fieldset>
       <legend>${t.days}</legend>
       <div class="weekdays">${t.weekdays.map(([label, name], index) => {
-        const bit = 1 << index;
+        const bit = 0x40 >> index;
         const pressed = (draft.frequency & bit) !== 0;
         const last = draft.frequency === bit;
         return html`<button type="button" aria-label=${name}
           aria-pressed=${pressed} aria-disabled=${last}
-          @click=${() => { if (!last) view.setStirScheduleDraft({ frequency: draft.frequency ^ bit }); }}>${label}</button>`;
+          @click=${() => { if (!last) updateDraft({ frequency: draft.frequency ^ bit }); }}>${label}</button>`;
       })}</div>
       ${(draft.frequency & (draft.frequency - 1)) === 0 ? html`<p class="hint">${t.atLeastOneDay}</p>` : nothing}
     </fieldset>
@@ -168,17 +171,17 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
               @input=${(event: Event) => updatePoint(index, { minutes: (event.currentTarget as HTMLInputElement).value })}>
           </label>
           ${draft.points.length > 1 ? html`<button class="icon" aria-label=${t.stirScheduleRemove(index + 1)}
-            @click=${() => view.setStirScheduleDraft({ points: draft.points.filter((_, i) => i !== index) })}>${icon('minus')}</button>` : nothing}
+            @click=${() => updateDraft({ points: draft.points.filter((_, i) => i !== index) })}>${icon('minus')}</button>` : nothing}
         </div>
       </div>`;
     })}
     ${!allValid ? html`<p class="field-error" role="alert">${t.fixFields}</p>` : nothing}
     ${overlap ? html`<p class="field-error" role="alert">${t.stirScheduleOverlap}</p>` : nothing}
     ${draft.points.length < MAX_STIR_POINTS ? html`<div class="actions">
-      <button @click=${() => view.setStirScheduleDraft({ points: [...draft.points, { start: nextFreeStart(draft.points), minutes: '10' }] })}>${t.stirScheduleAdd}</button>
+      <button @click=${() => updateDraft({ points: [...draft.points, { start: nextFreeStart(draft.points), minutes: '10' }] })}>${t.stirScheduleAdd}</button>
     </div>` : nothing}
     <div class="actions">
-      <button class="primary" ?disabled=${!canSave} @click=${sendSchedule}>${t.stirScheduleSave}</button>
+      <button class="primary" ?disabled=${!canSave} @click=${sendSchedule}>${saving ? t.saving : t.stirScheduleSave}</button>
     </div>
     ${view.feedback('stir_schedule')}
   </section>`;
@@ -207,7 +210,7 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
           'chihiros.mirror_stirrer',
           {},
           { success: t.stirMirrorDone, feedbackKey: 'stir_mirror' },
-        )}${view.feedback('stir_mirror')}` : nothing}
+        )}` : nothing}
       </section>
       ${renderScheduleSection(view, layout)}
       <div class="links">
@@ -238,8 +241,8 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
       const label = state === 'off' ? t.setSpeed : t.speed;
       const min = speedObj?.attributes.min ?? 0;
       const max = speedObj?.attributes.max ?? 20;
-      const todayBit = 1 << view.weekdayIndex;
-      const yesterdayBit = 1 << ((view.weekdayIndex + 6) % 7);
+      const todayBit = 0x40 >> view.weekdayIndex;
+      const yesterdayBit = 0x40 >> ((view.weekdayIndex + 6) % 7);
       const timelineSegments = saved?.active && saved.points.length
         ? saved.points.flatMap((point) => {
             const mask = saved.frequency || 127;

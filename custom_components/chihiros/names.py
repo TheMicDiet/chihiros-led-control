@@ -150,6 +150,27 @@ ENTITY_NAMES: tuple[EntityName, ...] = (
         "Ventilátor: leállási hőmérséklet",
         "Ausschalttemperatur des Lüfters",
     ),
+    _n(
+        "number",
+        "fan_alert_temperature",
+        "Alert temperature",
+        "Riasztási hőmérséklet",
+        "Alarmtemperatur",
+    ),
+    _n(
+        "number",
+        "fan_calibration_temperature",
+        "Calibration temperature",
+        "Hőmérséklet-kalibráció",
+        "Kalibriertemperatur",
+    ),
+    _n(
+        "switch",
+        "fan_eco_mode",
+        "Eco mode",
+        "Eco mód",
+        "Eco-Modus",
+    ),
     # CO2 controller: independent, numbered schedules after the original row.
     _n("switch", "co2_schedule", "CO2 schedule", "CO2-ütemezés", "CO₂-Zeitplan"),
     _n("switch", "co2_schedule_row", "Schedule {period}", "Ütemezés {period}", "Zeitplan {period}"),

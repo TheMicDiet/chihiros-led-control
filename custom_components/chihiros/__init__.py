@@ -51,7 +51,7 @@ from .models import (
 )
 from .runtime import Co2ChihirosClient, LedChihirosClient, is_device_kind, resolve_chihiros_runtime
 from .schedule_services import async_register_schedule_services, async_remove_schedule_services
-from .standalone_fan import async_register_fan_service, async_remove_fan_service
+from .standalone_fan import FanScheduleStore, async_register_fan_service, async_remove_fan_service, fan_schedule_store
 from .stirrer import set_stirrer_pre_run_entities_enabled
 from .stirrer_services import async_register_stirrer_service, async_remove_stirrer_service
 from .vendor.chihiros_led_control.models import DeviceKind
@@ -170,7 +170,9 @@ async def _async_create_other_data(
         store = await async_create_heater_schedule(hass, coordinator.address)
         return HeaterChihirosData(entry.title, client, coordinator, heater_schedule=store)
     if is_device_kind(client, DeviceKind.FAN):
-        return FanChihirosData(entry.title, client, coordinator)
+        fan_store = FanScheduleStore(hass, coordinator.address)
+        await fan_store.async_load()
+        return FanChihirosData(entry.title, client, coordinator, fan_store=fan_store)
     if is_device_kind(client, DeviceKind.LED):
         return await _async_create_led_data(hass, entry, coordinator)
     return ChihirosData(entry.title, client, coordinator)
@@ -225,6 +227,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if entry.unique_id is not None:
         await light_schedule_store(hass, entry.unique_id).async_remove()
         await heater_schedule_store(hass, entry.unique_id).async_remove()
+        await fan_schedule_store(hass, entry.unique_id).async_remove()
 
 
 def _async_update_services(hass: HomeAssistant) -> None:

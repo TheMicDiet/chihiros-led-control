@@ -26,7 +26,7 @@ def test_manifest_bluetooth_matchers_follow_app_prefix_discovery() -> None:
 
     Home Assistant rejects local name matchers shorter than three literal
     characters, and the vendor app scans by `DY*` prefix. To avoid surfacing
-    unsupported Chihiros families (CO2 controllers, chillers, fans, gateways,
+    unsupported Chihiros families (new-gen CO2 controllers, chillers, gateways,
     power outlets) in discovery, the manifest pins one matcher per supported
     family instead of using broad `DY?*` buckets.
     """

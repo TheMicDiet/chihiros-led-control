@@ -186,33 +186,35 @@ export class Co2Editor {
     return html`${head}
       ${!settings && this.draft ? html`<p class="warn">${t.co2Dirty}</p>` : nothing}
       ${settings ? this.editor(view, periods) : this.overview(view, periods)}
-      ${!settings && layout.supports_override ? this.overrideSection(view, layout) : nothing}
+      ${!settings && layout.supports_override ? this.overrideSection(view, layout, unavailable) : nothing}
       ${this.error ? html`<p class="warn" role="alert">${this.error}</p>` : nothing}
       ${this.pending || (settings && this.saved && this.saved.length === periods.length
         && this.saved.every((row, i) => row.start === periods[i].start && row.end === periods[i].end && row.enabled === periods[i].enabled))
         ? html`<p class="note" role="status">${this.pending ? t.updating : t.scheduleSaved}</p>` : nothing}`;
   }
 
-  private overrideSection(view: View, layout: Co2Layout): TemplateResult | typeof nothing {
+  private overrideSection(view: View, layout: Co2Layout, unavailable: boolean): TemplateResult {
     const { t } = view;
-    const targetId = Object.values(layout.parts).find(Boolean);
-    if (!targetId) return nothing;
-    const attrs = Object.values(layout.parts).map((id) => view.state(id)?.attributes)
+    const attrs = Object.entries(layout.parts)
+      .filter(([key]) => /^co2_schedule(?:_\d+)?$/.test(key))
+      .map(([, id]) => view.state(id)?.attributes)
       .find((item) => item?.override_until && typeof item.override_on === 'boolean');
     const deadlineMs = attrs?.override_until ? Date.parse(attrs.override_until) : 0;
     const remaining = deadlineMs ? Math.max(0, Math.ceil((deadlineMs - Date.now()) / 60_000)) : 0;
     const active = remaining > 0 && attrs ? { on: Boolean(attrs.override_on) } : undefined;
     const parsed = Number(this.overrideMinutes);
     const valid = this.overrideMinutes.trim() !== '' && Number.isInteger(parsed) && parsed >= 1 && parsed <= 180;
-    const overridePending = view.actionState(targetId) === 'pending';
+    const overridePending = view.actionState('co2_override') === 'pending';
+    const disabled = unavailable || overridePending;
     const startOverride = (on: boolean) => {
-      if (!valid) return;
-      view.run(targetId, 'chihiros.co2_temporary_override', { minutes: parsed, on }, {
+      if (!valid || disabled) return;
+      view.runDevice('co2_override', 'chihiros.co2_temporary_override', { minutes: parsed, on }, {
         success: t.co2OverrideStarted(parsed, on),
       });
     };
     const cancelOverride = () => {
-      view.run(targetId, 'chihiros.co2_cancel_override', {}, {
+      if (disabled) return;
+      view.runDevice('co2_override', 'chihiros.co2_cancel_override', {}, {
         success: t.co2OverrideCancelled,
       });
     };
@@ -221,18 +223,18 @@ export class Co2Editor {
       ${active ? html`<p class="note" role="status">${t.co2OverrideActive(remaining, active.on)}</p>` : nothing}
       <label>${t.co2OverrideMinutes}
         <input type="number" min="1" max="180" step="1" .value=${this.overrideMinutes}
-          aria-invalid=${valid ? 'false' : 'true'}
+          aria-invalid=${valid ? 'false' : 'true'} ?disabled=${disabled}
           @input=${(ev: Event) => {
             this.overrideMinutes = (ev.currentTarget as HTMLInputElement).value;
             this.update();
           }}>
       </label>
       <div class="actions override-actions">
-        <button ?disabled=${overridePending || !valid} @click=${() => startOverride(true)}>${t.co2OverrideOn}</button>
-        <button ?disabled=${overridePending || !valid} @click=${() => startOverride(false)}>${t.co2OverrideOff}</button>
-        <button ?disabled=${overridePending} @click=${cancelOverride}>${t.co2OverrideCancel}</button>
+        <button ?disabled=${disabled || !valid} @click=${() => startOverride(true)}>${t.co2OverrideOn}</button>
+        <button ?disabled=${disabled || !valid} @click=${() => startOverride(false)}>${t.co2OverrideOff}</button>
+        <button ?disabled=${disabled} @click=${cancelOverride}>${t.co2OverrideCancel}</button>
       </div>
-      ${view.feedback(targetId)}
+      ${view.feedback('co2_override')}
     </section>`;
   }
 }

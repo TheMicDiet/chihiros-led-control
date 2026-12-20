@@ -27,8 +27,7 @@ Existing schedules above the five-window limit keep their times and entity
 IDs. If more than five were enabled, Home Assistant clears the controller
 and leaves all windows off. Remove excess windows before adding more.
 
-The APRO's temporary override is not exposed. `DYNCO2` and `DYNSCO2`
-are not supported.
+APRO controllers (`DYAPRCO2`) also support temporary on/off overrides (1–180 minutes) via `chihiros.co2_temporary_override`, `chihiros.co2_cancel_override`, the dashboard card, and `chihirosctl co2 override`. `DYNCO2` and `DYNSCO2` are not supported.
 
 ## Schedule recovery and Bluetooth outages
 

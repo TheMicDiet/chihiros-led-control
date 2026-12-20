@@ -85,6 +85,9 @@
             "indicator_led": {
                 "name": "Jelző LED"
             },
+            "fan_eco_mode": {
+                "name": "Eco mód"
+            },
             "co2_schedule": {
                 "name": "CO2-ütemezés"
             },
@@ -134,6 +137,12 @@
             },
             "fan_stop_temperature": {
                 "name": "Ventilátor: leállási hőmérséklet"
+            },
+            "fan_alert_temperature": {
+                "name": "Riasztási hőmérséklet"
+            },
+            "fan_calibration_temperature": {
+                "name": "Hőmérséklet-kalibráció"
             },
             "heater_temperature": {
                 "name": "Célhőmérséklet"

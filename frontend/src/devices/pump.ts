@@ -1,4 +1,4 @@
-import { html, nothing, type TemplateResult } from 'lit';
+import { html, nothing, svg, type TemplateResult } from 'lit';
 import { repeat } from 'lit/directives/repeat.js';
 import type { EntityId, PumpEntities, PumpLayout, SavedSchedule } from '../ha';
 import { hhmm, icon, minutes, num, type View } from '../ui';
@@ -189,10 +189,12 @@ function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
       <div class="switchrow">
         <div class="grow"><strong>${t.interruptCompensation}</strong><span>${t.interruptCompensationHint}</span></div>
         ${view.switchButton(`${t.pump(ch.channel)} · ${t.interruptCompensation}`, !!saved?.compensate,
-          !view.available(e.schedule), () => view.run(e.schedule, 'chihiros.set_channel_active', {
+          !view.available(e.schedule) || view.actionState(`compensate_${ch.channel}`) === 'pending',
+          () => view.run(e.schedule, 'chihiros.set_channel_active', {
             channel: ch.channel, enable: view.value(e.schedule) === 'on', compensate: !saved?.compensate,
-          }))}
+          }, { feedbackKey: `compensate_${ch.channel}` }))}
       </div>
+      ${view.feedback(`compensate_${ch.channel}`)}
       ${!layout.legacy_pump ? html`
         <div class="settings-section">
           <strong>${t.channelColor}</strong>
@@ -201,17 +203,17 @@ function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
               aria-label=${`${t.channelColor} ${index + 1}`}
               title=${`${t.channelColor} ${index + 1}`}
               style=${`width:32px;min-width:32px;height:32px;padding:0;border-radius:999px;background:${hex};border:2px solid var(--surface,#fff);box-shadow:0 0 0 1px rgba(0,0,0,0.18)`}
-              ?disabled=${!view.available(e.schedule)}
+              ?disabled=${!view.available(e.schedule) || view.actionState(`color_${ch.channel}`) === 'pending'}
               @click=${() => view.run(e.schedule, 'chihiros.set_dosing_channel_color', { channel: ch.channel, color: index },
-                { success: t.channelColorSaved })}></button>`)}
+                { success: t.channelColorSaved, feedbackKey: `color_${ch.channel}` })}></button>`)}
           </div>
           <p class="hint">${t.channelColorHint}</p>
-          ${view.feedback(e.schedule)}
+          ${view.feedback(`color_${ch.channel}`)}
         </div>
       ` : nothing}
       ${view.command(t.resetChannel, e.schedule, 'chihiros.reset_dosing_channel', { channel: ch.channel }, {
         confirm: t.resetChannelConfirm(ch.channel), confirmLabel: t.resetChannel, destructive: true,
-        success: t.resetChannelDone,
+        success: t.resetChannelDone, feedbackKey: `reset_${ch.channel}`,
       })}
       ${view.command(t.resetTotalDosed, e.dosed_today, 'chihiros.reset_total_dosed', { channel: ch.channel }, {
         confirm: t.resetTotalDosedConfirm(ch.channel), confirmLabel: t.resetTotalDosed, destructive: true,
@@ -252,7 +254,7 @@ function channelView(view: View, ch: Channel, index: number): TemplateResult {
   return html`<article><div class="row"><div class="ring">
       <svg viewBox="0 0 64 64" role="img" aria-label=${level}>
         <circle cx="32" cy="32" r="26" class="track"></circle>
-        ${share !== null && share > 0 ? html`<circle cx="32" cy="32" r="26" class="fill" stroke=${ring}
+        ${share !== null && share > 0 ? svg`<circle cx="32" cy="32" r="26" class="fill" stroke=${ring}
           stroke-dasharray=${`${(RING * share).toFixed(1)} ${RING.toFixed(1)}`} transform="rotate(-90 32 32)"></circle>` : nothing}
       </svg><span>${share === null ? '–' : `${Math.round(share * 100)}%`}</span></div>
       <div class="info"><div><strong>${name}</strong>${liquid ? html`<small>${t.pump(ch.channel)}</small>` : nothing}</div>

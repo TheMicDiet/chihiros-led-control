@@ -45,11 +45,19 @@ class FakeCo2Device(FakeBaseDevice):
     async def query_status(self) -> None:
         """Do not publish status; the real controller has no readback."""
 
+    @property
+    def supports_temporary_override(self) -> bool:
+        return (self.name or "").upper().startswith("DYAPRCO2")
+
     async def set_temporary_override(self, duration_minutes: int, *, on: bool, duration_seconds: int = 0) -> None:
+        if not self.supports_temporary_override:
+            raise ValueError("Temporary override is only supported on APRO CO2 controllers (DYAPRCO2)")
         create_temporary_override_command((0, 0), duration_minutes, on=on, duration_seconds=duration_seconds)
         await asyncio.sleep(0)
 
     async def cancel_temporary_override(self) -> None:
+        if not self.supports_temporary_override:
+            raise ValueError("Temporary override is only supported on APRO CO2 controllers (DYAPRCO2)")
         create_cancel_override_command((0, 0))
         await asyncio.sleep(0)
 

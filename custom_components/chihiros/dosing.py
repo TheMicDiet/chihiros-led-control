@@ -349,6 +349,7 @@ class DosingProgrammingTracker:
     _store: Store[dict[str, Any]] = field(init=False)
     history: DoseHistory = field(default_factory=DoseHistory)
     _device: dict[str, Any] = field(init=False, default_factory=dict)
+    _volume_alerts: dict[int, bool] = field(init=False, default_factory=dict)
     _channel_locks: dict[int, asyncio.Lock] = field(init=False, default_factory=dict)
     _save_lock: asyncio.Lock = field(init=False, default_factory=asyncio.Lock)
 
@@ -369,8 +370,36 @@ class DosingProgrammingTracker:
         device = stored.get("device")
         if isinstance(device, dict):
             self._device = device
-        if self.history.load(stored):
+        alerts = stored.get("volume_alerts")
+        if isinstance(alerts, dict):
+            self._volume_alerts = {
+                int(channel): bool(enabled) for channel, enabled in alerts.items() if str(channel).isdigit()
+            }
+        dirty = self.history.load(stored)
+        dirty = self._migrate_legacy_volume_alerts() or dirty
+        if dirty:
             await self._async_save()
+
+    def _migrate_legacy_volume_alerts(self) -> bool:
+        """Move any UI-only volume_alert keys out of programmed channel records."""
+        migrated = False
+        for channel, record in list(self.history.channels.items()):
+            if "volume_alert" not in record:
+                continue
+            self._volume_alerts.setdefault(channel, bool(record["volume_alert"]))
+            cleaned = {key: value for key, value in record.items() if key != "volume_alert"}
+            self.history.update(channel, cleaned or None)
+            migrated = True
+        return migrated
+
+    def volume_alert(self, channel: int) -> bool:
+        """Return whether the low-container alert is enabled for one pump channel."""
+        return self._volume_alerts.get(channel, True)
+
+    async def async_set_volume_alert(self, channel: int, enabled: bool) -> None:
+        """Persist one pump channel's low-container alert preference separately from programming."""
+        self._volume_alerts[channel] = enabled
+        await self._async_save()
 
     @property
     def channels(self) -> dict[int, dict[str, Any]]:
@@ -404,10 +433,12 @@ class DosingProgrammingTracker:
         await self._async_save()
 
     async def _async_save(self) -> None:
-        """Persist channels and device settings."""
+        """Persist channels, device settings, and UI-only volume alert preferences."""
         async with self._save_lock:
             snapshot = self.history.as_dict()
             snapshot["device"] = self._device
+            if self._volume_alerts:
+                snapshot["volume_alerts"] = {str(ch): enabled for ch, enabled in self._volume_alerts.items()}
             await async_write_program(self._store, snapshot)
 
 

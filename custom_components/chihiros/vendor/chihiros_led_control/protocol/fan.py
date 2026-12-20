@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from .frame import create_command_encoding
 from .led import create_add_auto_setting_command, create_reset_scene_settings_command
+from .notifications import FanTemperatureNotification
 
 FAN_MIN_SPEED = 0
 FAN_MAX_SPEED = 100
@@ -16,16 +17,6 @@ FAN_ECO_ON_SUBCOMMAND = 0x22
 FAN_ECO_OFF_SUBCOMMAND = 0x23
 FAN_NOTIFY_HEADER = 0x5B
 FAN_NOTIFY_TEMPS_MODE = 0x25
-
-
-@dataclass(frozen=True, slots=True)
-class FanTemperatureNotification:
-    """Three live temperatures reported by ``0x5B / 0x25``."""
-
-    t1_c: float
-    t2_c: float
-    t3_c: float
-    raw: bytes
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,8 +84,10 @@ def create_fan_eco_command(msg_id: tuple[int, int], *, enabled: bool) -> bytearr
 def create_fan_schedule_command(msg_id: tuple[int, int], period: FanSchedulePeriod) -> bytearray:
     """Encode one timed fan schedule period using ``0xA5, 25``."""
     _validate_speed(period.speed)
-    if not 0 <= period.weekdays <= 127:
-        raise ValueError("Fan schedule weekdays bitmask must be between 0 and 127")
+    if not 1 <= period.weekdays <= 127:
+        raise ValueError("Fan schedule weekdays bitmask must be between 1 and 127")
+    if period.start == period.end:
+        raise ValueError("Fan schedule start and end times must differ")
     if not 0 <= period.ramp_up_minutes <= 255:
         raise ValueError("Fan schedule ramp_up_minutes must be between 0 and 255")
     return create_add_auto_setting_command(

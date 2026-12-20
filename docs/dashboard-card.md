@@ -179,11 +179,15 @@ and, during a period, its end time. The marker and **Now** label use Home Assist
 Switches enable periods, not the valve. **The controller does not report
 valve position or CO₂ concentration.**
 
-In **Settings**, edit times without stopping an active period. Enter `08:30`
-or `0830`. Use **Add period** and the minus buttons to change the list.
+In **Settings**, edit times without stopping an active period. Enter 24-hour
+times (for example `08:30`). Use **Add period** and the minus buttons to change the list.
 New periods start disabled. Up to five periods can be saved, including
 disabled ones. Enabled periods need at least one minute between them and
 cannot cross midnight.
+
+On `DYAPRCO2` controllers, the overview also exposes **Temporary override (APRO)**
+controls backed by `chihiros.co2_temporary_override` and
+`chihiros.co2_cancel_override` (even when zero daily periods are configured).
 
 **Save schedule** applies the full program (it asks for confirmation only
 when removing all periods). Until then, edits stay in this card, even when

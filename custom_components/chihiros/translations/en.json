@@ -215,6 +215,9 @@
             "indicator_led": {
                 "name": "Indicator LED"
             },
+            "fan_eco_mode": {
+                "name": "Eco mode"
+            },
             "co2_schedule": {
                 "name": "CO2 schedule"
             },
@@ -264,6 +267,12 @@
             },
             "fan_stop_temperature": {
                 "name": "Fan stop temperature"
+            },
+            "fan_alert_temperature": {
+                "name": "Alert temperature"
+            },
+            "fan_calibration_temperature": {
+                "name": "Calibration temperature"
             },
             "heater_temperature": {
                 "name": "Target temperature"

@@ -59,7 +59,9 @@ DosingDeviceCommand = Callable[[ChihirosDosingPump], Awaitable[None]]
 StirrerDeviceCommand = Callable[[ChihirosMagStirrer], Awaitable[None]]
 HeaterDeviceCommand = Callable[[ChihirosHeater], Awaitable[None]]
 Co2DeviceCommand = Callable[[ChihirosCo2Controller], Awaitable[None]]
-CliDevice = ChihirosDevice | ChihirosDosingPump | ChihirosMagStirrer | ChihirosHeater | ChihirosCo2Controller
+CliDevice = (
+    ChihirosDevice | ChihirosDosingPump | ChihirosFan | ChihirosMagStirrer | ChihirosHeater | ChihirosCo2Controller
+)
 
 
 @dataclass(frozen=True)
@@ -162,7 +164,10 @@ def _run_fan_func(device_address: str, command: Callable[[ChihirosFan], Awaitabl
         try:
             if getattr(dev, "device_kind", None) is not DeviceKind.FAN:
                 raise typer.BadParameter(f"{_safe_error_name(dev.name)} is not a cooling fan")
-            await command(dev)
+            try:
+                await command(dev)
+            except ValueError as ex:
+                raise typer.BadParameter(str(ex)) from ex
         finally:
             await dev.disconnect()
 
@@ -455,6 +460,8 @@ def fan_set_temps(
     high_c: Annotated[int, typer.Argument(min=0, max=100)],
 ) -> None:
     """Set auto-mode low and high temperature thresholds (°C)."""
+    if low_c >= high_c:
+        raise typer.BadParameter("Low temperature must be below high temperature")
     _run_fan_func(device_address, lambda dev: dev.set_temperature_range(low_c, high_c))
 
 
@@ -469,7 +476,7 @@ def fan_set_eco(
     device_address: str,
     enable: Annotated[bool, typer.Option("--enable/--disable")] = True,
 ) -> None:
-    """Toggle echo mode on a standalone cooling fan."""
+    """Toggle eco mode on a standalone cooling fan."""
     _run_fan_func(device_address, lambda dev: dev.set_eco_mode(enable))
 
 

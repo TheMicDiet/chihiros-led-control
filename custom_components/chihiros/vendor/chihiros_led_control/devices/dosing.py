@@ -392,6 +392,8 @@ class ChihirosDosingPump(BaseChihirosDevice):
 
     async def set_channel_color(self, channel: int, color: int) -> None:
         """Set one channel's indicator color index on DYTDOSE pumps (``0xA5, 59``)."""
+        if self.uses_dydose_8_protocol:
+            raise ValueError("Channel color is not supported on legacy DYDOSE pumps")
         self._validate_channel(channel)
         if not 0 <= color <= 255:
             raise ValueError("Channel color index must be between 0 and 255")

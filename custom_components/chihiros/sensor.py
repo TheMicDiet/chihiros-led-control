@@ -90,6 +90,17 @@ FAN_SENSOR_DESCRIPTIONS = (
     ),
 )
 
+STANDALONE_FAN_SENSOR_DESCRIPTIONS = (
+    SensorEntityDescription(
+        key=ATTR_FAN_TEMPERATURE_CELSIUS,
+        translation_key="fan_temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+    ),
+)
+
 HEATER_SENSOR_DESCRIPTIONS = (
     SensorEntityDescription(
         key=ATTR_HEATER_CURRENT_TEMPERATURE_CELSIUS,
@@ -171,7 +182,8 @@ async def async_setup_entry(
         _async_setup_dosing_sensors(hass, chihiros_data, async_add_entities)
         return
 
-    skipped_keys = HEATER_SKIPPED_SENSOR_KEYS if is_heater_capable(chihiros_data.device) else ()
+    skip_led_snapshots = is_heater_capable(chihiros_data.device) or isinstance(chihiros_data, FanChihirosData)
+    skipped_keys = HEATER_SKIPPED_SENSOR_KEYS if skip_led_snapshots else ()
     _remove_skipped_sensors(hass, entry, chihiros_data.coordinator.address, skipped_keys)
     async_add_entities(
         ChihirosNotificationSensor(chihiros_data.coordinator, chihiros_data.device, description)
@@ -263,8 +275,7 @@ def _accessory_sensors(chihiros_data: ChihirosData) -> list[SensorEntity]:
     elif isinstance(chihiros_data, FanChihirosData):
         entities.extend(
             ChihirosNotificationSensor(coordinator, chihiros_data.device, description, entity_category=None)
-            for description in FAN_SENSOR_DESCRIPTIONS
-            if description.key == ATTR_FAN_TEMPERATURE_CELSIUS
+            for description in STANDALONE_FAN_SENSOR_DESCRIPTIONS
         )
     if is_heater_capable(chihiros_data.device):
         device = heater_client(chihiros_data.device)

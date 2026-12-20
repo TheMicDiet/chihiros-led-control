@@ -202,7 +202,6 @@ class ChihirosStirNumberBase(
         """Initialize the number for one stir channel."""
         super().__init__(chihiros_data.coordinator)
         self._device = device
-        self._chihiros_data = chihiros_data
         self._coordinator = chihiros_data.coordinator
         self._state = _channel_states(chihiros_data)[channel]
         self._channel = channel

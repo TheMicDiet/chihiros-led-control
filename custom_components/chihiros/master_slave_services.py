@@ -520,10 +520,11 @@ async def _async_set_volume_alert(hass: HomeAssistant, call: ServiceCall) -> Non
     data = resolve_service_device(hass, call.data)
     _ensure_programmable(data)
     channel = int(call.data[ATTR_CHANNEL]) - 1
+    _validate_pump_channel(data, channel)
     enabled = bool(call.data[ATTR_ENABLED])
     async with data.dosing_programming.channel_lock(channel):
         try:
-            await data.dosing_programming.async_record(channel, {"volume_alert": enabled})
+            await data.dosing_programming.async_set_volume_alert(channel, enabled)
         finally:
             data.coordinator.async_update_listeners()
 
@@ -558,6 +559,10 @@ async def _async_reset_total_dosed(hass: HomeAssistant, call: ServiceCall) -> No
     _validate_pump_channel(data, channel)
     async with data.dosing_programming.channel_lock(channel):
         await data.device.reset_total_dosed(channel)
+        try:
+            await data.coordinator.async_request_status()
+        except Exception:  # noqa: BLE001 — reset already succeeded on hardware
+            _LOGGER.debug("Failed to refresh dosing status after reset_total_dosed", exc_info=True)
         data.coordinator.async_update_listeners()
 
 
@@ -565,10 +570,15 @@ async def _async_set_dosing_channel_color(hass: HomeAssistant, call: ServiceCall
     """Set one DYTDOSE pump channel's color index (0–255)."""
     data = resolve_service_device(hass, call.data)
     _ensure_programmable(data)
+    if is_legacy_dosing_pump(data.device):
+        raise HomeAssistantError("Channel color is not supported on legacy DYDOSE pumps")
     channel = int(call.data[ATTR_CHANNEL]) - 1
     _validate_pump_channel(data, channel)
     color = int(call.data["color"])
-    await data.device.set_channel_color(channel, color)
+    try:
+        await data.device.set_channel_color(channel, color)
+    except ValueError as ex:
+        raise HomeAssistantError(str(ex)) from ex
     data.coordinator.async_update_listeners()
 
 

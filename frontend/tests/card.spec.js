@@ -98,8 +98,10 @@ test.beforeAll(async () => {
     pump: await addDevice('04', { pump_count: 2 }),
     heater: await addDevice('10'),
     co2: await addDevice('11'),
+    apro: await addDevice('12'),
     stirrer: await addDevice('0F', { stirrer_channel_count: 2 }),
     fan: await addDevice('05'),
+    coolingFan: await addDevice('15'),
     generic: await addDevice('14', { pump_count: 2 }),
   };
   await ws({ type: 'lovelace/dashboards/create', url_path: 'chihiros-cards', title: 'Chihiros', icon: 'mdi:fishbowl', show_in_sidebar: true, require_admin: false });
@@ -392,7 +394,7 @@ test('CO₂ can pause a saved period without applying or dropping an invalid dra
   const save = co2.getByRole('button', { name: 'Save schedule' });
   await expect(co2.getByRole('switch', { name: /Period 1/ })).toHaveAttribute('aria-checked', 'true');
   await expect(end).toBeEnabled();
-  for (const invalid of ['08:00', '09:00', '24:00', '']) {
+  for (const invalid of ['08:00', '09:00', '']) {
     await end.fill(invalid);
     await expect(end).toHaveAttribute('aria-invalid', 'true');
     await expect(save).toBeDisabled();
@@ -525,7 +527,7 @@ test('heater Auto uses the last saved program, not the draft or automatic power 
   await settings.click();
   await heater.getByRole('button', { name: 'Remove period 1' }).click();
   await expect.poll(async () => (await state(p.heater_scene_1_end)).state.slice(0, 5)).toBe('22:00');
-  await heater.getByRole('button', { name: 'Remove period 2' }).click();
+  await heater.getByRole('button', { name: 'Remove period 1' }).click();
   await expect.poll(async () => (await state(p.heater_scene_2_end)).state.slice(0, 5)).toBe('08:00');
   await heater.getByText('More actions', { exact: true }).click();
   await heater.getByRole('button', { name: 'Clear schedule and select Auto' }).click();
@@ -867,7 +869,7 @@ test('lamp schedule tabs separate modes and share the curve draft with native co
   await expect(periods).toBeFocused();
   await lamp.getByRole('button', { name: 'Save and enable schedule' }).click();
   await confirmDialog(lamp, true);
-  await expect(lamp.getByRole('heading', { name: 'Saved schedule' })).toBeVisible();
+  await expect(lamp.locator('.light-plan')).toBeVisible();
   expect((await state(p.light_curve_apply)).attributes.draft_point_count).toBe(1);
   await page.goto(`${origin}/config/devices/device/${devices.fan.id}`);
   await expect(page.getByText('Curve draft channel', { exact: true })).toBeVisible();
@@ -894,7 +896,7 @@ test('CO₂ confirms a complete draft, validates gaps and preserves concurrent e
   const back = co2.getByRole('button', { name: 'Back' });
   const first = co2.getByRole('switch', { name: /Period 1/ });
   await settings.click();
-  await co2.getByLabel('Period 1 · Start').fill('0800');
+  await co2.getByLabel('Period 1 · Start').fill('08:00');
   await co2.getByLabel('Period 1 · End').fill('12:00');
   await add.click();
   await expect(save).toBeDisabled();
@@ -958,7 +960,7 @@ test('CO₂ confirms a complete draft, validates gaps and preserves concurrent e
   const draft = co2.getByRole('button', { name: 'Schedule draft', exact: true });
   await expect(draft).toBeFocused();
   await draft.press('Enter');
-  await co2.getByLabel('New period 1 · Start').fill('0000');
+  await co2.getByLabel('New period 1 · Start').fill('00:00');
   await co2.getByLabel('New period 1 · End').fill('00:15');
   await co2.getByRole('switch', { name: /New period 1/ }).click();
   await save.click();
@@ -966,4 +968,73 @@ test('CO₂ confirms a complete draft, validates gaps and preserves concurrent e
   await back.click();
   await expect(co2.getByText('Next start: tomorrow at 00:00')).toBeVisible();
   await expect(co2.getByText(/Scheduled daily: 15 min/)).toBeVisible();
+});
+
+test('standalone cooling fan uses Monday-MSB bitmask, fan calibration copy, and clears draft', async ({ page }) => {
+  const fan = await card(page, 'Test coolingFan');
+  const p = devices.coolingFan.layout.parts;
+  await fan.getByRole('button', { name: 'Settings · Test coolingFan' }).click();
+  await field(fan, p.fan_calibrate_temp).fill('26.2');
+  await field(fan, p.fan_calibrate_temp).blur();
+  await expect(fan.getByRole('dialog')).toContainText('cooling fan sensor');
+  await confirmDialog(fan, false);
+  for (const day of ['Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']) {
+    await fan.getByRole('button', { name: day, exact: true }).click();
+  }
+  await fan.getByRole('button', { name: 'Save timed schedule' }).click();
+  await expect.poll(async () => (await state(p.fan)).attributes.saved_fan_schedule?.[0]?.weekdays).toBe(64);
+  await fan.getByRole('button', { name: 'Clear schedule' }).click();
+  await expect.poll(async () => (await state(p.fan)).attributes.saved_fan_schedule?.length).toBe(0);
+});
+
+test('APRO CO₂ override works even with zero periods configured', async ({ page }) => {
+  const apro = await card(page, 'Test apro');
+  await apro.getByRole('button', { name: 'Settings · Test apro' }).click();
+  await apro.getByRole('button', { name: 'Remove Period 1' }).click();
+  await expect(apro.getByText(/remove all periods/)).toBeVisible();
+  await confirmCo2(apro, apro.getByRole('button', { name: 'Save schedule' }));
+  await expect(apro.getByText('Schedule saved.')).toBeVisible();
+  await apro.getByRole('button', { name: 'Back' }).click();
+  await expect(apro.getByText('No periods configured')).toBeVisible();
+  await apro.getByRole('button', { name: 'Override on' }).click();
+  await expect(apro.getByText(/Override active \(ON\)/)).toBeVisible();
+  await apro.getByRole('button', { name: 'Cancel' }).click();
+  await expect(apro.getByText('Temporary override cancelled.')).toBeVisible();
+});
+
+test('stirrer Channel 1 draft seeds from saved schedule and uses Monday-MSB bitmask', async ({ page }) => {
+  const stirrer = await card(page, 'Test stirrer');
+  const ch1 = devices.stirrer.layout.channels[0].entities.switch;
+  await service('chihiros', 'set_stir_schedule', {
+    device_id: devices.stirrer.id,
+    channel: 1,
+    active: true,
+    frequency: 64,
+    points: [{ start: '09:15', minutes: 12 }],
+  });
+  await stirrer.getByRole('button', { name: 'Settings · Test stirrer' }).click();
+  await expect(stirrer.getByLabel('Start time')).toHaveValue('09:15');
+  await expect(stirrer.getByLabel('Duration (min)')).toHaveValue('12');
+  await expect(stirrer.getByRole('button', { name: 'Monday', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(stirrer.getByRole('button', { name: 'Sunday', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  await stirrer.getByRole('button', { name: 'Save timer schedule' }).click();
+  await expect.poll(async () => (await state(ch1)).attributes.saved_stir_schedule?.frequency).toBe(64);
+});
+
+test('dosing pump renders SVG progress ring and exposes volume alert and interrupt compensation', async ({ page }) => {
+  const pump = await card(page, 'Test pump');
+  const ch1 = devices.pump.layout.channels[0].entities;
+  await service('number', 'set_value', { entity_id: ch1.container_size, value: 100 });
+  await service('number', 'set_value', { entity_id: ch1.container_remaining, value: 60 });
+  const isSvgCircle = await pump.locator('svg circle.fill').first().evaluate((el) => el.namespaceURI === 'http://www.w3.org/2000/svg');
+  expect(isSvgCircle).toBe(true);
+  await pump.getByRole('button', { name: 'Pump 1 settings' }).click();
+  const alertSwitch = pump.getByRole('switch', { name: /Low-container alert/ });
+  await alertSwitch.click();
+  await expect(alertSwitch).toHaveAttribute('aria-checked', 'false');
+  const compSwitch = pump.getByRole('switch', { name: /Interrupt compensation/ });
+  await compSwitch.click();
+  await expect(compSwitch).toHaveAttribute('aria-checked', 'true');
+  await compSwitch.click();
+  await expect(compSwitch).toHaveAttribute('aria-checked', 'false');
 });

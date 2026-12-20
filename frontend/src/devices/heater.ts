@@ -114,12 +114,12 @@ export function renderHeater(view: View, layout: HeaterLayout, settings: boolean
           ${[200, 400, 800, 1200, 1600, 2000].map((watts) => {
             const current = num(view.value(p.heater_power)) === watts;
             return html`<button type="button" class="opt ${current ? 'sel' : ''}" aria-pressed=${current}
-              ?disabled=${!view.available(p.heater_power)}
+              ?disabled=${!view.available(p.heater_power) || view.actionState('heater_power_preset') === 'pending'}
               @click=${() => {
-                if (!current) view.run(p.heater_power, 'number.set_value', { value: watts });
+                if (!current) view.run(p.heater_power, 'number.set_value', { value: watts }, { feedbackKey: 'heater_power_preset' });
               }}>${watts} W</button>`;
           })}
-        </div>${view.feedback(p.heater_power)}` : nothing}
+        </div>${view.feedback('heater_power_preset')}` : nothing}
         ${view.switchControl(t.autoPower, p.heater_auto_heating, t.heaterPowerHint)}
       </div>
       <div class="settings-section">

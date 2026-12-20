@@ -19,13 +19,13 @@ from homeassistant.helpers.storage import Store
 from .const import DOMAIN
 from .runtime import BaseChihirosClient
 from .vendor.chihiros_led_control.models import DeviceKind
-from .vendor.chihiros_led_control.protocol.fan import FanTemperatureNotification
 from .vendor.chihiros_led_control.protocol.heater import heater_alarm_names
 from .vendor.chihiros_led_control.protocol.notifications import (
     DosingDailyNotification,
     DosingModesNotification,
     DosingTotalsNotification,
     FanStatusNotification,
+    FanTemperatureNotification,
     HeaterPowerNotification,
     HeaterStatusNotification,
     HeaterTemperatureNotification,

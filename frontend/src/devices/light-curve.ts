@@ -94,8 +94,12 @@ function clockField(view: View, minute: number) {
       .value=${live(view.curveTimeDraft ?? clock(minute))}
       @input=${(ev: Event) => {
         const value = (ev.currentTarget as HTMLInputElement).value;
-        if (CURVE_TIME_PATTERN.test(value)) view.setCurveTimeDraft(undefined);
-        else if (invalid) view.setCurveTimeDraft(value);
+        if (CURVE_TIME_PATTERN.test(value)) {
+          const [hour, min] = value.split(':').map(Number);
+          view.chooseCurveMinute(hour * 60 + min);
+        } else if (invalid) {
+          view.setCurveTimeDraft(value);
+        }
       }}
       @change=${(ev: Event) => {
         const value = (ev.currentTarget as HTMLInputElement).value.trim();
@@ -173,7 +177,7 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
     <div class="curve-sliders">
       ${series.map(({ id, name, level, has, canAdd }) => html`<label class="curve-slider" data-channel=${name}>
         <span>${view.label(editor, name)}</span>
-        <input type="range" min="0" max="100" step="1" style=${`--level:${level}%`} .value=${live(String(level))}
+        <input type="range" min="0" max="100" step="1" style=${live(`--level:${level}%`)} .value=${live(String(level))}
           aria-label=${view.label(editor, name)} ?disabled=${busy || (!has && !canAdd)}
           @input=${(ev: Event) => {
             const input = ev.currentTarget as HTMLInputElement;

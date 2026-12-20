@@ -101,7 +101,7 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
     ${lights.map((id) => view.feedback(id))}
     ${notice}
     ${programStatus}
-    ${canEditSchedule && !manual ? html`<div class="actions"><button data-settings-trigger="schedule"
+    ${canEditSchedule ? html`<div class="actions"><button data-settings-trigger="schedule"
       @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button></div>` : nothing}
     ${temporaryControl(view, layout)}
     ${fan ? view.switchControl(t.fan, fan, fanBits.join(' · '), fanState?.attributes.preset_mode === 'Auto' ? { confirm: t.fanOffAutoConfirm } : undefined) : nothing}`;

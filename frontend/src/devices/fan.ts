@@ -34,11 +34,20 @@ function renderScheduleSection(
     if (!allValid) return;
     view.run(id, 'chihiros.set_fan_schedule', {
       periods: draft.map((p) => ({ start: p.start, end: p.end, speed: Number(p.speed), weekdays: p.weekdays })),
-    }, { success: t.fanScheduleSaved, schedule: true, feedbackKey: 'fan_schedule' });
+    }, {
+      success: t.fanScheduleSaved,
+      schedule: true,
+      feedbackKey: 'fan_schedule',
+      onSuccess: () => view.setFanScheduleDraft(undefined),
+    });
   };
   const clear = () => {
-    view.run(id, 'chihiros.set_fan_schedule', { periods: [] },
-      { success: t.fanScheduleCleared, schedule: true, feedbackKey: 'fan_schedule' });
+    view.run(id, 'chihiros.set_fan_schedule', { periods: [] }, {
+      success: t.fanScheduleCleared,
+      schedule: true,
+      feedbackKey: 'fan_schedule',
+      onSuccess: () => view.setFanScheduleDraft(undefined),
+    });
   };
   return html`<section class="settings-section">
     <div><h3>${t.fanSchedule}</h3><p class="hint">${t.fanScheduleHint}</p></div>
@@ -65,7 +74,7 @@ function renderScheduleSection(
             @input=${(ev: Event) => updatePeriod(index, { speed: (ev.currentTarget as HTMLInputElement).value })}>
         </label>
         <div class="weekdays">${t.weekdays.map(([label, name], dayIdx) => {
-          const bit = 1 << dayIdx;
+          const bit = 0x40 >> dayIdx;
           const pressed = (period.weekdays & bit) !== 0;
           const last = period.weekdays === bit;
           return html`<button type="button" aria-label=${name}
@@ -120,7 +129,7 @@ export function renderFan(view: View, layout: FanLayout, settings: boolean): Tem
         <div><h3>${t.fan}</h3><p class="hint">${t.fanTempImmediate}</p></div>
         ${p.fan_alert_temp ? view.field(withUnit(t.fanAlertTemp, p.fan_alert_temp), p.fan_alert_temp, 'number') : nothing}
         ${p.fan_calibrate_temp ? view.field(withUnit(t.calibration, p.fan_calibrate_temp), p.fan_calibrate_temp, 'number', {
-          confirm: (value) => t.heaterCalibrationConfirm(`${value}${view.unit(p.fan_calibrate_temp) ? ` ${view.unit(p.fan_calibrate_temp)}` : ''}`),
+          confirm: (value) => t.fanCalibrationConfirm(`${value}${view.unit(p.fan_calibrate_temp) ? ` ${view.unit(p.fan_calibrate_temp)}` : ''}`),
         }) : nothing}
       </section>
       ${renderScheduleSection(view, id, p.fan_eco_mode, available)}`;
@@ -130,13 +139,14 @@ export function renderFan(view: View, layout: FanLayout, settings: boolean): Tem
     !auto && !timed && percentage != null ? `${view.fmt(percentage, 0)}%` : '',
   ].filter(Boolean);
   const ecoOn = view.value(p.fan_eco_mode) === 'on';
-  const todayBit = 1 << view.weekdayIndex;
-  const yesterdayBit = 1 << ((view.weekdayIndex + 6) % 7);
+  const todayBit = 0x40 >> view.weekdayIndex;
+  const yesterdayBit = 0x40 >> ((view.weekdayIndex + 6) % 7);
   const nowMin = view.minuteOfDay;
   const timelineSegments = saved.flatMap((period) => {
     const mask = period.weekdays || 127;
     const start = minutes(period.start);
     const end = minutes(period.end);
+    if (start === end) return [];
     const title = `${period.start}–${period.end} · ${period.speed}%`;
     const active = timed && (start < end
       ? ((mask & todayBit) !== 0 && nowMin >= start && nowMin < end)

@@ -15,6 +15,7 @@ from chihiros_led_control.devices import (
     ChihirosCo2Controller,
     ChihirosDevice,
     ChihirosDosingPump,
+    ChihirosFan,
     ChihirosHeater,
     ChihirosMagStirrer,
 )
@@ -51,6 +52,7 @@ class BluetoothPeripheral:
         driver = {
             DeviceKind.LED: ChihirosDevice,
             DeviceKind.DOSING_PUMP: ChihirosDosingPump,
+            DeviceKind.FAN: ChihirosFan,
             DeviceKind.MAG_STIRRER: ChihirosMagStirrer,
             DeviceKind.HEATER: ChihirosHeater,
             DeviceKind.CO2_CONTROLLER: ChihirosCo2Controller,
@@ -256,6 +258,46 @@ def test_co2_schedule_rejects_overlapping_windows_before_connecting() -> None:
     assert "overlap" in unstyle(result.output)
     assert peripheral.ble.connections == 0
     assert peripheral.ble.writes == []
+
+
+def test_fan_cli_commands_and_validation() -> None:
+    """Standalone fan CLI commands encode expected frames and validate ranges before connecting."""
+    cases = [
+        (["fan", "set-speed", ADDRESS, "45"], (0x5A, 7)),
+        (["fan", "set-temps", ADDRESS, "24", "29"], (0xA5, 33)),
+        (["fan", "set-alert", ADDRESS, "35"], (0x5A, 40)),
+        (["fan", "set-eco", ADDRESS, "--enable"], (0x5A, 5)),
+    ]
+    for args, expected in cases:
+        peripheral = BluetoothPeripheral("DYFAN-test")
+        assert RUNNER.invoke(app, args, obj=peripheral.access).exit_code == 0
+        assert expected in [(f[0], f[5]) for f in peripheral.ble.writes]
+
+    peripheral = BluetoothPeripheral("DYFAN-test")
+    bad = RUNNER.invoke(app, ["fan", "set-temps", ADDRESS, "29", "24"], obj=peripheral.access)
+    assert bad.exit_code == 2
+    assert "below high" in unstyle(bad.output)
+    assert peripheral.ble.connections == 0
+
+
+def test_co2_override_and_dosing_color_cli_commands() -> None:
+    """CO2 override and DYTDOSE channel-color CLI commands enforce model guards and encode frames."""
+    apro_on = BluetoothPeripheral("DYAPRCO2-test")
+    assert RUNNER.invoke(app, ["co2", "override", ADDRESS, "20", "--on"], obj=apro_on.access).exit_code == 0
+    assert (0xA5, 0x14, [20, 0, 0x64]) in [(f[0], f[5], list(f[6:9])) for f in apro_on.ble.writes]
+
+    apro_cancel = BluetoothPeripheral("DYAPRCO2-test")
+    assert RUNNER.invoke(app, ["co2", "cancel-override", ADDRESS], obj=apro_cancel.access).exit_code == 0
+    assert (0xA5, 0x14, [0xFF, 0xFF, 0xFF]) in [(f[0], f[5], list(f[6:9])) for f in apro_cancel.ble.writes]
+
+    pro = BluetoothPeripheral("DYPCO2-test")
+    bad_co2 = RUNNER.invoke(app, ["co2", "override", ADDRESS, "20"], obj=pro.access)
+    assert bad_co2.exit_code == 2
+    assert pro.ble.writes == []
+
+    pump = BluetoothPeripheral("DYTDOS-test")
+    assert RUNNER.invoke(app, ["dosing", "channel-color", ADDRESS, "1", "3"], obj=pump.access).exit_code == 0
+    assert (0xA5, 59) in [(f[0], f[5]) for f in pump.ble.writes]
 
 
 def test_cli_strips_control_sequences_from_wrong_family_error() -> None:

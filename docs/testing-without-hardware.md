@@ -62,6 +62,7 @@ The roster currently covers:
 - `DYDOSE` legacy dosing pump (2/4 channels, manual doses, lifetime/daily counters)
 - `DYTDOS` dosing pump (2/4/8 channels, manual doses, lifetime/daily counters)
 - `DYCO2`, `DYPCO2`, and `DYAPRCO2` CO₂ controllers (multi-window daily schedules)
+- `DYFAN` standalone cooling fan (manual speed, auto temperature thresholds, timed schedules, alert, calibration, eco mode, and live temperature notifications)
 - `DYVVD3` WRGB VIVID III (fan manual speed, temperature auto mode, start/stop
   temperature numbers, RPM/temperature sensors)
 - `DYNW60` WRGB II, `DYWPRO60` WRGB II Pro, `DYNA2` A II

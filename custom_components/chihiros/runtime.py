@@ -24,11 +24,13 @@ from .vendor.chihiros_led_control.exceptions import UnsupportedDeviceError
 from .vendor.chihiros_led_control.models import DeviceKind, DeviceModel, LedControllerMode, LedFeature, LedSpec
 from .vendor.chihiros_led_control.protocol.co2 import Co2Window
 from .vendor.chihiros_led_control.protocol.dosing import DosingMode, DosingWorkPoint
+from .vendor.chihiros_led_control.protocol.fan import FanSchedulePeriod
 from .vendor.chihiros_led_control.protocol.heater import HeaterScene
 from .vendor.chihiros_led_control.protocol.notifications import (
     DosingDailyNotification,
     DosingTotalsNotification,
     FanStatusNotification,
+    FanTemperatureNotification,
     HeaterPowerNotification,
     HeaterStatusNotification,
     HeaterTemperatureNotification,
@@ -257,6 +259,9 @@ class StirrerChihirosClient(BaseChihirosClient, Protocol):
 class Co2ChihirosClient(BaseChihirosClient, Protocol):
     """Home Assistant-facing CO2 controller surface."""
 
+    @property
+    def supports_temporary_override(self) -> bool: ...
+
     def add_schedule_interruption_callback(self, callback: Callable[[bool], None]) -> Callable[[], None]: ...
 
     async def replace_schedule(self, windows: Sequence[Co2Window], *, disabled: Sequence[Co2Window] = ()) -> None: ...
@@ -266,6 +271,26 @@ class Co2ChihirosClient(BaseChihirosClient, Protocol):
     async def set_temporary_override(self, duration_minutes: int, *, on: bool, duration_seconds: int = 0) -> None: ...
 
     async def cancel_temporary_override(self) -> None: ...
+
+
+class FanChihirosClient(BaseChihirosClient, Protocol):
+    """Home Assistant-facing standalone cooling fan client surface."""
+
+    last_temperature_notification: FanTemperatureNotification | None
+
+    async def set_speed(self, speed: int, normal_mode_temp: int | None = None) -> None: ...
+
+    async def set_temperature_range(self, low_temp_c: int, high_temp_c: int) -> None: ...
+
+    async def set_alert_temperature(self, alert_temp_c: int) -> None: ...
+
+    async def calibrate_temperature(self, measured_temp_c: float) -> None: ...
+
+    async def set_eco_mode(self, enabled: bool) -> None: ...
+
+    async def set_schedule(self, periods: Sequence[FanSchedulePeriod]) -> None: ...
+
+    async def clear_schedule(self) -> None: ...
 
 
 class HeaterChihirosClient(BaseChihirosClient, Protocol):

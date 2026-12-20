@@ -37,8 +37,7 @@
             },
             "user": {
                 "data": {
-                    "device": "Gerät",
-                    "address": "Gerät"
+                    "device": "Gerät"
                 },
                 "description": "Wähle das Chihiros-Gerät aus, mit dem du dich verbinden möchtest."
             }
@@ -559,6 +558,169 @@
                     "description": "Nummer des Pumpenkanals (1–8)."
                 }
             }
+        },
+        "reset_total_dosed": {
+            "name": "Gesamtdosiermenge zurücksetzen",
+            "description": "Setzt den Lebenszeit-Dosierzähler eines Pumpenkanals auf null zurück.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "channel": {
+                    "name": "Pumpenkanal",
+                    "description": "Nummer des Pumpenkanals (1–8)."
+                }
+            }
+        },
+        "set_dosing_channel_color": {
+            "name": "Farbe des Pumpenkanals einstellen",
+            "description": "Legt den Farbindex (0–255) eines DYTDOSE-Pumpenkanals fest.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "channel": {
+                    "name": "Pumpenkanal",
+                    "description": "Nummer des Pumpenkanals (1–8)."
+                },
+                "color": {
+                    "name": "Farbindex",
+                    "description": "Farbindex (0–255)."
+                }
+            }
+        },
+        "set_volume_alert": {
+            "name": "Füllstandswarnung einstellen",
+            "description": "Aktiviert oder deaktiviert die Warnung bei niedrigem Behälterstand für einen Pumpenkanal in Home Assistant.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "channel": {
+                    "name": "Pumpenkanal",
+                    "description": "Nummer des Pumpenkanals (1–8)."
+                },
+                "enabled": {
+                    "name": "Aktiviert",
+                    "description": "True, um Warnungen bei niedrigem Füllstand anzuzeigen."
+                }
+            }
+        },
+        "co2_temporary_override": {
+            "name": "Vorübergehende CO₂-Übersteuerung (APRO)",
+            "description": "Startet eine vorübergehende Ein- oder Ausschaltung für 1–180 Minuten an APRO-CO₂-Steuerungen.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "minutes": {
+                    "name": "Dauer (Minuten)"
+                },
+                "on": {
+                    "name": "Ein",
+                    "description": "True für vorübergehend ein, false für vorübergehend aus."
+                },
+                "seconds": {
+                    "name": "Zusätzliche Sekunden"
+                }
+            }
+        },
+        "co2_cancel_override": {
+            "name": "CO₂-Übersteuerung abbrechen",
+            "description": "Bricht eine aktive vorübergehende Übersteuerung an einer APRO-CO₂-Steuerung ab.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                }
+            }
+        },
+        "update_light_curve_draft": {
+            "name": "Lichtkurven-Entwurf aktualisieren",
+            "description": "Speichert den Entwurf einer benutzerdefinierten Lichtkurve in Home Assistant, ohne ihn an die Lampe zu senden.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "curve": {
+                    "name": "Kurve"
+                }
+            }
+        },
+        "set_fan_schedule": {
+            "name": "Lüfterzeitplan einstellen",
+            "description": "Ersetzt oder löscht zeitgesteuerte Lüftergeschwindigkeiten eines eigenständigen Kühlungslüfters (DYFAN / DYNFAN).",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Nur bei mehreren Chihiros-Geräten erforderlich."
+                },
+                "entry_id": {
+                    "name": "ID des Konfigurationseintrags",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "address": {
+                    "name": "Bluetooth-Adresse",
+                    "description": "Alternativ zur Geräteauswahl."
+                },
+                "periods": {
+                    "name": "Zeiträume",
+                    "description": "Liste von {start, end, speed, weekdays}-Einträgen. Eine leere Liste löscht den Zeitplan."
+                }
+            }
         }
     },
     "entity": {
@@ -600,6 +762,9 @@
             },
             "indicator_led": {
                 "name": "Status-LED"
+            },
+            "fan_eco_mode": {
+                "name": "Eco-Modus"
             },
             "co2_schedule": {
                 "name": "CO₂-Zeitplan"
@@ -650,6 +815,12 @@
             },
             "fan_stop_temperature": {
                 "name": "Ausschalttemperatur des Lüfters"
+            },
+            "fan_alert_temperature": {
+                "name": "Alarmtemperatur"
+            },
+            "fan_calibration_temperature": {
+                "name": "Kalibriertemperatur"
             },
             "heater_temperature": {
                 "name": "Solltemperatur"

@@ -148,6 +148,10 @@ class _AddCurvePoint(_CurveEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         points = self._points
+        if len(points) >= AUTO_CURVE_MAX_POINTS_PER_CHANNEL:
+            raise HomeAssistantError(
+                f"At most {AUTO_CURVE_MAX_POINTS_PER_CHANNEL} curve points are supported per channel"
+            )
         used = {minute for minute, _ in points}
         span = AUTO_POINT_MAX_MINUTES + 1
         start = (points[-1][0] + 60) % span if points else 480
@@ -164,6 +168,8 @@ class _RemoveCurvePoint(_CurveEntity, ButtonEntity):
         return bool(self._points)
 
     async def async_press(self) -> None:
+        if not self._points:
+            raise HomeAssistantError("Add a point before removing from the curve")
         points = self._points.copy()
         points.pop(self._index)
         self._set_points(points)
@@ -178,6 +184,8 @@ class _RestoreCurve(_CurveEntity, ButtonEntity):
         return saved is not None and saved != self._store.curve
 
     async def async_press(self) -> None:
+        if self._store.saved_curve is None:
+            raise HomeAssistantError("No saved curve is available to restore")
         self._store.draft_curve = self._store.saved_curve
         self._draft_changed()
 

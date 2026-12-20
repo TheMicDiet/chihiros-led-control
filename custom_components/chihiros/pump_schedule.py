@@ -287,8 +287,9 @@ class ChihirosPumpScheduleSwitch(_PumpScheduleEntity, SwitchEntity):
         programming = self._data.dosing_programming
         return {
             **self._schedule_attributes,
+            "compensate": bool(self._record().get("compensate", False)),
             "dose_delay": bool(programming.device_settings.get("dose_delay", False)) if programming else False,
-            "volume_alert": bool(self._record().get("volume_alert", True)),
+            "volume_alert": programming.volume_alert(self._pump_idx) if programming else True,
         }
 
     async def async_turn_on(self, **kwargs: Any) -> None:
