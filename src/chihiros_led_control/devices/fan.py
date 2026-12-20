@@ -30,10 +30,12 @@ class ChihirosFan(BaseChihirosDevice):
         self._normal_mode_temp = commands.FAN_DEFAULT_NORMAL_MODE_TEMP
         self.last_temperature_notification: commands.FanTemperatureNotification | None = None
 
-    def _handle_notification_bytes(self, data: bytes) -> None:
-        parsed = commands.parse_notification(data)
-        if parsed is not None:
-            self.last_temperature_notification = parsed
+    def _parse_notification(self, data: bytes | bytearray) -> commands.FanTemperatureNotification | None:
+        return commands.parse_notification(data)
+
+    def _record_notification(self, notification: object) -> None:
+        if isinstance(notification, commands.FanTemperatureNotification):
+            self.last_temperature_notification = notification
 
     async def set_speed(self, speed: int, normal_mode_temp: int | None = None) -> None:
         """Set manual fan speed (0-100%), preserving the normal-mode temperature byte."""

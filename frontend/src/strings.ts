@@ -269,7 +269,7 @@ const TEXT = {
     start: "Start",
     end: "End",
     count: "Doses",
-    containerSize: "Container size (mL)",
+    containerSize: "Container size",
     manualDose: "Manual dose (mL)",
     saveSchedule: "Save schedule",
     applyLightSchedule: "Save and enable schedule",

@@ -6,7 +6,7 @@ import type { View } from '../ui';
 const DAY = 1440;
 const MAX_MINUTE = DAY * 2;
 const MAX_POINTS = 1440;
-const LEFT = 40, RIGHT = 330, TOP = 12, BOTTOM = 155, WIDTH = 350, HEIGHT = 180;
+const LEFT = 40, RIGHT = 330, TOP = 12, BOTTOM = 152, WIDTH = 350, HEIGHT = 184;
 type Points = LightCurve[string];
 
 function clock(minute: number): string {
@@ -24,10 +24,26 @@ function levelAt(points: Points, minute: number): number {
   return Math.round(level + (target - level) * (minute - start) / (end - start));
 }
 
-function graph(view: View, series: readonly { name: string; points: Points }[], minute: number, step: number) {
-  const end = minute > DAY || series.some(({ points }) => points.some(([time]) => time > DAY)) ? MAX_MINUTE : DAY;
+function renderCurveGrid(end: number, minute: number) {
   const x = (time: number) => LEFT + (RIGHT - LEFT) * time / end;
   const y = (level: number) => BOTTOM - (BOTTOM - TOP) * level / 100;
+  const ticks = Array.from({ length: 5 }, (_, i) => end * i / 4);
+  return {
+    x,
+    y,
+    grid: svg`<g class="curve-grid">
+      ${[0, 25, 50, 75, 100].map((level) => svg`<line x1=${LEFT} x2=${RIGHT} y1=${y(level)} y2=${y(level)} />
+        <text x="34" y=${y(level)} text-anchor="end" dominant-baseline="central">${level}%</text>`)}
+      ${ticks.map((time) => svg`<line x1=${x(time)} x2=${x(time)} y1=${TOP} y2=${BOTTOM} />
+        <text x=${x(time)} y=${BOTTOM + 21} text-anchor="middle">${clock(time)}</text>`)}
+    </g>
+    <line class="curve-cursor" x1=${x(minute)} x2=${x(minute)} y1=${TOP} y2=${BOTTOM} />`,
+  };
+}
+
+function graph(view: View, series: readonly { name: string; points: Points }[], minute: number, step: number) {
+  const end = minute > DAY || series.some(({ points }) => points.some(([time]) => time > DAY)) ? MAX_MINUTE : DAY;
+  const { x, y, grid } = renderCurveGrid(end, minute);
   const readPointer = (ev: PointerEvent) => {
     const plot = ev.currentTarget as SVGSVGElement;
     if (ev.type === 'pointerdown') {
@@ -43,7 +59,6 @@ function graph(view: View, series: readonly { name: string; points: Points }[], 
     const proportion = ((ev.clientX - box.left) * WIDTH / box.width - LEFT) / (RIGHT - LEFT);
     view.chooseCurveMinute(Math.max(0, Math.min(end, Math.round(proportion * end / step) * step)));
   };
-  const ticks = Array.from({ length: 5 }, (_, i) => end * i / 4);
   const allTimes = [...new Set(series.flatMap(({ points }) => points.map(([time]) => time)))].sort((a, b) => a - b);
   const onKeyDown = (ev: KeyboardEvent) => {
     let next: number | undefined;
@@ -60,13 +75,7 @@ function graph(view: View, series: readonly { name: string; points: Points }[], 
   return html`<svg class="curve-chart" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img" tabindex="0"
     aria-label=${`${view.t.curveGraph} · ${clock(minute)} · ${allTimes.length}`}
     @pointerdown=${readPointer} @pointermove=${readPointer} @keydown=${onKeyDown}>
-    <g class="curve-grid">
-      ${[0, 25, 50, 75, 100].map(level => svg`<line x1=${LEFT} x2=${RIGHT} y1=${y(level)} y2=${y(level)} />
-        <text x="34" y=${y(level)} text-anchor="end" dominant-baseline="central">${level}%</text>`)}
-      ${ticks.map(time => svg`<line x1=${x(time)} x2=${x(time)} y1=${TOP} y2=${BOTTOM} />
-        <text x=${x(time)} y=${BOTTOM + 18} text-anchor="middle">${clock(time)}</text>`)}
-    </g>
-    <line class="curve-cursor" x1=${x(minute)} x2=${x(minute)} y1=${TOP} y2=${BOTTOM} />
+    ${grid}
     ${series.map(({ name, points }) => svg`<g class="curve-series" data-channel=${name}>
       <polyline points=${points.map(([time, level]) => `${x(time)},${y(level)}`).join(' ')} />
       ${points.map(([time, level]) => svg`<circle data-minute=${time} cx=${x(time)} cy=${y(level)} r=${time === minute ? 5 : 3} />`)}
@@ -103,6 +112,27 @@ function clockField(view: View, minute: number) {
 function addLevel(curve: LightCurve, id: number, minute: number, level: number): LightCurve {
   const points = curve[id] ?? [];
   return { ...curve, [id]: [...points.filter(([time]) => time !== minute), [minute, level]].sort(([a], [b]) => a - b) };
+}
+
+export function savedCurveGraph(view: View, layout: LightLayout) {
+  const saved = view.state(layout.parts.light_curve_apply)?.attributes.saved_curve;
+  const channels = view.state(layout.parts.light_curve_channel)?.attributes.curve_channels;
+  if (!saved || !channels) return nothing;
+  const series = Object.entries(channels)
+    .sort((a, b) => a[1] - b[1])
+    .map(([name, id]) => ({ name, points: [...(saved[id] ?? [])].sort(([a], [b]) => a - b) }))
+    .filter(({ points }) => points.length > 0);
+  if (!series.length) return nothing;
+  const end = series.some(({ points }) => points.some(([time]) => time > DAY)) ? MAX_MINUTE : DAY;
+  const { x, y, grid } = renderCurveGrid(end, view.minuteOfDay);
+  return html`<svg class="curve-chart" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img"
+    aria-label=${view.t.lightCurve}>
+    ${grid}
+    ${series.map(({ name, points }) => svg`<g class="curve-series" data-channel=${name}>
+      <polyline points=${points.map(([time, level]) => `${x(time)},${y(level)}`).join(' ')} />
+      ${points.map(([time, level]) => svg`<circle cx=${x(time)} cy=${y(level)} r="3" />`)}
+    </g>`)}
+  </svg>`;
 }
 
 export function lightCurveEditor(view: View, layout: LightLayout) {
@@ -143,10 +173,11 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
     <div class="curve-sliders">
       ${series.map(({ id, name, level, has, canAdd }) => html`<label class="curve-slider" data-channel=${name}>
         <span>${view.label(editor, name)}</span>
-        <input type="range" min="0" max="100" step="1" .value=${live(String(level))}
+        <input type="range" min="0" max="100" step="1" style=${`--level:${level}%`} .value=${live(String(level))}
           aria-label=${view.label(editor, name)} ?disabled=${busy || (!has && !canAdd)}
           @input=${(ev: Event) => {
             const input = ev.currentTarget as HTMLInputElement;
+            input.style.setProperty('--level', `${input.value}%`);
             const output = input.nextElementSibling as HTMLOutputElement;
             output.value = `${input.value}%`;
           }}

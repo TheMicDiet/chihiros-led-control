@@ -19,6 +19,7 @@ from homeassistant.helpers.storage import Store
 from .const import DOMAIN
 from .runtime import BaseChihirosClient
 from .vendor.chihiros_led_control.models import DeviceKind
+from .vendor.chihiros_led_control.protocol.fan import FanTemperatureNotification
 from .vendor.chihiros_led_control.protocol.heater import heater_alarm_names
 from .vendor.chihiros_led_control.protocol.notifications import (
     DosingDailyNotification,
@@ -261,6 +262,14 @@ def _apply_fan_status_notification(
     coordinator.data[ATTR_LAST_NOTIFICATION] = _notification_to_debug_dict(notification, "fan_status")
 
 
+def _apply_fan_temperature_notification(
+    coordinator: ChihirosDataUpdateCoordinator, notification: FanTemperatureNotification
+) -> None:
+    """Store standalone fan live temperature notification data."""
+    coordinator.data[ATTR_FAN_TEMPERATURE_CELSIUS] = notification.t1_c
+    coordinator.data[ATTR_LAST_NOTIFICATION] = _notification_to_debug_dict(notification, "fan_temperature")
+
+
 def _apply_schedule_snapshot_notification(
     coordinator: ChihirosDataUpdateCoordinator, notification: ScheduleSnapshotNotification
 ) -> None:
@@ -324,9 +333,10 @@ def _apply_heater_status_notification(
     coordinator.data[ATTR_LAST_NOTIFICATION] = _notification_to_debug_dict(notification, "heater_status")
 
 
-_NOTIFICATION_APPLIERS: dict[type, Callable[[ChihirosDataUpdateCoordinator, ParsedNotification], None]] = {
+_NOTIFICATION_APPLIERS: dict[type, Callable[[ChihirosDataUpdateCoordinator, Any], None]] = {
     RuntimeNotification: _apply_runtime_notification,
     FanStatusNotification: _apply_fan_status_notification,
+    FanTemperatureNotification: _apply_fan_temperature_notification,
     ScheduleSnapshotNotification: _apply_schedule_snapshot_notification,
     DosingTotalsNotification: _apply_dosing_totals_notification,
     DosingDailyNotification: _apply_dosing_daily_notification,

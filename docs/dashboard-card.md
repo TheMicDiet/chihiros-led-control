@@ -5,7 +5,7 @@ controls its model supports. The screenshots below use simulated devices in
 Home Assistant. The doses, times and temperatures are examples, not recommendations.
 
 [Setup](#add-the-card) · [Dosing pump](#dosing-pump) · [Lamp](#lamp) ·
-[Heater](#heater) · [CO₂ controller](#co2-controller) · [Magnetic stirrer](#magnetic-stirrer)
+[Heater](#heater) · [CO₂ controller](#co2-controller) · [Magnetic stirrer](#magnetic-stirrer) · [Cooling fan](#cooling-fan)
 
 ## Add the card
 
@@ -214,10 +214,23 @@ Allow about 30 seconds for the fields to appear in the card settings.
 Enter 0–999 seconds per channel before scheduled doses. For
 independent operation, use [stirrer timers](stirrers.md#timer-schedules).
 
+## Cooling fan
+
+<img src="images/dashboard/fan.png" width="408" alt="Standalone cooling fan in Timed mode with water temperature and overnight schedule timeline.">
+
+Standalone Chihiros cooling fans (`DYFAN` / `DYNFAN`) support three modes:
+
+- **Manual:** on/off switch and fixed speed slider (0–100%).
+- **Auto:** temperature hysteresis using **Fan stop temperature** and **Fan start temperature**.
+- **Timed:** saved daily or overnight speed periods with a 24-hour timeline and **Eco mode**.
+
+The live water temperature readout is shown across all three modes. **Alert temperature**,
+**Calibration temperature**, and the **Timed schedule** editor live in the card settings.
+
 ## Troubleshooting
 
-- **Card missing or “Custom element doesn't exist”:** Check the resource URL
-  and module type, then reload the browser or reopen the companion app.
+- **Card missing or “Custom element doesn't exist”:** Confirm the Chihiros
+  integration is loaded, then reload the browser or reopen the companion app.
 - **Device not found:** Check that the device is loaded in the Chihiros
   integration. Re-select it in the card editor if you removed and re-added it.
 - **Unavailable:** Check the Bluetooth connection. An unavailable card

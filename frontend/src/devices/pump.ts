@@ -155,7 +155,7 @@ function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
   const saved = view.state(e.schedule)?.attributes;
   const editable = saved?.schedule_editable !== false;
   return html`${view.settingsHead(`${liquid} · ${t.pump(ch.channel)}`)}
-    ${saved?.saved_schedule ? html`<p class="hint"><strong>${t.savedProgram}</strong> · ${savedPlan(view, saved.saved_schedule, e, layout.legacy_pump, editable)}</p>` : nothing}
+    ${saved?.saved_schedule ? html`<p class="hint">${savedPlan(view, saved.saved_schedule, e, layout.legacy_pump, editable)}</p>` : nothing}
     ${editable ? editor(view, e, layout) : html`<p class="warn">${t.externalProgram}</p>`}
     <section class="settings-section">
       <div><h3>${t.container}</h3><p class="hint">${t.immediateHint}</p></div>
@@ -252,8 +252,8 @@ function channelView(view: View, ch: Channel, index: number): TemplateResult {
   return html`<article><div class="row"><div class="ring">
       <svg viewBox="0 0 64 64" role="img" aria-label=${level}>
         <circle cx="32" cy="32" r="26" class="track"></circle>
-        <circle cx="32" cy="32" r="26" class="fill" stroke=${ring}
-          stroke-dasharray=${`${(RING * (share ?? 0)).toFixed(1)} ${RING.toFixed(1)}`} transform="rotate(-90 32 32)"></circle>
+        ${share !== null && share > 0 ? html`<circle cx="32" cy="32" r="26" class="fill" stroke=${ring}
+          stroke-dasharray=${`${(RING * share).toFixed(1)} ${RING.toFixed(1)}`} transform="rotate(-90 32 32)"></circle>` : nothing}
       </svg><span>${share === null ? '–' : `${Math.round(share * 100)}%`}</span></div>
       <div class="info"><div><strong>${name}</strong>${liquid ? html`<small>${t.pump(ch.channel)}</small>` : nothing}</div>
         <span>${level}</span><span>${status}</span></div>

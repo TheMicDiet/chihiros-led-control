@@ -114,7 +114,7 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
         frequency: draft.frequency,
         points: draft.points.map((point) => ({ start: point.start, minutes: Number(point.minutes) })),
       },
-      { success: t.stirScheduleSaved, schedule: true },
+      { success: t.stirScheduleSaved, schedule: true, feedbackKey: 'stir_schedule' },
     );
   };
   const savedText = saved && saved.points.length
@@ -125,7 +125,7 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
     : null;
   return html`<section class="settings-section">
     <div><h3>${t.stirSchedule}</h3><p class="hint">${t.stirScheduleHint}</p></div>
-    ${savedText ? html`<p class="hint"><strong>${t.savedProgram}</strong> · ${savedText}</p>` : nothing}
+    ${savedText ? html`<p class="hint">${savedText}</p>` : nothing}
     <label>${t.stirScheduleChannel}
       <select .value=${live(String(selectedChannel.channel))}
         @change=${(event: Event) => {
@@ -180,7 +180,7 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
     <div class="actions">
       <button class="primary" ?disabled=${!canSave} @click=${sendSchedule}>${t.stirScheduleSave}</button>
     </div>
-    ${view.feedback(selectedChannel.entities.switch ?? firstSwitch)}
+    ${view.feedback('stir_schedule')}
   </section>`;
 }
 
@@ -201,19 +201,17 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
           })}</div>` : nothing}
         ${layout.linked && channels.some((ch) => !view.state(ch.entities.pre_run))
           ? html`<p class="hint">${t.enablePreRun}</p>` : nothing}
-        ${layout.linked && channels[0]?.entities.switch ? view.command(
+        ${layout.linked && channels[0]?.entities.switch ? html`${view.command(
           t.stirMirrorFromPump,
           channels[0].entities.switch,
           'chihiros.mirror_stirrer',
           {},
-          { success: t.stirMirrorDone },
-        ) : nothing}
+          { success: t.stirMirrorDone, feedbackKey: 'stir_mirror' },
+        )}${view.feedback('stir_mirror')}` : nothing}
       </section>
       ${renderScheduleSection(view, layout)}
       <div class="links">
         <a href="/config/integrations/integration/chihiros">${t.configure}</a>
-        <a href="https://github.com/TheMicDiet/chihiros-led-control/blob/main/docs/stirrers.md#timer-schedules"
-          target="_blank" rel="noopener noreferrer">${t.stirTimers}</a>
       </div>`;
   }
   const states = channels.map((ch) => view.state(ch.entities.switch)?.state);
@@ -240,6 +238,23 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
       const label = state === 'off' ? t.setSpeed : t.speed;
       const min = speedObj?.attributes.min ?? 0;
       const max = speedObj?.attributes.max ?? 20;
+      const todayBit = 1 << view.weekdayIndex;
+      const yesterdayBit = 1 << ((view.weekdayIndex + 6) % 7);
+      const timelineSegments = saved?.active && saved.points.length
+        ? saved.points.flatMap((point) => {
+            const mask = saved.frequency || 127;
+            const start = minutes(point.start);
+            const end = (start + point.minutes) % 1440;
+            const title = `${point.start} · ${point.minutes} min`;
+            if (start + point.minutes <= 1440) {
+              return (mask & todayBit) !== 0 ? [{ start, end: start + point.minutes, title }] : [];
+            }
+            const parts: { start: number; end: number; title: string }[] = [];
+            if ((mask & yesterdayBit) !== 0 && end > 0) parts.push({ start: 0, end, title });
+            if ((mask & todayBit) !== 0 && start < 1440) parts.push({ start, end: 1440, title });
+            return parts;
+          })
+        : [];
       return html`${view.switchControl(t.channel(ch.channel), ch.entities.switch, status)}
         <div class=${state === 'off' ? 'lightrow muted' : 'lightrow'}>
           <label for=${`${id}-speed`}>${label}</label>
@@ -251,6 +266,8 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
             @input=${(event: Event) => view.previewNumber(id, Number((event.currentTarget as HTMLInputElement).value))}
             @change=${() => view.commitNumber(id)}>` : html`<span></span>`}
           <output>${speed === null ? '—' : view.fmt(speed, 0)}</output>
-        </div>${view.feedback(id)}`;
+        </div>
+        ${timelineSegments.length ? view.timeline(timelineSegments, '#7c3aed') : nothing}
+        ${view.feedback(id)}`;
     })}`;
 }

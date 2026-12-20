@@ -5,9 +5,12 @@ from __future__ import annotations
 import datetime
 
 import pytest
+from bleak.backends.device import BLEDevice
 
+from chihiros_led_control.devices.fan import ChihirosFan
 from chihiros_led_control.protocol import co2 as co2_proto
 from chihiros_led_control.protocol import fan as fan_proto
+from chihiros_led_control.registry import COOLING_FAN
 
 
 @pytest.mark.unit
@@ -62,6 +65,21 @@ def test_fan_temperature_notification_parser() -> None:
     assert parsed.t1_c == pytest.approx(25.5)
     assert parsed.t2_c == pytest.approx(26.0)
     assert parsed.t3_c == pytest.approx(28.0)
+
+
+@pytest.mark.component
+def test_fan_driver_dispatches_temperature_notifications() -> None:
+    """ChihirosFan parses 0x5B/0x25 frames, records the latest reading, and notifies subscribers."""
+    device = BLEDevice("FA:CE:C0:00:00:15", "DYFAN-test", None)
+    fan = ChihirosFan(device, COOLING_FAN)
+    received: list[fan_proto.FanTemperatureNotification] = []
+    fan.add_notification_callback(received.append)  # type: ignore[arg-type]
+    raw = bytearray([0x5B, 0x01, 0x0B, 0x00, 0x01, 0x25, 0x09, 0xF6, 0x0A, 0x28, 0x01, 0x18, 0x00])
+    fan._notification_handler(None, raw)
+    assert fan.last_temperature_notification is not None
+    assert fan.last_temperature_notification.t1_c == pytest.approx(25.5)
+    assert len(received) == 1
+    assert received[0].t1_c == pytest.approx(25.5)
 
 
 @pytest.mark.unit

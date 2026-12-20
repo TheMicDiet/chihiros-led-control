@@ -1,5 +1,6 @@
 import { html, nothing, type TemplateResult } from 'lit';
 import type { LightLayout, LightLevels, LightPeriod } from '../ha';
+import { savedCurveGraph } from './light-curve';
 import { icon, minutes, type View } from '../ui';
 
 const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
@@ -63,6 +64,16 @@ export function storedLight(view: View, layout: LightLayout, compact = false): T
   const kind = attrs?.saved_kind ?? curve?.saved_kind ?? (history?.operation === 'set_auto_curve' ? 'curve' : 'unknown');
   const periods = attrs?.saved_periods;
   if (kind !== 'scene' || !periods?.length) {
+    if (kind === 'curve' && !compact) {
+      const preview = savedCurveGraph(view, layout);
+      if (preview !== nothing) {
+        return html`<section class="light-plan">${preview}
+          ${curve?.saved_point_count != null
+            ? html`<p class="hint">${t.curvePointCount(view.fmt(curve.saved_point_count, 0), curve.saved_point_count)}</p>`
+            : nothing}
+        </section>`;
+      }
+    }
     const note = kind === 'curve' ? t.lightCurve : kind === 'cleared' ? t.lightCleared
       : kind === 'partial' ? t.lightPartial : t.lightUnknown;
     return html`<p class="note">${note}${kind === 'curve' && curve?.saved_point_count != null
@@ -70,7 +81,7 @@ export function storedLight(view: View, layout: LightLayout, compact = false): T
   }
   const today = compact ? undefined : DAYS[view.weekdayIndex];
   const todayPeriod = today && periods.find((p) => daysOf(p).includes(today));
-  return html`<section class="light-plan"><h3>${t.lightSaved}</h3>
+  return html`<section class="light-plan">
     ${periods.map((p) => html`<div><strong>${daySummary(view, p)} · ${p.start}–${endOf(p)}</strong>
       <p class="hint">${levelSummary(view, levelsFor(layout, p))}</p>
       ${p === todayPeriod ? preview(view, p) : nothing}</div>`)}

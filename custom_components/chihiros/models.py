@@ -99,3 +99,5 @@ class FanChihirosData(ChihirosData):
     """Data held for a standalone cooling fan entry."""
 
     fan_schedule: list[dict[str, Any]] = field(default_factory=list)
+    fan_mode: str = "Manual"
+    fan_temp_pair: dict[str, int] = field(default_factory=lambda: {"low": 25, "high": 28})

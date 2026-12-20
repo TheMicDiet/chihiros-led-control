@@ -9,7 +9,10 @@ import asyncio
 from collections.abc import Sequence
 
 from ..vendor.chihiros_led_control.protocol.fan import (
+    FAN_NOTIFY_HEADER,
+    FAN_NOTIFY_TEMPS_MODE,
     FanSchedulePeriod,
+    FanTemperatureNotification,
     create_fan_alert_command,
     create_fan_calibrate_command,
     create_fan_eco_command,
@@ -31,11 +34,24 @@ class FakeFanDevice(FakeBaseDevice):
         self.high_temp_c = 28
         self.alert_temp_c = 35
         self.calibrated_temp_c: float | None = None
+        self.current_temp_c = 26.5
         self.eco_mode = False
         self.schedule: list[FanSchedulePeriod] = []
 
+    def _push_temperature(self) -> None:
+        raw = bytes([FAN_NOTIFY_HEADER, 0x00, 0x00, 0x00, 0x00, FAN_NOTIFY_TEMPS_MODE, 0x00, 0x00, 0x00])
+        self._notify_callbacks(
+            FanTemperatureNotification(
+                t1_c=self.current_temp_c,
+                t2_c=self.current_temp_c,
+                t3_c=self.current_temp_c,
+                raw=raw,
+            )
+        )
+
     async def query_status(self) -> None:
         await asyncio.sleep(0)
+        self._push_temperature()
 
     async def set_speed(self, speed: int, normal_mode_temp: int | None = None) -> None:
         temp = 255 if normal_mode_temp is None else normal_mode_temp
@@ -58,6 +74,8 @@ class FakeFanDevice(FakeBaseDevice):
         create_fan_calibrate_command((0, 0), measured_temp_c)
         await asyncio.sleep(0)
         self.calibrated_temp_c = measured_temp_c
+        self.current_temp_c = measured_temp_c
+        self._push_temperature()
 
     async def set_eco_mode(self, enabled: bool) -> None:
         create_fan_eco_command((0, 0), enabled=enabled)

@@ -281,7 +281,7 @@ class ChihirosCard extends LitElement implements View {
 
   private startClock(): void {
     const kind = this.layout?.kind;
-    if (!this.isConnected || this.clock !== undefined || (kind !== "heater" && kind !== "light" && kind !== "co2")) return;
+    if (!this.isConnected || this.clock !== undefined || (kind !== "heater" && kind !== "light" && kind !== "co2" && kind !== "fan" && kind !== "stirrer")) return;
     this.clock = window.setTimeout(() => {
       this.clock = undefined;
       this.requestUpdate();

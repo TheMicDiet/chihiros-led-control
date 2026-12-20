@@ -20,7 +20,10 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
   const schedule = view.state(p.light_schedule_apply)?.attributes;
   const curve = view.state(p.light_curve_apply)?.attributes;
   const canEditSchedule = p.light_curve_channel || (layout.scene_supported && p.light_schedule_apply);
-  const dirty = view.lightEdit || schedule?.schedule_dirty || curve?.curve_dirty;
+  const savedKind = curve?.saved_kind ?? schedule?.saved_kind;
+  const dirty = savedKind === 'curve' ? !!curve?.curve_dirty
+    : savedKind === 'scene' ? (!!view.lightEdit || !!schedule?.schedule_dirty)
+    : (!!view.lightEdit || !!schedule?.schedule_dirty || !!curve?.curve_dirty);
   const notice = dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing;
   const mode = !p.auto_mode || temporaryOn ? nothing : html`
     <div class="mode-picker" role="group" aria-label=${t.lightMode}><div class="chips">
@@ -91,8 +94,6 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
     ${view.head(subtitle, anyAvailable, powerKnown && manual && !temporaryOn
       ? view.switchButton(t.lamp, anyOn, !anyAvailable, () => view.lampPower(lights, anyOn)) : undefined)}
     ${mode}
-    ${canEditSchedule ? html`<button class="text-action" data-settings-trigger="schedule"
-      @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button>` : nothing}
     ${temporaryOn ? nothing : manual
       ? repeat(sliderLights, (id) => id, (id) => lightSliders(view, layout, id, anyOn))
       : autoState === 'on' ? storedLight(view, layout)
@@ -100,6 +101,8 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
     ${lights.map((id) => view.feedback(id))}
     ${notice}
     ${programStatus}
+    ${canEditSchedule && !manual ? html`<div class="actions"><button data-settings-trigger="schedule"
+      @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button></div>` : nothing}
     ${temporaryControl(view, layout)}
     ${fan ? view.switchControl(t.fan, fan, fanBits.join(' · '), fanState?.attributes.preset_mode === 'Auto' ? { confirm: t.fanOffAutoConfirm } : undefined) : nothing}`;
 }

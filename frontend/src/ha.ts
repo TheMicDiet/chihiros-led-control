@@ -46,6 +46,7 @@ export interface EntityState {
     readonly curve_dirty?: boolean;
     readonly draft_point_count?: number;
     readonly saved_point_count?: number | null;
+    readonly saved_curve?: LightCurve | null;
     readonly curve_time_step?: number;
     readonly curve_channels?: Readonly<Record<string, number>>;
     readonly draft_curve?: LightCurve;

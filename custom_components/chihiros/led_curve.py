@@ -195,6 +195,7 @@ class _ApplyCurve(_CurveEntity, ButtonEntity):
         draft = self._store.curve
         return {
             "saved_kind": self._store.saved_kind,
+            "saved_curve": saved,
             "draft_point_count": sum(map(len, draft.values())),
             "saved_point_count": sum(map(len, saved.values())) if saved is not None else None,
             "curve_dirty": draft != (saved or {}),

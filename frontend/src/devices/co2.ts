@@ -12,7 +12,7 @@ function sameProgram(a: Periods, b: Periods): boolean {
 }
 
 function label(view: View, period: Co2Period, index: number): string {
-  return period.row_id ? view.t.period(period.row_id) : view.t.co2New(index + 1);
+  return period.row_id ? view.t.period(index + 1) : view.t.co2New(index + 1);
 }
 
 // The switch carries both times in the same HA state update, even if a time entity is disabled.
@@ -114,12 +114,11 @@ export class Co2Editor {
     const remove = t.co2Remove(name);
     const errorId = `period-${index}-error`;
     const time = (key: 'start' | 'end', title: string) => html`<label>${title}
-      <input type="text" inputmode="numeric" placeholder="HH:MM" maxlength="5" required .value=${p[key]}
+      <input type="time" required .value=${p[key]}
         aria-label=${`${name} · ${title}`} aria-invalid=${!blank && !!error && (error !== t.co2Time || !validTime(p[key]))}
         aria-describedby=${error ? errorId : nothing}
         ?disabled=${this.pending} @input=${(event: Event) => {
-          const value = (event.currentTarget as HTMLInputElement).value;
-          change({ [key]: value.replace(/^(\d\d)(\d\d)$/, '$1:$2').replace(/^(\d):(\d\d)$/, '0$1:$2') });
+          change({ [key]: (event.currentTarget as HTMLInputElement).value });
         }}></label>`;
     return html`<article class="co2-period">
       <div class="switchrow">
@@ -187,7 +186,7 @@ export class Co2Editor {
     return html`${head}
       ${!settings && this.draft ? html`<p class="warn">${t.co2Dirty}</p>` : nothing}
       ${settings ? this.editor(view, periods) : this.overview(view, periods)}
-      ${layout.supports_override ? this.overrideSection(view, layout) : nothing}
+      ${!settings && layout.supports_override ? this.overrideSection(view, layout) : nothing}
       ${this.error ? html`<p class="warn" role="alert">${this.error}</p>` : nothing}
       ${this.pending || (settings && this.saved && this.saved.length === periods.length
         && this.saved.every((row, i) => row.start === periods[i].start && row.end === periods[i].end && row.enabled === periods[i].enabled))
@@ -228,7 +227,7 @@ export class Co2Editor {
             this.update();
           }}>
       </label>
-      <div class="actions">
+      <div class="actions override-actions">
         <button ?disabled=${overridePending || !valid} @click=${() => startOverride(true)}>${t.co2OverrideOn}</button>
         <button ?disabled=${overridePending || !valid} @click=${() => startOverride(false)}>${t.co2OverrideOff}</button>
         <button ?disabled=${overridePending} @click=${cancelOverride}>${t.co2OverrideCancel}</button>

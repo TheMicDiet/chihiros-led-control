@@ -101,7 +101,12 @@ export const styles = css`
     border-radius: 9px; background: var(--card-background-color); font-size: 13px; }
   .chips .opt { padding: 0 16px; }
   .mode-picker .chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mode-picker .chips:has(.opt:nth-child(3):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .mode-picker .opt { padding: 6px 8px; text-wrap: balance; }
+  .power-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .power-presets .opt { padding: 6px 8px; text-align: center; }
+  .override-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .override-actions button { white-space: nowrap; }
   .light-plan { display: grid; gap: 10px; font-size: 14px; }
   .scene-levels { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; align-items: end; }
   @container (max-width: 355px) {
@@ -126,7 +131,16 @@ export const styles = css`
   .curve-sliders { display: grid; gap: 4px; }
   .curve-slider { display: grid; grid-template-columns: minmax(3.2em, 1fr) minmax(0, 3fr) 4ch;
     align-items: center; gap: 8px; }
-  .curve-slider input[type="range"] { margin: 0; min-height: 44px; padding: 0; accent-color: var(--channel-color); }
+  .curve-slider input[type="range"] {
+    --fill: var(--channel-color);
+    --track: linear-gradient(to right, var(--fill) var(--level, 0%), var(--divider-color) var(--level, 0%));
+    appearance: none; margin: 0; min-height: 44px; padding: 0; border: 0; background: transparent; cursor: pointer;
+  }
+  .curve-slider input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 4px; background: var(--track); }
+  .curve-slider input[type="range"]::-moz-range-track { height: 6px; border-radius: 4px; background: var(--track); }
+  .curve-slider input[type="range"]::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -5px;
+    background: var(--fill); border-radius: 50%; }
+  .curve-slider input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; background: var(--fill); border: 0; border-radius: 50%; }
   .curve-slider output { text-align: end; color: var(--primary-text-color); }
   article .field-error { margin: 0; }
   .co2-summary { display: grid; gap: 4px; font-size: 14px; }

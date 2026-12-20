@@ -47,7 +47,7 @@ from .coordinator import (
 from .dosing import DosingCalibrationTracker, DosingDailyTotals, is_legacy_dosing_pump
 from .entity import chihiros_device_info, chihiros_unique_id
 from .heater import ChihirosHeaterAlarmSensor, heater_client, is_heater_capable
-from .models import ChihirosData, DosingChihirosData, LedChihirosData
+from .models import ChihirosData, DosingChihirosData, FanChihirosData, LedChihirosData
 from .runtime import BaseChihirosClient, DosingChihirosClient, has_led_feature, is_device_kind
 from .vendor.chihiros_led_control.models import DeviceKind, LedFeature
 from .vendor.chihiros_led_control.protocol.dosing import DYDOSE_REPORTED_MODES
@@ -259,6 +259,12 @@ def _accessory_sensors(chihiros_data: ChihirosData) -> list[SensorEntity]:
         entities.extend(
             ChihirosNotificationSensor(coordinator, chihiros_data.device, description, entity_category=None)
             for description in FAN_SENSOR_DESCRIPTIONS
+        )
+    elif isinstance(chihiros_data, FanChihirosData):
+        entities.extend(
+            ChihirosNotificationSensor(coordinator, chihiros_data.device, description, entity_category=None)
+            for description in FAN_SENSOR_DESCRIPTIONS
+            if description.key == ATTR_FAN_TEMPERATURE_CELSIUS
         )
     if is_heater_capable(chihiros_data.device):
         device = heater_client(chihiros_data.device)
