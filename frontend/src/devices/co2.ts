@@ -81,7 +81,7 @@ export class Co2Editor {
 
   private async apply(view: View, expected: Periods, periods: Periods, pausedRow?: number) {
     if (this.pending) return;
-    if (!periods.length && expected.length && !window.confirm(view.t.co2Clear)) return;
+    if (!periods.length && expected.length && !(await view.confirm(view.t.co2Clear, view.t.saveSchedule, true))) return;
     this.pending = true;
     this.saved = undefined;
     this.error = undefined;
@@ -186,6 +186,30 @@ export class Co2Editor {
     return html`${head}
       ${!settings && this.draft ? html`<p class="warn">${t.co2Dirty}</p>` : nothing}
       ${settings ? this.editor(view, periods) : this.overview(view, periods)}
+      ${settings ? html`<section class="settings-section">
+        <div><h3>${t.co2Override}</h3><p class="hint">${t.co2OverrideHint}</p></div>
+        <label>${t.co2OverrideMinutes}
+          <input type="number" data-co2-override-min min="1" max="180" step="1" value="30">
+        </label>
+        <div class="actions">
+          <button ?disabled=${this.pending} @click=${(ev: Event) => {
+            const root = (ev.currentTarget as HTMLElement).closest('section')!;
+            const minutes = Math.max(1, Math.min(180, Number(root.querySelector<HTMLInputElement>('[data-co2-override-min]')?.value ?? 30)));
+            const firstId = Object.values(layout.parts).find(Boolean);
+            view.run(firstId, 'chihiros.co2_temporary_override', { minutes, on: true });
+          }}>${t.co2OverrideOn}</button>
+          <button ?disabled=${this.pending} @click=${(ev: Event) => {
+            const root = (ev.currentTarget as HTMLElement).closest('section')!;
+            const minutes = Math.max(1, Math.min(180, Number(root.querySelector<HTMLInputElement>('[data-co2-override-min]')?.value ?? 30)));
+            const firstId = Object.values(layout.parts).find(Boolean);
+            view.run(firstId, 'chihiros.co2_temporary_override', { minutes, on: false });
+          }}>${t.co2OverrideOff}</button>
+          <button ?disabled=${this.pending} @click=${() => {
+            const firstId = Object.values(layout.parts).find(Boolean);
+            view.run(firstId, 'chihiros.co2_cancel_override', {});
+          }}>${t.co2OverrideCancel}</button>
+        </div>
+      </section>` : nothing}
       ${this.error ? html`<p class="warn" role="alert">${this.error}</p>` : nothing}
       ${this.pending || (settings && this.saved && this.saved.length === periods.length
         && this.saved.every((row, i) => row.start === periods[i].start && row.end === periods[i].end && row.enabled === periods[i].enabled))

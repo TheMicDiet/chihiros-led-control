@@ -85,8 +85,8 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
     ${view.head(subtitle, anyAvailable, powerKnown && manual && !temporaryOn
       ? view.switchButton(t.lamp, anyOn, !anyAvailable, () => view.lampPower(lights, anyOn)) : undefined)}
     ${mode}
-    ${canEditSchedule ? html`<div class="actions"><button data-settings-trigger="schedule"
-      @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button></div>` : nothing}
+    ${canEditSchedule ? html`<button class="text-action" data-settings-trigger="schedule"
+      @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button>` : nothing}
     ${temporaryOn ? nothing : manual
       ? repeat(lights, (id) => id, (id) => lightSliders(view, layout, id, anyOn))
       : autoState === 'on' ? storedLight(view, layout)

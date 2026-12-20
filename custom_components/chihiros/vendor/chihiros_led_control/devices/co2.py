@@ -88,6 +88,22 @@ class ChihirosCo2Controller(BaseChihirosDevice):
     async def query_status(self) -> None:
         """Do nothing: the controller has no status readback."""
 
+    async def set_temporary_override(
+        self, duration_minutes: int, *, on: bool, duration_seconds: int = 0
+    ) -> None:
+        """Start an APRO CO2 temporary override (1-180 min)."""
+        frame = commands.create_temporary_override_command(
+            self.get_next_msg_id(), duration_minutes, on=on, duration_seconds=duration_seconds
+        )
+        async with self._lock:
+            await self._send_command([bytes(frame)], 1, notification_wait=0)
+
+    async def cancel_temporary_override(self) -> None:
+        """Cancel an active APRO CO2 temporary override."""
+        frame = commands.create_cancel_override_command(self.get_next_msg_id())
+        async with self._lock:
+            await self._send_command([bytes(frame)], 1, notification_wait=0)
+
     def _schedule_frames(self, windows: Sequence[commands.Co2Window], *, enabled: bool) -> Iterator[bytearray]:
         start_value, end_value = (
             (commands.CO2_SLOT_ON, commands.CO2_SLOT_OFF)

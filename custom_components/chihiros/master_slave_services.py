@@ -64,6 +64,8 @@ SERVICE_SET_DOSING_SCHEDULE = "set_dosing_schedule"
 SERVICE_SET_CHANNEL_ACTIVE = "set_channel_active"
 SERVICE_SET_DOSE_DELAY = "set_dose_delay"
 SERVICE_RESET_DOSING_CHANNEL = "reset_dosing_channel"
+SERVICE_RESET_TOTAL_DOSED = "reset_total_dosed"
+SERVICE_SET_DOSING_CHANNEL_COLOR = "set_dosing_channel_color"
 SERVICE_SET_STIRRER_MASTER = "set_stirrer_master"
 SERVICE_MIRROR_STIRRER = "mirror_stirrer"
 
@@ -534,6 +536,28 @@ async def _async_reset_dosing_channel(hass: HomeAssistant, call: ServiceCall) ->
             data.coordinator.async_update_listeners()
 
 
+async def _async_reset_total_dosed(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Zero one pump channel's lifetime dosed counter."""
+    data = resolve_service_device(hass, call.data)
+    _ensure_programmable(data)
+    channel = int(call.data[ATTR_CHANNEL]) - 1
+    _validate_pump_channel(data, channel)
+    async with data.dosing_programming.channel_lock(channel):
+        await data.device.reset_total_dosed(channel)
+        data.coordinator.async_update_listeners()
+
+
+async def _async_set_dosing_channel_color(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Set one DYTDOSE pump channel's color index (0–255)."""
+    data = resolve_service_device(hass, call.data)
+    _ensure_programmable(data)
+    channel = int(call.data[ATTR_CHANNEL]) - 1
+    _validate_pump_channel(data, channel)
+    color = int(call.data["color"])
+    await data.device.set_channel_color(channel, color)
+    data.coordinator.async_update_listeners()
+
+
 def _pump_schedule_frequency(data: dict[str, Any], daily_ml: float | None) -> int | None:
     """Only the daily-volume frame can set weekdays on the pump."""
     if daily_ml is not None:
@@ -713,6 +737,24 @@ def async_register_pump_services(hass: HomeAssistant) -> None:
         functools.partial(_async_reset_dosing_channel, hass),
         schema=RESET_DOSING_CHANNEL_SCHEMA,
     )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_RESET_TOTAL_DOSED,
+        functools.partial(_async_reset_total_dosed, hass),
+        schema=RESET_DOSING_CHANNEL_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_DOSING_CHANNEL_COLOR,
+        functools.partial(_async_set_dosing_channel_color, hass),
+        schema=vol.Schema(
+            {
+                **DEVICE_SELECTOR_SCHEMA,
+                vol.Required(ATTR_CHANNEL): vol.All(vol.Coerce(int), vol.Range(min=1, max=8)),
+                vol.Required("color"): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
+            }
+        ),
+    )
 
 
 def async_remove_pump_services(hass: HomeAssistant) -> None:
@@ -722,6 +764,8 @@ def async_remove_pump_services(hass: HomeAssistant) -> None:
         SERVICE_SET_CHANNEL_ACTIVE,
         SERVICE_SET_DOSE_DELAY,
         SERVICE_RESET_DOSING_CHANNEL,
+        SERVICE_RESET_TOTAL_DOSED,
+        SERVICE_SET_DOSING_CHANNEL_COLOR,
     ):
         if hass.services.has_service(DOMAIN, service):
             hass.services.async_remove(DOMAIN, service)

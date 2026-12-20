@@ -22,6 +22,8 @@ export interface FieldOptions {
 export interface ActionOptions {
   depends?: readonly EntityId[];
   confirm?: string;
+  confirmLabel?: string;
+  destructive?: boolean;
   success?: string;
   disabled?: boolean;
   primary?: boolean;
@@ -37,9 +39,12 @@ export interface View {
   readonly lightEdit?: { readonly periods: readonly LightPeriod[]; readonly pending?: boolean; readonly error?: string };
   readonly lightDayNotice: string;
   readonly curveMinute: number;
+  readonly curveTimeDraft?: string;
   readonly curveTab?: boolean;
   chooseCurveMinute(minute: number): void;
+  setCurveTimeDraft(draft?: string): void;
   chooseCurveTab(curve: boolean): void;
+  confirm(message: string, confirmLabel?: string, destructive?: boolean): Promise<boolean>;
   actionState(id: EntityId): 'pending' | 'failed' | undefined;
   stageLight(periods: readonly LightPeriod[], complete: boolean, dayNotice?: string): void;
   readonly colors?: readonly string[];

@@ -78,6 +78,9 @@ export const styles = css`
     }
   }
   .links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  .text-action { align-self: flex-end; max-width: 100%; min-height: 44px; padding: 6px 8px;
+    border: 0; border-radius: 9px; background: transparent; font-size: 13px;
+    text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
   .stack { display: flex; flex-direction: column; gap: 12px; }
   @media (hover: hover) {
     button:not(.switch):not(:disabled):hover { box-shadow: inset 0 0 0 24px color-mix(in srgb, currentColor 7%, transparent); }
@@ -115,6 +118,8 @@ export const styles = css`
   [data-channel="green"] { --channel-color: #32904f; }
   [data-channel="blue"] { --channel-color: #4987dc; }
   [data-channel="warm"] { --channel-color: #bd7d19; }
+  [data-channel="white"] { --channel-color: #8893a1; }
+  .curve-chart:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; border-radius: 8px; }
   .curve-series polyline { fill: none; stroke: var(--channel-color); stroke-width: 2; pointer-events: none; }
   .curve-series circle { fill: var(--card-background-color); stroke: var(--channel-color); stroke-width: 2; }
   .curve-selection { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 12px; align-items: end; }
@@ -180,14 +185,20 @@ export const styles = css`
     appearance: none; margin: 0; padding: 0; border: 0; background: transparent; cursor: pointer;
   }
   .lightrow.muted input[type=range] { --tone: color-mix(in srgb, var(--secondary-text-color) 65%, var(--divider-color)); }
-  input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: 4px; background: var(--track); }
-  input[type=range]::-moz-range-track { height: 6px; border-radius: 4px; background: var(--track); }
-  input[type=range]::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -5px;
+  .lightrow input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: 4px; background: var(--track); }
+  .lightrow input[type=range]::-moz-range-track { height: 6px; border-radius: 4px; background: var(--track); }
+  .lightrow input[type=range]::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -5px;
     background: var(--fill); border-radius: 50%; }
-  input[type=range]::-moz-range-thumb { width: 16px; height: 16px; background: var(--fill); border: 0; border-radius: 50%; }
+  .lightrow input[type=range]::-moz-range-thumb { width: 16px; height: 16px; background: var(--fill); border: 0; border-radius: 50%; }
   @media (forced-colors: active) {
     .lightrow input[type=range] { --fill: Highlight; --track: CanvasText; forced-color-adjust: none; }
   }
+  .confirm-dialog { width: min(360px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--divider-color);
+    border-radius: 14px; background: var(--card-background-color); color: var(--primary-text-color);
+    box-shadow: 0 12px 32px rgb(0 0 0 / 28%); }
+  .confirm-dialog::backdrop { background: rgb(0 0 0 / 45%); }
+  .confirm-dialog p { margin: 0 0 16px; font-size: 14px; line-height: 1.45; }
+  .confirm-dialog .danger { color: #fff; background: var(--error-color, #b91c1c); border-color: transparent; }
   .big { justify-content: space-between; flex-wrap: wrap; }
   .big .value { font-size: 36px; font-weight: 600; line-height: 1.1; }
   .big .unit { font-size: 18px; margin-left: 4px; color: var(--secondary-text-color); }

@@ -363,15 +363,18 @@ test('clearing a liquid name restores the pump label', async ({ page }) => {
   expect((await state(channel.liquid)).state).not.toBe('Trace elements');
 });
 
-async function confirmCo2(page, button, accept = true) {
-  const dialog = page.waitForEvent('dialog');
-  const click = button.click();
-  const prompt = await dialog;
-  const message = prompt.message();
-  if (accept) await prompt.accept();
-  else await prompt.dismiss();
-  await click;
-  return message;
+async function confirmDialog(scope, accept = true) {
+  const dialog = scope.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  const message = await dialog.locator('p').textContent();
+  await dialog.locator('.actions button').nth(accept ? 1 : 0).click();
+  await expect(dialog).toBeHidden();
+  return message ?? '';
+}
+
+async function confirmCo2(scope, button, accept = true) {
+  await button.click();
+  return confirmDialog(scope, accept);
 }
 
 test('CO₂ can pause a saved period without applying or dropping an invalid draft', async ({ page }) => {
@@ -461,12 +464,8 @@ test('cancelling a heater schedule clear preserves Manual mode', async ({ page }
   await expect(clear).toBeHidden();
   await heater.getByText('More actions', { exact: true }).press('Enter');
   await expect(clear).toBeVisible();
-  const dialogPromise = page.waitForEvent('dialog');
-  const click = clear.click();
-  const dialog = await dialogPromise;
-  expect(dialog.message()).toContain('Clear the entire stored heater schedule');
-  await dialog.dismiss();
-  await click;
+  await clear.click();
+  expect(await confirmDialog(heater, false)).toContain('Clear the entire stored heater schedule');
   expect((await state(parts.heater_mode)).state).toBe('manual');
 });
 
@@ -529,8 +528,8 @@ test('heater Auto uses the last saved program, not the draft or automatic power 
   await heater.getByRole('button', { name: 'Remove period 2' }).click();
   await expect.poll(async () => (await state(p.heater_scene_2_end)).state.slice(0, 5)).toBe('08:00');
   await heater.getByText('More actions', { exact: true }).click();
-  page.once('dialog', (dialog) => dialog.accept());
   await heater.getByRole('button', { name: 'Clear schedule and select Auto' }).click();
+  await confirmDialog(heater, true);
   await expect(heater.getByText(/last cleared the schedule/)).toBeVisible();
   await back.click();
   await expect(auto).toHaveAttribute('aria-pressed', 'true');
@@ -545,13 +544,13 @@ test('confirmation doses the displayed amount even if another client changes the
   await expect(pump.getByRole('button', { name: /Dose now · 2.5 mL/ })).toBeVisible();
   const before = await state(channel.dosed_today);
   expect(before.attributes.unit_of_measurement).toBe('fl. oz.');
-  const dialogPromise = page.waitForEvent('dialog');
-  const click = pump.getByRole('button', { name: /Dose now · 2.5 mL/ }).click();
-  const dialog = await dialogPromise;
-  expect(dialog.message()).toContain('2.5 mL');
+  await pump.getByRole('button', { name: /Dose now · 2.5 mL/ }).click();
+  const dialog = pump.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  expect(await dialog.locator('p').textContent()).toContain('2.5 mL');
   await service('number', 'set_value', { entity_id: channel.dose_volume, value: 8 });
-  await dialog.accept();
-  await click;
+  await dialog.locator('.actions button').nth(1).click();
+  await expect(dialog).toBeHidden();
   const mlPerFluidOunce = 29.5735295625;
   await expect.poll(async () => (Number((await state(channel.dosed_today)).state) - Number(before.state)) * mlPerFluidOunce)
     .toBeCloseTo(2.5, 1);
@@ -585,8 +584,8 @@ test('a lost dose acknowledgement tells the operator to check the pump without r
   await page.reload();
   await expect(page.locator('chihiros-card h2')).toHaveCount(Object.keys(devices).length);
   const pump = await card(page, 'Test generic');
-  page.once('dialog', (dialog) => dialog.accept());
   await pump.getByRole('button', { name: /Dose now · 2.5 mL · Test generic · Pump 1/ }).click();
+  await confirmDialog(pump, true);
   await expect(pump.getByRole('alert')).toHaveText('Dose not confirmed. Check the pump before dosing again.');
   await expect(pump.getByRole('button', { name: /retry/i })).toHaveCount(0);
   await expect.poll(async () => (Number((await state(channel.dosed_today)).state) - before) * 29.5735295625).toBeCloseTo(2.5, 1);
@@ -780,8 +779,8 @@ test('light schedule separates weekday RGBW levels, active schedule and later dr
   await expect(lamp.getByLabel('Period 2 · Blue (%)')).toHaveCount(0);
   await expect.poll(async () => (await state(p.light_schedule_apply)).attributes.draft_periods.length).toBe(1);
   expect((await state(p.light_schedule_apply)).attributes.saved_periods).toEqual(saved);
-  page.once('dialog', (dialog) => dialog.accept());
   await lamp.getByRole('button', { name: 'Use saved schedule' }).click();
+  await confirmDialog(lamp, true);
   await expect(lamp.getByLabel('Period 2 · Blue (%)')).toHaveValue('90');
   await expect(lamp.getByText(/Draft differs/)).toHaveCount(0);
   expect((await state(p.light_schedule_apply)).attributes.draft_periods).toEqual(saved);
@@ -809,14 +808,14 @@ test('lamp schedule tabs separate modes and share the curve draft with native co
   await periods.press('ArrowRight');
   await expect(curveTab).toBeFocused();
   await expect(curveTab).toHaveAttribute('aria-selected', 'true');
-  const chart = lamp.getByRole('img', { name: 'Draft curve: time and brightness' });
+  const chart = lamp.getByRole('img', { name: /^Draft curve: time and brightness/ });
   const time = lamp.getByRole('textbox', { name: 'Time', exact: true });
   const red = lamp.getByRole('slider', { name: 'Red', exact: true });
   const save = lamp.getByRole('button', { name: 'Save and enable curve' });
   const add = lamp.getByRole('button', { name: 'Add point', exact: true });
   const remove = lamp.getByRole('button', { name: 'Remove point', exact: true });
   await expect(chart).toBeVisible();
-  const curve = lamp.locator('section').filter({ has: page.getByRole('img', { name: 'Draft curve: time and brightness' }) });
+  const curve = lamp.locator('section').filter({ has: page.getByRole('img', { name: /^Draft curve: time and brightness/ }) });
   await expect(curve.getByRole('slider')).toHaveCount(4);
   await expect(save).toBeDisabled();
 
@@ -845,11 +844,11 @@ test('lamp schedule tabs separate modes and share the curve draft with native co
   await expect.poll(async () => (await state(p.light_curve_apply)).attributes.draft_point_count).toBe(1);
   expect((await state(p.last_schedule_sent)).state).toBe(last.state);
 
-  page.once('dialog', (dialog) => dialog.dismiss());
   await save.click();
+  await confirmDialog(lamp, false);
   expect((await state(p.last_schedule_sent)).state).toBe(last.state);
-  page.once('dialog', (dialog) => dialog.accept());
   await save.click();
+  await confirmDialog(lamp, true);
   await expect(lamp.getByText('Home Assistant last sent a custom curve. 1 point.')).toBeVisible();
   expect((await state(p.last_schedule_sent)).attributes.curve).toEqual({ 0: [[540, 35]] });
   await time.fill('09:00');
@@ -857,8 +856,8 @@ test('lamp schedule tabs separate modes and share the curve draft with native co
   await remove.click();
   await expect(save).toBeDisabled();
   const restore = lamp.getByRole('button', { name: 'Use last sent curve' });
-  page.once('dialog', (dialog) => dialog.accept());
   await restore.click();
+  await confirmDialog(lamp, true);
   await expect(red).toHaveValue('35');
   await expect(restore).toHaveCount(0);
   await back.click();
@@ -866,8 +865,8 @@ test('lamp schedule tabs separate modes and share the curve draft with native co
   await expect(curveTab).toHaveAttribute('aria-selected', 'true');
   await curveTab.press('Home');
   await expect(periods).toBeFocused();
-  page.once('dialog', (dialog) => dialog.accept());
   await lamp.getByRole('button', { name: 'Save and enable schedule' }).click();
+  await confirmDialog(lamp, true);
   await expect(lamp.getByRole('heading', { name: 'Saved schedule' })).toBeVisible();
   expect((await state(p.light_curve_apply)).attributes.draft_point_count).toBe(1);
   await page.goto(`${origin}/config/devices/device/${devices.fan.id}`);
@@ -949,7 +948,7 @@ test('CO₂ confirms a complete draft, validates gaps and preserves concurrent e
   await co2.getByRole('button', { name: /^Remove Period / }).last().click();
   await co2.getByRole('button', { name: 'Remove Period 1' }).click();
   await expect(co2.getByText(/remove all periods/)).toBeVisible();
-  expect(await confirmCo2(page, save)).toContain('Clear all scheduled CO₂ delivery');
+  expect(await confirmCo2(co2, save)).toContain('Clear all scheduled CO₂ delivery');
   await expect(co2.getByText('Schedule saved.')).toBeVisible();
   await back.click();
   await expect(co2.getByText('No periods configured')).toBeVisible();

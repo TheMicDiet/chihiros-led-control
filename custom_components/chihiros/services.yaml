@@ -792,3 +792,151 @@ reset_dosing_channel:
           max: 8
           step: 1
           mode: box
+
+reset_total_dosed:
+  name: Reset total dosed
+  description: >
+    Zero one dosing pump channel's lifetime dosed counter (the vendor app's
+    resetTotalDosing frame).
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    entry_id:
+      name: Config entry ID
+      selector:
+        text:
+    address:
+      name: Bluetooth address
+      example: AA:BB:CC:DD:EE:FF
+      selector:
+        text:
+    channel:
+      name: Channel
+      description: Pump channel number (1-8).
+      required: true
+      example: 1
+      selector:
+        number:
+          min: 1
+          max: 8
+          step: 1
+          mode: box
+
+set_dosing_channel_color:
+  name: Set dosing channel color
+  description: >
+    Set one DYTDOSE pump channel's indicator color index (0-255, frame 0xA5, 59).
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    entry_id:
+      name: Config entry ID
+      selector:
+        text:
+    address:
+      name: Bluetooth address
+      example: AA:BB:CC:DD:EE:FF
+      selector:
+        text:
+    channel:
+      name: Channel
+      description: Pump channel number (1-8).
+      required: true
+      example: 1
+      selector:
+        number:
+          min: 1
+          max: 8
+          step: 1
+          mode: box
+    color:
+      name: Color index
+      description: Indicator color index (0-255).
+      required: true
+      example: 1
+      selector:
+        number:
+          min: 0
+          max: 255
+          step: 1
+          mode: box
+
+co2_temporary_override:
+  name: CO2 temporary override (APRO)
+  description: >
+    Start a temporary on or off override for 1-180 minutes on APRO CO2
+    controllers (frame 0xA5, 0x14).
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    entry_id:
+      name: Config entry ID
+      selector:
+        text:
+    address:
+      name: Bluetooth address
+      example: AA:BB:CC:DD:EE:FF
+      selector:
+        text:
+    minutes:
+      name: Duration (minutes)
+      required: true
+      example: 30
+      selector:
+        number:
+          min: 1
+          max: 180
+          step: 1
+          mode: box
+    on:
+      name: On
+      description: True to force output on, false to force output off.
+      required: true
+      selector:
+        boolean:
+    seconds:
+      name: Extra seconds
+      example: 0
+      selector:
+        number:
+          min: 0
+          max: 59
+          step: 1
+          mode: box
+
+co2_cancel_override:
+  name: Cancel CO2 temporary override
+  description: >
+    Cancel an active APRO CO2 temporary override (frame 0xA5, 0x14 [FF FF FF]).
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    entry_id:
+      name: Config entry ID
+      selector:
+        text:
+    address:
+      name: Bluetooth address
+      example: AA:BB:CC:DD:EE:FF
+      selector:
+        text:

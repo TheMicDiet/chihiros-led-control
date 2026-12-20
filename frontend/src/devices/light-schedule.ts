@@ -186,7 +186,9 @@ export function lightEditor(view: View, layout: LightLayout) {
       ?disabled=${periods.some((p) => !p.weekdays.length)} @click=${add}>${t.addLightPeriod}</button></div>` : nothing}
     ${dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing}
     ${dirty && saved?.length ? html`<div class="actions"><button @click=${() => {
-      if (window.confirm(t.discardLightDraft)) stage(view, saved);
+      void view.confirm(t.discardLightDraft, t.useSavedLight, true).then((ok) => {
+        if (ok) stage(view, saved);
+      });
     }}>${t.useSavedLight}</button></div>` : nothing}
     ${view.lightEdit?.error ? html`<p class="warn" role="alert">${view.lightEdit.error}</p>
       <div class="actions"><button @click=${() => stage(view, periods)}>${t.retryDraft}</button></div>` : nothing}

@@ -83,9 +83,20 @@ export function renderHeater(view: View, layout: HeaterLayout, settings: boolean
           depends: activeIds, disabled: activeIds.some((id) => view.value(id) === null),
           confirm: t.clearHeaterConfirm, success: t.heaterCleared, schedule: true,
         })}
-      </details>` : view.pressButton(t.heaterSaveReplace, p.heater_schedule_save, undefined, {
+        ${p.heater_reset_work_time ? view.command(t.heaterResetRuntime, p.heater_reset_work_time, 'button.press', {}, {
+          confirm: t.heaterResetRuntimeConfirm, confirmLabel: t.heaterResetRuntime, destructive: true,
+          success: t.heaterRuntimeResetDone,
+        }) : nothing}
+      </details>` : html`${view.pressButton(t.heaterSaveReplace, p.heater_schedule_save, undefined, {
         depends: activeIds, disabled: activeIds.some((id) => view.value(id) === null),
       })}
+      ${p.heater_reset_work_time ? html`<details class="heater-more-actions">
+        <summary>${t.heaterMoreActions}</summary>
+        ${view.command(t.heaterResetRuntime, p.heater_reset_work_time, 'button.press', {}, {
+          confirm: t.heaterResetRuntimeConfirm, confirmLabel: t.heaterResetRuntime, destructive: true,
+          success: t.heaterRuntimeResetDone,
+        })}
+      </details>` : nothing}`}
       <div class="settings-section">
         <p class="hint">${t.immediateHint} ${t.heaterManualWarning}</p>
         <div class="grid2">
@@ -117,7 +128,7 @@ export function renderHeater(view: View, layout: HeaterLayout, settings: boolean
     : power > 0 ? t.heating(view.fmt(power, 0)) : t.idle;
   return html`
     ${view.head(status, view.available(tempId))}
-    ${alarm && alarm !== 'ok' ? html`<p class="warn">${t.alarm(view.label(p.heater_alarms, alarm))}</p>` : nothing}
+    ${alarm && alarm !== 'ok' ? html`<p class="warn" role="alert">${t.alarm(view.label(p.heater_alarms, alarm))}</p>` : nothing}
     ${p.heater_mode ? html`<div class="mode-picker" role="group" aria-label=${t.heaterMode}>
       ${view.options(p.heater_mode, 'chips', { manual: t.heaterManualLabel, auto: t.heaterAutoLabel })}
     </div>` : nothing}

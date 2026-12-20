@@ -170,6 +170,29 @@ function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
       ${view.field(t.manualDose, e.dose_volume, 'number')}
       ${layout.parts.dosing_pump_calibrate ? view.command(t.calibrate, layout.parts.dosing_pump_calibrate,
         'button.press', {}, { confirm: t.calibrateConfirm, success: t.calibrateNext }) : nothing}
+    </section>
+    <section class="settings-section">
+      <div><h3>${t.pumpMaintenance}</h3><p class="hint">${t.immediateHint}</p></div>
+      <div class="switchrow">
+        <div class="grow"><strong>${t.interruptCompensation}</strong><span>${t.interruptCompensationHint}</span></div>
+        ${view.switchButton(`${t.pump(ch.channel)} · ${t.interruptCompensation}`, !!saved?.compensate,
+          !view.available(e.schedule), () => view.run(e.schedule, 'chihiros.set_channel_active', {
+            channel: ch.channel, enable: view.value(e.schedule) === 'on', compensate: !saved?.compensate,
+          }))}
+      </div>
+      <p class="hint">${t.doseDelayHint}</p>
+      <div class="actions">
+        <button ?disabled=${!view.available(e.dose)} @click=${() => view.run(e.dose, 'chihiros.set_dose_delay', { enabled: true })}>${t.doseDelayOn}</button>
+        <button ?disabled=${!view.available(e.dose)} @click=${() => view.run(e.dose, 'chihiros.set_dose_delay', { enabled: false })}>${t.doseDelayOff}</button>
+      </div>
+      ${view.command(t.resetChannel, e.schedule, 'chihiros.reset_dosing_channel', { channel: ch.channel }, {
+        confirm: t.resetChannelConfirm(ch.channel), confirmLabel: t.resetChannel, destructive: true,
+        success: t.resetChannelDone,
+      })}
+      ${view.command(t.resetTotalDosed, e.dosed_today, 'chihiros.reset_total_dosed', { channel: ch.channel }, {
+        confirm: t.resetTotalDosedConfirm(ch.channel), confirmLabel: t.resetTotalDosed, destructive: true,
+        success: t.resetTotalDosedDone,
+      })}
     </section>`;
 }
 

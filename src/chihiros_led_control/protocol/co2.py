@@ -35,6 +35,78 @@ CO2_SLOT_ON = 0x64
 CO2_SLOT_OFF = 0x00
 CO2_SLOT_EMPTY = 0x6F
 
+# APRO (DYAPRCO2) temporary override frame (0xA5, 0x14).
+CO2_OVERRIDE_COMMAND_ID = 0xA5
+CO2_OVERRIDE_COMMAND = 0x14
+CO2_OVERRIDE_MIN_MINUTES = 1
+CO2_OVERRIDE_MAX_MINUTES = 180
+CO2_OVERRIDE_FILL = [CO2_SKIP] * 7
+
+# New/Smart CO2 linked-master frames (0xA5, 0x26 / 0x5A, 0x27).
+CO2_LINKED_SCENE_COMMAND = 0x26
+CO2_LINKED_MANUAL_COMMAND = 0x27
+CO2_LINKED_STATE_ON = 0x64
+CO2_LINKED_STATE_CANCEL = 0xFF
+
+
+def create_temporary_override_command(
+    msg_id: tuple[int, int],
+    duration_minutes: int,
+    *,
+    on: bool,
+    duration_seconds: int = 0,
+) -> bytearray:
+    """Encode an APRO CO2 temporary override (``A5/14 [min, sec, 64|00, FF×7]``)."""
+    if not CO2_OVERRIDE_MIN_MINUTES <= duration_minutes <= CO2_OVERRIDE_MAX_MINUTES:
+        raise ValueError(
+            f"Override duration must be between {CO2_OVERRIDE_MIN_MINUTES} and {CO2_OVERRIDE_MAX_MINUTES} minutes"
+        )
+    if not 0 <= duration_seconds <= 59:
+        raise ValueError("Override seconds must be between 0 and 59")
+    state = CO2_SLOT_ON if on else CO2_SLOT_OFF
+    parameters = [duration_minutes, duration_seconds, state, *CO2_OVERRIDE_FILL]
+    return create_command_encoding(CO2_OVERRIDE_COMMAND_ID, CO2_OVERRIDE_COMMAND, msg_id, parameters)
+
+
+def create_cancel_override_command(msg_id: tuple[int, int]) -> bytearray:
+    """Cancel an active APRO CO2 temporary override (``A5/14 [FF, FF, FF]``)."""
+    return create_command_encoding(
+        CO2_OVERRIDE_COMMAND_ID, CO2_OVERRIDE_COMMAND, msg_id, [CO2_SKIP, CO2_SKIP, CO2_SKIP]
+    )
+
+
+def shift_window_minutes(start: datetime.time, end: datetime.time, offset_minutes: int) -> Co2Window:
+    """Shift a linked-master CO2 window by ``offset_minutes`` (wrapping modulo 24h)."""
+    start_min = (start.hour * 60 + start.minute + offset_minutes) % 1440
+    end_min = (end.hour * 60 + end.minute + offset_minutes) % 1440
+    return (
+        datetime.time(start_min // 60, start_min % 60),
+        datetime.time(end_min // 60, end_min % 60),
+    )
+
+
+def create_linked_scene_command(
+    msg_id: tuple[int, int],
+    start: datetime.time,
+    end: datetime.time,
+    weekdays: int = 0x7F,
+    *,
+    cancel: bool = False,
+    offset_minutes: int = 0,
+) -> bytearray:
+    """Encode a New/Smart CO2 linked-master scene frame (``A5/26``)."""
+    if not 1 <= weekdays <= 0x7F:
+        raise ValueError("Weekdays mask must be between 1 and 127")
+    shifted_start, shifted_end = shift_window_minutes(start, end, offset_minutes)
+    # Exact midnight end encodes as 23:59 per CO2_CONTROL.md.
+    end_hour, end_minute = (23, 59) if (shifted_end.hour, shifted_end.minute) == (0, 0) else (
+        shifted_end.hour,
+        shifted_end.minute,
+    )
+    state = CO2_LINKED_STATE_CANCEL if cancel else CO2_LINKED_STATE_ON
+    parameters = [shifted_start.hour, shifted_start.minute, end_hour, end_minute, weekdays, state]
+    return create_command_encoding(CO2_OVERRIDE_COMMAND_ID, CO2_LINKED_SCENE_COMMAND, msg_id, parameters)
+
 
 def create_reset_schedule_command(msg_id: tuple[int, int]) -> bytearray:
     """Reset the controller's schedule before writing replacement slots."""
@@ -78,13 +150,19 @@ def create_schedule_window_command(
 
 __all__ = [
     "CO2_MAX_WINDOWS",
+    "CO2_OVERRIDE_MAX_MINUTES",
+    "CO2_OVERRIDE_MIN_MINUTES",
     "CO2_SLOT_EMPTY",
     "CO2_SLOT_OFF",
     "CO2_SLOT_ON",
     "Co2Window",
+    "create_cancel_override_command",
+    "create_linked_scene_command",
     "create_reset_schedule_command",
     "create_schedule_slot_command",
     "create_schedule_window_command",
+    "create_temporary_override_command",
+    "shift_window_minutes",
     "validate_schedule_window",
     "validate_schedule_windows",
 ]

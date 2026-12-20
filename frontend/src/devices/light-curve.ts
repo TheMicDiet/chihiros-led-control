@@ -44,8 +44,22 @@ function graph(view: View, series: readonly { name: string; points: Points }[], 
     view.chooseCurveMinute(Math.max(0, Math.min(end, Math.round(proportion * end / step) * step)));
   };
   const ticks = Array.from({ length: 5 }, (_, i) => end * i / 4);
-  return html`<svg class="curve-chart" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img" aria-label=${view.t.curveGraph}
-    @pointerdown=${readPointer} @pointermove=${readPointer}>
+  const allTimes = [...new Set(series.flatMap(({ points }) => points.map(([time]) => time)))].sort((a, b) => a - b);
+  const onKeyDown = (ev: KeyboardEvent) => {
+    let next: number | undefined;
+    if (ev.key === 'ArrowLeft') next = Math.max(0, minute - step);
+    else if (ev.key === 'ArrowRight') next = Math.min(end, minute + step);
+    else if (ev.key === 'Home') next = allTimes[0] ?? 0;
+    else if (ev.key === 'End') next = allTimes[allTimes.length - 1] ?? end;
+    else if (ev.key === 'PageUp') next = allTimes.find((time) => time > minute);
+    else if (ev.key === 'PageDown') next = [...allTimes].reverse().find((time) => time < minute);
+    if (next === undefined) return;
+    ev.preventDefault();
+    view.chooseCurveMinute(next);
+  };
+  return html`<svg class="curve-chart" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img" tabindex="0"
+    aria-label=${`${view.t.curveGraph} · ${clock(minute)} · ${allTimes.length}`}
+    @pointerdown=${readPointer} @pointermove=${readPointer} @keydown=${onKeyDown}>
     <g class="curve-grid">
       ${[0, 25, 50, 75, 100].map(level => svg`<line x1=${LEFT} x2=${RIGHT} y1=${y(level)} y2=${y(level)} />
         <text x="34" y=${y(level)} text-anchor="end" dominant-baseline="central">${level}%</text>`)}
@@ -60,21 +74,27 @@ function graph(view: View, series: readonly { name: string; points: Points }[], 
   </svg>`;
 }
 
+const CURVE_TIME_PATTERN = /^(?:[0-3]\d:[0-5]\d|4[0-7]:[0-5]\d|48:00)$/;
+
 function clockField(view: View, minute: number) {
+  const invalid = view.curveTimeDraft !== undefined;
+  const errorId = 'curve-time-error';
   return html`<label class="curve-time">${view.t.curveTime}
-    <input required inputmode="text" type="text" pattern="[0-3][0-9]:[0-5][0-9]|4[0-7]:[0-5][0-9]|48:00"
-      .value=${clock(minute)}
-      @input=${(ev: Event) => (ev.currentTarget as HTMLInputElement).setCustomValidity('')}
+    <input required inputmode="text" type="text"
+      aria-invalid=${invalid} aria-describedby=${invalid ? errorId : nothing}
+      .value=${live(view.curveTimeDraft ?? clock(minute))}
+      @input=${(ev: Event) => {
+        const value = (ev.currentTarget as HTMLInputElement).value;
+        if (CURVE_TIME_PATTERN.test(value)) view.setCurveTimeDraft(undefined);
+        else if (invalid) view.setCurveTimeDraft(value);
+      }}
       @change=${(ev: Event) => {
-        const input = ev.currentTarget as HTMLInputElement;
-        if (!input.validity.valid) {
-          input.setCustomValidity(view.t.curveTimeHelp);
-          input.reportValidity();
-          input.value = clock(view.curveMinute);
-          input.setCustomValidity('');
+        const value = (ev.currentTarget as HTMLInputElement).value.trim();
+        if (!CURVE_TIME_PATTERN.test(value)) {
+          view.setCurveTimeDraft(value);
           return;
         }
-        const [hour, min] = input.value.split(':').map(Number);
+        const [hour, min] = value.split(':').map(Number);
         view.chooseCurveMinute(hour * 60 + min);
       }}>
   </label>`;
@@ -116,12 +136,13 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
       ${clockField(view, minute)}
       <p class="hint">${t.curveDraftHelp}</p>
     </div>
+    ${view.curveTimeDraft !== undefined ? html`<p class="field-error" id="curve-time-error" role="alert">${t.curveTimeHelp}</p>` : nothing}
     ${source.curve_time_step === 30 ? html`<p class="hint">${t.curveTimeRounded}</p>` : nothing}
     <div class="curve-sliders">
       ${series.map(({ id, name, level, has, canAdd }) => html`<label class="curve-slider" data-channel=${name}>
         <span>${view.label(editor, name)}</span>
         <input type="range" min="0" max="100" step="1" .value=${live(String(level))}
-          aria-label=${view.label(editor, name)} aria-disabled=${busy} ?disabled=${!has && !canAdd}
+          aria-label=${view.label(editor, name)} ?disabled=${busy || (!has && !canAdd)}
           @input=${(ev: Event) => {
             const input = ev.currentTarget as HTMLInputElement;
             const output = input.nextElementSibling as HTMLOutputElement;

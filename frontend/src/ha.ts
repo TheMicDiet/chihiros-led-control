@@ -47,6 +47,7 @@ export interface EntityState {
     readonly start_percent?: number | null;
     readonly duration_days?: number | null;
     readonly schedule_editable?: boolean;
+    readonly compensate?: boolean;
     readonly source?: string;
     readonly error?: string | null;
     readonly deadline?: string | null;
@@ -76,7 +77,7 @@ export interface Co2Period {
   readonly enabled: boolean;
 }
 
-export type ServiceData = Record<string, string | number | readonly number[] | readonly LightPeriod[] | readonly Co2Period[] | LightCurve>;
+export type ServiceData = Record<string, boolean | string | number | readonly number[] | readonly LightPeriod[] | readonly Co2Period[] | readonly { readonly start: string; readonly minutes: number }[] | LightCurve>;
 
 export interface HomeAssistant {
   readonly states: Readonly<Record<string, EntityState | undefined>>;

@@ -390,5 +390,13 @@ class ChihirosDosingPump(BaseChihirosDevice):
         cmd = commands.create_set_dosing_delay_command(self.get_next_msg_id(), enabled)
         await self._send_mutation(cmd)
 
+    async def set_channel_color(self, channel: int, color: int) -> None:
+        """Set one channel's indicator color index on DYTDOSE pumps (``0xA5, 59``)."""
+        self._validate_channel(channel)
+        if not 0 <= color <= 255:
+            raise ValueError("Channel color index must be between 0 and 255")
+        cmd = commands.create_dosing_channel_color_command(self.get_next_msg_id(), channel, color)
+        await self._send_mutation(cmd)
+
 
 __all__ = ["ChihirosDosingPump"]

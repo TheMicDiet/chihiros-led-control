@@ -98,7 +98,9 @@ class ChihirosCard extends LitElement implements View {
   lightEdit?: { periods: readonly LightPeriod[]; pending?: boolean; error?: string; ackTimer?: number };
   lightDayNotice = "";
   curveMinute = 480;
+  curveTimeDraft?: string;
   curveTab?: boolean;
+  private confirmState?: { message: string; confirmLabel?: string; destructive?: boolean; resolve: (ok: boolean) => void };
   private readonly selectEdits = new Map<string, SelectEdit>();
   private serviceQueue = Promise.resolve(true);
 
@@ -113,6 +115,7 @@ class ChihirosCard extends LitElement implements View {
     this.clock = undefined;
     this.flushStep();
     this.fieldFocus = undefined;
+    this.resolveConfirm(false);
     window.clearTimeout(this.refreshTimer);
     window.clearTimeout(this.lightEdit?.ackTimer);
   }
@@ -128,7 +131,9 @@ class ChihirosCard extends LitElement implements View {
       this.pumpChannel = null;
       this.lightDayNotice = "";
       this.curveMinute = 480;
+      this.curveTimeDraft = undefined;
       this.curveTab = undefined;
+      this.resolveConfirm(false);
       this.fieldFocus = undefined;
       this.fieldEdits.clear();
       this.openRows.clear();
@@ -276,7 +281,44 @@ class ChihirosCard extends LitElement implements View {
   }
 
   protected render(): TemplateResult {
-    return html`<ha-card>${this.body()}</ha-card>`;
+    return html`<ha-card>${this.body()}</ha-card>${this.renderConfirm()}`;
+  }
+
+  confirm(message: string, confirmLabel?: string, destructive = false): Promise<boolean> {
+    this.resolveConfirm(false);
+    return new Promise((resolve) => {
+      this.confirmState = { message, confirmLabel, destructive, resolve };
+      this.requestUpdate();
+      void this.updateComplete.then(() => {
+        const dialog = this.renderRoot.querySelector<HTMLDialogElement>("dialog.confirm-dialog");
+        if (dialog && !dialog.open) dialog.showModal();
+      });
+    });
+  }
+
+  private resolveConfirm(ok: boolean): void {
+    const state = this.confirmState;
+    if (!state) return;
+    this.confirmState = undefined;
+    const dialog = this.renderRoot?.querySelector<HTMLDialogElement>("dialog.confirm-dialog");
+    if (dialog?.open) dialog.close();
+    state.resolve(ok);
+    this.requestUpdate();
+  }
+
+  private renderConfirm(): TemplateResult | typeof nothing {
+    const state = this.confirmState;
+    if (!state) return nothing;
+    return html`<dialog class="confirm-dialog" aria-modal="true"
+      @cancel=${(ev: Event) => { ev.preventDefault(); this.resolveConfirm(false); }}
+      @click=${(ev: MouseEvent) => { if (ev.target === ev.currentTarget) this.resolveConfirm(false); }}>
+      <p>${state.message}</p>
+      <div class="actions">
+        <button type="button" @click=${() => this.resolveConfirm(false)}>${this.t.cancel}</button>
+        <button type="button" class=${state.destructive ? "danger" : "primary"}
+          @click=${() => this.resolveConfirm(true)}>${state.confirmLabel ?? this.t.confirm}</button>
+      </div>
+    </dialog>`;
   }
 
   private body(): TemplateResult {
@@ -482,14 +524,22 @@ class ChihirosCard extends LitElement implements View {
       this.errors.set(id, input.validationMessage);
       return;
     }
-    if (options.confirm && !window.confirm(options.confirm(value))) {
-      this.fieldEdits.delete(id);
-      this.errors.delete(id);
-      return;
-    }
     const data: ServiceData = input.type === "time"
       ? { time: `${value}:00` } : { value: input.type === "number" ? input.valueAsNumber : value };
-    this.writeField(id, input.type, value, data);
+    const domain = input.type;
+    if (options.confirm) {
+      void this.confirm(options.confirm(value)).then((ok) => {
+        if (!ok) {
+          this.fieldEdits.delete(id);
+          this.errors.delete(id);
+          this.requestUpdate();
+          return;
+        }
+        this.writeField(id, domain, value, data);
+      });
+      return;
+    }
+    this.writeField(id, domain, value, data);
   }
 
   private writeField(id: string, domain: string, value: string, data: ServiceData): void {
@@ -540,7 +590,7 @@ class ChihirosCard extends LitElement implements View {
   private async sendAction(id: string, service: string, data: ServiceData, options: ActionOptions,
     success?: () => string): Promise<void> {
     if (this.actions.get(id)?.pending || options.disabled || this.blocked(options.depends ?? [])) return;
-    if (options.confirm && !window.confirm(options.confirm)) return;
+    if (options.confirm && !(await this.confirm(options.confirm, options.confirmLabel, options.destructive))) return;
     this.flushStep();
     const status: ActionStatus = { pending: true, schedule: options.schedule };
     this.actions.set(id, status);
@@ -596,7 +646,8 @@ class ChihirosCard extends LitElement implements View {
       @click=${() => {
         if (id && device && amount !== null) {
           void this.sendAction(id, "chihiros.dose_ml", { pump: channel, ml: amount },
-            { confirm: this.t.doseConfirm(`${name} · ${this.t.pump(channel)}`, ml), depends: [volumeId], failure: this.t.doseFailed },
+            { confirm: this.t.doseConfirm(`${name} · ${this.t.pump(channel)}`, ml), confirmLabel: this.t.doseNow(ml),
+              depends: [volumeId], failure: this.t.doseFailed },
             () => this.t.doseSent(ml));
         }
       }}>${pending ? this.t.sendingDose : this.t.doseNow(ml)}</button>`;
@@ -670,8 +721,16 @@ class ChihirosCard extends LitElement implements View {
   }
 
   chooseCurveMinute(minute: number): void {
-    if (minute === this.curveMinute) return;
+    const changed = minute !== this.curveMinute || this.curveTimeDraft !== undefined;
+    if (!changed) return;
     this.curveMinute = minute;
+    this.curveTimeDraft = undefined;
+    this.requestUpdate();
+  }
+
+  setCurveTimeDraft(draft?: string): void {
+    if (draft === this.curveTimeDraft) return;
+    this.curveTimeDraft = draft;
     this.requestUpdate();
   }
 

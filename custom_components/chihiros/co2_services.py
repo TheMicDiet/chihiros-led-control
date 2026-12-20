@@ -16,6 +16,8 @@ from .models import Co2ChihirosData
 from .service_utils import DEVICE_SELECTOR_SCHEMA, resolve_service_device
 
 SERVICE_SET_CO2_SCHEDULE = "set_co2_schedule"
+SERVICE_CO2_TEMPORARY_OVERRIDE = "co2_temporary_override"
+SERVICE_CO2_CANCEL_OVERRIDE = "co2_cancel_override"
 
 
 def _row_id(value: Any) -> int:
@@ -64,15 +66,50 @@ async def _async_set_co2_schedule(call: ServiceCall) -> None:
     await data.co2_schedule.async_set_schedule(expected, periods)
 
 
+SET_CO2_OVERRIDE_SCHEMA = vol.Schema(
+    {
+        **DEVICE_SELECTOR_SCHEMA,
+        vol.Required("minutes"): vol.All(vol.Coerce(int), vol.Range(min=1, max=180)),
+        vol.Required("on"): bool,
+        vol.Optional("seconds", default=0): vol.All(vol.Coerce(int), vol.Range(min=0, max=59)),
+    }
+)
+
+
+async def _async_co2_temporary_override(call: ServiceCall) -> None:
+    data = resolve_service_device(call.hass, call.data)
+    if not isinstance(data, Co2ChihirosData):
+        raise HomeAssistantError(f"{data.device.name} is not a CO2 controller")
+    await data.device.set_temporary_override(
+        int(call.data["minutes"]), on=bool(call.data["on"]), duration_seconds=int(call.data["seconds"])
+    )
+
+
+async def _async_co2_cancel_override(call: ServiceCall) -> None:
+    data = resolve_service_device(call.hass, call.data)
+    if not isinstance(data, Co2ChihirosData):
+        raise HomeAssistantError(f"{data.device.name} is not a CO2 controller")
+    await data.device.cancel_temporary_override()
+
+
 def async_register_co2_service(hass: HomeAssistant) -> None:
-    """Register the service while a CO2 controller is configured."""
+    """Register the services while a CO2 controller is configured."""
     if not hass.services.has_service(DOMAIN, SERVICE_SET_CO2_SCHEDULE):
         hass.services.async_register(
             DOMAIN, SERVICE_SET_CO2_SCHEDULE, _async_set_co2_schedule, schema=SET_CO2_SCHEDULE_SCHEMA
         )
+    if not hass.services.has_service(DOMAIN, SERVICE_CO2_TEMPORARY_OVERRIDE):
+        hass.services.async_register(
+            DOMAIN, SERVICE_CO2_TEMPORARY_OVERRIDE, _async_co2_temporary_override, schema=SET_CO2_OVERRIDE_SCHEMA
+        )
+    if not hass.services.has_service(DOMAIN, SERVICE_CO2_CANCEL_OVERRIDE):
+        hass.services.async_register(
+            DOMAIN, SERVICE_CO2_CANCEL_OVERRIDE, _async_co2_cancel_override, schema=vol.Schema(DEVICE_SELECTOR_SCHEMA)
+        )
 
 
 def async_remove_co2_service(hass: HomeAssistant) -> None:
-    """Remove the service after the last CO2 controller is unloaded."""
-    if hass.services.has_service(DOMAIN, SERVICE_SET_CO2_SCHEDULE):
-        hass.services.async_remove(DOMAIN, SERVICE_SET_CO2_SCHEDULE)
+    """Remove the services after the last CO2 controller is unloaded."""
+    for service in (SERVICE_SET_CO2_SCHEDULE, SERVICE_CO2_TEMPORARY_OVERRIDE, SERVICE_CO2_CANCEL_OVERRIDE):
+        if hass.services.has_service(DOMAIN, service):
+            hass.services.async_remove(DOMAIN, service)
