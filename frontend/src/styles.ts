@@ -45,7 +45,7 @@ export const styles = css`
   :is(.grid2, .grid3, .slot, .dose-window):has(.field-error) { align-items: start; }
   input { caret-color: var(--primary-color); }
   ::selection { background: var(--selection); color: var(--primary-text-color); }
-  :is(button, input):focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  :is(button, input, summary):focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
   :is(button, input):disabled { opacity: .5; cursor: default; }
   .switch { flex: none; width: 46px; height: 44px; padding: 0; border: 0; background: none;
     display: grid; align-content: center; border-radius: 10px; }
@@ -106,6 +106,10 @@ export const styles = css`
   }
   .heater-saved { font-size: 14px; }
   .heater-saved p { margin: 4px 0; }
+  .heater-more-actions summary { cursor: pointer; min-block-size: 44px; align-content: center; }
+  .heater-more-actions .actions { margin-block-start: 4px; }
+  .day-owner { display: block; font-size: 12px; color: var(--secondary-text-color); }
+  .day-notice:empty { margin: 0; }
   .seg .opt { background: transparent; border-color: transparent; overflow-wrap: anywhere; }
   .opt.sel, .weekdays button[aria-pressed=true] { border-color: var(--primary-color); background: var(--selection); font-weight: 650; }
   .seg .opt.sel { background: var(--card-background-color); }

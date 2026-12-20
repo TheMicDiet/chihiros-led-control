@@ -33,7 +33,8 @@ export interface View {
   readonly minuteOfDay: number;
   readonly weekdayIndex: number;
   readonly lightEdit?: { readonly periods: readonly LightPeriod[]; readonly pending?: boolean; readonly error?: string };
-  stageLight(periods: readonly LightPeriod[], complete: boolean): void;
+  readonly lightDayNotice: string;
+  stageLight(periods: readonly LightPeriod[], complete: boolean, dayNotice?: string): void;
   readonly colors?: readonly string[];
   state(id: EntityId): EntityState | undefined;
   value(id: EntityId): string | null;
@@ -59,7 +60,7 @@ export interface View {
   switchButton(label: string, on: boolean, disabled: boolean, onClick: () => void): TemplateResult;
   timeline(segments: readonly Segment[], color: string): TemplateResult;
   toggle(id: EntityId, options?: ActionOptions): void;
-  open(channel?: number): void;
+  open(channel?: number, trigger?: string): void;
   numberValue(id: EntityId): number | null;
   stepNumber(id: EntityId, direction: number): void;
   previewNumber(id: EntityId, value: number): void;

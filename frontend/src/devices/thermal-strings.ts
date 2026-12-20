@@ -1,6 +1,7 @@
 export const thermalStrings = {
   en: {
     heaterSaveReplace: 'Save and enable Auto',
+    heaterMoreActions: 'More actions',
     heaterManualLabel: 'Manual',
     heaterAutoLabel: 'Auto',
     heaterMode: 'Mode',
@@ -30,7 +31,7 @@ export const thermalStrings = {
     co2Order: 'Start must be before end on the same day.',
     co2Conflict: (name: string) => `Conflicts with ${name}. Leave a gap of at least one minute.`,
     co2Discard: 'Discard changes', co2Resend: 'Resend schedule',
-    co2Dirty: 'Unsaved changes in Settings. Showing the saved schedule.',
+    co2Dirty: 'Unsaved changes in Settings. You can turn off saved periods here. Save or discard the draft before turning them on.',
     co2Stale: 'The saved schedule changed elsewhere. Discard these edits to load the latest periods.',
     co2Empty: 'Saving will remove all periods.',
     co2Clear: 'Clear all scheduled CO₂ delivery on the controller, including schedules from the app? This does not confirm the valve is closed.',
@@ -41,6 +42,7 @@ export const thermalStrings = {
   },
   hu: {
     heaterSaveReplace: 'Mentés és automatikus mód',
+    heaterMoreActions: 'További műveletek',
     heaterManualLabel: 'Kézi',
     heaterAutoLabel: 'Automatikus',
     heaterMode: 'Mód',
@@ -70,7 +72,7 @@ export const thermalStrings = {
     co2Order: 'A kezdés ugyanazon a napon előzze meg a befejezést.',
     co2Conflict: (name: string) => `Ütközés: ${name}. Hagyj legalább egy perc szünetet.`,
     co2Discard: 'Módosítások elvetése', co2Resend: 'Ütemezés újraküldése',
-    co2Dirty: 'Nem mentett módosítások a beállításokban. A mentett ütemezés látható.',
+    co2Dirty: 'Nem mentett módosítások a beállításokban. A mentett időszakokat itt kikapcsolhatod. Bekapcsolás előtt mentsd vagy vesd el a tervezetet.',
     co2Stale: 'Az ütemezés máshol megváltozott. Vesd el a módosításokat az új időszakok betöltéséhez.',
     co2Empty: 'Mentéskor minden időszak törlődik.',
     co2Clear: 'Törlöd a vezérlő összes CO₂-ütemezését, az alkalmazásból küldötteket is? Ez nem igazolja, hogy a szelep zárva van.',
@@ -81,6 +83,7 @@ export const thermalStrings = {
   },
   de: {
     heaterSaveReplace: 'Speichern und Auto wählen',
+    heaterMoreActions: 'Weitere Aktionen',
     heaterManualLabel: 'Manuell',
     heaterAutoLabel: 'Auto',
     heaterMode: 'Modus',
@@ -110,7 +113,7 @@ export const thermalStrings = {
     co2Order: 'Start muss am selben Tag vor dem Ende liegen.',
     co2Conflict: (name: string) => `Konflikt mit ${name}. Mindestens eine Minute Abstand lassen.`,
     co2Discard: 'Änderungen verwerfen', co2Resend: 'Zeitplan erneut senden',
-    co2Dirty: 'Ungespeicherte Änderungen unter Einstellungen. Angezeigt wird der gespeicherte Zeitplan.',
+    co2Dirty: 'Ungespeicherte Änderungen in den Einstellungen. Gespeicherte Zeiträume lassen sich hier ausschalten. Zum Einschalten den Entwurf speichern oder verwerfen.',
     co2Stale: 'Der Zeitplan wurde anderswo geändert. Änderungen verwerfen, um die aktuellen Zeiträume zu laden.',
     co2Empty: 'Beim Speichern werden alle Zeiträume entfernt.',
     co2Clear: 'Alle CO₂-Zeitpläne der Steuerung einschließlich Plänen aus der App löschen? Dies bestätigt nicht, dass das Ventil geschlossen ist.',

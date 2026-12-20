@@ -215,7 +215,7 @@ function channelView(view: View, ch: Channel, index: number): TemplateResult {
     ${schedule === 'off' && !written ? html`<p class="hint">${t.saveFirst}</p>` : nothing}
     ${draft && written ? html`<p class="warn">${t.unsavedDraft}</p>` : nothing}
     <div class="actions">${view.doseButton(e.dose, e.dose_volume, name, ch.channel)}
-      <button class="icon tune" aria-label=${t.settings(ch.channel)} title=${t.settings(ch.channel)}
+      <button class="icon tune" data-settings-trigger=${ch.channel} aria-label=${t.settings(ch.channel)} title=${t.settings(ch.channel)}
         @click=${() => view.open(ch.channel)}>${icon('tune')}</button></div>
     ${view.feedback(e.dose)}</article>`;
 }

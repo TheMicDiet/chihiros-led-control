@@ -110,8 +110,9 @@ mode command.
 
 Open **Settings** to edit the draft. Choose the start, end, ramp length and
 brightness of each channel. On lamps with weekday support, **Add period**
-lets you give different days different settings. Selecting a day moves it
-to that period. Leave a day unselected for no scheduled lighting that day.
+lets you give different days different settings. A number under a day shows
+which other period owns it. Selecting the day moves it to the period you're
+editing. Leave a day unassigned for no scheduled lighting that day.
 Other lamps use one period every day. **Use saved schedule** discards your
 edits and restores the last complete schedule to the editor without writing
 to the lamp.
@@ -148,8 +149,9 @@ mode is the last one Home Assistant selected, not a reading from the heater.
 Open **Settings** to compare the last schedule sent with your draft. Use
 **Add period** and the minus buttons to edit up to five non-overlapping
 periods. **Save and enable Auto** replaces the entire program. Overnight
-periods are allowed; a midnight end is sent as 23:59. Removing all periods
-clears the program and selects Auto after confirmation.
+periods are allowed; a midnight end is sent as 23:59. To clear the program,
+remove all draft periods, then choose **More actions → Clear schedule and
+select Auto** and confirm.
 
 Changing **Configured power** selects Manual. **Automatic power increase**
 lets the heater raise its wattage in either mode. It is not an on/off switch.
@@ -173,8 +175,10 @@ cannot cross midnight.
 
 **Save schedule** applies the full program (it asks for confirmation only
 when removing all periods). Until then, edits stay in this card, even when
-you go back to the overview. Reloading the page discards them. If another
-client changed the schedule, **Discard changes** loads the latest times.
+you go back to the overview. Turning off a saved period there also turns
+it off in the draft without applying any other edits. Save or discard the
+draft before turning periods back on. Reloading the page discards edits.
+If another client changed the schedule, **Discard changes** loads the latest times.
 
 Changing the enabled times replaces the controller's program, including
 any periods set in the vendor app. Editing only disabled periods does not

@@ -72,14 +72,19 @@ export function renderHeater(view: View, layout: HeaterLayout, settings: boolean
           ${view.field(t.end, end, 'time', { context })}
           ${view.field(withUnit(t.temp, temperature), temperature, 'number', { context })}</div>`;
       }) : html`<p class="hint">${t.noPeriods}</p>`}
-      ${next ? html`<div class="actions"><button ?disabled=${!next.available}
+      ${next ? html`<div class="actions"><button class=${empty ? 'primary' : nothing} ?disabled=${!next.available}
         @click=${() => {
           for (const slot of active) if (!view.openRows.has(slot.key)) view.setRow(slot.key, true);
           view.setRow(next.key, true);
         }}>${t.addPeriod}</button></div>` : nothing}
-      ${view.pressButton(empty ? t.clearHeater : t.heaterSaveReplace, p.heater_schedule_save, undefined, {
+      ${empty ? html`<details class="heater-more-actions">
+        <summary>${t.heaterMoreActions}</summary>
+        ${view.command(t.clearHeater, p.heater_schedule_save, 'button.press', {}, {
+          depends: activeIds, disabled: activeIds.some((id) => view.value(id) === null),
+          confirm: t.clearHeaterConfirm, success: t.heaterCleared,
+        })}
+      </details>` : view.pressButton(t.heaterSaveReplace, p.heater_schedule_save, undefined, {
         depends: activeIds, disabled: activeIds.some((id) => view.value(id) === null),
-        confirm: empty ? t.clearHeaterConfirm : undefined, success: empty ? t.heaterCleared : t.scheduleSaved,
       })}
       <div class="settings-section">
         <p class="hint">${t.immediateHint} ${t.heaterManualWarning}</p>

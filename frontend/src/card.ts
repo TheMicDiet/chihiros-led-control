@@ -71,6 +71,7 @@ class ChihirosCard extends LitElement implements View {
   private refreshTimer?: number;
   private tracked: readonly string[] = [];
   private settings = false;
+  private settingsTrigger = "device";
   private pumpChannel: number | null = null;
   private timeFormat?: Intl.DateTimeFormat;
   private weekdayFormat?: Intl.DateTimeFormat;
@@ -88,6 +89,7 @@ class ChihirosCard extends LitElement implements View {
   private co2?: Co2Editor;
   private readonly lightEdits = new Map<string, Edit<number[]> & { components?: number[] }>();
   lightEdit?: { periods: readonly LightPeriod[]; pending?: boolean; error?: string; ackTimer?: number };
+  lightDayNotice = "";
   private readonly selectEdits = new Map<string, SelectEdit>();
   private serviceQueue = Promise.resolve(true);
 
@@ -113,7 +115,9 @@ class ChihirosCard extends LitElement implements View {
       this.loading = undefined;
       this.tracked = [];
       this.settings = false;
+      this.settingsTrigger = "device";
       this.pumpChannel = null;
+      this.lightDayNotice = "";
       this.fieldFocus = undefined;
       this.fieldEdits.clear();
       this.openRows.clear();
@@ -319,17 +323,29 @@ class ChihirosCard extends LitElement implements View {
     return ids.some((id) => id && (this.errors.has(id) || this.rejectedWrites.has(id)));
   }
 
-  open(channel?: number): void {
+  open(channel?: number, trigger = channel === undefined ? "device" : String(channel)): void {
     this.settings = true;
+    this.settingsTrigger = trigger;
     this.pumpChannel = channel ?? null;
     this.requestUpdate();
+    void this.updateComplete.then(() => {
+      if (this.settings) this.renderRoot.querySelector<HTMLButtonElement>("[data-settings-back]")?.focus();
+    });
   }
 
   private back(): void {
+    const trigger = this.settingsTrigger;
     this.settings = false;
     this.pumpChannel = null;
+    this.lightDayNotice = "";
     this.openRows.clear();
     this.requestUpdate();
+    void this.updateComplete.then(() => {
+      if (this.settings) return;
+      const button = this.renderRoot.querySelector<HTMLButtonElement>(`[data-settings-trigger="${trigger}"]`)
+        ?? this.renderRoot.querySelector<HTMLButtonElement>('[data-settings-trigger="device"]');
+      button?.focus();
+    });
   }
 
   fmt(value: unknown, digits = 1): string {
@@ -353,7 +369,8 @@ class ChihirosCard extends LitElement implements View {
           : html`<p class="offline" role="status">${this.t.unavailable}</p>`}
       </div>
       ${this.layout?.kind === "pump" ? nothing : html`
-        <button class="icon tune" aria-label=${`${this.t.settingsOf} · ${this.heading}`} title=${this.t.settingsOf}
+        <button class="icon tune" data-settings-trigger="device"
+          aria-label=${`${this.t.settingsOf} · ${this.heading}`} title=${this.t.settingsOf}
           @click=${() => this.open()}>${icon("tune")}</button>`}
       ${control}
     </header>`;
@@ -361,7 +378,7 @@ class ChihirosCard extends LitElement implements View {
 
   settingsHead(heading = this.heading, sub = this.t.settingsOf): TemplateResult {
     return html`<header class="head">
-      <button class="icon" aria-label=${this.t.back} @click=${this.back}>${icon("back")}</button>
+      <button class="icon" data-settings-back aria-label=${this.t.back} @click=${this.back}>${icon("back")}</button>
       <div class="grow"><h2>${heading}</h2><p class="sub">${sub}</p></div>
     </header>`;
   }
@@ -636,9 +653,10 @@ class ChihirosCard extends LitElement implements View {
     this.run(id, `${id.split(".", 1)[0]}.${on ? "turn_off" : "turn_on"}`, {}, on ? { ...options, depends: [] } : options);
   }
 
-  stageLight(periods: readonly LightPeriod[], complete: boolean): void {
+  stageLight(periods: readonly LightPeriod[], complete: boolean, dayNotice = ""): void {
     const id = this.layout?.parts.light_schedule_apply;
     if (!id) return;
+    this.lightDayNotice = dayNotice;
     this.clearSaved();
     window.clearTimeout(this.lightEdit?.ackTimer);
     const edit: NonNullable<ChihirosCard["lightEdit"]> = { periods, pending: complete };

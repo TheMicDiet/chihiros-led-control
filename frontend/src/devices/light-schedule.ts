@@ -55,7 +55,7 @@ function preview(view: View, period: LightPeriod) {
     ${view.timeline(pieces.map((piece, i) => ({ ...piece, title: i === 0 ? text : undefined })), '#eab308')}</div>`;
 }
 
-export function storedLight(view: View, layout: LightLayout): TemplateResult {
+export function storedLight(view: View, layout: LightLayout, compact = false): TemplateResult {
   const { t } = view;
   const attrs = view.state(layout.parts.light_schedule_apply)?.attributes;
   const history = view.state(layout.parts.last_schedule_sent)?.attributes;
@@ -66,8 +66,8 @@ export function storedLight(view: View, layout: LightLayout): TemplateResult {
       : kind === 'partial' ? t.lightPartial : t.lightUnknown;
     return html`<p class="note">${note}</p>`;
   }
-  const today = DAYS[view.weekdayIndex];
-  const todayPeriod = periods.find((p) => daysOf(p).includes(today));
+  const today = compact ? undefined : DAYS[view.weekdayIndex];
+  const todayPeriod = today && periods.find((p) => daysOf(p).includes(today));
   return html`<section class="light-plan"><h3>${t.lightSaved}</h3>
     ${periods.map((p) => html`<div><strong>${daySummary(view, p)} · ${p.start}–${endOf(p)}</strong>
       <p class="hint">${levelSummary(view, levelsFor(layout, p))}</p>
@@ -94,20 +94,22 @@ function problem(view: View, p: LightPeriod): string | undefined {
   return undefined;
 }
 
-function stage(view: View, periods: readonly LightPeriod[]) {
-  view.stageLight(periods, periods.every(complete));
+function stage(view: View, periods: readonly LightPeriod[], notice?: string) {
+  view.stageLight(periods, periods.every(complete), notice);
 }
 
-function moveDay(view: View, periods: readonly LightPeriod[], index: number, day: string) {
-  const selected = daysOf(periods[index]).includes(day);
+function moveDay(view: View, periods: readonly LightPeriod[], index: number, day: string, name: string, owner: number) {
+  const selected = owner === index;
+  const { t } = view;
+  const notice = owner >= 0 && !selected ? t.lightDayMoved(name, t.period(owner + 1), t.period(index + 1)) : undefined;
   stage(view, periods.map((p, i) => {
     const current = daysOf(p);
     const days = DAYS.filter((d) => d === day ? i === index && !selected : current.includes(d));
     return { ...p, weekdays: days.length === 7 ? ['everyday'] : days };
-  }));
+  }), notice);
 }
 
-function periodEditor(view: View, layout: LightLayout, periods: readonly LightPeriod[], index: number) {
+function periodEditor(view: View, layout: LightLayout, periods: readonly LightPeriod[], index: number, owners: readonly number[]) {
   const { t } = view;
   const p = periods[index];
   const title = t.period(index + 1);
@@ -132,10 +134,18 @@ function periodEditor(view: View, layout: LightLayout, periods: readonly LightPe
         @click=${() => stage(view, periods.filter((_, i) => i !== index))}>${icon('minus')}</button>`
     : nothing;
   return html`<article>
-    ${layout.supports_weekdays ? html`<fieldset><div class="period-head"><legend>${title} · ${t.days}</legend>${remove}</div><div class="weekdays">
-      ${t.weekdays.map(([short, name], i) => html`<button aria-label=${`${title} · ${name}`}
-        aria-pressed=${daysOf(p).includes(DAYS[i])} @click=${() => moveDay(view, periods, index, DAYS[i])}>${short}</button>`)}
-    </div></fieldset>` : html`<div class="period-head"><strong>${t.lightDaily}</strong>${remove}</div>`}
+    ${layout.supports_weekdays ? html`<div class="period-head"><strong id=${`light-period-${index}`}>${title} · ${t.days}</strong>${remove}</div>
+      <div class="weekdays" role="group" aria-labelledby=${`light-period-${index}`}>
+        ${t.weekdays.map(([short, name], i) => {
+          const day = DAYS[i];
+          const owner = owners[i];
+          const elsewhere = owner >= 0 && owner !== index;
+          return html`<button aria-label=${`${title} · ${name}`} aria-pressed=${owner === index}
+            aria-description=${elsewhere ? t.lightDayOwner(t.period(owner + 1)) : nothing}
+            @click=${() => moveDay(view, periods, index, day, name, owner)}>${short}
+            ${elsewhere ? html`<span class="day-owner" aria-hidden="true">${view.fmt(owner + 1, 0)}</span>` : nothing}</button>`;
+        })}
+      </div>` : html`<div class="period-head"><strong>${t.lightDaily}</strong>${remove}</div>`}
     <div class="grid3">${timeField('start', t.start)}${timeField('end', t.end)}
       ${numberField(t.ramp, p.ramp_up_minutes, 255, (ramp_up_minutes) => change({ ramp_up_minutes }))}</div>
     <div class="scene-levels">${layout.scene_channels.map((key) =>
@@ -162,12 +172,14 @@ export function lightEditor(view: View, layout: LightLayout) {
     stage(view, [...periods, { ...periods[periods.length - 1], weekdays }]);
   };
   const invalid = periods.some((p) => problem(view, p));
+  const owners = layout.supports_weekdays ? DAYS.map((day) => periods.findIndex((p) => daysOf(p).includes(day))) : [];
   const needsConfirm = attrs?.saved_kind === 'curve'
     || view.state(layout.parts.light_temporary_light)?.state === 'on'
     || view.state(layout.parts.light_acclimatization)?.state === 'on';
   return html`<section class="settings-section"><div><h3>${t.scheduleDraft}</h3>
-    <p class="hint">${layout.supports_weekdays ? t.lightDays : t.lightDailyOnly}</p></div>
-    ${periods.map((_, i) => periodEditor(view, layout, periods, i))}
+    <p class="hint">${layout.supports_weekdays ? t.lightDays : t.lightDailyOnly}</p>
+    ${layout.supports_weekdays ? html`<p class="hint day-notice" role="status">${view.lightDayNotice}</p>` : nothing}</div>
+    ${periods.map((_, i) => periodEditor(view, layout, periods, i, owners))}
     ${layout.supports_weekdays && periods.length < 7 ? html`<div class="actions"><button
       ?disabled=${periods.some((p) => !p.weekdays.length)} @click=${add}>${t.addLightPeriod}</button></div>` : nothing}
     ${dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing}

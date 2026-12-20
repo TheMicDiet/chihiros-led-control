@@ -3388,7 +3388,7 @@ def test_pump_schedule_minimum_per_dose() -> None:
 
 
 def test_hacs_json_declares_minimum_home_assistant_version() -> None:
-    """HACS metadata prevents installing v1.0.0 on unsupported HA cores."""
+    """HACS metadata prevents installation on unsupported HA cores."""
     import json
     from pathlib import Path
 

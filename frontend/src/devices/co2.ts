@@ -79,7 +79,7 @@ export class Co2Editor {
     this.update();
   }
 
-  private async apply(view: View, expected: Periods, periods: Periods) {
+  private async apply(view: View, expected: Periods, periods: Periods, pausedRow?: number) {
     if (this.pending) return;
     if (!periods.length && expected.length && !window.confirm(view.t.co2Clear)) return;
     this.pending = true;
@@ -89,8 +89,17 @@ export class Co2Editor {
     this.error = await this.save(expected, periods);
     this.pending = false;
     if (!this.error) {
-      this.draft = undefined;
-      this.saved = periods;
+      const draft = this.draft;
+      if (pausedRow !== undefined && draft) {
+        // Incorporate our own pause without accepting unrelated changes to the saved program.
+        if (sameProgram(draft.expected, expected)) {
+          const edits = draft.periods.map((p) => p.row_id === pausedRow ? { ...p, enabled: false } : p);
+          this.draft = sameProgram(edits, periods) ? undefined : { expected: periods, periods: edits };
+        }
+      } else {
+        this.draft = undefined;
+        this.saved = periods;
+      }
     }
     this.update();
   }
@@ -146,11 +155,11 @@ export class Co2Editor {
       </div>`;
   }
 
-  private overview(view: View, periods: Periods) {
+  private overview(view: View, periods: readonly Required<Co2Period>[]) {
     const { t } = view;
-    if (!periods.length) return html`<div class="actions"><button @click=${() => {
+    if (!periods.length) return html`<div class="actions"><button data-settings-trigger="co2-add" @click=${() => {
       if (!this.draft) this.stage(periods, [{ start: '', end: '', enabled: false }]);
-      view.open();
+      view.open(undefined, 'co2-add');
     }}>${this.draft ? t.scheduleDraft : t.co2Add}</button></div>`;
     return html`${summary(view, periods)}
       <p class="hint">${t.co2Notice}</p>
@@ -161,7 +170,8 @@ export class Co2Editor {
         return html`<div class="switchrow">
           <div class="grow"><strong>${name} · ${p.start}–${p.end}</strong></div>
           ${view.switchButton(`${name} · ${t.co2Enabled}`, p.enabled,
-            this.pending || !!this.draft || !!conflict || periods.length > MAX_PERIODS, () => this.apply(view, periods, updated))}
+            this.pending || (!p.enabled && (!!this.draft || !!conflict)) || periods.length > MAX_PERIODS,
+            () => this.apply(view, periods, updated, p.enabled ? p.row_id : undefined))}
         </div>${conflict ? html`<p class="field-error">${conflict}</p>` : nothing}`;
       })}`;
   }

@@ -374,7 +374,7 @@ async function confirmCo2(page, button, accept = true) {
   return message;
 }
 
-test('invalid CO₂ drafts cannot change the active period or enable old values', async ({ page }) => {
+test('CO₂ can pause a saved period without applying or dropping an invalid draft', async ({ page }) => {
   const co2 = await card(page, 'Test co2');
   const parts = devices.co2.layout.parts;
   await service('switch', 'turn_on', { entity_id: parts.co2_schedule });
@@ -388,15 +388,24 @@ test('invalid CO₂ drafts cannot change the active period or enable old values'
     await expect(end).toHaveAttribute('aria-invalid', 'true');
     await expect(save).toBeDisabled();
   }
+  await end.fill('');
   await co2.getByRole('button', { name: 'Back' }).click();
   await expect(co2.getByText('Period 1 · 09:00–17:00')).toBeVisible();
-  await expect(co2.getByRole('switch', { name: /Period 1/ })).toBeDisabled();
+  const period = co2.getByRole('switch', { name: /Period 1/ });
+  await period.click();
+  await expect(period).toHaveAttribute('aria-checked', 'false');
+  await expect(period).toBeDisabled();
+  expect((await state(parts.co2_end)).state).toBe('17:00:00');
+
   await co2.getByRole('button', { name: 'Settings · Test co2' }).click();
   await expect(end).toHaveValue('');
-  await co2.getByRole('button', { name: 'Discard changes' }).click();
-  await expect(end).toHaveValue('17:00');
-  expect((await state(parts.co2_schedule)).state).toBe('on');
-  expect((await state(parts.co2_end)).state).toBe('17:00:00');
+  await expect(period).toHaveAttribute('aria-checked', 'false');
+  await end.fill('17:15');
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(co2.getByText('Schedule saved.')).toBeVisible();
+  expect((await state(parts.co2_end)).state).toBe('17:15:00');
+  expect((await state(parts.co2_schedule)).state).toBe('off');
 });
 
 test('rapid heater target edit is committed before switching to Auto', async ({ page }) => {
@@ -419,6 +428,10 @@ test('cancelling a heater schedule clear preserves Manual mode', async ({ page }
   await service('select', 'select_option', { entity_id: parts.heater_mode, option: 'manual' });
   await heater.getByRole('button', { name: 'Settings · Test heater' }).click();
   const clear = heater.getByRole('button', { name: 'Clear schedule and select Auto' });
+  await expect(heater.getByRole('button', { name: 'Add period' })).toBeEnabled();
+  await expect(clear).toBeHidden();
+  await heater.getByText('More actions', { exact: true }).press('Enter');
+  await expect(clear).toBeVisible();
   const dialogPromise = page.waitForEvent('dialog');
   const click = clear.click();
   const dialog = await dialogPromise;
@@ -479,6 +492,7 @@ test('heater Auto uses the last saved program, not the draft or automatic power 
   await expect.poll(async () => (await state(p.heater_scene_1_end)).state.slice(0, 5)).toBe('22:00');
   await heater.getByRole('button', { name: 'Remove period 2' }).click();
   await expect.poll(async () => (await state(p.heater_scene_2_end)).state.slice(0, 5)).toBe('08:00');
+  await heater.getByText('More actions', { exact: true }).click();
   page.once('dialog', (dialog) => dialog.accept());
   await heater.getByRole('button', { name: 'Clear schedule and select Auto' }).click();
   await expect(heater.getByText(/last cleared the schedule/)).toBeVisible();
@@ -551,7 +565,17 @@ async function lightField(lamp, name, value, period = 1) {
   await input.blur();
 }
 
-test('light editor rejects overnight drafts without leaving manual mode', async ({ page }) => {
+test('keyboard Settings focus returns to the selected pump channel', async ({ page }) => {
+  const pump = await card(page, 'Test pump');
+  const settings = pump.getByRole('button', { name: 'Pump 2 settings' });
+  const back = pump.getByRole('button', { name: 'Back', exact: true });
+  await settings.press('Enter');
+  await expect(back).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(settings).toBeFocused();
+});
+
+test('light editor rejects overnight drafts and keeps keyboard focus in the card', async ({ page }) => {
   const fan = await card(page, 'Test fan');
   const parts = devices.fan.layout.parts;
   const manual = fan.getByRole('button', { name: 'Manual', exact: true });
@@ -561,7 +585,10 @@ test('light editor rejects overnight drafts without leaving manual mode', async 
   await expect(schedule).toHaveAttribute('aria-pressed', 'false');
   await manual.click();
   await expect(manual).toHaveAttribute('aria-pressed', 'true');
-  await fan.getByRole('button', { name: 'Settings · Test fan' }).click();
+  const settings = fan.getByRole('button', { name: 'Settings · Test fan' });
+  const back = fan.getByRole('button', { name: 'Back', exact: true });
+  await settings.press('Enter');
+  await expect(back).toBeFocused();
   const replace = fan.getByRole('button', { name: 'Save and enable schedule' });
   await lightField(fan, 'Start', '10:00');
   await lightField(fan, 'End', '08:00');
@@ -570,6 +597,8 @@ test('light editor rejects overnight drafts without leaving manual mode', async 
   await expect(replace).toBeDisabled();
   await lightField(fan, 'End', '00:00');
   await expect(replace).toBeEnabled();
+  await back.press('Enter');
+  await expect(settings).toBeFocused();
   expect((await state(parts.auto_mode)).state).toBe('off');
 });
 
@@ -589,6 +618,7 @@ test('temporary light distinguishes manual settings from current output', async 
 });
 
 test('light schedule separates weekday RGBW levels, active schedule and later draft changes', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   const lamp = await card(page, 'Test fan');
   const p = devices.fan.layout.parts;
   const settings = lamp.getByRole('button', { name: 'Settings · Test fan' });
@@ -615,7 +645,10 @@ test('light schedule separates weekday RGBW levels, active schedule and later dr
   }
   await lamp.getByRole('button', { name: 'Add period' }).click();
   await expect(save).toBeDisabled();
-  await lamp.getByRole('button', { name: 'Period 2 · Saturday' }).click();
+  const saturday = lamp.getByRole('button', { name: 'Period 2 · Saturday' });
+  await expect(saturday).toHaveAccessibleDescription('Assigned to Period 1');
+  await saturday.click();
+  await expect(lamp.getByRole('status').filter({ hasText: 'Saturday moved from Period 1 to Period 2.' })).toBeVisible();
   await lamp.getByRole('button', { name: 'Period 2 · Sunday' }).click();
   await expect(lamp.getByRole('button', { name: 'Period 1 · Sunday' })).toHaveAttribute('aria-pressed', 'false');
   await lightField(lamp, 'End', '19:30', 2);
@@ -633,6 +666,14 @@ test('light schedule separates weekday RGBW levels, active schedule and later dr
   await expect(acclim).toHaveAttribute('aria-checked', 'false');
   await lightField(lamp, 'Blue (%)', 10, 2);
   await expect(lamp.getByText(/Draft differs/)).toBeVisible();
+  const savedLevels = lamp.getByText('Red 75% · Green 40% · Blue 90% · White 30%', { exact: true });
+  await expect(savedLevels).toBeVisible();
+  await expect(lamp.getByText(/Changes here apply immediately/)).toBeVisible();
+  const protection = lamp.getByRole('switch', { name: /Temperature protection/i });
+  const protectionBefore = (await state(p.temp_protect)).state;
+  await protection.click();
+  await expect.poll(async () => (await state(p.temp_protect)).state).toBe(protectionBefore === 'on' ? 'off' : 'on');
+  expect((await state(p.light_schedule_apply)).attributes.saved_periods).toEqual(saved);
   await back.click();
   await expect(lamp.getByText('Red 75% · Green 40% · Blue 90% · White 30%', { exact: true })).toBeVisible();
   await expect(lamp.getByRole('slider')).toHaveCount(0);
@@ -710,6 +751,14 @@ test('CO₂ confirms a complete draft, validates gaps and preserves concurrent e
   await service('time', 'set_value', { entity_id: p.co2_start, time: '07:45:00' });
   await expect(co2.getByText(/changed elsewhere/)).toBeVisible();
   await expect(save).toBeDisabled();
+  await back.click();
+  const savedSecond = co2.getByRole('switch', { name: /Period \d+ · Enabled/ }).nth(1);
+  await savedSecond.click();
+  await expect(savedSecond).toHaveAttribute('aria-checked', 'false');
+  await settings.click();
+  await expect(co2.getByText(/changed elsewhere/)).toBeVisible();
+  await expect(co2.getByLabel('Period 1 · Start')).toHaveValue('07:30');
+  await expect(save).toBeDisabled();
   await co2.getByRole('button', { name: 'Discard changes' }).click();
   await expect(co2.getByLabel('Period 1 · Start')).toHaveValue('07:45');
   await co2.getByLabel('Period 1 · Start').fill('07:15');
@@ -727,7 +776,12 @@ test('CO₂ confirms a complete draft, validates gaps and preserves concurrent e
   await expect(co2.getByText('Schedule saved.')).toBeVisible();
   await back.click();
   await expect(co2.getByText('No periods configured')).toBeVisible();
-  await add.click();
+  await add.press('Enter');
+  await expect(back).toBeFocused();
+  await page.keyboard.press('Enter');
+  const draft = co2.getByRole('button', { name: 'Schedule draft', exact: true });
+  await expect(draft).toBeFocused();
+  await draft.press('Enter');
   await co2.getByLabel('New period 1 · Start').fill('0000');
   await co2.getByLabel('New period 1 · End').fill('00:15');
   await co2.getByRole('switch', { name: /New period 1/ }).click();

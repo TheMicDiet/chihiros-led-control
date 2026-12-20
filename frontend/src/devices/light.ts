@@ -42,7 +42,7 @@ export function renderLight(view: View, layout: LightLayout, settings: boolean):
   if (settings) return html`
     ${view.settingsHead()}
     ${temporaryOn ? temporaryControl(view, layout) : nothing}
-    ${schedule?.saved_kind !== 'scene' ? storedLight(view, layout) : nothing}
+    ${storedLight(view, layout, true)}
     ${lightEditor(view, layout)}
     ${p.light_acclimatization && layout.scene_supported ? html`<section class="settings-section">
       ${view.switchControl(t.acclimatization, p.light_acclimatization,
@@ -130,7 +130,7 @@ function fanSettings(view: View, layout: LightLayout): TemplateResult | typeof n
     return unit ? `${label} (${unit})` : label;
   };
   return html`<section class="settings-section">
-    <h3>${t.fan}</h3><p class="hint">${t.fanAutoHint}</p>
+    <div><h3>${t.fan}</h3><p class="hint">${t.fanImmediate}</p><p class="hint">${t.fanAutoHint}</p></div>
     <div class="chips">${presets.map((preset) => {
       const current = state?.attributes.preset_mode === preset;
       return html`<button class="opt ${current ? 'sel' : ''}" aria-pressed=${current}
