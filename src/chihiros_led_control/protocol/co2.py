@@ -99,9 +99,13 @@ def create_linked_scene_command(
         raise ValueError("Weekdays mask must be between 1 and 127")
     shifted_start, shifted_end = shift_window_minutes(start, end, offset_minutes)
     # Exact midnight end encodes as 23:59 per CO2_CONTROL.md.
-    end_hour, end_minute = (23, 59) if (shifted_end.hour, shifted_end.minute) == (0, 0) else (
-        shifted_end.hour,
-        shifted_end.minute,
+    end_hour, end_minute = (
+        (23, 59)
+        if (shifted_end.hour, shifted_end.minute) == (0, 0)
+        else (
+            shifted_end.hour,
+            shifted_end.minute,
+        )
     )
     state = CO2_LINKED_STATE_CANCEL if cancel else CO2_LINKED_STATE_ON
     parameters = [shifted_start.hour, shifted_start.minute, end_hour, end_minute, weekdays, state]

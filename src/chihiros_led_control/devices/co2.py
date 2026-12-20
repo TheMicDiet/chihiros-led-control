@@ -88,9 +88,7 @@ class ChihirosCo2Controller(BaseChihirosDevice):
     async def query_status(self) -> None:
         """Do nothing: the controller has no status readback."""
 
-    async def set_temporary_override(
-        self, duration_minutes: int, *, on: bool, duration_seconds: int = 0
-    ) -> None:
+    async def set_temporary_override(self, duration_minutes: int, *, on: bool, duration_seconds: int = 0) -> None:
         """Start an APRO CO2 temporary override (1-180 min)."""
         frame = commands.create_temporary_override_command(
             self.get_next_msg_id(), duration_minutes, on=on, duration_seconds=duration_seconds

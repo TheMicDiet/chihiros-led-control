@@ -90,10 +90,7 @@ class ChihirosStandaloneFanEntity(_StandaloneFanBase, FanEntity, RestoreEntity):
     """Manual, auto-temperature, and timed schedule control for a standalone cooling fan."""
 
     _attr_supported_features = (
-        FanEntityFeature.SET_SPEED
-        | FanEntityFeature.TURN_ON
-        | FanEntityFeature.TURN_OFF
-        | FanEntityFeature.PRESET_MODE
+        FanEntityFeature.SET_SPEED | FanEntityFeature.TURN_ON | FanEntityFeature.TURN_OFF | FanEntityFeature.PRESET_MODE
     )
     _attr_preset_modes = FAN_PRESET_MODES
 
@@ -360,9 +357,7 @@ async def _async_set_fan_schedule(hass: HomeAssistant, call: ServiceCall) -> Non
         await data.device.clear_schedule()  # type: ignore[attr-defined]
     data.fan_schedule = saved
     data.fan_mode = FAN_PRESET_TIMED if saved else FAN_PRESET_MANUAL
-    await _fan_schedule_store(hass, data.coordinator.address).async_save(
-        {"periods": saved, "mode": data.fan_mode}
-    )
+    await _fan_schedule_store(hass, data.coordinator.address).async_save({"periods": saved, "mode": data.fan_mode})
     data.coordinator.async_update_listeners()
 
 

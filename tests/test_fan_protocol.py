@@ -87,8 +87,22 @@ def test_co2_apro_override_and_cancel_frames() -> None:
     """APRO temporary override and cancel frames match CO2_CONTROL.md."""
     on_frame = co2_proto.create_temporary_override_command((0, 6), 30, on=True)
     assert list(on_frame[:16]) == [
-        0xA5, 0x01, 0x0F, 0x00, 0x06, 0x14, 0x1E, 0x00, 0x64,
-        0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+        0xA5,
+        0x01,
+        0x0F,
+        0x00,
+        0x06,
+        0x14,
+        0x1E,
+        0x00,
+        0x64,
+        0xFF,
+        0xFF,
+        0xFF,
+        0xFF,
+        0xFF,
+        0xFF,
+        0xFF,
     ]
 
     cancel_frame = co2_proto.create_cancel_override_command((0, 7))

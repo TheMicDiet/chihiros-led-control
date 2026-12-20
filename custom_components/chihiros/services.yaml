@@ -904,7 +904,7 @@ co2_temporary_override:
           step: 1
           mode: box
     "on":
-      name: On
+      name: "On"
       description: True to force output on, false to force output off.
       required: true
       selector:

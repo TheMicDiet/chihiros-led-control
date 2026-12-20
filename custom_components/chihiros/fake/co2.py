@@ -45,9 +45,7 @@ class FakeCo2Device(FakeBaseDevice):
     async def query_status(self) -> None:
         """Do not publish status; the real controller has no readback."""
 
-    async def set_temporary_override(
-        self, duration_minutes: int, *, on: bool, duration_seconds: int = 0
-    ) -> None:
+    async def set_temporary_override(self, duration_minutes: int, *, on: bool, duration_seconds: int = 0) -> None:
         create_temporary_override_command((0, 0), duration_minutes, on=on, duration_seconds=duration_seconds)
         await asyncio.sleep(0)
 
