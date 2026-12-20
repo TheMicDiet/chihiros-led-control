@@ -102,11 +102,35 @@ test.beforeAll(async () => {
     fan: await addDevice('05'),
     generic: await addDevice('14', { pump_count: 2 }),
   };
-  await ws({ type: 'lovelace/resources/create', res_type: 'module', url: '/chihiros_static/chihiros-card.js' });
   await ws({ type: 'lovelace/dashboards/create', url_path: 'chihiros-cards', title: 'Chihiros', icon: 'mdi:fishbowl', show_in_sidebar: true, require_admin: false });
   await ws({ type: 'lovelace/config/save', url_path: 'chihiros-cards', config: { title: 'Chihiros', views: [{ title: 'Overview', path: 'overview', type: 'masonry', cards: Object.entries(devices).map(([name, device]) => ({ type: 'custom:chihiros-card', device: device.id, title: `Test ${name}` })) }] } });
 });
 test.beforeEach(async ({ page }) => { await login(page); });
+
+test('Chihiros appears once in the card picker with or without a legacy resource', async ({ page }) => {
+  async function expectCardPickerEntry() {
+    await page.getByRole('button', { name: 'Edit dashboard', exact: true }).click();
+    await page.getByRole('button', { name: 'Add card', exact: true }).click();
+    await page.getByRole('button', { name: 'Browse all cards', exact: true }).click();
+    const entry = page.locator('hui-card-picker').getByText('Chihiros', { exact: true });
+    await expect(entry).toHaveCount(1);
+    await expect(entry).toBeVisible();
+    await page.locator('hui-dialog-create-card').getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+  }
+
+  await expectCardPickerEntry();
+  const resource = await ws({
+    type: 'lovelace/resources/create', res_type: 'module', url: '/chihiros_static/chihiros-card.js',
+  });
+  try {
+    await page.reload();
+    await expect(page.locator('chihiros-card h2')).toHaveCount(Object.keys(devices).length);
+    await expectCardPickerEntry();
+  } finally {
+    await ws({ type: 'lovelace/resources/delete', resource_id: resource.id });
+  }
+});
 
 // Channel 2 is reserved for these journeys; clear every optional row so each
 // case starts independently of the schedule left by the preceding case.

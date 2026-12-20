@@ -9,32 +9,23 @@ Home Assistant. The doses, times and temperatures are examples, not recommendati
 
 ## Add the card
 
-The optional card comes with the [Chihiros integration](../README.md#home-assistant).
-No separate Marketplace download is needed. Add your device to the integration first.
+The [Chihiros integration](../README.md#home-assistant) registers the optional card
+automatically. No separate download or dashboard resource is needed.
 
-1. As an administrator, open **Settings → Dashboards → ⋮ → Resources**.
-   If **Resources** is hidden, enable **Advanced Mode** in your profile.
-2. Select **Add resource**. Enter `/chihiros_static/chihiros-card.js` and
-   choose **JavaScript module**. Register this resource **once**, even if
-   you have several devices.
-3. Reload the page. Edit your dashboard, select **Add card**, and search
-   for **Chihiros**.
-4. Select your device, optionally give the card a title, and save. Repeat
+1. Add your device to the integration and refresh the Home Assistant page.
+2. Edit your dashboard, select **Add card → By card**, and search for **Chihiros**.
+3. Select your device, optionally give the card a title, and save. Repeat
    this step to add another device.
+
+Existing cards and manually registered resources still work. You can remove
+the old `/chihiros_static/chihiros-card.js` resource entry after upgrading.
 
 ### YAML alternative
 
-```yaml
-lovelace:
-  resources:
-    - url: /chihiros_static/chihiros-card.js
-      type: module
-```
+Use `custom:chihiros-card` for all device types. Existing
+`custom:chihiros-pump-card` configurations still work.
 
-Existing `custom:chihiros-pump-card` configurations still work. For new
-cards, use `custom:chihiros-card` for all device types.
-
-After registering the resource, you can also add a manual card. Open
+To find the device ID, open
 **Settings → Devices & services → Devices**, select the device, and copy the
 ID after `/config/devices/device/` in its URL. Use that ID, not an entity ID
 or Bluetooth address.

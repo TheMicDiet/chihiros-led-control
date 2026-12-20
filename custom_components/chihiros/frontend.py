@@ -1,8 +1,8 @@
 """The Chihiros card, served with the integration.
 
-The card (``www/chihiros-card.js``) is available as an optional dashboard
-resource. It uses ``chihiros/device_entities`` to discover which entity
-plays each part, then uses those entities' own states and services.
+Home Assistant loads the bundled card when the frontend is enabled. The card
+uses ``chihiros/device_entities`` to discover which entity plays each part,
+then uses those entities' own states and services.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from typing import Any
 
 import voluptuous as vol
 from aiohttp import hdrs, web
-from homeassistant.components import websocket_api
+from homeassistant.components import frontend, websocket_api
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
@@ -81,11 +81,14 @@ class ChihirosCardAsset(HomeAssistantView):
         return web.FileResponse(CARD_DIR / CARD_FILE, headers={hdrs.CACHE_CONTROL: "no-cache"})
 
 
-async def async_register_card(hass: HomeAssistant) -> None:
-    """Serve the card without loading it into the frontend."""
+@callback
+def async_register_card(hass: HomeAssistant) -> None:
+    """Serve the card and register its module without editing dashboard resources."""
     websocket_api.async_register_command(hass, ws_device_entities)
     if hass.http is not None:
         hass.http.register_view(ChihirosCardAsset())
+        if frontend.DOMAIN in hass.config.components:
+            frontend.add_extra_js_url(hass, ChihirosCardAsset.url)
 
 
 def _device_data(hass: HomeAssistant, device_id: str) -> tuple[str, dr.DeviceEntry, Any] | None:

@@ -1,6 +1,9 @@
 {
   "domain": "chihiros",
   "name": "chihiros",
+  "after_dependencies": [
+    "frontend"
+  ],
   "bluetooth": [
     {
       "local_name": "DYSSD*",
