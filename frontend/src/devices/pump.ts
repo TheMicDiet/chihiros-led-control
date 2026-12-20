@@ -112,7 +112,11 @@ function editor(view: View, e: PumpEntities, layout: PumpLayout): TemplateResult
     ${fields}
     ${typeof plan === 'string' ? html`<p class=${incomplete ? 'hint' : 'field-error'} role="status">${plan}</p>` :
       plan ? preview(view, schedule, plan) : nothing}
-    ${view.pressButton(t.saveSchedule, e.schedule_save, e.schedule, { depends, disabled: !plan || typeof plan === 'string' })}`;
+    ${view.pressButton(t.saveSchedule, e.schedule_save, e.schedule, {
+      depends,
+      disabled: !plan || typeof plan === 'string',
+      confirm: view.value(e.schedule) === 'on' ? t.catchUpConfirm : undefined,
+    })}`;
 }
 
 function weekdays(view: View, id: EntityId, options: PumpLayout['day_options']): TemplateResult {
@@ -163,6 +167,11 @@ function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
         confirm: t.refillConfirm(view.value(e.liquid) || t.pump(ch.channel)),
         success: t.refillDone,
       })}
+      <div class="switchrow">
+        <div class="grow"><strong>${t.volumeAlert}</strong><span>${t.volumeAlertHint}</span></div>
+        ${view.switchButton(`${t.pump(ch.channel)} · ${t.volumeAlert}`, view.volumeAlertEnabled(e.schedule), false,
+          () => view.setVolumeAlertEnabled(e.schedule, !view.volumeAlertEnabled(e.schedule)))}
+      </div>
     </section>
     <section class="settings-section">
       <h3>${t.manualDosing}</h3>
@@ -185,6 +194,22 @@ function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
         <button ?disabled=${!view.available(e.dose)} @click=${() => view.run(e.dose, 'chihiros.set_dose_delay', { enabled: true })}>${t.doseDelayOn}</button>
         <button ?disabled=${!view.available(e.dose)} @click=${() => view.run(e.dose, 'chihiros.set_dose_delay', { enabled: false })}>${t.doseDelayOff}</button>
       </div>
+      ${!layout.legacy_pump ? html`
+        <div class="settings-section">
+          <strong>${t.channelColor}</strong>
+          <div class="chips" role="group" aria-label=${t.channelColor}>
+            ${COLORS.map((hex, index) => html`<button type="button" class="opt"
+              aria-label=${`${t.channelColor} ${index + 1}`}
+              title=${`${t.channelColor} ${index + 1}`}
+              style=${`width:32px;min-width:32px;height:32px;padding:0;border-radius:999px;background:${hex};border:2px solid var(--surface,#fff);box-shadow:0 0 0 1px rgba(0,0,0,0.18)`}
+              ?disabled=${!view.available(e.schedule)}
+              @click=${() => view.run(e.schedule, 'chihiros.set_dosing_channel_color', { channel: ch.channel, color: index },
+                { success: t.channelColorSaved })}></button>`)}
+          </div>
+          <p class="hint">${t.channelColorHint}</p>
+          ${view.feedback(e.schedule)}
+        </div>
+      ` : nothing}
       ${view.command(t.resetChannel, e.schedule, 'chihiros.reset_dosing_channel', { channel: ch.channel }, {
         confirm: t.resetChannelConfirm(ch.channel), confirmLabel: t.resetChannel, destructive: true,
         success: t.resetChannelDone,
@@ -207,9 +232,10 @@ function channelView(view: View, ch: Channel, index: number): TemplateResult {
   const share = pct !== null ? Math.max(0, Math.min(1, pct / 100))
     : size && remaining !== null && remUnit === sizeUnit ? Math.max(0, Math.min(1, remaining / size)) : null;
   const days = num(view.value(e.days_left));
+  const alertEnabled = view.volumeAlertEnabled(e.schedule);
   let level = t.noSize;
   if (share !== null && size !== null && remaining !== null) {
-    const lasts = days === null ? '' : ` · ${(share < LOW ? t.lastsLow : t.lasts)(Math.round(days))}`;
+    const lasts = days === null ? '' : ` · ${(alertEnabled && share < LOW ? t.lastsLow : t.lasts)(Math.round(days))}`;
     level = remUnit === sizeUnit
       ? `${view.fmt(remaining, 0)} / ${view.fmt(size, 0)} ${remUnit}${lasts}`
       : `${view.fmt(remaining, 1)} ${remUnit} / ${view.fmt(size, 1)} ${sizeUnit}${lasts}`;
@@ -219,7 +245,7 @@ function channelView(view: View, ch: Channel, index: number): TemplateResult {
   const attributes = view.state(e.schedule)?.attributes;
   const written = attributes?.schedule_type;
   const draft = attributes?.schedule_dirty;
-  const ring = share === null ? '#e8ebef' : share < LOW ? '#dc6803' : view.colors?.[index] || COLORS[index % COLORS.length];
+  const ring = share === null ? '#e8ebef' : alertEnabled && share < LOW ? '#dc6803' : view.colors?.[index] || COLORS[index % COLORS.length];
   const liquid = view.value(e.liquid);
   const name = liquid || t.pump(ch.channel);
   const status = on ? [t.scheduleOn, written && modeName(view, written)].filter(Boolean).join(' · ')
@@ -233,7 +259,7 @@ function channelView(view: View, ch: Channel, index: number): TemplateResult {
       <div class="info"><div><strong>${name}</strong>${liquid ? html`<small>${t.pump(ch.channel)}</small>` : nothing}</div>
         <span>${level}</span><span>${status}</span></div>
       ${view.switchButton(t.switchLabel(ch.channel), on, schedule === null || (!written && !on),
-        () => view.toggle(e.schedule))}</div>
+        () => view.toggle(e.schedule, on ? { confirm: t.deactivateClearConfirm } : undefined))}</div>
     ${view.feedback(e.schedule)}
     ${schedule === 'off' && !written ? html`<p class="hint">${t.saveFirst}</p>` : nothing}
     ${draft && written ? html`<p class="warn">${t.unsavedDraft}</p>` : nothing}

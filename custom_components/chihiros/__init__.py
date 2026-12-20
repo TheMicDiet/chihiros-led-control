@@ -51,6 +51,7 @@ from .models import (
 )
 from .runtime import Co2ChihirosClient, LedChihirosClient, is_device_kind, resolve_chihiros_runtime
 from .schedule_services import async_register_schedule_services, async_remove_schedule_services
+from .standalone_fan import async_register_fan_service, async_remove_fan_service
 from .stirrer import set_stirrer_pre_run_entities_enabled
 from .stirrer_services import async_register_stirrer_service, async_remove_stirrer_service
 from .vendor.chihiros_led_control.models import DeviceKind
@@ -248,6 +249,14 @@ def _async_update_services(hass: HomeAssistant) -> None:
     else:
         async_remove_stirrer_service(hass)
         async_remove_stirrer_link_services(hass)
+    _sync_fan_service(hass)
+
+
+def _sync_fan_service(hass: HomeAssistant) -> None:
+    if _has_fan_devices(hass):
+        async_register_fan_service(hass)
+    else:
+        async_remove_fan_service(hass)
 
 
 def _has_light_devices(hass: HomeAssistant) -> bool:
@@ -260,3 +269,7 @@ def _has_dosing_devices(hass: HomeAssistant) -> bool:
 
 def _has_stirrer_devices(hass: HomeAssistant) -> bool:
     return any(is_device_kind(data.device, DeviceKind.MAG_STIRRER) for data in hass.data.get(DOMAIN, {}).values())
+
+
+def _has_fan_devices(hass: HomeAssistant) -> bool:
+    return any(is_device_kind(data.device, DeviceKind.FAN) for data in hass.data.get(DOMAIN, {}).values())

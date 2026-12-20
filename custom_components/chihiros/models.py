@@ -97,3 +97,5 @@ class LedChihirosData(ChihirosData):
 @dataclass
 class FanChihirosData(ChihirosData):
     """Data held for a standalone cooling fan entry."""
+
+    fan_schedule: list[dict[str, Any]] = field(default_factory=list)

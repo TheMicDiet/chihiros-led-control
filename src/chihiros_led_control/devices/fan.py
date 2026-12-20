@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
 
@@ -50,9 +52,26 @@ class ChihirosFan(BaseChihirosDevice):
         cmd = commands.create_fan_alert_command(self.get_next_msg_id(), alert_temp_c)
         await self._send_command(cmd)
 
+    async def calibrate_temperature(self, measured_temp_c: float) -> None:
+        """Calibrate the fan probe to a reference temperature (°C)."""
+        cmd = commands.create_fan_calibrate_command(self.get_next_msg_id(), measured_temp_c)
+        await self._send_command(cmd)
+
     async def set_eco_mode(self, enabled: bool) -> None:
-        """Enable or disable echo mode."""
+        """Enable or disable eco mode."""
         cmd = commands.create_fan_eco_command(self.get_next_msg_id(), enabled=enabled)
+        await self._send_command(cmd)
+
+    async def set_schedule(self, periods: Sequence[commands.FanSchedulePeriod]) -> None:
+        """Replace timed fan speed schedules (clears existing scenes first)."""
+        await self.clear_schedule()
+        for period in periods:
+            cmd = commands.create_fan_schedule_command(self.get_next_msg_id(), period)
+            await self._send_command(cmd)
+
+    async def clear_schedule(self) -> None:
+        """Clear all timed fan speed schedules."""
+        cmd = commands.create_fan_reset_schedule_command(self.get_next_msg_id())
         await self._send_command(cmd)
 
 

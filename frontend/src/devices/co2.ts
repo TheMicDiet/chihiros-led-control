@@ -69,6 +69,8 @@ export class Co2Editor {
   private pending = false;
   private error?: string;
   private saved?: Periods;
+  private overrideMinutes = '30';
+  private overrideState?: { until: number; on: boolean };
 
   constructor(private readonly update: () => void, private readonly save: Save) {}
 
@@ -186,33 +188,53 @@ export class Co2Editor {
     return html`${head}
       ${!settings && this.draft ? html`<p class="warn">${t.co2Dirty}</p>` : nothing}
       ${settings ? this.editor(view, periods) : this.overview(view, periods)}
-      ${settings ? html`<section class="settings-section">
-        <div><h3>${t.co2Override}</h3><p class="hint">${t.co2OverrideHint}</p></div>
-        <label>${t.co2OverrideMinutes}
-          <input type="number" data-co2-override-min min="1" max="180" step="1" value="30">
-        </label>
-        <div class="actions">
-          <button ?disabled=${this.pending} @click=${(ev: Event) => {
-            const root = (ev.currentTarget as HTMLElement).closest('section')!;
-            const minutes = Math.max(1, Math.min(180, Number(root.querySelector<HTMLInputElement>('[data-co2-override-min]')?.value ?? 30)));
-            const firstId = Object.values(layout.parts).find(Boolean);
-            view.run(firstId, 'chihiros.co2_temporary_override', { minutes, on: true });
-          }}>${t.co2OverrideOn}</button>
-          <button ?disabled=${this.pending} @click=${(ev: Event) => {
-            const root = (ev.currentTarget as HTMLElement).closest('section')!;
-            const minutes = Math.max(1, Math.min(180, Number(root.querySelector<HTMLInputElement>('[data-co2-override-min]')?.value ?? 30)));
-            const firstId = Object.values(layout.parts).find(Boolean);
-            view.run(firstId, 'chihiros.co2_temporary_override', { minutes, on: false });
-          }}>${t.co2OverrideOff}</button>
-          <button ?disabled=${this.pending} @click=${() => {
-            const firstId = Object.values(layout.parts).find(Boolean);
-            view.run(firstId, 'chihiros.co2_cancel_override', {});
-          }}>${t.co2OverrideCancel}</button>
-        </div>
-      </section>` : nothing}
+      ${settings && layout.supports_override ? this.overrideSection(view, layout) : nothing}
       ${this.error ? html`<p class="warn" role="alert">${this.error}</p>` : nothing}
       ${this.pending || (settings && this.saved && this.saved.length === periods.length
         && this.saved.every((row, i) => row.start === periods[i].start && row.end === periods[i].end && row.enabled === periods[i].enabled))
         ? html`<p class="note" role="status">${this.pending ? t.updating : t.scheduleSaved}</p>` : nothing}`;
+  }
+
+  private overrideSection(view: View, layout: Co2Layout): TemplateResult | typeof nothing {
+    const { t } = view;
+    const targetId = Object.values(layout.parts).find(Boolean);
+    if (!targetId) return nothing;
+    const remaining = this.overrideState ? Math.max(0, Math.ceil((this.overrideState.until - Date.now()) / 60_000)) : 0;
+    const active = this.overrideState && remaining > 0 ? this.overrideState : undefined;
+    const parsed = Number(this.overrideMinutes);
+    const valid = this.overrideMinutes.trim() !== '' && Number.isInteger(parsed) && parsed >= 1 && parsed <= 180;
+    const startOverride = (on: boolean) => {
+      if (!valid) return;
+      this.overrideState = { until: Date.now() + parsed * 60_000, on };
+      view.run(targetId, 'chihiros.co2_temporary_override', { minutes: parsed, on }, {
+        success: t.co2OverrideStarted(parsed, on),
+      });
+      this.update();
+    };
+    const cancelOverride = () => {
+      this.overrideState = undefined;
+      view.run(targetId, 'chihiros.co2_cancel_override', {}, {
+        success: t.co2OverrideCancelled,
+      });
+      this.update();
+    };
+    return html`<section class="settings-section">
+      <div><h3>${t.co2Override}</h3><p class="hint">${t.co2OverrideHint}</p></div>
+      ${active ? html`<p class="note" role="status">${t.co2OverrideActive(remaining, active.on)}</p>` : nothing}
+      <label>${t.co2OverrideMinutes}
+        <input type="number" min="1" max="180" step="1" .value=${this.overrideMinutes}
+          aria-invalid=${valid ? 'false' : 'true'}
+          @input=${(ev: Event) => {
+            this.overrideMinutes = (ev.currentTarget as HTMLInputElement).value;
+            this.update();
+          }}>
+      </label>
+      <div class="actions">
+        <button ?disabled=${this.pending || !valid} @click=${() => startOverride(true)}>${t.co2OverrideOn}</button>
+        <button ?disabled=${this.pending || !valid} @click=${() => startOverride(false)}>${t.co2OverrideOff}</button>
+        <button ?disabled=${this.pending} @click=${cancelOverride}>${t.co2OverrideCancel}</button>
+      </div>
+      ${view.feedback(targetId)}
+    </section>`;
   }
 }

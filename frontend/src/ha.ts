@@ -30,6 +30,17 @@ export interface EntityState {
     readonly options?: readonly string[];
     readonly schedule_type?: string | null;
     readonly saved_schedule?: SavedSchedule | null;
+    readonly saved_stir_schedule?: {
+      readonly active: boolean;
+      readonly frequency: number;
+      readonly points: readonly { readonly start: string; readonly minutes: number }[];
+    } | null;
+    readonly saved_fan_schedule?: readonly {
+      readonly start: string;
+      readonly end: string;
+      readonly speed: number;
+      readonly weekdays: number;
+    }[];
     readonly saved_heater_schedule?: readonly { start: string; end: string; temperature_c: number }[] | null;
     readonly schedule_dirty?: boolean;
     readonly curve_dirty?: boolean;
@@ -50,6 +61,7 @@ export interface EntityState {
     readonly compensate?: boolean;
     readonly source?: string;
     readonly error?: string | null;
+    readonly alarms?: readonly string[];
     readonly deadline?: string | null;
     readonly percent?: number | null;
     readonly on_time?: string;
@@ -77,7 +89,7 @@ export interface Co2Period {
   readonly enabled: boolean;
 }
 
-export type ServiceData = Record<string, boolean | string | number | readonly number[] | readonly LightPeriod[] | readonly Co2Period[] | readonly { readonly start: string; readonly minutes: number }[] | LightCurve>;
+export type ServiceData = Record<string, boolean | string | number | readonly number[] | readonly LightPeriod[] | readonly Co2Period[] | readonly { readonly start: string; readonly minutes: number }[] | readonly { readonly start: string; readonly end: string; readonly speed: number; readonly weekdays: number }[] | LightCurve>;
 
 export interface HomeAssistant {
   readonly states: Readonly<Record<string, EntityState | undefined>>;
@@ -131,6 +143,8 @@ export type LightLayout = Layout<"light"> & {
   readonly min_fan_speed?: number;
 };
 export type HeaterLayout = Layout<"heater">;
-export type Co2Layout = Layout<"co2">;
+export type Co2Layout = Layout<"co2"> & {
+  readonly supports_override?: boolean;
+};
 export type FanLayout = Layout<"fan">;
 export type DeviceLayout = PumpLayout | StirrerLayout | LightLayout | HeaterLayout | Co2Layout | FanLayout | Layout<"other">;

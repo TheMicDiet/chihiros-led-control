@@ -940,3 +940,29 @@ co2_cancel_override:
       example: AA:BB:CC:DD:EE:FF
       selector:
         text:
+
+set_fan_schedule:
+  name: Set fan schedule
+  description: Replace or clear timed fan speed periods on a standalone cooling fan (DYFAN / DYNFAN). An empty periods list clears the schedule.
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros fan device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    entry_id:
+      name: Config entry ID
+      selector:
+        text:
+    address:
+      name: Bluetooth address
+      selector:
+        text:
+    periods:
+      name: Periods
+      description: List of {start, end, speed, weekdays} dicts. Pass [] to clear all schedules.
+      required: true
+      selector:
+        object:

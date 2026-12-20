@@ -43,6 +43,17 @@ def test_fan_validation_errors() -> None:
 
 
 @pytest.mark.unit
+def test_fan_schedule_and_reset_frames() -> None:
+    """Timed fan schedule reuses 0xA5/25 with speed in channel 1 and clears via 0x5A/5[0x28]."""
+    period = fan_proto.FanSchedulePeriod(datetime.time(8, 0), datetime.time(20, 30), speed=65, weekdays=0x7F)
+    frame = fan_proto.create_fan_schedule_command((0, 9), period)
+    assert list(frame[:14]) == [0xA5, 0x01, 0x13, 0x00, 0x09, 25, 8, 0, 20, 30, 0, 0x7F, 65, 0xFF]
+
+    reset = fan_proto.create_fan_reset_schedule_command((0, 10))
+    assert list(reset[:9]) == [0x5A, 0x01, 0x08, 0x00, 0x0A, 5, 0x28, 0xFF, 0xFF]
+
+
+@pytest.mark.unit
 def test_fan_temperature_notification_parser() -> None:
     """Standalone fan 0x5B/0x25 frames decode three live temperatures."""
     raw = bytes([0x5B, 0x01, 0x0B, 0x00, 0x01, 0x25, 0x09, 0xF6, 0x0A, 0x28, 0x01, 0x18, 0x00])

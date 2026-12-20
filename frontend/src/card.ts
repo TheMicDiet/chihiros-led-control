@@ -11,7 +11,7 @@ import type { DeviceLayout, EntityId, EntityState, HomeAssistant, LightPeriod, S
 import { messages } from "./strings";
 import { styles } from "./styles";
 import { hhmm, icon, num } from "./ui";
-import type { ActionOptions, FieldOptions, Segment, View } from "./ui";
+import type { ActionOptions, FanPeriodDraft, FieldOptions, Segment, StirScheduleDraft, View } from "./ui";
 
 interface CardConfig {
   readonly device?: string;
@@ -101,6 +101,10 @@ class ChihirosCard extends LitElement implements View {
   curveMinute = 480;
   curveTimeDraft?: string;
   curveTab?: boolean;
+  stirScheduleDraft: StirScheduleDraft = {
+    channel: 1, active: true, frequency: 127, points: [{ start: "08:00", minutes: "10" }],
+  };
+  fanScheduleDraft?: readonly FanPeriodDraft[];
   private confirmState?: { message: string; confirmLabel?: string; destructive?: boolean; resolve: (ok: boolean) => void };
   private readonly selectEdits = new Map<string, SelectEdit>();
   private serviceQueue = Promise.resolve(true);
@@ -134,6 +138,10 @@ class ChihirosCard extends LitElement implements View {
       this.curveMinute = 480;
       this.curveTimeDraft = undefined;
       this.curveTab = undefined;
+      this.stirScheduleDraft = {
+        channel: 1, active: true, frequency: 127, points: [{ start: "08:00", minutes: "10" }],
+      };
+      this.fanScheduleDraft = undefined;
       this.resolveConfirm(false);
       this.fieldFocus = undefined;
       this.fieldEdits.clear();
@@ -738,6 +746,35 @@ class ChihirosCard extends LitElement implements View {
 
   chooseCurveTab(curve: boolean): void {
     this.curveTab = curve;
+    this.requestUpdate();
+  }
+
+  setStirScheduleDraft(patch: Partial<StirScheduleDraft>): void {
+    this.stirScheduleDraft = { ...this.stirScheduleDraft, ...patch };
+    this.requestUpdate();
+  }
+
+  setFanScheduleDraft(periods?: readonly FanPeriodDraft[]): void {
+    this.fanScheduleDraft = periods;
+    this.requestUpdate();
+  }
+
+  volumeAlertEnabled(id: EntityId): boolean {
+    if (!id) return true;
+    try {
+      return window.localStorage.getItem(`chihiros:volume_alert:${id}`) !== "0";
+    } catch {
+      return true;
+    }
+  }
+
+  setVolumeAlertEnabled(id: EntityId, enabled: boolean): void {
+    if (!id) return;
+    try {
+      window.localStorage.setItem(`chihiros:volume_alert:${id}`, enabled ? "1" : "0");
+    } catch {
+      // Storage may be unavailable in restricted browser contexts.
+    }
     this.requestUpdate();
   }
 

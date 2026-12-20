@@ -6,11 +6,16 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 
 from ..vendor.chihiros_led_control.protocol.fan import (
+    FanSchedulePeriod,
     create_fan_alert_command,
+    create_fan_calibrate_command,
     create_fan_eco_command,
     create_fan_manual_speed_command,
+    create_fan_reset_schedule_command,
+    create_fan_schedule_command,
     create_fan_temperature_command,
 )
 from .base import FakeBaseDevice
@@ -25,7 +30,12 @@ class FakeFanDevice(FakeBaseDevice):
         self.low_temp_c = 25
         self.high_temp_c = 28
         self.alert_temp_c = 35
+        self.calibrated_temp_c: float | None = None
         self.eco_mode = False
+        self.schedule: list[FanSchedulePeriod] = []
+
+    async def query_status(self) -> None:
+        await asyncio.sleep(0)
 
     async def set_speed(self, speed: int, normal_mode_temp: int | None = None) -> None:
         temp = 255 if normal_mode_temp is None else normal_mode_temp
@@ -44,10 +54,28 @@ class FakeFanDevice(FakeBaseDevice):
         await asyncio.sleep(0)
         self.alert_temp_c = alert_temp_c
 
+    async def calibrate_temperature(self, measured_temp_c: float) -> None:
+        create_fan_calibrate_command((0, 0), measured_temp_c)
+        await asyncio.sleep(0)
+        self.calibrated_temp_c = measured_temp_c
+
     async def set_eco_mode(self, enabled: bool) -> None:
         create_fan_eco_command((0, 0), enabled=enabled)
         await asyncio.sleep(0)
         self.eco_mode = enabled
+
+    async def set_schedule(self, periods: Sequence[FanSchedulePeriod]) -> None:
+        create_fan_reset_schedule_command((0, 0))
+        validated = list(periods)
+        for period in validated:
+            create_fan_schedule_command((0, 0), period)
+        await asyncio.sleep(0)
+        self.schedule = validated
+
+    async def clear_schedule(self) -> None:
+        create_fan_reset_schedule_command((0, 0))
+        await asyncio.sleep(0)
+        self.schedule = []
 
 
 __all__ = ["FakeFanDevice"]

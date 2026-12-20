@@ -31,6 +31,25 @@ export interface ActionOptions {
   failure?: string;
 }
 
+export interface StirPointDraft {
+  readonly start: string;
+  readonly minutes: string;
+}
+
+export interface FanPeriodDraft {
+  readonly start: string;
+  readonly end: string;
+  readonly speed: string;
+  readonly weekdays: number;
+}
+
+export interface StirScheduleDraft {
+  readonly channel: number;
+  readonly active: boolean;
+  readonly frequency: number;
+  readonly points: readonly StirPointDraft[];
+}
+
 export interface View {
   readonly t: Messages;
   readonly heading: string;
@@ -41,6 +60,12 @@ export interface View {
   readonly curveMinute: number;
   readonly curveTimeDraft?: string;
   readonly curveTab?: boolean;
+  readonly stirScheduleDraft: StirScheduleDraft;
+  setStirScheduleDraft(patch: Partial<StirScheduleDraft>): void;
+  readonly fanScheduleDraft?: readonly FanPeriodDraft[];
+  setFanScheduleDraft(periods?: readonly FanPeriodDraft[]): void;
+  volumeAlertEnabled(id: EntityId): boolean;
+  setVolumeAlertEnabled(id: EntityId, enabled: boolean): void;
   chooseCurveMinute(minute: number): void;
   setCurveTimeDraft(draft?: string): void;
   chooseCurveTab(curve: boolean): void;

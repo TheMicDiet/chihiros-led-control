@@ -144,6 +144,17 @@ def _master_pump(hass: HomeAssistant, entry_id: str) -> str | None:
     return None
 
 
+def _device_options(data: Any, device: dr.DeviceEntry) -> dict[str, Any]:
+    """Return family-specific metadata included in the card layout response."""
+    kind = _kind(data)
+    if kind == "light":
+        return _light_options(data)
+    if kind == "co2":
+        raw_name = (device.name or "").upper()
+        return {"supports_override": raw_name.startswith(("DYAPRCO2", "DYPCO2"))}
+    return {}
+
+
 def device_entities(hass: HomeAssistant, device_id: str) -> dict[str, Any] | None:
     """Return a Chihiros device's kind, name and entities; ``None`` for no Chihiros device.
 
@@ -167,8 +178,7 @@ def device_entities(hass: HomeAssistant, device_id: str) -> dict[str, Any] | Non
         if entry.platform == DOMAIN and entry.domain == "light" and entry.disabled_by is None
     )
     result = {"kind": _kind(data), "name": device.name_by_user or device.name, "parts": parts, "lights": lights}
-    if result["kind"] == "light":
-        result.update(_light_options(data))
+    result.update(_device_options(data, device))
     if result["kind"] == "pump":
         result["legacy_pump"] = is_legacy_dosing_pump(data.device)
         result["day_options"] = _PUMP_DAY_OPTIONS_BY_MASK

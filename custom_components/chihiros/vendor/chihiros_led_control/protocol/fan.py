@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import datetime
 from dataclasses import dataclass
 
 from .frame import create_command_encoding
+from .led import create_add_auto_setting_command, create_reset_scene_settings_command
 
 FAN_MIN_SPEED = 0
 FAN_MAX_SPEED = 100
@@ -24,6 +26,17 @@ class FanTemperatureNotification:
     t2_c: float
     t3_c: float
     raw: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class FanSchedulePeriod:
+    """One timed fan speed period encoded with ``setLedNewScene`` (``0xA5, 25``)."""
+
+    start: datetime.time
+    end: datetime.time
+    speed: int
+    weekdays: int = 127
+    ramp_up_minutes: int = 0
 
 
 def _validate_speed(speed: int) -> None:
@@ -63,10 +76,35 @@ def create_fan_alert_command(msg_id: tuple[int, int], alert_temp_c: int) -> byte
     return create_command_encoding(0x5A, 40, msg_id, [alert_temp_c, 0])
 
 
+def create_fan_calibrate_command(msg_id: tuple[int, int], temp_c: float) -> bytearray:
+    """Encode fan temperature calibration (``0x5A, 47, [temp_int, temp_dec]``)."""
+    if not 0.0 <= temp_c <= FAN_MAX_TEMP_C:
+        raise ValueError(f"Calibration temperature must be between 0 and {FAN_MAX_TEMP_C} °C")
+    tenths = round(temp_c * 10)
+    return create_command_encoding(0x5A, 47, msg_id, [tenths // 10, tenths % 10])
+
+
 def create_fan_eco_command(msg_id: tuple[int, int], *, enabled: bool) -> bytearray:
     """Encode ``setFanEco`` (``0x5A, 5, [0x22|0x23, 255, 255]``)."""
     subcommand = FAN_ECO_ON_SUBCOMMAND if enabled else FAN_ECO_OFF_SUBCOMMAND
     return create_command_encoding(0x5A, 5, msg_id, [subcommand, 0xFF, 0xFF])
+
+
+def create_fan_schedule_command(msg_id: tuple[int, int], period: FanSchedulePeriod) -> bytearray:
+    """Encode one timed fan schedule period using ``0xA5, 25``."""
+    _validate_speed(period.speed)
+    if not 0 <= period.weekdays <= 127:
+        raise ValueError("Fan schedule weekdays bitmask must be between 0 and 127")
+    if not 0 <= period.ramp_up_minutes <= 255:
+        raise ValueError("Fan schedule ramp_up_minutes must be between 0 and 255")
+    return create_add_auto_setting_command(
+        msg_id, period.start, period.end, [period.speed], period.ramp_up_minutes, period.weekdays
+    )
+
+
+def create_fan_reset_schedule_command(msg_id: tuple[int, int]) -> bytearray:
+    """Clear timed fan schedules using ``0x5A, 5, [0x28, 255, 255]``."""
+    return create_reset_scene_settings_command(msg_id)
 
 
 def parse_notification(data: bytes | bytearray) -> FanTemperatureNotification | None:
@@ -86,10 +124,14 @@ __all__ = [
     "FAN_MAX_SPEED",
     "FAN_MAX_TEMP_C",
     "FAN_MIN_SPEED",
+    "FanSchedulePeriod",
     "FanTemperatureNotification",
     "create_fan_alert_command",
+    "create_fan_calibrate_command",
     "create_fan_eco_command",
     "create_fan_manual_speed_command",
+    "create_fan_reset_schedule_command",
+    "create_fan_schedule_command",
     "create_fan_temperature_command",
     "parse_notification",
 ]
