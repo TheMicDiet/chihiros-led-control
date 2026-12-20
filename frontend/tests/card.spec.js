@@ -973,22 +973,30 @@ test('CO₂ confirms a complete draft, validates gaps and preserves concurrent e
 test('standalone cooling fan uses Monday-MSB bitmask, fan calibration copy, and clears draft', async ({ page }) => {
   const fan = await card(page, 'Test coolingFan');
   const p = devices.coolingFan.layout.parts;
+  const calState = await state(p.fan_calibrate_temp);
+  const refTemp = calState.attributes.unit_of_measurement === '°F' ? '79' : '26.2';
   await fan.getByRole('button', { name: 'Settings · Test coolingFan' }).click();
-  await field(fan, p.fan_calibrate_temp).fill('26.2');
+  await field(fan, p.fan_calibrate_temp).fill(refTemp);
   await field(fan, p.fan_calibrate_temp).blur();
   await expect(fan.getByRole('dialog')).toContainText('cooling fan sensor');
   await confirmDialog(fan, false);
   for (const day of ['Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']) {
     await fan.getByRole('button', { name: day, exact: true }).click();
   }
-  await fan.getByRole('button', { name: 'Save timed schedule' }).click();
+  await fan.getByRole('button', { name: 'Save schedule' }).click();
   await expect.poll(async () => (await state(p.fan)).attributes.saved_fan_schedule?.[0]?.weekdays).toBe(64);
   await fan.getByRole('button', { name: 'Clear schedule' }).click();
   await expect.poll(async () => (await state(p.fan)).attributes.saved_fan_schedule?.length).toBe(0);
+  await expect(fan.getByRole('button', { name: 'Tuesday', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('APRO CO₂ override works even with zero periods configured', async ({ page }) => {
   const apro = await card(page, 'Test apro');
+  await apro.getByRole('button', { name: 'Override on' }).click();
+  await expect(apro.getByText(/Override active \(ON\)/)).toBeVisible();
+  await apro.getByRole('button', { name: 'Cancel' }).click();
+  await expect(apro.getByText('Temporary override cancelled.')).toBeVisible();
+
   await apro.getByRole('button', { name: 'Settings · Test apro' }).click();
   await apro.getByRole('button', { name: 'Remove Period 1' }).click();
   await expect(apro.getByText(/remove all periods/)).toBeVisible();
@@ -997,7 +1005,7 @@ test('APRO CO₂ override works even with zero periods configured', async ({ pag
   await apro.getByRole('button', { name: 'Back' }).click();
   await expect(apro.getByText('No periods configured')).toBeVisible();
   await apro.getByRole('button', { name: 'Override on' }).click();
-  await expect(apro.getByText(/Override active \(ON\)/)).toBeVisible();
+  await expect(apro.getByText('Temporary ON sent for 30 min.')).toBeVisible();
   await apro.getByRole('button', { name: 'Cancel' }).click();
   await expect(apro.getByText('Temporary override cancelled.')).toBeVisible();
 });
@@ -1012,6 +1020,7 @@ test('stirrer Channel 1 draft seeds from saved schedule and uses Monday-MSB bitm
     frequency: 64,
     points: [{ start: '09:15', minutes: 12 }],
   });
+  await expect(stirrer.getByText(/1 timer/)).toBeVisible();
   await stirrer.getByRole('button', { name: 'Settings · Test stirrer' }).click();
   await expect(stirrer.getByLabel('Start time')).toHaveValue('09:15');
   await expect(stirrer.getByLabel('Duration (min)')).toHaveValue('12');
@@ -1026,7 +1035,9 @@ test('dosing pump renders SVG progress ring and exposes volume alert and interru
   const ch1 = devices.pump.layout.channels[0].entities;
   await service('number', 'set_value', { entity_id: ch1.container_size, value: 100 });
   await service('number', 'set_value', { entity_id: ch1.container_remaining, value: 60 });
-  const isSvgCircle = await pump.locator('svg circle.fill').first().evaluate((el) => el.namespaceURI === 'http://www.w3.org/2000/svg');
+  const ringFill = pump.locator('svg circle.fill').first();
+  await expect(ringFill).toBeVisible();
+  const isSvgCircle = await ringFill.evaluate((el) => el.namespaceURI === 'http://www.w3.org/2000/svg');
   expect(isSvgCircle).toBe(true);
   await pump.getByRole('button', { name: 'Pump 1 settings' }).click();
   const alertSwitch = pump.getByRole('switch', { name: /Low-container alert/ });
