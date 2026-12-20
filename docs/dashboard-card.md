@@ -108,8 +108,9 @@ today's active period. Switching modes does not send draft changes.
 Neither mode is selected until Home Assistant has a record of a successful
 mode command.
 
-Open **Settings** to edit the draft. Choose the start, end, ramp length and
-brightness of each channel. On lamps with weekday support, **Add period**
+Open **Edit schedule → Lighting periods** to edit the period draft. Choose the
+start, end, ramp length and brightness of each channel. On lamps with weekday
+support, **Add period**
 lets you give different days different settings. A number under a day shows
 which other period owns it. Selecting the day moves it to the period you're
 editing. Leave a day unassigned for no scheduled lighting that day.
@@ -122,6 +123,17 @@ An end of `00:00` is sent as `23:59`; other overnight ranges aren't supported.
 **Save and enable schedule** replaces the entire program. It asks for
 confirmation when overwriting a custom curve or ending temporary light or
 acclimatization.
+
+Open **Edit schedule → Custom curve** to edit the curve. Tap or drag across the graph
+to pick a time, or enter it in the **Time** field. Adjusting a channel slider
+sets a point for that channel at that time. **Add point** fills in the other
+channels at the selected time; **Remove point** removes that time from all
+channels. **Save and enable curve** replaces the lamp's program and selects
+**Schedule**. **Use last sent curve** restores the draft without changing
+the lamp. Switch to **Lighting periods** to edit the separate period draft.
+
+**Settings** is separate from the schedule editor. It contains temporary
+light, acclimatization, and device-specific controls.
 
 **Temporary light** shows its brightness, remaining time and what it will
 restore. **Acclimatization** gradually increases the saved levels. It requires

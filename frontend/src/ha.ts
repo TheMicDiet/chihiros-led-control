@@ -14,6 +14,7 @@ export interface SavedSchedule {
 }
 
 export type LightLevels = Readonly<Record<string, number>>;
+export type LightCurve = Readonly<Record<string, readonly (readonly [number, number])[]>>;
 
 export interface LightPeriod {
   readonly start: string;
@@ -31,6 +32,12 @@ export interface EntityState {
     readonly saved_schedule?: SavedSchedule | null;
     readonly saved_heater_schedule?: readonly { start: string; end: string; temperature_c: number }[] | null;
     readonly schedule_dirty?: boolean;
+    readonly curve_dirty?: boolean;
+    readonly draft_point_count?: number;
+    readonly saved_point_count?: number | null;
+    readonly curve_time_step?: number;
+    readonly curve_channels?: Readonly<Record<string, number>>;
+    readonly draft_curve?: LightCurve;
     readonly draft_periods?: readonly LightPeriod[];
     readonly saved_periods?: readonly LightPeriod[] | null;
     readonly saved_kind?: "scene" | "curve" | "cleared" | "partial" | "unknown";
@@ -69,7 +76,7 @@ export interface Co2Period {
   readonly enabled: boolean;
 }
 
-export type ServiceData = Record<string, string | number | readonly number[] | readonly LightPeriod[] | readonly Co2Period[]>;
+export type ServiceData = Record<string, string | number | readonly number[] | readonly LightPeriod[] | readonly Co2Period[] | LightCurve>;
 
 export interface HomeAssistant {
   readonly states: Readonly<Record<string, EntityState | undefined>>;

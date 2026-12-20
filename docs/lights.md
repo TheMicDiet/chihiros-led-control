@@ -20,6 +20,26 @@ and lists the action and requested settings in its attributes. It stays
 readable offline and after restart. It does not show drafts, live mode,
 changes from My Chihiros, or whether the lamp still has the program.
 
+## Custom curves
+
+On the lamp card, open **Edit schedule → Custom curve**. Pick a time on the graph and
+adjust the channel sliders. The lines connect draft points; they are not lamp
+readback. You can also enter the time as `HH:MM` (`25:00` is 01:00 the next day).
+
+On the native Home Assistant device page, select a **Curve draft channel** and
+**Curve draft point**, or press **Add curve draft point**. Edit its minutes from
+midnight and brightness (0–100%), or press **Remove curve draft point**. Minutes
+range from 0 to 2880. SeaLed controllers use exact minutes; BleLed and NewBleLed
+controllers round to the nearest half hour.
+
+The card and native entities share one draft per lamp. You can edit it while
+the lamp is offline, without changing its scene draft or sending BLE commands.
+**Replace and enable light curve** sends the entire curve, requires at least
+one point, replaces the lamp's current program, and turns on **Schedule**.
+**Use last sent curve** restores the draft from Home Assistant's last confirmed
+curve when that curve is still the program on record. It does not read the
+lamp or import curves written by My Chihiros.
+
 ## Temporary light
 
 **Temporary light** sets all channels to the selected brightness for 1–120

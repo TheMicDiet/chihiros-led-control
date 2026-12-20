@@ -3,9 +3,11 @@ import { repeat } from 'lit/directives/repeat.js';
 import { live } from 'lit/directives/live.js';
 import type { EntityId, LightLayout } from '../ha';
 import type { View } from '../ui';
+import { lightCurveEditor } from './light-curve';
 import { lightEditor, storedLight } from './light-schedule';
 
-export function renderLight(view: View, layout: LightLayout, settings: boolean): TemplateResult {
+export function renderLight(view: View, layout: LightLayout, page: 'overview' | 'schedule' | 'settings'): TemplateResult {
+  if (page === 'schedule') return scheduleEditor(view, layout);
   const t = view.t;
   const p = layout.parts;
   const lights = layout.lights;
@@ -16,7 +18,9 @@ export function renderLight(view: View, layout: LightLayout, settings: boolean):
   const acclimOn = acclim?.state === 'on';
   const manual = !p.auto_mode || autoState === 'off';
   const schedule = view.state(p.light_schedule_apply)?.attributes;
-  const dirty = view.lightEdit || schedule?.schedule_dirty;
+  const curve = view.state(p.light_curve_apply)?.attributes;
+  const canEditSchedule = p.light_curve_channel || (layout.scene_supported && p.light_schedule_apply);
+  const dirty = view.lightEdit || schedule?.schedule_dirty || curve?.curve_dirty;
   const notice = dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing;
   const mode = !p.auto_mode || temporaryOn ? nothing : html`
     <div class="mode-picker" role="group" aria-label=${t.lightMode}><div class="chips">
@@ -39,11 +43,9 @@ export function renderLight(view: View, layout: LightLayout, settings: boolean):
         disabled: !acclim.attributes.can_start,
       })}` : nothing}`;
 
-  if (settings) return html`
+  if (page === 'settings') return html`
     ${view.settingsHead()}
     ${temporaryOn ? temporaryControl(view, layout) : nothing}
-    ${storedLight(view, layout, true)}
-    ${lightEditor(view, layout)}
     ${p.light_acclimatization && layout.scene_supported ? html`<section class="settings-section">
       ${view.switchControl(t.acclimatization, p.light_acclimatization,
         !acclimOn && !acclim?.attributes.can_start ? t.acclimRequirements : undefined, {
@@ -83,6 +85,8 @@ export function renderLight(view: View, layout: LightLayout, settings: boolean):
     ${view.head(subtitle, anyAvailable, powerKnown && manual && !temporaryOn
       ? view.switchButton(t.lamp, anyOn, !anyAvailable, () => view.lampPower(lights, anyOn)) : undefined)}
     ${mode}
+    ${canEditSchedule ? html`<div class="actions"><button data-settings-trigger="schedule"
+      @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button></div>` : nothing}
     ${temporaryOn ? nothing : manual
       ? repeat(lights, (id) => id, (id) => lightSliders(view, layout, id, anyOn))
       : autoState === 'on' ? storedLight(view, layout)
@@ -92,6 +96,43 @@ export function renderLight(view: View, layout: LightLayout, settings: boolean):
     ${programStatus}
     ${temporaryControl(view, layout)}
     ${fan ? view.switchControl(t.fan, fan, fanBits.join(' · '), fanState?.attributes.preset_mode === 'Auto' ? { confirm: t.fanOffAutoConfirm } : undefined) : nothing}`;
+}
+
+function scheduleEditor(view: View, layout: LightLayout): TemplateResult {
+  const { t } = view;
+  const hasCurve = !!layout.parts.light_curve_channel;
+  const hasPeriods = layout.scene_supported && !!layout.parts.light_schedule_apply;
+  const savedKind = view.state(layout.parts.light_curve_apply)?.attributes.saved_kind;
+  const showCurve = hasCurve && (!hasPeriods || (view.curveTab ?? savedKind === 'curve'));
+  const both = hasCurve && hasPeriods;
+  return html`
+    ${view.settingsHead(view.heading, t.editLightSchedule)}
+    ${both ? html`<div class="mode-picker"><div class="chips" role="tablist" aria-label=${t.lightScheduleType}
+      @keydown=${(event: KeyboardEvent) => {
+        const tabs = (event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('[role="tab"]');
+        const index = event.key === 'Home' ? 0 : event.key === 'End' ? 1
+          : event.key === 'ArrowLeft' || event.key === 'ArrowRight' ? Number(event.target === tabs[0]) : -1;
+        if (index < 0) return;
+        event.preventDefault();
+        view.chooseCurveTab(index === 1);
+        tabs[index].focus();
+      }}>
+      ${[false, true].map((curve) => {
+        const selected = showCurve === curve;
+        const id = curve ? 'curve' : 'periods';
+        return html`<button class="opt ${selected ? 'sel' : ''}" role="tab" id=${`${id}-tab`}
+          tabindex=${selected ? 0 : -1} aria-selected=${selected} aria-controls=${`${id}-panel`}
+          @click=${() => view.chooseCurveTab(curve)}>${curve ? t.customLightCurve : t.lightPeriods}</button>`;
+      })}
+    </div></div>` : nothing}
+    ${storedLight(view, layout, true)}
+    ${both ? html`
+      <div id="periods-panel" role="tabpanel" aria-labelledby="periods-tab" ?hidden=${showCurve}>
+        ${showCurve ? nothing : lightEditor(view, layout)}
+      </div>
+      <div id="curve-panel" role="tabpanel" aria-labelledby="curve-tab" ?hidden=${!showCurve}>
+        ${showCurve ? lightCurveEditor(view, layout) : nothing}
+      </div>` : showCurve ? lightCurveEditor(view, layout) : lightEditor(view, layout)}`;
 }
 
 function temporaryControl(view: View, layout: LightLayout) {

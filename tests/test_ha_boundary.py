@@ -278,6 +278,68 @@ async def test_white_light_scene_service_rejects_duplicate_weekdays_before_repla
     assert "period" not in ha.states.get(sent).attributes
 
 
+async def test_native_curve_controls_persist_draft_and_replace_only_on_apply(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """The native controls edit an offline draft shared across channels and reloads."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYRGBV-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    channel = _entity(ha, entry, "select", "light_curve_channel")
+    point = _entity(ha, entry, "select", "light_curve_point")
+    minute = _entity(ha, entry, "number", "light_curve_minutes")
+    level = _entity(ha, entry, "number", "light_curve_level")
+    add = _entity(ha, entry, "button", "light_curve_add")
+    remove = _entity(ha, entry, "button", "light_curve_remove")
+    restore = _entity(ha, entry, "button", "light_curve_restore")
+    apply = _entity(ha, entry, "button", "light_curve_apply")
+    sent = _entity(ha, entry, "sensor", "last_schedule_sent")
+    mode = _entity(ha, entry, "switch", "auto_mode")
+    ble.writes.clear()
+
+    with pytest.raises(HomeAssistantError, match="at least one"):
+        await _call(ha, "button", "press", entity_id=apply)
+    await _call(ha, "button", "press", entity_id=add)
+    await _call(ha, "number", "set_value", entity_id=minute, value=510)
+    await _call(ha, "number", "set_value", entity_id=level, value=75)
+    await _call(ha, "button", "press", entity_id=add)
+    await _call(ha, "button", "press", entity_id=remove)
+    await _call(ha, "select", "select_option", entity_id=channel, option="blue")
+    await _call(ha, "button", "press", entity_id=add)
+    await _call(ha, "number", "set_value", entity_id=minute, value=1500)
+    await _call(ha, "number", "set_value", entity_id=level, value=100)
+    assert not ble.writes
+    assert ha.states.is_state(mode, "unknown")
+
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    await _call(ha, "select", "select_option", entity_id=channel, option="blue")
+    assert ha.states.get(point).attributes["options"] == ["1 · 25:00 · 100%"]
+    assert ha.states.get(apply).attributes["curve_dirty"]
+    ble.writes.clear()
+    await _call(ha, "button", "press", entity_id=apply)
+    assert _payloads(ble, 6) == ["00 11 57", "02 32 c8"]
+    assert ha.states.get(sent).attributes["curve"] == {"0": [[510, 75]], "2": [[1500, 100]]}
+    assert ha.states.is_state(mode, "on")
+    assert not ha.states.get(apply).attributes["curve_dirty"]
+
+    ble.writes.clear()
+    await _call(ha, "button", "press", entity_id=remove)
+    assert ha.states.get(apply).attributes["draft_point_count"] == 1
+    await _call(ha, "button", "press", entity_id=restore)
+    assert ha.states.get(point).attributes["options"] == ["1 · 25:00 · 100%"]
+    assert not ha.states.get(apply).attributes["curve_dirty"]
+    assert not ble.writes
+
+    with pytest.raises(HomeAssistantError, match="level must be between 0 and 100"):
+        await _call(ha, DOMAIN, "update_light_curve_draft", entry_id=entry.entry_id, curve={"0": [[540, 101]]})
+    assert ha.states.get(point).attributes["options"] == ["1 · 25:00 · 100%"]
+    await _call(ha, DOMAIN, "update_light_curve_draft", entry_id=entry.entry_id, curve={})
+    assert ha.states.get(apply).attributes["draft_point_count"] == 0
+    assert ha.states.get(sent).attributes["curve"] == {"0": [[510, 75]], "2": [[1500, 100]]}
+    assert not ble.writes
+
+
 async def test_partial_curve_failure_is_reported_and_cleaned_up(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
     """Invalid data cannot touch the device; a partially written curve is cleared."""
     ble = ScriptedResponder()

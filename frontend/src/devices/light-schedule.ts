@@ -58,13 +58,15 @@ function preview(view: View, period: LightPeriod) {
 export function storedLight(view: View, layout: LightLayout, compact = false): TemplateResult {
   const { t } = view;
   const attrs = view.state(layout.parts.light_schedule_apply)?.attributes;
+  const curve = view.state(layout.parts.light_curve_apply)?.attributes;
   const history = view.state(layout.parts.last_schedule_sent)?.attributes;
-  const kind = attrs?.saved_kind ?? (history?.operation === 'set_auto_curve' ? 'curve' : 'unknown');
+  const kind = attrs?.saved_kind ?? curve?.saved_kind ?? (history?.operation === 'set_auto_curve' ? 'curve' : 'unknown');
   const periods = attrs?.saved_periods;
   if (kind !== 'scene' || !periods?.length) {
     const note = kind === 'curve' ? t.lightCurve : kind === 'cleared' ? t.lightCleared
       : kind === 'partial' ? t.lightPartial : t.lightUnknown;
-    return html`<p class="note">${note}</p>`;
+    return html`<p class="note">${note}${kind === 'curve' && curve?.saved_point_count != null
+      ? ` ${t.curvePointCount(view.fmt(curve.saved_point_count, 0), curve.saved_point_count)}` : nothing}</p>`;
   }
   const today = compact ? undefined : DAYS[view.weekdayIndex];
   const todayPeriod = today && periods.find((p) => daysOf(p).includes(today));

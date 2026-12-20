@@ -247,6 +247,12 @@
             "acclim_weeks": {
                 "name": "Weeks to full brightness"
             },
+            "curve_minutes": {
+                "name": "Curve point minutes from midnight"
+            },
+            "curve_level": {
+                "name": "Curve point brightness"
+            },
             "schedule_brightness": {
                 "name": "Schedule brightness"
             },
@@ -306,6 +312,18 @@
             "replace_light_schedule": {
                 "name": "Replace light schedule"
             },
+            "curve_add": {
+                "name": "Add curve draft point"
+            },
+            "curve_remove": {
+                "name": "Remove curve draft point"
+            },
+            "curve_restore": {
+                "name": "Use last sent curve"
+            },
+            "curve_apply": {
+                "name": "Replace and enable light curve"
+            },
             "heater_schedule_save": {
                 "name": "Save heater schedule"
             },
@@ -325,119 +343,20 @@
                 "name": "Pump {pump} container refilled"
             }
         },
-        "time": {
-            "schedule_on_time": {
-                "name": "Schedule on time"
-            },
-            "schedule_off_time": {
-                "name": "Schedule off time"
-            },
-            "co2_start": {
-                "name": "Start time"
-            },
-            "co2_end": {
-                "name": "End time"
-            },
-            "co2_start_row": {
-                "name": "Schedule {period}: start"
-            },
-            "co2_end_row": {
-                "name": "Schedule {period}: end"
-            },
-            "heater_scene_on": {
-                "name": "Schedule {scene}: on"
-            },
-            "heater_scene_off": {
-                "name": "Schedule {scene}: off"
-            },
-            "pump_timer_time": {
-                "name": "Pump {pump} d) time {slot}"
-            },
-            "pump_window_start": {
-                "name": "Pump {pump} d) window {window} start"
-            },
-            "pump_window_end": {
-                "name": "Pump {pump} d) window {window} end"
-            },
-            "pump_dose_time": {
-                "name": "Pump {pump} d) dose time"
-            }
-        },
-        "sensor": {
-            "firmware_version": {
-                "name": "Firmware version"
-            },
-            "schedule": {
-                "name": "Reported schedule"
-            },
-            "last_schedule_sent": {
-                "name": "Last sent by HA"
-            },
-            "last_notification": {
-                "name": "Last notification"
-            },
-            "fan_speed": {
-                "name": "Fan speed"
-            },
-            "fan_temperature": {
-                "name": "Temperature"
-            },
-            "heater_alarms": {
-                "name": "Alarms"
-            },
-            "heater_current_temperature": {
-                "name": "Water temperature"
-            },
-            "heater_measured_power": {
-                "name": "Measured power"
-            },
-            "heater_configured_power": {
-                "name": "Configured power"
-            },
-            "heater_runtime": {
-                "name": "Heating runtime"
-            },
-            "pump_container_lasts": {
-                "name": "Pump {pump} container lasts"
-            },
-            "pump_dosed_today": {
-                "name": "Pump {pump} dosed today"
-            },
-            "pump_total": {
-                "name": "Pump {pump} dosed in total"
-            },
-            "pump_estimated_total": {
-                "name": "Pump {pump} estimated dose total"
-            },
-            "pump_schedule_mode": {
-                "name": "Pump {pump} schedule mode",
+        "select": {
+            "curve_channel": {
+                "name": "Curve draft channel",
                 "state": {
-                    "single": "Single",
-                    "auto": "Auto",
-                    "timer": "Timer",
-                    "free": "Free",
-                    "inactive": "Inactive"
+                    "white": "White",
+                    "red": "Red",
+                    "green": "Green",
+                    "blue": "Blue",
+                    "warm": "Warm white"
                 }
             },
-            "pump_ha_doses_today": {
-                "name": "Pump {pump} HA manual doses today"
+            "curve_point": {
+                "name": "Curve draft point"
             },
-            "pump_ha_dose_total": {
-                "name": "Pump {pump} HA manual dose total"
-            },
-            "pump_ha_dose_cycles": {
-                "name": "Pump {pump} HA manual dose cycles"
-            },
-            "pump_last_calibration": {
-                "name": "Pump {pump} last calibration"
-            }
-        },
-        "fan": {
-            "fan": {
-                "name": "Fan"
-            }
-        },
-        "select": {
             "heater_temperature_unit": {
                 "name": "Temperature unit"
             },
@@ -588,6 +507,118 @@
                     "monday_wednesday_thursday_friday_saturday_sunday": "Mon, Wed, Thu, Fri, Sat, Sun",
                     "tuesday_wednesday_thursday_friday_saturday_sunday": "Tue, Wed, Thu, Fri, Sat, Sun"
                 }
+            }
+        },
+        "time": {
+            "schedule_on_time": {
+                "name": "Schedule on time"
+            },
+            "schedule_off_time": {
+                "name": "Schedule off time"
+            },
+            "co2_start": {
+                "name": "Start time"
+            },
+            "co2_end": {
+                "name": "End time"
+            },
+            "co2_start_row": {
+                "name": "Schedule {period}: start"
+            },
+            "co2_end_row": {
+                "name": "Schedule {period}: end"
+            },
+            "heater_scene_on": {
+                "name": "Schedule {scene}: on"
+            },
+            "heater_scene_off": {
+                "name": "Schedule {scene}: off"
+            },
+            "pump_timer_time": {
+                "name": "Pump {pump} d) time {slot}"
+            },
+            "pump_window_start": {
+                "name": "Pump {pump} d) window {window} start"
+            },
+            "pump_window_end": {
+                "name": "Pump {pump} d) window {window} end"
+            },
+            "pump_dose_time": {
+                "name": "Pump {pump} d) dose time"
+            }
+        },
+        "sensor": {
+            "firmware_version": {
+                "name": "Firmware version"
+            },
+            "schedule": {
+                "name": "Reported schedule"
+            },
+            "last_schedule_sent": {
+                "name": "Last sent by HA"
+            },
+            "last_notification": {
+                "name": "Last notification"
+            },
+            "fan_speed": {
+                "name": "Fan speed"
+            },
+            "fan_temperature": {
+                "name": "Temperature"
+            },
+            "heater_alarms": {
+                "name": "Alarms"
+            },
+            "heater_current_temperature": {
+                "name": "Water temperature"
+            },
+            "heater_measured_power": {
+                "name": "Measured power"
+            },
+            "heater_configured_power": {
+                "name": "Configured power"
+            },
+            "heater_runtime": {
+                "name": "Heating runtime"
+            },
+            "pump_container_lasts": {
+                "name": "Pump {pump} container lasts"
+            },
+            "pump_dosed_today": {
+                "name": "Pump {pump} dosed today"
+            },
+            "pump_total": {
+                "name": "Pump {pump} dosed in total"
+            },
+            "pump_estimated_total": {
+                "name": "Pump {pump} estimated dose total"
+            },
+            "pump_schedule_mode": {
+                "name": "Pump {pump} schedule mode",
+                "state": {
+                    "single": "Single",
+                    "auto": "Auto",
+                    "timer": "Timer",
+                    "free": "Free",
+                    "inactive": "Inactive"
+                }
+            },
+            "pump_ha_doses_today": {
+                "name": "Pump {pump} HA manual doses today"
+            },
+            "pump_ha_dose_total": {
+                "name": "Pump {pump} HA manual dose total"
+            },
+            "pump_ha_dose_cycles": {
+                "name": "Pump {pump} HA manual dose cycles"
+            },
+            "pump_last_calibration": {
+                "name": "Pump {pump} last calibration"
+            }
+        },
+        "fan": {
+            "fan": {
+                "name": "Fan"
             }
         },
         "text": {

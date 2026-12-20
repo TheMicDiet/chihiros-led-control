@@ -36,6 +36,11 @@ export interface View {
   readonly weekdayIndex: number;
   readonly lightEdit?: { readonly periods: readonly LightPeriod[]; readonly pending?: boolean; readonly error?: string };
   readonly lightDayNotice: string;
+  readonly curveMinute: number;
+  readonly curveTab?: boolean;
+  chooseCurveMinute(minute: number): void;
+  chooseCurveTab(curve: boolean): void;
+  actionState(id: EntityId): 'pending' | 'failed' | undefined;
   stageLight(periods: readonly LightPeriod[], complete: boolean, dayNotice?: string): void;
   readonly colors?: readonly string[];
   state(id: EntityId): EntityState | undefined;

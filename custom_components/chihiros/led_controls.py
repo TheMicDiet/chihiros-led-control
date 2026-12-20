@@ -67,6 +67,9 @@ class LightScheduleStore:
         self.auto_controller: LedControllerMode | None = None
         self.managed_periods: list[dict[str, Any]] | None = None
         self.draft_periods: list[dict[str, Any]] = []
+        self.draft_curve: dict[str, list[list[int]]] | None = None
+        self.curve_channel: str | None = None
+        self.curve_point = 0
         self.saved_kind = "unknown"
         self._dirty = False
         self._store = light_schedule_store(hass, address)
@@ -105,6 +108,7 @@ class LightScheduleStore:
             self.last_sent = LightScheduleWrite(sent_at, last_sent["attributes"])
         if "saved_kind" not in saved:
             self.saved_kind = self._legacy_kind()
+        self.draft_curve = saved.get("draft_curve", self.saved_curve)
 
     def _legacy_kind(self) -> str:
         """Migrate only authoritative records, never infer a program from the draft."""
@@ -114,6 +118,18 @@ class LightScheduleStore:
             if self.last_sent.attributes["operation"] == "set_auto_curve":
                 return "curve"
         return "unknown"
+
+    @property
+    def saved_curve(self) -> dict[str, list[list[int]]] | None:
+        """Return the last confirmed HA curve, never stale history or device readback."""
+        if self.saved_kind == "curve" and self.last_sent is not None:
+            return self.last_sent.attributes.get("curve")
+        return None
+
+    @property
+    def curve(self) -> dict[str, list[list[int]]]:
+        """Get the offline draft, independent of subsequent device writes."""
+        return self.draft_curve or {}
 
     @callback
     def supersede(self, data: LedChihirosData, levels: dict[str, int] | None = None) -> None:
@@ -150,6 +166,7 @@ class LightScheduleStore:
             auto_controller=self.auto_controller,
             managed_periods=self.managed_periods,
             draft_periods=self.draft_periods,
+            draft_curve=self.draft_curve,
             saved_kind=self.saved_kind,
         )
         if (last_sent := self.last_sent) is not None:

@@ -382,6 +382,31 @@ set_auto_curve:
       selector:
         object:
 
+update_light_curve_draft:
+  name: Update light curve draft
+  description: Stage custom curve points in Home Assistant without programming the lamp. Use YAML mode.
+  fields:
+    device_id:
+      name: Device
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    entry_id:
+      name: Config entry ID
+      selector:
+        text:
+    address:
+      name: Bluetooth address
+      selector:
+        text:
+    curve:
+      name: Curve
+      description: Channel ID to lists of [minutes from midnight, brightness percent] pairs. An empty mapping clears the draft.
+      required: true
+      selector:
+        object:
+
 set_stir_schedule:
   name: Set stir schedule
   description: >

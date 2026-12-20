@@ -97,6 +97,8 @@ class ChihirosCard extends LitElement implements View {
   private readonly lightEdits = new Map<string, Edit<number[]> & { components?: number[] }>();
   lightEdit?: { periods: readonly LightPeriod[]; pending?: boolean; error?: string; ackTimer?: number };
   lightDayNotice = "";
+  curveMinute = 480;
+  curveTab?: boolean;
   private readonly selectEdits = new Map<string, SelectEdit>();
   private serviceQueue = Promise.resolve(true);
 
@@ -125,6 +127,8 @@ class ChihirosCard extends LitElement implements View {
       this.settingsTrigger = "device";
       this.pumpChannel = null;
       this.lightDayNotice = "";
+      this.curveMinute = 480;
+      this.curveTab = undefined;
       this.fieldFocus = undefined;
       this.fieldEdits.clear();
       this.openRows.clear();
@@ -285,7 +289,8 @@ class ChihirosCard extends LitElement implements View {
     switch (layout.kind) {
       case "pump": return renderPump(this, layout, this.pumpChannel);
       case "heater": return renderHeater(this, layout, this.settings);
-      case "light": return renderLight(this, layout, this.settings);
+      case "light": return renderLight(this, layout, !this.settings ? "overview"
+        : this.settingsTrigger === "schedule" ? "schedule" : "settings");
       case "co2":
         this.co2 ??= new Co2Editor(() => this.requestUpdate(), async (expected, periods) => {
           const status: ActionStatus = { pending: true };
@@ -336,6 +341,7 @@ class ChihirosCard extends LitElement implements View {
     this.settings = true;
     this.settingsTrigger = trigger;
     this.pumpChannel = channel ?? null;
+    if (trigger === "schedule") this.curveTab = undefined;
     this.requestUpdate();
     void this.updateComplete.then(() => {
       if (this.settings) this.renderRoot.querySelector<HTMLButtonElement>("[data-settings-back]")?.focus();
@@ -661,6 +667,22 @@ class ChihirosCard extends LitElement implements View {
     this.clearSaved();
     const on = this.value(id) === "on";
     this.run(id, `${id.split(".", 1)[0]}.${on ? "turn_off" : "turn_on"}`, {}, on ? { ...options, depends: [] } : options);
+  }
+
+  chooseCurveMinute(minute: number): void {
+    if (minute === this.curveMinute) return;
+    this.curveMinute = minute;
+    this.requestUpdate();
+  }
+
+  chooseCurveTab(curve: boolean): void {
+    this.curveTab = curve;
+    this.requestUpdate();
+  }
+
+  actionState(id: EntityId): "pending" | "failed" | undefined {
+    const action = id ? this.actions.get(id) : undefined;
+    return action?.pending ? "pending" : action?.failed ? "failed" : undefined;
   }
 
   stageLight(periods: readonly LightPeriod[], complete: boolean, dayNotice = ""): void {

@@ -117,6 +117,12 @@
             "acclim_weeks": {
                 "name": "Hetek a teljes fényerőig"
             },
+            "curve_minutes": {
+                "name": "Görbepont: éjfél óta eltelt perc"
+            },
+            "curve_level": {
+                "name": "Görbepont fényereje"
+            },
             "schedule_brightness": {
                 "name": "Ütemezés: fényerő"
             },
@@ -176,6 +182,18 @@
             "replace_light_schedule": {
                 "name": "Világítás átütemezése"
             },
+            "curve_add": {
+                "name": "Görbepont hozzáadása"
+            },
+            "curve_remove": {
+                "name": "Görbepont eltávolítása"
+            },
+            "curve_restore": {
+                "name": "Az utoljára küldött görbe használata"
+            },
+            "curve_apply": {
+                "name": "Fénygörbe cseréje és bekapcsolása"
+            },
             "heater_schedule_save": {
                 "name": "Fűtési ütemezés mentése"
             },
@@ -195,119 +213,20 @@
                 "name": "{pump}. pumpa: feltöltöttem"
             }
         },
-        "time": {
-            "schedule_on_time": {
-                "name": "Ütemezés: bekapcsolás"
-            },
-            "schedule_off_time": {
-                "name": "Ütemezés: kikapcsolás"
-            },
-            "co2_start": {
-                "name": "Kezdés"
-            },
-            "co2_end": {
-                "name": "Befejezés"
-            },
-            "co2_start_row": {
-                "name": "Ütemezés {period}: kezdés"
-            },
-            "co2_end_row": {
-                "name": "Ütemezés {period}: befejezés"
-            },
-            "heater_scene_on": {
-                "name": "Ütemezés {scene}: bekapcsolás"
-            },
-            "heater_scene_off": {
-                "name": "Ütemezés {scene}: kikapcsolás"
-            },
-            "pump_timer_time": {
-                "name": "{pump}. pumpa: d) időpont {slot}"
-            },
-            "pump_window_start": {
-                "name": "{pump}. pumpa: d) ablak {window} kezdete"
-            },
-            "pump_window_end": {
-                "name": "{pump}. pumpa: d) ablak {window} vége"
-            },
-            "pump_dose_time": {
-                "name": "{pump}. pumpa: d) adagolás ideje"
-            }
-        },
-        "sensor": {
-            "firmware_version": {
-                "name": "Firmware verzió"
-            },
-            "schedule": {
-                "name": "Jelentett ütemezés"
-            },
-            "last_schedule_sent": {
-                "name": "A HA utolsó ütemezési írása"
-            },
-            "last_notification": {
-                "name": "Utolsó üzenet"
-            },
-            "fan_speed": {
-                "name": "Ventilátor fordulatszám"
-            },
-            "fan_temperature": {
-                "name": "Hőmérséklet"
-            },
-            "heater_alarms": {
-                "name": "Riasztások"
-            },
-            "heater_current_temperature": {
-                "name": "Vízhőmérséklet"
-            },
-            "heater_measured_power": {
-                "name": "Mért teljesítmény"
-            },
-            "heater_configured_power": {
-                "name": "Beállított teljesítmény"
-            },
-            "heater_runtime": {
-                "name": "Fűtési üzemidő"
-            },
-            "pump_container_lasts": {
-                "name": "{pump}. pumpa: tartály elég még"
-            },
-            "pump_dosed_today": {
-                "name": "{pump}. pumpa: ma adagolva"
-            },
-            "pump_total": {
-                "name": "{pump}. pumpa: összesen adagolva"
-            },
-            "pump_estimated_total": {
-                "name": "{pump}. pumpa: becsült adag összesen"
-            },
-            "pump_schedule_mode": {
-                "name": "{pump}. pumpa: ütemezés módja",
+        "select": {
+            "curve_channel": {
+                "name": "Görbetervezet csatornája",
                 "state": {
-                    "single": "Egyszeri",
-                    "auto": "Automatikus",
-                    "timer": "Időzítő",
-                    "free": "Szabad",
-                    "inactive": "Kikapcsolva"
+                    "white": "Fehér",
+                    "red": "Piros",
+                    "green": "Zöld",
+                    "blue": "Kék",
+                    "warm": "Meleg fehér"
                 }
             },
-            "pump_ha_doses_today": {
-                "name": "{pump}. pumpa: HA kézi adag ma"
+            "curve_point": {
+                "name": "Görbetervezet pontja"
             },
-            "pump_ha_dose_total": {
-                "name": "{pump}. pumpa: HA kézi adag összesen"
-            },
-            "pump_ha_dose_cycles": {
-                "name": "{pump}. pumpa: HA kézi adagolások"
-            },
-            "pump_last_calibration": {
-                "name": "{pump}. pumpa: utolsó kalibrálás"
-            }
-        },
-        "fan": {
-            "fan": {
-                "name": "Ventilátor"
-            }
-        },
-        "select": {
             "heater_temperature_unit": {
                 "name": "Mértékegység"
             },
@@ -458,6 +377,118 @@
                     "monday_wednesday_thursday_friday_saturday_sunday": "H, Sze, Cs, P, Szo, V",
                     "tuesday_wednesday_thursday_friday_saturday_sunday": "K, Sze, Cs, P, Szo, V"
                 }
+            }
+        },
+        "time": {
+            "schedule_on_time": {
+                "name": "Ütemezés: bekapcsolás"
+            },
+            "schedule_off_time": {
+                "name": "Ütemezés: kikapcsolás"
+            },
+            "co2_start": {
+                "name": "Kezdés"
+            },
+            "co2_end": {
+                "name": "Befejezés"
+            },
+            "co2_start_row": {
+                "name": "Ütemezés {period}: kezdés"
+            },
+            "co2_end_row": {
+                "name": "Ütemezés {period}: befejezés"
+            },
+            "heater_scene_on": {
+                "name": "Ütemezés {scene}: bekapcsolás"
+            },
+            "heater_scene_off": {
+                "name": "Ütemezés {scene}: kikapcsolás"
+            },
+            "pump_timer_time": {
+                "name": "{pump}. pumpa: d) időpont {slot}"
+            },
+            "pump_window_start": {
+                "name": "{pump}. pumpa: d) ablak {window} kezdete"
+            },
+            "pump_window_end": {
+                "name": "{pump}. pumpa: d) ablak {window} vége"
+            },
+            "pump_dose_time": {
+                "name": "{pump}. pumpa: d) adagolás ideje"
+            }
+        },
+        "sensor": {
+            "firmware_version": {
+                "name": "Firmware verzió"
+            },
+            "schedule": {
+                "name": "Jelentett ütemezés"
+            },
+            "last_schedule_sent": {
+                "name": "A HA utolsó ütemezési írása"
+            },
+            "last_notification": {
+                "name": "Utolsó üzenet"
+            },
+            "fan_speed": {
+                "name": "Ventilátor fordulatszám"
+            },
+            "fan_temperature": {
+                "name": "Hőmérséklet"
+            },
+            "heater_alarms": {
+                "name": "Riasztások"
+            },
+            "heater_current_temperature": {
+                "name": "Vízhőmérséklet"
+            },
+            "heater_measured_power": {
+                "name": "Mért teljesítmény"
+            },
+            "heater_configured_power": {
+                "name": "Beállított teljesítmény"
+            },
+            "heater_runtime": {
+                "name": "Fűtési üzemidő"
+            },
+            "pump_container_lasts": {
+                "name": "{pump}. pumpa: tartály elég még"
+            },
+            "pump_dosed_today": {
+                "name": "{pump}. pumpa: ma adagolva"
+            },
+            "pump_total": {
+                "name": "{pump}. pumpa: összesen adagolva"
+            },
+            "pump_estimated_total": {
+                "name": "{pump}. pumpa: becsült adag összesen"
+            },
+            "pump_schedule_mode": {
+                "name": "{pump}. pumpa: ütemezés módja",
+                "state": {
+                    "single": "Egyszeri",
+                    "auto": "Automatikus",
+                    "timer": "Időzítő",
+                    "free": "Szabad",
+                    "inactive": "Kikapcsolva"
+                }
+            },
+            "pump_ha_doses_today": {
+                "name": "{pump}. pumpa: HA kézi adag ma"
+            },
+            "pump_ha_dose_total": {
+                "name": "{pump}. pumpa: HA kézi adag összesen"
+            },
+            "pump_ha_dose_cycles": {
+                "name": "{pump}. pumpa: HA kézi adagolások"
+            },
+            "pump_last_calibration": {
+                "name": "{pump}. pumpa: utolsó kalibrálás"
+            }
+        },
+        "fan": {
+            "fan": {
+                "name": "Ventilátor"
             }
         },
         "text": {

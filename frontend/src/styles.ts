@@ -45,8 +45,8 @@ export const styles = css`
   :is(.grid2, .grid3, .slot, .dose-window):has(.field-error) { align-items: start; }
   input { caret-color: var(--primary-color); }
   ::selection { background: var(--selection); color: var(--primary-text-color); }
-  :is(button, input, summary):focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-  :is(button, input):disabled { opacity: .5; cursor: default; }
+  :is(button, input, select, summary):focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  :is(button, input, select):disabled { opacity: .5; cursor: default; }
   .switch { flex: none; width: 46px; height: 44px; padding: 0; border: 0; background: none;
     display: grid; align-content: center; border-radius: 10px; }
   .switch i { display: block; padding: 3px; border-radius: 18px; background: var(--disabled-color, #98a1ac); }
@@ -87,7 +87,7 @@ export const styles = css`
   legend, label { font-size: 13px; font-weight: 600; color: var(--secondary-text-color); }
   legend { padding: 0; margin-bottom: 8px; }
   label { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-  input { box-sizing: border-box; min-height: 44px; min-width: 0; width: 100%; color: var(--primary-text-color);
+  input, select { box-sizing: border-box; min-height: 44px; min-width: 0; width: 100%; color: var(--primary-text-color);
     background: var(--card-background-color); border: 1px solid var(--divider-color); border-radius: 10px;
     padding: 0 10px; font: inherit; font-size: 16px; }
   .seg, .weekdays { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
@@ -105,6 +105,24 @@ export const styles = css`
     .scene-levels:has(:nth-child(4)) { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   .light-plan .timeline { margin-top: 6px; }
+  .curve-chart { display: block; width: 100%; background: var(--secondary-background-color);
+    border-radius: 10px; cursor: crosshair; touch-action: pan-y; user-select: none; }
+  .curve-grid line { stroke: var(--divider-color); }
+  .curve-grid text { fill: var(--secondary-text-color); font-size: 13px; }
+  .curve-cursor { stroke: var(--primary-text-color); stroke-width: 1.5; stroke-dasharray: 4 3; }
+  .curve-series, .curve-slider { --channel-color: var(--primary-text-color); }
+  [data-channel="red"] { --channel-color: #da4a57; }
+  [data-channel="green"] { --channel-color: #32904f; }
+  [data-channel="blue"] { --channel-color: #4987dc; }
+  [data-channel="warm"] { --channel-color: #bd7d19; }
+  .curve-series polyline { fill: none; stroke: var(--channel-color); stroke-width: 2; pointer-events: none; }
+  .curve-series circle { fill: var(--card-background-color); stroke: var(--channel-color); stroke-width: 2; }
+  .curve-selection { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 12px; align-items: end; }
+  .curve-sliders { display: grid; gap: 4px; }
+  .curve-slider { display: grid; grid-template-columns: minmax(3.2em, 1fr) minmax(0, 3fr) 4ch;
+    align-items: center; gap: 8px; }
+  .curve-slider input[type="range"] { margin: 0; min-height: 44px; padding: 0; accent-color: var(--channel-color); }
+  .curve-slider output { text-align: end; color: var(--primary-text-color); }
   article .field-error { margin: 0; }
   .co2-summary { display: grid; gap: 4px; font-size: 14px; }
   .co2-summary .row { justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }

@@ -1,0 +1,149 @@
+import { html, nothing, svg } from 'lit';
+import { live } from 'lit/directives/live.js';
+import type { LightCurve, LightLayout } from '../ha';
+import type { View } from '../ui';
+
+const DAY = 1440;
+const MAX_MINUTE = DAY * 2;
+const MAX_POINTS = 1440;
+const LEFT = 40, RIGHT = 330, TOP = 12, BOTTOM = 155, WIDTH = 350, HEIGHT = 180;
+type Points = LightCurve[string];
+
+function clock(minute: number): string {
+  return `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+}
+
+// Interpolate the draft for the editor only, not the data sent to the lamp.
+function levelAt(points: Points, minute: number): number {
+  const next = points.findIndex(([time]) => time >= minute);
+  if (next < 0) return 0;
+  const [end, target] = points[next];
+  if (end === minute) return target;
+  if (next === 0) return 0;
+  const [start, level] = points[next - 1];
+  return Math.round(level + (target - level) * (minute - start) / (end - start));
+}
+
+function graph(view: View, series: readonly { name: string; points: Points }[], minute: number, step: number) {
+  const end = minute > DAY || series.some(({ points }) => points.some(([time]) => time > DAY)) ? MAX_MINUTE : DAY;
+  const x = (time: number) => LEFT + (RIGHT - LEFT) * time / end;
+  const y = (level: number) => BOTTOM - (BOTTOM - TOP) * level / 100;
+  const readPointer = (ev: PointerEvent) => {
+    const plot = ev.currentTarget as SVGSVGElement;
+    if (ev.type === 'pointerdown') {
+      if (ev.button !== 0 || !ev.isPrimary) return;
+      plot.setPointerCapture(ev.pointerId);
+      const marker = (ev.target as Element).getAttribute('data-minute');
+      if (marker !== null) {
+        view.chooseCurveMinute(Number(marker));
+        return;
+      }
+    } else if (!plot.hasPointerCapture(ev.pointerId)) return;
+    const box = plot.getBoundingClientRect();
+    const proportion = ((ev.clientX - box.left) * WIDTH / box.width - LEFT) / (RIGHT - LEFT);
+    view.chooseCurveMinute(Math.max(0, Math.min(end, Math.round(proportion * end / step) * step)));
+  };
+  const ticks = Array.from({ length: 5 }, (_, i) => end * i / 4);
+  return html`<svg class="curve-chart" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img" aria-label=${view.t.curveGraph}
+    @pointerdown=${readPointer} @pointermove=${readPointer}>
+    <g class="curve-grid">
+      ${[0, 25, 50, 75, 100].map(level => svg`<line x1=${LEFT} x2=${RIGHT} y1=${y(level)} y2=${y(level)} />
+        <text x="34" y=${y(level)} text-anchor="end" dominant-baseline="central">${level}%</text>`)}
+      ${ticks.map(time => svg`<line x1=${x(time)} x2=${x(time)} y1=${TOP} y2=${BOTTOM} />
+        <text x=${x(time)} y=${BOTTOM + 18} text-anchor="middle">${clock(time)}</text>`)}
+    </g>
+    <line class="curve-cursor" x1=${x(minute)} x2=${x(minute)} y1=${TOP} y2=${BOTTOM} />
+    ${series.map(({ name, points }) => svg`<g class="curve-series" data-channel=${name}>
+      <polyline points=${points.map(([time, level]) => `${x(time)},${y(level)}`).join(' ')} />
+      ${points.map(([time, level]) => svg`<circle data-minute=${time} cx=${x(time)} cy=${y(level)} r=${time === minute ? 5 : 3} />`)}
+    </g>`)}
+  </svg>`;
+}
+
+function clockField(view: View, minute: number) {
+  return html`<label class="curve-time">${view.t.curveTime}
+    <input required inputmode="text" type="text" pattern="[0-3][0-9]:[0-5][0-9]|4[0-7]:[0-5][0-9]|48:00"
+      .value=${clock(minute)}
+      @input=${(ev: Event) => (ev.currentTarget as HTMLInputElement).setCustomValidity('')}
+      @change=${(ev: Event) => {
+        const input = ev.currentTarget as HTMLInputElement;
+        if (!input.validity.valid) {
+          input.setCustomValidity(view.t.curveTimeHelp);
+          input.reportValidity();
+          input.value = clock(view.curveMinute);
+          input.setCustomValidity('');
+          return;
+        }
+        const [hour, min] = input.value.split(':').map(Number);
+        view.chooseCurveMinute(hour * 60 + min);
+      }}>
+  </label>`;
+}
+
+function addLevel(curve: LightCurve, id: number, minute: number, level: number): LightCurve {
+  const points = curve[id] ?? [];
+  return { ...curve, [id]: [...points.filter(([time]) => time !== minute), [minute, level]].sort(([a], [b]) => a - b) };
+}
+
+export function lightCurveEditor(view: View, layout: LightLayout) {
+  const { t } = view;
+  const p = layout.parts;
+  const editor = p.light_curve_channel;
+  const source = view.state(editor)?.attributes;
+  const attrs = view.state(p.light_curve_apply)?.attributes;
+  if (!source?.draft_curve || !source.curve_channels) return html`<p class="hint">${t.unavailable}</p>`;
+  const draft = source.draft_curve;
+  const status = view.actionState(editor);
+  const saving = view.actionState(p.light_curve_apply) === 'pending';
+  const busy = status === 'pending' || saving || view.actionState(p.light_curve_restore) === 'pending';
+  const minute = view.curveMinute;
+  const series = Object.entries(source.curve_channels).sort((a, b) => a[1] - b[1]).map(([name, id]) => {
+    const points = [...(draft[id] ?? [])].sort(([a], [b]) => a - b);
+    const has = points.some(([time]) => time === minute);
+    return { id, name, points, has, canAdd: points.length < MAX_POINTS, level: levelAt(points, minute) };
+  });
+  const missing = series.filter(({ has, canAdd }) => !has && canAdd);
+  const stage = (curve: LightCurve) => view.run(editor, 'chihiros.update_light_curve_draft', { curve }, {
+    disabled: busy, failure: t.draftFailed,
+  });
+  const remove = () => stage(Object.fromEntries(Object.entries(draft)
+    .map(([id, points]) => [id, points.filter(([time]) => time !== minute)] as const).filter(([, points]) => points.length)));
+  const confirm = attrs?.saved_kind !== 'curve' || view.state(p.light_temporary_light)?.state === 'on'
+    || view.state(p.light_acclimatization)?.state === 'on';
+  return html`<section class="stack">
+    ${graph(view, series, minute, source.curve_time_step ?? 1)}
+    <div class="curve-selection">
+      ${clockField(view, minute)}
+      <p class="hint">${t.curveDraftHelp}</p>
+    </div>
+    ${source.curve_time_step === 30 ? html`<p class="hint">${t.curveTimeRounded}</p>` : nothing}
+    <div class="curve-sliders">
+      ${series.map(({ id, name, level, has, canAdd }) => html`<label class="curve-slider" data-channel=${name}>
+        <span>${view.label(editor, name)}</span>
+        <input type="range" min="0" max="100" step="1" .value=${live(String(level))}
+          aria-label=${view.label(editor, name)} aria-disabled=${busy} ?disabled=${!has && !canAdd}
+          @input=${(ev: Event) => {
+            const input = ev.currentTarget as HTMLInputElement;
+            const output = input.nextElementSibling as HTMLOutputElement;
+            output.value = `${input.value}%`;
+          }}
+          @change=${(ev: Event) => stage(addLevel(draft, id, minute, (ev.currentTarget as HTMLInputElement).valueAsNumber))}>
+        <output .value=${live(`${level}%`)}></output>
+      </label>`)}
+    </div>
+    <div class="actions">
+      <button ?disabled=${busy || !missing.length} @click=${() => {
+        stage(missing.reduce((curve, { id, level }) => addLevel(curve, id, minute, level), draft));
+      }}>${t.addCurvePoint}</button>
+      <button ?disabled=${busy || !series.some(({ has }) => has)} @click=${remove}>${t.removeCurvePoint}</button>
+    </div>
+    ${view.feedback(editor)}
+    ${attrs?.curve_dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing}
+    ${view.available(p.light_curve_restore) ? view.command(t.restoreCurve, p.light_curve_restore, 'button.press', {}, {
+      disabled: busy, confirm: t.discardCurveDraft,
+    }) : nothing}
+    ${view.pressButton(t.applyCurve, p.light_curve_apply, undefined, {
+      disabled: busy || status === 'failed' || !attrs?.draft_point_count, confirm: confirm ? t.replaceConfirm : undefined,
+    })}
+  </section>`;
+}
