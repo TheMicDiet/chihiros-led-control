@@ -208,7 +208,10 @@ class ChihirosCard extends LitElement implements View {
     this.loadLayout();
     const formatChanged = languageChanged || previous?.locale?.number_format !== home.locale?.number_format;
     if (formatChanged) this.numberFormats.clear();
-    if (!previous || timePrefsChanged || formatChanged || this.tracked.some((id) => previous.states[id] !== home.states[id])) {
+    const fanContextChanged = this.layout?.kind === "fan" && (previous?.connected !== home.connected ||
+      previous?.config?.unit_system?.temperature !== home.config?.unit_system?.temperature);
+    if (!previous || timePrefsChanged || formatChanged || fanContextChanged ||
+        this.tracked.some((id) => previous.states[id] !== home.states[id])) {
       this.requestUpdate();
     }
   }

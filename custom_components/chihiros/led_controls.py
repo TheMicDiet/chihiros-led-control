@@ -54,6 +54,9 @@ def light_schedule_store(hass: HomeAssistant, address: str) -> Store[dict[str, A
     return Store(hass, 1, key)
 
 
+_BLANK_SCENE = [{"start": "00:00", "end": "00:00", "ramp_up_minutes": 0, "weekdays": ["everyday"], "brightness": 100}]
+
+
 class LightScheduleStore:
     """Persist the local draft separately from the last successful schedule write."""
 
@@ -68,7 +71,7 @@ class LightScheduleStore:
         self.managed_periods: list[dict[str, Any]] | None = None
         self.draft_periods: list[dict[str, Any]] = []
         self.draft_curve: dict[str, list[list[int]]] | None = None
-        self.scene_baseline: list[dict[str, Any]] = []
+        self.scene_baseline: list[dict[str, Any]] | None = None
         self.curve_baseline: dict[str, list[list[int]]] = {}
         self.curve_channel: str | None = None
         self.curve_point = 0
@@ -111,19 +114,8 @@ class LightScheduleStore:
         if "saved_kind" not in saved:
             self.saved_kind = self._legacy_kind()
         self.draft_curve = saved.get("draft_curve", self.saved_curve)
-        blank = [
-            {
-                "start": "00:00",
-                "end": "00:00",
-                "ramp_up_minutes": 0,
-                "weekdays": ["everyday"],
-                "brightness": 100,
-            }
-        ]
-        self.scene_baseline = saved.get(
-            "scene_baseline",
-            self.managed_periods if self.saved_kind == "scene" and self.managed_periods is not None else blank,
-        )
+        baseline = saved.get("scene_baseline", self.managed_periods if self.saved_kind == "scene" else None)
+        self.scene_baseline = None if baseline == _BLANK_SCENE else baseline
         self.curve_baseline = saved.get(
             "curve_baseline",
             self.saved_curve if self.saved_kind == "curve" and self.saved_curve is not None else {},
@@ -338,7 +330,7 @@ class LightSceneApplyButton(LightSceneEntity, ButtonEntity):
             "draft_baseline_periods": store.scene_baseline,
             "saved_periods": [] if store.saved_kind == "cleared" else saved,
             "saved_kind": store.saved_kind,
-            "schedule_dirty": store.scene_baseline != store.draft_periods,
+            "schedule_dirty": (store.scene_baseline or _BLANK_SCENE) != store.draft_periods,
         }
 
     async def async_press(self) -> None:

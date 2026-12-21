@@ -37,6 +37,7 @@ from homeassistant.helpers import issue_registry as ir  # noqa: E402
 from homeassistant.helpers.aiohttp_client import async_get_clientsession  # noqa: E402
 from homeassistant.helpers.entity import EntityCategory  # noqa: E402
 from homeassistant.helpers.event import async_track_state_change_event  # noqa: E402
+from homeassistant.helpers.restore_state import async_get as async_get_restore_state  # noqa: E402
 from homeassistant.helpers.storage import Store  # noqa: E402
 from homeassistant.helpers.translation import async_get_translations  # noqa: E402
 from homeassistant.loader import async_setup as setup_loader  # noqa: E402
@@ -3874,6 +3875,37 @@ async def test_fan_threshold_pair_survives_disabled_peer(ha: HomeAssistant, prox
     assert ble.writes[-1][5:8] == bytes((33, 30, 35))
 
 
+@pytest.mark.parametrize("restored_high", [None, 28, 34])
+async def test_fan_legacy_thresholds_restore_with_disabled_peer(
+    ha: HomeAssistant, proxy: PeripheralProxy, restored_high: int | None
+) -> None:
+    """Migrate legacy thresholds before disabled number entities are constructed."""
+    from custom_components.chihiros.standalone_fan import fan_schedule_store
+
+    ble = ScriptedResponder()
+    proxy.advertise(STANDALONE_FAN, "DYFAN-test", ble)
+    entry = await _add_device(ha, STANDALONE_FAN)
+    low = _entity(ha, entry, "number", "fan_low_temp")
+    high = _entity(ha, entry, "number", "fan_high_temp")
+    fan = _entity(ha, entry, "fan", "fan")
+    await _call(ha, "number", "set_value", entity_id=high, value=restored_high or 28)
+    await _call(ha, "number", "set_value", entity_id=low, value=20)
+    assert await ha.config_entries.async_unload(entry.entry_id)
+    registry = er.async_get(ha)
+    high_entry = registry.async_get(high)
+    assert high_entry is not None
+    if restored_high is None:
+        async_get_restore_state(ha).last_states_by_entity_registry_id.pop(high_entry.id, None)
+    registry.async_update_entity(high, disabled_by=er.RegistryEntryDisabler.USER)
+    await fan_schedule_store(ha, STANDALONE_FAN).async_remove()
+
+    assert await ha.config_entries.async_setup(entry.entry_id)
+    await ha.async_block_till_done()
+    ble.writes.clear()
+    await _call(ha, "fan", "set_preset_mode", entity_id=fan, preset_mode="Auto")
+    assert ble.writes[-1][5:8] == bytes((33, 20, restored_high or 28))
+
+
 async def test_dosing_volume_alert_compensate_color_and_reset_total(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
     """Volume alerts stay separate from programming; compensate and channel color guards behave correctly."""
     ble = ScriptedResponder()
@@ -3912,8 +3944,9 @@ async def test_dosing_volume_alert_compensate_color_and_reset_total(ha: HomeAssi
         await _call(ha, DOMAIN, "set_dosing_channel_color", entry_id=legacy_entry.entry_id, channel=1, color=1)
 
 
+@pytest.mark.parametrize("intervening_save", [False, True])
 async def test_dosing_color_retries_failed_storage_without_sending_again(
-    ha: HomeAssistant, proxy: PeripheralProxy
+    ha: HomeAssistant, proxy: PeripheralProxy, intervening_save: bool
 ) -> None:
     """A failed save is distinct from a failed pump command, and retry only writes storage."""
     ble = ScriptedResponder()
@@ -3933,9 +3966,13 @@ async def test_dosing_color_retries_failed_storage_without_sending_again(
     finally:
         path.rmdir()
 
+    if intervening_save:
+        await _call(ha, DOMAIN, "set_volume_alert", entry_id=entry.entry_id, channel=2, enabled=False)
     ble.writes.clear()
     await _call(ha, DOMAIN, "set_dosing_channel_color", entry_id=entry.entry_id, channel=1, color=14)
     assert not any(frame[5] == 59 for frame in ble.writes)
+    await _call(ha, DOMAIN, "set_dosing_channel_color", entry_id=entry.entry_id, channel=1, color=14)
+    assert any(frame[5] == 59 for frame in ble.writes)
     assert await ha.config_entries.async_reload(entry.entry_id)
     await ha.async_block_till_done()
     assert ha.states.get(schedule).attributes["last_sent_color"] == 14

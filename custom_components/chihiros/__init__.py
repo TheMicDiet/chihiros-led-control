@@ -172,6 +172,7 @@ async def _async_create_other_data(
     if is_device_kind(client, DeviceKind.FAN):
         fan_store = FanScheduleStore(hass, coordinator.address)
         await fan_store.async_load()
+        await fan_store.async_migrate_temp_pair(hass, coordinator.address)
         return FanChihirosData(entry.title, client, coordinator, fan_store=fan_store)
     if is_device_kind(client, DeviceKind.LED):
         return await _async_create_led_data(hass, entry, coordinator)

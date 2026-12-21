@@ -51,7 +51,7 @@ export interface EntityState {
     readonly curve_channels?: Readonly<Record<string, number>>;
     readonly draft_curve?: LightCurve;
     readonly draft_periods?: readonly LightPeriod[];
-    readonly draft_baseline_periods?: readonly LightPeriod[];
+    readonly draft_baseline_periods?: readonly LightPeriod[] | null;
     readonly saved_periods?: readonly LightPeriod[] | null;
     readonly saved_kind?: "scene" | "curve" | "cleared" | "partial" | "unknown";
     readonly operation?: string;
@@ -110,7 +110,10 @@ export interface HomeAssistant {
     readonly time_format?: "12" | "24" | "language" | "system";
     readonly time_zone?: "local" | "server";
   };
-  readonly config?: { readonly time_zone?: string };
+  readonly config?: {
+    readonly time_zone?: string;
+    readonly unit_system?: { readonly temperature?: string };
+  };
   callWS<T>(message: { type: "chihiros/device_entities"; device_id: string }): Promise<T>;
   callWS<T>(message: {
     type: "recorder/statistics_during_period";

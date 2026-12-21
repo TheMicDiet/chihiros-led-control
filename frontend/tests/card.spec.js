@@ -676,6 +676,7 @@ test('light editor rejects overnight drafts and keeps keyboard focus in the card
   await lightField(fan, 'Start', '10:00');
   await lightField(fan, 'End', '08:00');
   await expect(replace).toBeDisabled();
+  await expect(fan.getByRole('button', { name: 'Use saved schedule' })).toHaveCount(0);
   await lightField(fan, 'End', '10:00');
   await expect(replace).toBeDisabled();
   await lightField(fan, 'End', '00:00');
@@ -927,6 +928,39 @@ test('lamp keeps the dirty notice when a revert never reaches Home Assistant', a
   await expect(dirty).toHaveCount(0);
 });
 
+test('lamp keeps a queued revert marked unsaved before Home Assistant sees the edit', async ({ page }) => {
+  const scene = { device_id: devices.fan.id, periods: [{ start: '08:00', end: '17:00', brightness: 70 }] };
+  await service('chihiros', 'set_schedule', scene);
+  await service('chihiros', 'update_light_draft', scene);
+  let forwardEdit;
+  await page.routeWebSocket('**/api/websocket', (client) => {
+    const server = client.connectToServer();
+    client.onMessage((data) => {
+      const msg = JSON.parse(data.toString());
+      if (!forwardEdit && msg.type === 'call_service' && msg.domain === 'chihiros' &&
+          msg.service === 'update_light_draft') {
+        forwardEdit = () => server.send(data);
+        return;
+      }
+      server.send(data);
+    });
+  });
+  await page.reload();
+  await expect(page.locator('chihiros-card h2')).toHaveCount(Object.keys(devices).length);
+  const lamp = await card(page, 'Test fan');
+  const dirty = lamp.getByText(/unsaved draft changes/);
+  await lamp.getByRole('button', { name: 'Edit schedule', exact: true }).click();
+  await lightField(lamp, 'End', '18:00');
+  await expect.poll(() => !!forwardEdit).toBe(true);
+  await lamp.getByRole('button', { name: 'Use saved schedule' }).click();
+  await confirmDialog(lamp, true);
+  await lamp.getByRole('button', { name: 'Back', exact: true }).click();
+  expect((await state(devices.fan.layout.parts.light_schedule_apply)).attributes.schedule_dirty).toBe(false);
+  await expect(dirty).toBeVisible();
+  forwardEdit();
+  await expect(dirty).toHaveCount(0);
+});
+
 test('CO₂ periods appear and disappear without reloading the dashboard', async ({ page }) => {
   const co2 = await card(page, 'Test co2');
   await expect(co2.getByRole('switch', { name: 'Period 1' })).toBeVisible();
@@ -1121,6 +1155,30 @@ test('standalone fan displays Recorder temperature statistics in dashboard units
   });
   await expect(axis).toHaveText(new RegExp(`^0?${(localHour + 1) % 24}:00$`));
   await ws({ type: 'frontend/set_user_data', ...preferences, value: original.value });
+
+  await ws({ type: 'config/entity_registry/update', entity_id: id, disabled_by: 'user' });
+  await request(`/api/config/config_entries/entry/${devices.coolingFan.entry}/reload`, {});
+  await expect.poll(async () => (await fetch(`${origin}/api/states/${id}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })).status).toBe(404);
+
+  let disconnected = false;
+  await page.routeWebSocket('**/api/websocket', (client) => {
+    const server = client.connectToServer();
+    client.onMessage((data) => {
+      const msg = JSON.parse(data.toString());
+      if (!disconnected && msg.type === 'recorder/statistics_during_period' && msg.statistic_ids.includes(id)) {
+        disconnected = true;
+        void client.close({ code: 1011, reason: 'Connection lost' });
+        return;
+      }
+      server.send(data);
+    });
+  });
+  await page.reload();
+  await expect.poll(() => disconnected).toBe(true);
+  await expect(history.getByText('78.8 °F')).toBeVisible();
+  await ws({ type: 'config/entity_registry/update', entity_id: id, disabled_by: null });
 });
 
 test('DYTDOSE card remembers the last color sent from the app palette', async ({ page }) => {

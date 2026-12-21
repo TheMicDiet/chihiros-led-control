@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import datetime
 import functools
+import math
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -15,13 +16,15 @@ import voluptuous as vol
 from bleak_retry_connector import BLEAK_RETRY_EXCEPTIONS
 from homeassistant.components.bluetooth.passive_update_coordinator import PassiveBluetoothCoordinatorEntity
 from homeassistant.components.fan import FanEntity, FanEntityFeature
-from homeassistant.components.number import NumberDeviceClass, NumberMode, RestoreNumber
+from homeassistant.components.number import NumberDeviceClass, NumberExtraStoredData, NumberMode, RestoreNumber
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.restore_state import async_get as async_get_restore_state
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
@@ -127,6 +130,39 @@ class FanScheduleStore:
         if type(low) is int and type(high) is int and 0 <= low < high <= 100:
             self.temp_pair = {"low": low, "high": high}
             self.has_temp_pair = True
+
+    @staticmethod
+    def _legacy_thresholds(hass: HomeAssistant, address: str) -> dict[str, int]:
+        registry = er.async_get(hass)
+        restore = async_get_restore_state(hass)
+        # Older HA releases index retained states directly by entity ID.
+        stored_state = getattr(restore, "async_get_stored_state", None)
+        lookup = stored_state if stored_state is not None else restore.last_states.get
+        values: dict[str, int] = {}
+        for key, lower, upper in (("low", 0, 99), ("high", 1, 100)):
+            unique_id = chihiros_unique_id(address, f"fan_{key}_temp")
+            entity_id = registry.async_get_entity_id("number", DOMAIN, unique_id)
+            if entity_id is None:
+                continue
+            stored = lookup(entity_id)
+            if stored is None or stored.extra_data is None:
+                continue
+            number = NumberExtraStoredData.from_dict(stored.extra_data.as_dict())
+            value = number.native_value if number is not None else None
+            if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value):
+                values[key] = max(lower, min(upper, int(value)))
+        return values
+
+    async def async_migrate_temp_pair(self, hass: HomeAssistant, address: str) -> None:
+        """Recover legacy number values even when either entity is disabled."""
+        if self.has_temp_pair or not (values := self._legacy_thresholds(hass, address)):
+            return
+        low = values.get("low", min(25, values.get("high", 28) - 1))
+        high = values.get("high", max(28, low + 1))
+        low, high = _normalized_pair(low, high)
+        self.temp_pair = {"low": low, "high": high}
+        self.has_temp_pair = True
+        await self.async_save()
 
     async def async_save(self) -> None:
         """Persist the current periods, operating mode, and last accepted thresholds."""
@@ -345,11 +381,6 @@ class ChihirosStandaloneFanLowTempNumber(_StandaloneFanTempNumber):
     def __init__(self, data: FanChihirosData) -> None:
         super().__init__(data, "fan_low_temp", "fan_stop_temperature", data.fan_temp_pair["low"])
 
-    async def async_added_to_hass(self) -> None:
-        await super().async_added_to_hass()
-        if self._value is not None and not self._fan_data.fan_store.has_temp_pair:
-            self._fan_data.fan_temp_pair["low"] = int(self._value)
-
     @property
     def native_value(self) -> float | None:
         value = self._fan_data.fan_temp_pair["low"]
@@ -367,11 +398,6 @@ class ChihirosStandaloneFanHighTempNumber(_StandaloneFanTempNumber):
 
     def __init__(self, data: FanChihirosData) -> None:
         super().__init__(data, "fan_high_temp", "fan_start_temperature", data.fan_temp_pair["high"])
-
-    async def async_added_to_hass(self) -> None:
-        await super().async_added_to_hass()
-        if self._value is not None and not self._fan_data.fan_store.has_temp_pair:
-            self._fan_data.fan_temp_pair["high"] = int(self._value)
 
     @property
     def native_value(self) -> float | None:

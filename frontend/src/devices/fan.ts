@@ -121,7 +121,7 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
   const percentage = view.numberValue(id);
   const presets = state?.attributes.preset_modes ?? [];
   const temp = view.value(p.fan_temperature_celsius);
-  const unit = view.unit(p.fan_temperature_celsius) || '°C';
+  const unit = view.unit(p.fan_temperature_celsius) || view.hass?.config?.unit_system?.temperature || '°C';
   const saved = state?.attributes.saved_fan_schedule ?? [];
   const lowTemp = num(view.value(p.fan_low_temp));
   const highTemp = num(view.value(p.fan_high_temp));

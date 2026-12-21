@@ -172,8 +172,8 @@ function periodEditor(view: View, layout: LightLayout, periods: readonly LightPe
 
 export function sceneDraftDirty(view: View, layout: LightLayout): boolean {
   const attrs = view.state(layout.parts.light_schedule_apply)?.attributes;
-  if (!view.lightEdit) return !!attrs?.schedule_dirty;
-  return !!attrs?.schedule_dirty || JSON.stringify(view.lightEdit.periods) !== JSON.stringify(attrs?.draft_baseline_periods);
+  // Local edits, including a queued revert, remain unsaved until the write succeeds.
+  return !!view.lightEdit || !!attrs?.schedule_dirty;
 }
 
 export function lightEditor(view: View, layout: LightLayout) {
