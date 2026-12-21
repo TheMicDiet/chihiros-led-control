@@ -217,6 +217,8 @@ class DosingChihirosClient(BaseChihirosClient, Protocol):
 class StirrerChihirosClient(BaseChihirosClient, Protocol):
     """Home Assistant-facing magnetic stirrer client surface."""
 
+    def get_next_msg_id(self) -> tuple[int, int]: ...
+
     async def stir(self, channel: int, on: bool, *, seconds: int | None = None) -> None: ...
 
     async def set_pre_second(

@@ -1120,6 +1120,162 @@ async def test_generic_pump_keeps_eight_channels_and_iso_programming(ha: HomeAss
     assert _payloads(pump, 27)[-1] == "07 00 00 00 19"
 
 
+async def test_stirrer_links_unprogrammed_pump_but_explicit_sync_reports_missing_program(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Linking an empty master succeeds without pretending a manual replay succeeded."""
+    _pump(proxy)
+    stirrer = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", stirrer)
+    await _add_device(ha, PUMP, pump_count=2)
+    entry = await _add_device(ha, STIRRER, stirrer_channel_count=2)
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP)
+    assert entry.data["master_address"] == PUMP
+    with pytest.raises(HomeAssistantError, match="No channel programming recorded"):
+        await _call(ha, DOMAIN, "mirror_stirrer", address=STIRRER)
+
+
+async def test_stirrer_unlink_restores_standalone_and_rejects_linked_writes(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """A master owns slots until unlink restores the saved standalone program."""
+    _pump(proxy)
+    stirrer = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", stirrer)
+    await _add_device(ha, PUMP, pump_count=2)
+    entry = await _add_device(ha, STIRRER, stirrer_channel_count=2)
+    standalone = {"address": STIRRER, "channel": 1, "points": [{"start": "07:00", "minutes": 5}]}
+    await _call(ha, DOMAIN, "set_stir_schedule", **standalone, weekdays=["monday"])
+    for channel in (1, 2):
+        await _call(
+            ha,
+            DOMAIN,
+            "set_dosing_schedule",
+            address=PUMP,
+            channel=channel,
+            mode="timer",
+            points=[{"start": "08:30", "ml": 2.5}],
+            daily_ml=2.5,
+            weekdays=["monday"],
+        )
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP)
+    before = list(stirrer.writes)
+    with pytest.raises(HomeAssistantError, match="linked to a master pump"):
+        await _call(ha, DOMAIN, "set_stir_schedule", **standalone)
+    assert stirrer.writes == before
+
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER)
+    assert "master_address" not in entry.data
+    assert _payloads(stirrer, 21)[-1] == "00 03 07 00 00 1e"
+    assert _payloads(stirrer, 5)[-1] == "1a ff ff"
+    assert _payloads(stirrer, 32)[-1] == "01 00 00"
+    before = list(stirrer.writes)
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER)
+    assert stirrer.writes == before
+
+
+async def test_stirrer_unlink_serializes_inflight_pump_mirroring(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """A pump update waiting behind unlink cannot overwrite restored standalone slots."""
+    pump = _pump(proxy)
+    stirrer = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", stirrer)
+    await _add_device(ha, PUMP, pump_count=2)
+    entry = await _add_device(ha, STIRRER, stirrer_channel_count=2)
+    await _call(
+        ha,
+        DOMAIN,
+        "set_stir_schedule",
+        address=STIRRER,
+        channel=1,
+        points=[{"start": "07:00", "minutes": 5}],
+    )
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP, mirror=False)
+    pump_written = asyncio.Event()
+
+    def mark_pump_write(_frame: bytes) -> list[bytes]:
+        pump_written.set()
+        return []
+
+    pump.expect(165, 21, [0], respond=mark_pump_write)
+    pause = proxy.pause_write(STIRRER, 32)
+    unlink = asyncio.create_task(
+        ha.services.async_call(DOMAIN, "set_stirrer_master", {"address": STIRRER}, blocking=True)
+    )
+    try:
+        await pause.wait(timeout=2)
+        update = asyncio.create_task(
+            ha.services.async_call(
+                DOMAIN,
+                "set_dosing_schedule",
+                {
+                    "address": PUMP,
+                    "channel": 1,
+                    "mode": "timer",
+                    "points": [{"start": "08:30", "ml": 2.5}],
+                    "daily_ml": 2.5,
+                },
+                blocking=True,
+            )
+        )
+        await asyncio.wait_for(pump_written.wait(), timeout=2)
+    finally:
+        pause.release.set()
+    await asyncio.gather(unlink, update)
+    assert "master_address" not in entry.data
+    assert _payloads(stirrer, 21)[-1] == "00 03 07 00 00 1e"
+    assert "00 03 08 1e 00 19" not in _payloads(stirrer, 21)
+
+
+async def test_stirrer_options_unlink_restores_old_channel_count(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Reducing the mapped count while unlinking clears previously mirrored channels."""
+    _pump(proxy)
+    stirrer = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", stirrer)
+    await _add_device(ha, PUMP, pump_count=2)
+    entry = await _add_device(ha, STIRRER, stirrer_channel_count=4)
+    await _call(
+        ha,
+        DOMAIN,
+        "set_stir_schedule",
+        address=STIRRER,
+        channel=1,
+        points=[{"start": "07:00", "minutes": 5}],
+        active=False,
+    )
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP, mirror=False)
+    options = ha.config_entries.options
+    form = await options.async_init(entry.entry_id)
+    result = await options.async_configure(form["flow_id"], {"stirrer_channel_count": "2", "master_address": "none"})
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert "master_address" not in entry.data
+    assert _payloads(stirrer, 5)[-4:] == ["19 ff ff", "1a ff ff", "1b ff ff", "1c ff ff"]
+    assert _payloads(stirrer, 27)[-1] == "00 7f 01 00 00 00"
+
+
+async def test_stirrer_unlink_failure_keeps_link_for_retry(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Do not declare an unlink successful when restoring the device fails."""
+    _pump(proxy)
+    stirrer = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", stirrer)
+    await _add_device(ha, PUMP, pump_count=2)
+    entry = await _add_device(ha, STIRRER, stirrer_channel_count=2)
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP, mirror=False)
+    failing = True
+
+    def reply(_frame: bytes) -> list[bytes]:
+        if failing:
+            raise BleakError("stirrer unavailable")
+        return []
+
+    stirrer.expect(165, 32, [0], respond=reply)
+    with pytest.raises(BleakError):
+        await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER)
+    assert entry.data["master_address"] == PUMP
+    failing = False
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER)
+    assert "master_address" not in entry.data
+
+
 async def test_stirrer_service_respects_configured_channels(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
     """The HA channel limit protects the device, and an accepted schedule is translated."""
     ble = ScriptedResponder()
@@ -4053,19 +4209,35 @@ async def test_co2_override_apro_only_and_persisted(ha: HomeAssistant, proxy: Pe
     proxy.advertise(APRO_CO2, "DYAPRCO2-test", ScriptedResponder())
     apro = await _add_device(ha, APRO_CO2)
     sw = _entity(ha, apro, "switch", "co2_schedule")
+    override = _entity(ha, apro, "sensor", "co2_override")
     dev_id = er.async_get(ha).async_get(sw).device_id
-    assert frontend.device_entities(ha, dev_id)["supports_override"] is True
+    layout = frontend.device_entities(ha, dev_id)
+    assert layout["supports_override"] is True
+    assert layout["parts"]["co2_override"] == override
+    assert ha.states.is_state(override, "inactive")
 
     await _call(ha, DOMAIN, "co2_temporary_override", entry_id=apro.entry_id, minutes=30, on=True)
     assert ha.states.get(sw).attributes["override_on"] is True
-    assert "override_until" in ha.states.get(sw).attributes
+    deadline = ha.states.get(sw).attributes["override_until"]
+    assert ha.states.is_state(override, "on")
+    assert ha.states.get(override).attributes["override_until"] == deadline
+
+    await _replace_co2(ha, apro, [_co2_row(1, "09:00", "17:00", False)], [])
+    assert ha.states.get(sw) is None
+    assert ha.states.get(override).attributes["override_until"] == deadline
 
     assert await ha.config_entries.async_reload(apro.entry_id)
     await ha.async_block_till_done()
-    assert ha.states.get(sw).attributes["override_on"] is True
+    assert ha.states.is_state(override, "on")
+    assert ha.states.get(override).attributes["override_until"] == deadline
+    assert ha.states.get(override).attributes["override_on"] is True
 
     await _call(ha, DOMAIN, "co2_cancel_override", entry_id=apro.entry_id)
-    assert "override_until" not in ha.states.get(sw).attributes
+    assert ha.states.is_state(override, "inactive")
+    assert "override_until" not in ha.states.get(override).attributes
+    await _call(ha, DOMAIN, "co2_temporary_override", entry_id=apro.entry_id, minutes=15, on=False)
+    assert ha.states.is_state(override, "off")
+    assert ha.states.get(override).attributes["override_on"] is False
 
     proxy.advertise(CO2, "DYPCO2-test", ScriptedResponder())
     pro = await _add_device(ha, CO2)

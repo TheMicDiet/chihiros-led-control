@@ -407,6 +407,7 @@ class ChihirosCard extends LitElement implements View {
     this.settingsTrigger = trigger;
     this.pumpChannel = channel ?? null;
     if (trigger === "schedule") this.curveTab = undefined;
+    if (this.layout?.kind === "stirrer") this.loadLayout(true);
     this.requestUpdate();
     void this.updateComplete.then(() => {
       if (this.settings) this.renderRoot.querySelector<HTMLButtonElement>("[data-settings-back]")?.focus();

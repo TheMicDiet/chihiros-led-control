@@ -207,9 +207,15 @@ def device_entities(hass: HomeAssistant, device_id: str) -> dict[str, Any] | Non
             for pump_number in range(1, data.containers.pump_count + 1)
         ]
     if result["kind"] == "stirrer":
-        master = _master_pump(hass, entry_id)
-        result["linked"] = bool(master)
-        result["master"] = master
+        result["master"] = _master_pump(hass, entry_id)
+        result["available_pumps"] = sorted(
+            (
+                {"address": candidate.device.address, "name": candidate.title}
+                for candidate in hass.data.get(DOMAIN, {}).values()
+                if isinstance(candidate, DosingChihirosData)
+            ),
+            key=lambda pump: (pump["name"].casefold(), pump["address"]),
+        )
         result["channels"] = [
             {
                 "channel": number,

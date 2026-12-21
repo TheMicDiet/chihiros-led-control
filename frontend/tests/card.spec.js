@@ -615,21 +615,50 @@ test('stirrer reports both channel commands rather than motor motion', async ({ 
   await expect(first).toHaveAttribute('aria-checked', 'false');
 });
 
-test('linking a pump unlocks pre-run without a page reload', async ({ page }) => {
+test('linking a pump replaces standalone stirrer controls without a page reload', async ({ page }) => {
   // HA coalesces registry updates for 30 seconds before reloading the entry.
   test.setTimeout(60_000);
   const stirrer = await card(page, 'Test stirrer');
-  await stirrer.getByRole('button', { name: 'Settings · Test stirrer' }).click();
-  await expect(stirrer.getByText(/Link a dosing pump/i)).toBeVisible();
+  const device_id = devices.stirrer.id;
+  const settings = stirrer.getByRole('button', { name: 'Settings · Test stirrer' });
+  const back = stirrer.getByRole('button', { name: 'Back', exact: true });
+  const timeline = stirrer.getByRole('img', { name: /08:15 · 12 min/ });
+  await service('chihiros', 'set_stir_schedule', {
+    device_id, channel: 1, active: true, points: [{ start: '08:15', minutes: 12 }],
+  });
+  await expect(timeline).toBeVisible();
+  await settings.click();
+  const start = stirrer.getByLabel('Start time');
+  await expect(start).toHaveValue('08:15');
   const preRun = devices.stirrer.layout.channels[0].entities.pre_run;
   await expect(field(stirrer, preRun)).toHaveCount(0);
-  await service('chihiros', 'set_stirrer_master', {
-    device_id: devices.stirrer.id, master_device_id: devices.pump.id, mirror: false,
-  });
-  await expect(field(stirrer, preRun)).toBeEnabled({ timeout: 45_000 });
-  await field(stirrer, preRun).fill('45');
-  await field(stirrer, preRun).blur();
-  await expect.poll(async () => Number((await state(preRun)).state)).toBe(45);
+  await stirrer.getByRole('combobox', { name: 'Master pump' }).selectOption('FA:CE:C0:00:00:04');
+  await stirrer.getByRole('button', { name: 'Link pump', exact: true }).click();
+  try {
+    await expect(stirrer.getByText(/Edit the schedule on the linked pump\./)).toBeVisible();
+    await expect(start).toHaveCount(0);
+    await service('chihiros', 'set_dosing_schedule', {
+      device_id: devices.pump.id, channel: 2, mode: 'timer', daily_ml: 1, active: false,
+      points: [{ start: '10:15', ml: 1 }],
+    });
+    await stirrer.getByRole('button', { name: 'Sync now', exact: true }).click();
+    await expect(stirrer.getByText('Stirrer channels synced from linked pump.')).toBeVisible();
+    await expect(field(stirrer, preRun)).toBeEnabled({ timeout: 45_000 });
+    await field(stirrer, preRun).fill('45');
+    await field(stirrer, preRun).blur();
+    await expect.poll(async () => Number((await state(preRun)).state)).toBe(45);
+    await back.click();
+    await expect(stirrer.getByText(/Linked pump:/)).toBeVisible();
+    await expect(timeline).toHaveCount(0);
+    await settings.click();
+    await stirrer.getByRole('button', { name: 'Unlink pump', exact: true }).click();
+    await confirmDialog(stirrer, true);
+    await expect(start).toHaveValue('08:15');
+    await back.click();
+    await expect(timeline).toBeVisible();
+  } finally {
+    await service('chihiros', 'set_stirrer_master', { device_id });
+  }
 });
 
 test('fan temperature uses the Home Assistant Fahrenheit unit', async ({ page }) => {
@@ -1299,8 +1328,13 @@ test('APRO CO₂ override works even with zero periods configured', async ({ pag
   await expect(apro.getByText('No periods configured')).toBeVisible();
   await apro.getByRole('button', { name: 'Override on' }).click();
   await expect(apro.getByText('Temporary ON sent for 30 min.')).toBeVisible();
+  await expect(apro.getByText(/Override active \(ON\) · ~\d+ min left\./)).toBeVisible();
+  await page.reload();
+  await expect(apro.getByText('No periods configured')).toBeVisible();
+  await expect(apro.getByText(/Override active \(ON\) · ~\d+ min left\./)).toBeVisible();
   await apro.getByRole('button', { name: 'Cancel' }).click();
   await expect(apro.getByText('Temporary override cancelled.')).toBeVisible();
+  await expect(apro.getByText(/Override active/)).toHaveCount(0);
 });
 
 test('DYNCO2 linked-light card manages linking, offset validation, live sync, and unlinking', async ({ page }) => {

@@ -39,7 +39,6 @@ export const styles = css`
   .info small { font-size: 12px; white-space: nowrap; }
 
   button { font: inherit; color: var(--primary-text-color); cursor: pointer; min-width: 0; }
-  a { color: var(--primary-color); font-size: 14px; padding: 8px 0; text-underline-offset: 3px; }
   input[aria-invalid=true] { border-color: var(--error-color); }
   .field-error { color: var(--error-color); font-size: 13px; font-weight: 500; }
   :is(.grid2, .grid3, .slot, .dose-window):has(.field-error) { align-items: start; }
@@ -83,7 +82,6 @@ export const styles = css`
       color: contrast-color(var(--action-fill));
     }
   }
-  .links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
   .text-action { align-self: flex-end; max-width: 100%; min-height: 44px; padding: 6px 8px;
     border: 0; border-radius: 9px; background: transparent; font-size: 13px;
     text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }

@@ -25,6 +25,9 @@ class FakeStirrerDevice(FakeBaseDevice):
         self.dosing_programming_calls: list[dict[str, object]] = []
         self.broadcast_frames: list[bytes] = []
 
+    def get_next_msg_id(self) -> tuple[int, int]:
+        return (0, 0)
+
     async def query_status(self) -> None:
         await asyncio.sleep(0)
 

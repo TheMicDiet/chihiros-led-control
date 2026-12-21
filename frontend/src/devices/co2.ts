@@ -261,10 +261,7 @@ export class Co2Editor {
 
   private overrideSection(view: View, layout: Co2Layout, unavailable: boolean): TemplateResult {
     const { t } = view;
-    const attrs = Object.entries(layout.parts)
-      .filter(([key]) => /^co2_schedule(?:_\d+)?$/.test(key))
-      .map(([, id]) => view.state(id)?.attributes)
-      .find((item) => item?.override_until && typeof item.override_on === 'boolean');
+    const attrs = view.state(layout.parts.co2_override)?.attributes;
     const deadlineMs = attrs?.override_until ? Date.parse(attrs.override_until) : 0;
     const remaining = deadlineMs ? Math.max(0, Math.ceil((deadlineMs - Date.now()) / 60_000)) : 0;
     const active = remaining > 0 && attrs ? { on: Boolean(attrs.override_on) } : undefined;

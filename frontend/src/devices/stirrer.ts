@@ -187,35 +187,71 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
   </section>`;
 }
 
+function masterSection(view: View, layout: StirrerLayout, master: string | null | undefined, masterName: string | undefined) {
+  const { t } = view;
+  const pumps = layout.available_pumps;
+  const feedback = 'stir_master';
+  const disabled = view.actionState(feedback) === 'pending'
+    || !layout.channels.some((ch) => view.available(ch.entities.switch));
+  const link = (event: SubmitEvent) => {
+    event.preventDefault();
+    const select = (event.currentTarget as HTMLFormElement).elements.namedItem('master_address') as HTMLSelectElement;
+    if (!disabled && select.value) {
+      view.runDevice(feedback, 'chihiros.set_stirrer_master', { master_address: select.value }, {
+        success: t.stirMasterLinked,
+      });
+    }
+  };
+  return html`<section class="settings-section">
+    <h3>${t.stirMasterPump}</h3>
+    ${master ? html`<p class="hint">${t.master(masterName ?? master)} · ${t.stirScheduleFromPump}</p>
+      <div class="actions">
+        <button ?disabled=${disabled} @click=${() => view.runDevice(feedback, 'chihiros.mirror_stirrer', {}, {
+          success: t.stirMirrorDone,
+        })}>${t.stirMirrorFromPump}</button>
+        <button ?disabled=${disabled} @click=${() => view.runDevice(feedback, 'chihiros.set_stirrer_master', {}, {
+          confirm: t.stirMasterUnlinkConfirm, confirmLabel: t.stirMasterUnlink, success: t.stirMasterUnlinked,
+        })}>${t.stirMasterUnlink}</button>
+      </div>` : pumps.length ? html`<p class="hint">${t.linkPump}</p>
+      <form class="stack" @submit=${link}>
+        <label>${t.stirMasterPump}
+          <select name="master_address" required ?disabled=${disabled}>
+            <option value="">${t.stirChoosePump}</option>
+            ${pumps.map(({ address, name }) => html`<option value=${address}>${name} (${address})</option>`)}
+          </select>
+        </label>
+        <div class="actions"><button type="submit" class="primary" ?disabled=${disabled}>${t.stirMasterLink}</button></div>
+      </form>` : html`<p class="hint">${t.stirNoPumps}</p>`}
+    ${view.feedback(feedback)}
+  </section>`;
+}
+
 export function renderStirrer(view: View, layout: StirrerLayout, settings: boolean): TemplateResult {
   const { t } = view;
   const channels = layout.channels || [];
+  let master = layout.master;
+  for (const { entities } of channels) {
+    const liveMaster = view.state(entities.switch)?.attributes.stirrer_master;
+    if (liveMaster === undefined) continue;
+    master = liveMaster;
+    break;
+  }
+  const masterName = master ? layout.available_pumps.find((pump) => pump.address === master)?.name : undefined;
   if (settings) {
-    const preRunChannels = layout.linked ? channels.filter((ch) => view.state(ch.entities.pre_run)) : [];
+    const preRunChannels = master ? channels.filter((ch) => view.state(ch.entities.pre_run)) : [];
     return html`${view.settingsHead()}
-      <section class="stack">
+      ${masterSection(view, layout, master, masterName)}
+      ${master ? html`<section class="settings-section">
         <h3>${t.beforeDose}</h3>
-        <p class="hint">${layout.linked ? t.master(layout.master ?? '') : t.linkPump}</p>
         <p class="hint">${t.preRunHint}</p>
         ${preRunChannels.length ? html`<p class="hint">${t.immediateHint}</p>
           <div class="grid2">${repeat(preRunChannels, (ch) => ch.channel, (ch) => {
             const context = t.channel(ch.channel);
             return view.field(`${context} · ${t.preRun}`, ch.entities.pre_run, 'number', { context });
           })}</div>` : nothing}
-        ${layout.linked && channels.some((ch) => !view.state(ch.entities.pre_run))
+        ${channels.some((ch) => !view.state(ch.entities.pre_run))
           ? html`<p class="hint">${t.enablePreRun}</p>` : nothing}
-        ${layout.linked && channels[0]?.entities.switch ? html`${view.command(
-          t.stirMirrorFromPump,
-          channels[0].entities.switch,
-          'chihiros.mirror_stirrer',
-          {},
-          { success: t.stirMirrorDone, feedbackKey: 'stir_mirror' },
-        )}` : nothing}
-      </section>
-      ${renderScheduleSection(view, layout)}
-      <div class="links">
-        <a href="/config/integrations/integration/chihiros">${t.configure}</a>
-      </div>`;
+      </section>` : renderScheduleSection(view, layout)}`;
   }
   const states = channels.map((ch) => view.state(ch.entities.switch)?.state);
   const known = states.every((state) => state === 'on' || state === 'off');
@@ -223,6 +259,7 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
     ? t.commandCount(states.filter((state) => state === 'on').length, channels.length)
     : t.stirChannels(channels.length);
   return html`${view.head(subtitle, channels.some((ch) => view.available(ch.entities.switch)))}
+    ${master ? html`<p class="hint">${t.master(masterName ?? master)} · ${t.stirScheduleFromPump}</p>` : nothing}
     <p class="hint">${t.commanded}</p>
     ${repeat(channels, (ch) => ch.channel, (ch) => {
       const id = ch.entities.speed;
@@ -230,7 +267,7 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
       const speed = view.numberValue(id);
       const switchObj = view.state(ch.entities.switch);
       const state = switchObj?.state;
-      const saved = switchObj?.attributes.saved_stir_schedule;
+      const saved = master ? undefined : switchObj?.attributes.saved_stir_schedule;
       const parts = [
         state === 'on' || state === 'off' ? t.lastCommand(state === 'on') : '',
         saved && saved.points.length

@@ -7,10 +7,11 @@ import functools
 from typing import Any
 
 import voluptuous as vol
+from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 
-from .const import DOMAIN
+from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .dosing import serialize_points
 from .models import StirrerChihirosData
 from .service_utils import (
@@ -99,6 +100,18 @@ def validate_stir_points(points: list[dict[str, Any]]) -> list[DosingWorkPoint]:
     return parsed
 
 
+def _require_standalone_stirrer(hass: HomeAssistant, data: StirrerChihirosData) -> None:
+    """Reject timer writes while a pump owns the schedule."""
+    address = data.device.address.upper()
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if str(entry.data.get(CONF_ADDRESS, "")).upper() != address:
+            continue
+        if entry.data.get(CONF_MASTER_ADDRESS):
+            raise HomeAssistantError(f"{data.device.name} is linked to a master pump; unlink it before programming")
+        return
+    raise HomeAssistantError(f"Config entry for {data.device.name} not found")
+
+
 async def _async_set_stir_schedule(hass: HomeAssistant, call: ServiceCall) -> None:
     """Program one stirrer channel in timer mode."""
     data = resolve_service_device(hass, call.data)
@@ -111,24 +124,26 @@ async def _async_set_stir_schedule(hass: HomeAssistant, call: ServiceCall) -> No
     points = validate_stir_points(call.data[ATTR_STIR_POINTS])
     frequency = frequency_from_service_data(call.data)
     active = bool(call.data[ATTR_ACTIVE])
-    async with data.dosing_programming.channel_lock(channel):
-        try:
-            await stirrer_client(data.device).set_stir_schedule(channel, points, frequency=frequency, active=active)
-        except ValueError as ex:
-            raise HomeAssistantError(str(ex)) from ex
-        await data.dosing_programming.async_record(
-            channel,
-            {
-                "active": active,
-                "compensate": False,
-                "dose_per_day_ml": 0.0,
-                "frequency": frequency,
-                "mode": "timer",
-                "points": serialize_points(points),
-                "first_setting": True,
-            },
-        )
-        data.coordinator.async_update_listeners()
+    async with data.dosing_programming.channel_lock(-1):
+        _require_standalone_stirrer(hass, data)
+        async with data.dosing_programming.channel_lock(channel):
+            try:
+                await stirrer_client(data.device).set_stir_schedule(channel, points, frequency=frequency, active=active)
+            except ValueError as ex:
+                raise HomeAssistantError(str(ex)) from ex
+            await data.dosing_programming.async_record(
+                channel,
+                {
+                    "active": active,
+                    "compensate": False,
+                    "dose_per_day_ml": 0.0,
+                    "frequency": frequency,
+                    "mode": "timer",
+                    "points": serialize_points(points),
+                    "first_setting": True,
+                },
+            )
+            data.coordinator.async_update_listeners()
 
 
 def async_register_stirrer_service(hass: HomeAssistant) -> None:

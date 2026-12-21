@@ -196,9 +196,9 @@ New periods start disabled. Up to five periods can be saved, including
 disabled ones. Enabled periods need at least one minute between them and
 cannot cross midnight.
 
-On `DYAPRCO2` controllers, the overview also exposes **Temporary override (APRO)**
-controls backed by `chihiros.co2_temporary_override` and
-`chihiros.co2_cancel_override` (even when zero daily periods are configured).
+On `DYAPRCO2` controllers, **Temporary override (APRO)** can turn the output
+on or off for 1–180 minutes. The overview shows the remaining time and lets
+you cancel the override, even when no daily periods are configured.
 
 On `DYNCO2` and `DYNSCO2` controllers, the card shows the linked master light,
 the configured delay offset, and the shifted daily schedule timeline. Open
@@ -227,12 +227,14 @@ channel is the configured speed, not a running motor. The stirrer doesn't
 report its motor state, so **Last command: On/Off** shows what Home Assistant
 last requested, not whether the motor is turning. Speed ranges from 0 to 20.
 
-**Pre-run** is not a manual runtime. Under **Settings → Devices & services →
-Chihiros**, select **Configure** for the stirrer, then **Master pump**.
-Linking enables pre-run and attempts to replay the pump's saved program.
-Allow about 30 seconds for the fields to appear in the card settings.
-Enter 0–999 seconds per channel before scheduled doses. For
-independent operation, use [stirrer timers](stirrers.md#timer-schedules).
+In the stirrer card’s **Settings → Master pump**, choose a dosing pump and
+select **Link pump**. Linking copies any saved pump program. Use **Sync now**
+to copy it again, or **Unlink pump** to restore the stirrer’s saved
+[standalone timers](stirrers.md#timer-schedules). To switch pumps, unlink first.
+
+**Pre-run** sets how long to stir *before a scheduled dose*, not a manual
+runtime. Allow about 30 seconds after linking for the pre-run fields to appear,
+then enter 0–999 seconds per channel. Edit the schedule on the linked pump.
 
 ## Cooling fan
 

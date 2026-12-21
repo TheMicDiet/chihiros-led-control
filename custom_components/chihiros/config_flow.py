@@ -38,7 +38,7 @@ from .dosing import (
     pump_count_options,
 )
 from .fake import iter_enabled_fake_devices
-from .master_slave_services import async_mirror_pump_to_stirrer
+from .master_slave_services import async_mirror_pump_to_stirrer, async_restore_standalone_stirrer
 from .models import Co2ChihirosData, DosingChihirosData, StirrerChihirosData
 from .stirrer import is_stirrer_capable, set_stirrer_pre_run_entities_enabled
 from .vendor.chihiros_led_control import (
@@ -451,17 +451,21 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
         if CONF_MASTER_ADDRESS in user_input:
             selected = user_input[CONF_MASTER_ADDRESS]
             master = None if selected in (None, "", UNLINKED_MASTER) else selected
-            self._update_master_link(master)
             selected_channel_count = int(user_input[CONF_STIRRER_CHANNEL_COUNT])
-            set_stirrer_pre_run_entities_enabled(
-                self.hass, data.device.address, selected_channel_count, enabled=master is not None
-            )
-            if master is not None:
-                await self._async_mirror_new_master(
-                    master,
-                    data,
-                    channel_count=selected_channel_count,
+            async with data.dosing_programming.channel_lock(-1):
+                if master is None and self.config_entry.data.get(CONF_MASTER_ADDRESS):
+                    await async_restore_standalone_stirrer(data, max(len(data.stirrer_states), selected_channel_count))
+                self._update_master_link(master)
+                data.coordinator.async_update_listeners()
+                set_stirrer_pre_run_entities_enabled(
+                    self.hass, data.device.address, selected_channel_count, enabled=master is not None
                 )
+                if master is not None:
+                    await self._async_mirror_new_master(
+                        master,
+                        data,
+                        channel_count=selected_channel_count,
+                    )
         return self.async_create_entry(
             title="", data={CONF_STIRRER_CHANNEL_COUNT: int(user_input[CONF_STIRRER_CHANNEL_COUNT])}
         )
@@ -514,7 +518,7 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
     ) -> None:
         """Replay the pump's recorded programming onto the stirrer (best effort)."""
         master_data = self._find_master(master_address)
-        if master_data is None:
+        if master_data is None or not master_data.dosing_programming.channels:
             return
         try:
             await async_mirror_pump_to_stirrer(master_data, stirrer_data, channel_count=channel_count)
