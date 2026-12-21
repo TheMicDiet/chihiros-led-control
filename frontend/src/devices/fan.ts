@@ -211,8 +211,6 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
       ${saved.map((period) => html`<p class="hint">${period.start}–${period.end} · ${period.speed}%</p>`)}
       ${timelineSegments.length ? view.timeline(timelineSegments, '#0284c7') : nothing}
     </section>` : nothing}
-    ${timed ? html`<div class="actions"><button data-settings-trigger="schedule"
-      @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button></div>` : nothing}
     ${!auto && !timed ? html`
       ${view.switchControl(t.fan, id)}
       ${percentage != null ? html`<div class="lightrow">
@@ -224,5 +222,7 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
           @change=${() => view.commitNumber(id)}>
         <output>${view.fmt(percentage, 0)}%</output>
       </div>` : nothing}` : nothing}
+    ${timed ? html`<div class="actions"><button data-settings-trigger="schedule"
+      @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button></div>` : nothing}
     ${view.feedback(id)}`;
 }

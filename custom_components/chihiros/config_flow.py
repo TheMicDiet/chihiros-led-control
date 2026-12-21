@@ -18,7 +18,8 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import selector
 
 from .co2 import co2_schedule_name
-from .const import CONF_MASTER_ADDRESS, DOMAIN
+from .co2_linking import async_cancel_synced_scenes, async_sync_co2_from_light, find_light_data_by_address
+from .const import CONF_CO2_DELAY_MINUTES, CONF_CO2_MASTER_ADDRESS, CONF_MASTER_ADDRESS, DOMAIN
 from .discovery import ChihirosDiscovery, discovery_title
 from .dosing import (
     CONF_PUMP_COUNT,
@@ -33,7 +34,7 @@ from .dosing import (
 )
 from .fake import iter_enabled_fake_devices
 from .master_slave_services import async_mirror_pump_to_stirrer
-from .models import Co2ChihirosData, DosingChihirosData, StirrerChihirosData
+from .models import Co2ChihirosData, DosingChihirosData, LedChihirosData, StirrerChihirosData
 from .stirrer import is_stirrer_capable, set_stirrer_pre_run_entities_enabled
 from .vendor.chihiros_led_control import (
     ChihirosDevice,
@@ -287,12 +288,62 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
         if data is None:
             return self.async_abort(reason="not_loaded")
         if isinstance(data, Co2ChihirosData):
-            return await self.async_step_co2()
+            step = self.async_step_co2_linked(user_input) if data.device.supports_linked_co2 else self.async_step_co2()
+            return await step
         if isinstance(data, DosingChihirosData):
             return self._pump_count_step(data, user_input)
         if isinstance(data, StirrerChihirosData):
             return await self._async_stirrer_step(data, user_input)
         return self.async_abort(reason="no_options")
+
+    async def async_step_co2_linked(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Configure master-light linking and delay offset for DYNCO2 / DYNSCO2."""
+        data = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id)
+        if not isinstance(data, Co2ChihirosData):
+            return self.async_abort(reason="not_loaded")
+        if user_input is not None:
+            return await self._async_save_co2_linked(data, user_input)
+        choices = {UNLINKED_MASTER: "None (unlinked)"}
+        for light in self.hass.data.get(DOMAIN, {}).values():
+            if isinstance(light, LedChihirosData):
+                choices[light.device.address] = light.title or light.device.name
+        current_master = str(self.config_entry.data.get(CONF_CO2_MASTER_ADDRESS) or UNLINKED_MASTER)
+        current_delay = int(self.config_entry.data.get(CONF_CO2_DELAY_MINUTES, 0) or 0)
+        return self.async_show_form(
+            step_id="co2_linked",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("master_address", default=current_master): vol.In(choices),
+                    vol.Required("delay_minutes", default=current_delay): vol.All(
+                        vol.Coerce(int), vol.Range(min=-720, max=720)
+                    ),
+                }
+            ),
+        )
+
+    async def _async_save_co2_linked(self, data: Co2ChihirosData, user_input: dict[str, Any]) -> ConfigFlowResult:
+        master = str(user_input["master_address"])
+        delay = int(user_input["delay_minutes"])
+        new_data = dict(self.config_entry.data)
+        if master == UNLINKED_MASTER:
+            new_data.pop(CONF_CO2_MASTER_ADDRESS, None)
+            new_data[CONF_CO2_DELAY_MINUTES] = 0
+            self.hass.config_entries.async_update_entry(self.config_entry, data=new_data)
+            try:
+                await async_cancel_synced_scenes(data)
+            except Exception:  # noqa: BLE001 — best-effort cancel on unlink
+                _LOGGER.debug("Failed to cancel synced CO2 scenes on unlink", exc_info=True)
+        else:
+            new_data[CONF_CO2_MASTER_ADDRESS] = master
+            new_data[CONF_CO2_DELAY_MINUTES] = delay
+            self.hass.config_entries.async_update_entry(self.config_entry, data=new_data)
+            if (light := find_light_data_by_address(self.hass, master)) is not None:
+                try:
+                    await async_sync_co2_from_light(self.config_entry, data, light, force=True)
+                except Exception:  # noqa: BLE001 — best-effort sync on link
+                    _LOGGER.debug("Failed to sync CO2 scenes from master light", exc_info=True)
+        data.coordinator.async_update_listeners()
+        return self.async_create_entry(title="", data=self.config_entry.options)
 
     async def async_step_co2(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Choose a CO2 schedule operation."""

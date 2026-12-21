@@ -7,6 +7,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .co2_linked_entities import co2_linked_entities
 from .const import DOMAIN
 from .container import container_entities
 from .heater import ChihirosHeaterModeSelect, ChihirosHeaterTemperatureUnitSelect, heater_client, is_heater_capable
@@ -32,5 +33,6 @@ async def async_setup_entry(
         )
     entities.extend(container_entities(chihiros_data, "select"))
     entities.extend(light_curve_entities(chihiros_data, "select"))
+    entities.extend(co2_linked_entities(chihiros_data, entry, "select"))
     if entities:
         async_add_entities(entities)

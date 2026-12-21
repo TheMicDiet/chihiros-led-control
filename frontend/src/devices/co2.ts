@@ -70,10 +70,7 @@ export class Co2Editor {
   private error?: string;
   private saved?: Periods;
   private overrideMinutes = '30';
-  private sceneStart = '09:00';
-  private sceneEnd = '17:00';
-  private sceneWeekdays = '127';
-  private sceneOffset = '0';
+  private masterDraft?: { address: string; delay: string };
 
   constructor(private readonly update: () => void, private readonly save: Save) {}
 
@@ -181,6 +178,7 @@ export class Co2Editor {
   }
 
   render(view: View, layout: Co2Layout, settings: boolean): TemplateResult {
+    if (layout.supports_linked_co2) return this.renderLinked(view, layout, settings);
     const { t } = view;
     const { periods, unavailable, recovery } = savedProgram(view, layout);
     const head = settings ? view.settingsHead() : view.head(periods.length || recovery ? '' : t.noPeriods, !unavailable);
@@ -191,11 +189,59 @@ export class Co2Editor {
       ${!settings && this.draft ? html`<p class="warn">${t.co2Dirty}</p>` : nothing}
       ${settings ? this.editor(view, periods) : this.overview(view, periods)}
       ${!settings && layout.supports_override ? this.overrideSection(view, layout, unavailable) : nothing}
-      ${!settings && layout.supports_linked_co2 ? this.linkedSection(view, unavailable) : nothing}
       ${this.error ? html`<p class="warn" role="alert">${this.error}</p>` : nothing}
       ${this.pending || (settings && this.saved && this.saved.length === periods.length
         && this.saved.every((row, i) => row.start === periods[i].start && row.end === periods[i].end && row.enabled === periods[i].enabled))
         ? html`<p class="note" role="status">${this.pending ? t.updating : t.scheduleSaved}</p>` : nothing}`;
+  }
+
+  private renderLinked(view: View, layout: Co2Layout, settings: boolean): TemplateResult {
+    const linkedName = layout.linked_master_name || layout.linked_master;
+    const delay = layout.linked_delay_minutes ?? 0;
+    const subtitle = linkedName
+      ? view.t.co2LinkedStatus(linkedName, delay)
+      : view.t.co2LinkedUnlinkedHint;
+    if (settings) {
+      return html`${view.settingsHead()}${this.masterLightSection(view, layout, false)}`;
+    }
+    return html`${view.head(subtitle, true)}
+      ${linkedName ? this.linkedSummary(view, layout.synced_scenes ?? [], delay) : nothing}
+      <p class="hint">${view.t.co2Notice}</p>`;
+  }
+
+  private linkedSummary(
+    view: View,
+    scenes: readonly { readonly start: string; readonly end: string; readonly weekdays: number }[],
+    delay: number,
+  ): TemplateResult {
+    const { t, minuteOfDay: now } = view;
+    const todayBit = 0x40 >> view.weekdayIndex;
+    const fmt = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+    const shifted = scenes
+      .filter((s) => (s.weekdays & todayBit) !== 0)
+      .map((s) => {
+        const start = (((minutes(s.start) + delay) % 1440) + 1440) % 1440;
+        const endRaw = (((minutes(s.end) + delay) % 1440) + 1440) % 1440;
+        const end = endRaw === 0 ? 1439 : endRaw;
+        return { start, end, startStr: fmt(start), endStr: fmt(end) };
+      })
+      .sort((a, b) => a.start - b.start);
+    if (!shifted.length) return html`<p class="hint">${t.co2None}</p>`;
+    const segments = shifted.flatMap((w) => w.start < w.end
+      ? [{ start: w.start, end: w.end, title: `${w.startStr}–${w.endStr}` }]
+      : [
+          { start: w.start, end: 1440, title: `${w.startStr}–${w.endStr}` },
+          { start: 0, end: w.end, title: `${w.startStr}–${w.endStr}` },
+        ]);
+    const active = segments.find((seg) => seg.start <= now && now < seg.end);
+    const next = shifted.find((w) => w.start > now);
+    const total = segments.reduce((sum, seg) => sum + seg.end - seg.start, 0);
+    return html`<div class="co2-summary">
+      <div class="row"><strong>${t.co2Now(!!active)}</strong>${active ? t.co2Until(fmt(active.end)) : nothing}</div>
+      <div>${t.co2NextStart(next?.startStr ?? shifted[0].startStr, !next)}</div>
+      <div class="hint">${t.co2Total(Math.floor(total / 60), total % 60)} · ${shifted.map((w) => `${w.startStr}–${w.endStr}`).join(', ')}</div>
+    </div>
+    ${view.timeline(segments, '#16a34a')}`;
   }
 
   private overrideSection(view: View, layout: Co2Layout, unavailable: boolean): TemplateResult {
@@ -243,63 +289,60 @@ export class Co2Editor {
     </section>`;
   }
 
-  private linkedSection(view: View, unavailable: boolean): TemplateResult {
+  private masterLightSection(view: View, layout: Co2Layout, unavailable: boolean): TemplateResult {
     const { t } = view;
-    const weekdays = Number(this.sceneWeekdays);
-    const offset = Number(this.sceneOffset);
-    const validTimes = validTime(this.sceneStart) && validTime(this.sceneEnd) && this.sceneStart !== this.sceneEnd;
-    const validMask = this.sceneWeekdays.trim() !== '' && Number.isInteger(weekdays) && weekdays >= 1 && weekdays <= 127;
-    const validOffset = this.sceneOffset.trim() !== '' && Number.isInteger(offset) && offset >= -720 && offset <= 720;
-    const validScene = validTimes && validMask && validOffset;
-    const manualPending = view.actionState('co2_manual') === 'pending';
-    const scenePending = view.actionState('co2_linked_scene') === 'pending';
-    const sendManual = (on: boolean) => {
-      if (unavailable || manualPending) return;
-      view.runDevice('co2_manual', 'chihiros.co2_set_manual', { on }, { success: t.co2ManualSent(on) });
+    const lights = layout.available_lights ?? [];
+    const savedAddress = layout.linked_master ?? '';
+    const savedDelay = String(layout.linked_delay_minutes ?? 0);
+    const draft = this.masterDraft ?? { address: savedAddress, delay: savedDelay };
+    const delayNum = Number(draft.delay);
+    const validDelay = draft.delay.trim() !== '' && Number.isInteger(delayNum) && delayNum >= -720 && delayNum <= 720;
+    const pending = view.actionState('co2_master') === 'pending';
+    const disabled = unavailable || pending;
+    const patch = (next: Partial<{ address: string; delay: string }>) => {
+      this.masterDraft = { ...draft, ...next };
+      this.update();
     };
-    const sendScene = (cancel: boolean) => {
-      if (unavailable || scenePending || !validScene) return;
-      view.runDevice(
-        'co2_linked_scene',
-        'chihiros.co2_set_linked_scene',
-        { start: this.sceneStart, end: this.sceneEnd, weekdays, offset_minutes: offset, cancel },
-        { success: t.co2SceneSent(cancel) },
-      );
+    const saveMaster = () => {
+      if (disabled || !validDelay) return;
+      const payload: Record<string, string | number | boolean> = draft.address
+        ? { master_address: draft.address, delay_minutes: delayNum, sync_now: true }
+        : { delay_minutes: 0 };
+      view.runDevice('co2_master', 'chihiros.set_co2_master', payload, {
+        success: draft.address ? t.co2MasterSaved : t.co2MasterUnlinked,
+      });
+    };
+    const syncNow = () => {
+      if (disabled || !savedAddress) return;
+      view.runDevice('co2_master', 'chihiros.sync_co2_from_master', {}, { success: t.co2MasterSynced });
+    };
+    const unlink = () => {
+      if (disabled) return;
+      this.masterDraft = { address: '', delay: '0' };
+      view.runDevice('co2_master', 'chihiros.set_co2_master', { delay_minutes: 0 }, { success: t.co2MasterUnlinked });
+      this.update();
     };
     return html`<section class="settings-section">
       <div><h3>${t.co2Linked}</h3><p class="hint">${t.co2LinkedHint}</p></div>
+      <label>${t.co2MasterLight}
+        <select .value=${draft.address} ?disabled=${disabled}
+          @change=${(ev: Event) => patch({ address: (ev.currentTarget as HTMLSelectElement).value })}>
+          <option value="">${t.co2LinkedNone}</option>
+          ${lights.map((light) => html`<option value=${light.address}>${light.name}</option>`)}
+        </select>
+      </label>
+      <label>${t.co2SceneOffset}
+        <input type="number" min="-720" max="720" step="1" .value=${draft.delay}
+          aria-invalid=${validDelay ? 'false' : 'true'} ?disabled=${disabled || !draft.address}
+          @input=${(ev: Event) => patch({ delay: (ev.currentTarget as HTMLInputElement).value })}>
+      </label>
+      ${!validDelay ? html`<p class="field-error" role="alert">${t.co2SceneOffsetRange}</p>` : nothing}
       <div class="actions">
-        <button ?disabled=${unavailable || manualPending} @click=${() => sendManual(true)}>${t.co2ManualOn}</button>
-        <button ?disabled=${unavailable || manualPending} @click=${() => sendManual(false)}>${t.co2ManualOff}</button>
+        <button class="primary" ?disabled=${disabled || !validDelay} @click=${saveMaster}>${t.co2MasterSave}</button>
+        ${savedAddress ? html`<button ?disabled=${disabled} @click=${syncNow}>${t.co2MasterSyncNow}</button>
+          <button ?disabled=${disabled} @click=${unlink}>${t.co2MasterUnlink}</button>` : nothing}
       </div>
-      ${view.feedback('co2_manual')}
-      <div class="grid2">
-        <label>${t.start}
-          <input type="time" required .value=${this.sceneStart} ?disabled=${unavailable || scenePending}
-            @input=${(ev: Event) => { this.sceneStart = (ev.currentTarget as HTMLInputElement).value; this.update(); }}>
-        </label>
-        <label>${t.end}
-          <input type="time" required .value=${this.sceneEnd} ?disabled=${unavailable || scenePending}
-            @input=${(ev: Event) => { this.sceneEnd = (ev.currentTarget as HTMLInputElement).value; this.update(); }}>
-        </label>
-      </div>
-      <div class="grid2">
-        <label>${t.co2SceneWeekdays}
-          <input type="number" min="1" max="127" step="1" .value=${this.sceneWeekdays}
-            aria-invalid=${validMask ? 'false' : 'true'} ?disabled=${unavailable || scenePending}
-            @input=${(ev: Event) => { this.sceneWeekdays = (ev.currentTarget as HTMLInputElement).value; this.update(); }}>
-        </label>
-        <label>${t.co2SceneOffset}
-          <input type="number" min="-720" max="720" step="1" .value=${this.sceneOffset}
-            aria-invalid=${validOffset ? 'false' : 'true'} ?disabled=${unavailable || scenePending}
-            @input=${(ev: Event) => { this.sceneOffset = (ev.currentTarget as HTMLInputElement).value; this.update(); }}>
-        </label>
-      </div>
-      <div class="actions">
-        <button ?disabled=${unavailable || scenePending || !validScene} @click=${() => sendScene(false)}>${t.co2SceneSend}</button>
-        <button ?disabled=${unavailable || scenePending || !validScene} @click=${() => sendScene(true)}>${t.co2SceneCancel}</button>
-      </div>
-      ${view.feedback('co2_linked_scene')}
+      ${view.feedback('co2_master')}
     </section>`;
   }
 }

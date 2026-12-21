@@ -8,6 +8,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .co2_linked_entities import co2_linked_entities
 from .const import DOMAIN
 from .container import container_entities
 from .dosing_services import async_trigger_dose_ml
@@ -46,6 +47,7 @@ async def async_setup_entry(
     entities.extend(heater_schedule_entities(chihiros_data, "button"))
     entities.extend(light_control_entities(chihiros_data, "button"))
     entities.extend(light_curve_entities(chihiros_data, "button"))
+    entities.extend(co2_linked_entities(chihiros_data, entry, "button"))
     if entities:
         async_add_entities(entities)
 

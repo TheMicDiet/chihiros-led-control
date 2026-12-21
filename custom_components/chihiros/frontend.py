@@ -18,7 +18,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-from .const import CONF_MASTER_ADDRESS, DOMAIN
+from .const import CONF_CO2_DELAY_MINUTES, CONF_CO2_MASTER_ADDRESS, CONF_MASTER_ADDRESS, DOMAIN
 from .coordinator import ATTR_FIRMWARE_VERSION
 from .dosing import is_legacy_dosing_pump
 from .models import (
@@ -144,16 +144,43 @@ def _master_pump(hass: HomeAssistant, entry_id: str) -> str | None:
     return None
 
 
-def _device_options(data: Any, device: dr.DeviceEntry) -> dict[str, Any]:
+def _co2_options(hass: HomeAssistant, entry_id: str, data: Co2ChihirosData) -> dict[str, Any]:
+    """Describe CO2 override and master-light linking capabilities for the card."""
+    supports_linked = bool(getattr(data.device, "supports_linked_co2", False))
+    options: dict[str, Any] = {
+        "supports_override": bool(getattr(data.device, "supports_temporary_override", False)),
+        "supports_linked_co2": supports_linked,
+    }
+    if not supports_linked:
+        return options
+    entry = hass.config_entries.async_get_entry(entry_id)
+    master_addr = entry.data.get(CONF_CO2_MASTER_ADDRESS) if entry else None
+    delay = int(entry.data.get(CONF_CO2_DELAY_MINUTES, 0) or 0) if entry else 0
+    lights = [
+        {"address": light.device.address, "name": light.title or light.device.name}
+        for light in hass.data.get(DOMAIN, {}).values()
+        if isinstance(light, LedChihirosData)
+    ]
+    lights.sort(key=lambda item: item["name"].lower())
+    target = str(master_addr or "").upper()
+    master_name = next((item["name"] for item in lights if item["address"].upper() == target), None)
+    options.update(
+        linked_master=master_addr,
+        linked_master_name=master_name,
+        linked_delay_minutes=delay,
+        synced_scenes=data.co2_schedule.synced_scenes,
+        available_lights=lights,
+    )
+    return options
+
+
+def _device_options(hass: HomeAssistant, entry_id: str, data: Any, device: dr.DeviceEntry) -> dict[str, Any]:
     """Return family-specific metadata included in the card layout response."""
     kind = _kind(data)
     if kind == "light":
         return _light_options(data)
     if kind == "co2":
-        return {
-            "supports_override": bool(getattr(data.device, "supports_temporary_override", False)),
-            "supports_linked_co2": bool(getattr(data.device, "supports_linked_co2", False)),
-        }
+        return _co2_options(hass, entry_id, data)
     return {}
 
 
@@ -180,7 +207,7 @@ def device_entities(hass: HomeAssistant, device_id: str) -> dict[str, Any] | Non
         if entry.platform == DOMAIN and entry.domain == "light" and entry.disabled_by is None
     )
     result = {"kind": _kind(data), "name": device.name_by_user or device.name, "parts": parts, "lights": lights}
-    result.update(_device_options(data, device))
+    result.update(_device_options(hass, entry_id, data, device))
     if result["kind"] == "pump":
         result["legacy_pump"] = is_legacy_dosing_pump(data.device)
         result["day_options"] = _PUMP_DAY_OPTIONS_BY_MASK

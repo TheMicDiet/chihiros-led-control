@@ -830,6 +830,9 @@
             "fan_calibration_temperature": {
                 "name": "Kalibriertemperatur"
             },
+            "co2_delay_minutes": {
+                "name": "Szenen-Versatz"
+            },
             "heater_temperature": {
                 "name": "Solltemperatur"
             },
@@ -889,6 +892,9 @@
             "curve_apply": {
                 "name": "Lichtkurve ersetzen und aktivieren"
             },
+            "co2_sync_master": {
+                "name": "Vom Master-Licht synchronisieren"
+            },
             "heater_schedule_save": {
                 "name": "Heizzeitplan speichern"
             },
@@ -921,6 +927,9 @@
             },
             "curve_point": {
                 "name": "Punkt des Kurvenentwurfs"
+            },
+            "co2_master_light": {
+                "name": "Master-Licht"
             },
             "heater_temperature_unit": {
                 "name": "Temperatureinheit"

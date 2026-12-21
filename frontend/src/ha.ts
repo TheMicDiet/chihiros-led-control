@@ -170,6 +170,11 @@ export type HeaterLayout = Layout<"heater">;
 export type Co2Layout = Layout<"co2"> & {
   readonly supports_override?: boolean;
   readonly supports_linked_co2?: boolean;
+  readonly linked_master?: string | null;
+  readonly linked_master_name?: string | null;
+  readonly linked_delay_minutes?: number;
+  readonly synced_scenes?: readonly { readonly start: string; readonly end: string; readonly weekdays: number }[];
+  readonly available_lights?: readonly { readonly address: string; readonly name: string }[];
 };
 export type FanLayout = Layout<"fan">;
 export type DeviceLayout = PumpLayout | StirrerLayout | LightLayout | HeaterLayout | Co2Layout | FanLayout | Layout<"other">;

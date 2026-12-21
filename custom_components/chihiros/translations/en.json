@@ -282,6 +282,9 @@
             "fan_calibration_temperature": {
                 "name": "Calibration temperature"
             },
+            "co2_delay_minutes": {
+                "name": "Scene delay offset"
+            },
             "heater_temperature": {
                 "name": "Target temperature"
             },
@@ -341,6 +344,9 @@
             "curve_apply": {
                 "name": "Replace and enable light curve"
             },
+            "co2_sync_master": {
+                "name": "Sync from master light"
+            },
             "heater_schedule_save": {
                 "name": "Save heater schedule"
             },
@@ -373,6 +379,9 @@
             },
             "curve_point": {
                 "name": "Curve draft point"
+            },
+            "co2_master_light": {
+                "name": "Master light"
             },
             "heater_temperature_unit": {
                 "name": "Temperature unit"
