@@ -38,15 +38,15 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 ```
 
 The card follows your Home Assistant number format. Labels are available in
-English, German and Hungarian. The sliders icon opens **Settings**; on a pump, use
-the icon on the channel you want to edit. The back arrow returns to the
+English, German and Hungarian. The sliders icon opens **Settings**; on a pump, tap
+the channel that you want to edit. The back arrow returns to the
 main view without discarding changes already stored in Home Assistant.
 Leave a field to send its value. Correct highlighted fields before saving
 or enabling a period. Timelines show the last saved schedule, not unapplied drafts.
 
 ## Dosing pump
 
-<img src="images/dashboard/pump.png" width="408" alt="Two pump channels: Macronutrients has 67% left and its schedule is on; Micronutrients has 13% left and its schedule is off.">
+<img src="images/dashboard/pump.png" width="408" alt="Two pump channels with no container sizes set and both schedules off.">
 
 The ring shows the estimated amount left in each container. After a full
 refill, open that channel's settings, select **Refilled** under **Container**,
@@ -92,6 +92,13 @@ schedule switch when you're ready.
 Clear **Liquid** to revert to the channel name. For calibration, start
 **Calibrate pump**, then choose the channel under **Settings → System → Repairs**.
 
+On DYTDOSE pumps, **Channel color** uses the My Chihiros palette. The selected
+swatch shows the last color sent by Home Assistant, not the current device
+setting. The container ring uses that color unless a dashboard color override
+or a low-container warning takes precedence. If the pump accepts a color
+but Home Assistant cannot save it, select the same color again to retry
+saving without sending another command to the pump.
+
 The schedule switch always controls the **saved** program, never an edited
 draft. Save once before turning it on. Programs that don't fit the editor
 remain available through `chihiros.set_dosing_schedule`. The daily total is
@@ -106,7 +113,9 @@ marked as estimated when a channel has no pump-reported counter.
 last program Home Assistant sent, not a live measurement, with a timeline for
 today's active period. Switching modes does not send draft changes.
 Neither mode is selected until Home Assistant has a record of a successful
-mode command.
+mode command. On the overview, **Edit schedule** appears in **Schedule** mode,
+when mode is unknown, or when there are unsaved draft changes (hidden during
+temporary light); it is always available in **Settings**.
 
 Open **Edit schedule → Lighting periods** to edit the period draft. Choose the
 start, end, ramp length and brightness of each channel. On lamps with weekday
@@ -114,9 +123,10 @@ support, **Add period**
 lets you give different days different settings. A number under a day shows
 which other period owns it. Selecting the day moves it to the period you're
 editing. Leave a day unassigned for no scheduled lighting that day.
-Other lamps use one period every day. **Use saved schedule** discards your
-edits and restores the last complete schedule to the editor without writing
-to the lamp.
+Other lamps use one period every day. **Use saved schedule** restores the last
+complete schedule you sent, before any acclimatization adjustments, without
+writing to the lamp. The unsaved-draft notice clears when Home Assistant
+confirms the restored draft.
 
 The same ramp applies at sunrise and sunset. Both must fit in the period.
 An end of `00:00` is sent as `23:59`; other overnight ranges aren't supported.
@@ -158,12 +168,13 @@ mode is the last one Home Assistant selected, not a reading from the heater.
   send your draft. If Home Assistant has no record of the program, the heater
   may still have one.
 
-Open **Settings** to compare the last schedule sent with your draft. Use
-**Add period** and the minus buttons to edit up to five non-overlapping
-periods. **Save and enable Auto** replaces the entire program. Overnight
-periods are allowed; a midnight end is sent as 23:59. To clear the program,
-remove all draft periods, then choose **More actions → Clear schedule and
-select Auto** and confirm.
+Open **Edit schedule** (shown on the overview in **Auto** mode or when a draft
+has unsaved changes, and also available via **Settings → Edit schedule**) to
+compare the last schedule sent with your draft. Use **Add period** and the minus
+buttons to edit up to five non-overlapping periods. **Save and enable Auto**
+replaces the entire program. Overnight periods are allowed; a midnight end is
+sent as 23:59. To clear the program, remove all draft periods, then choose
+**More actions → Clear schedule and select Auto** and confirm.
 
 Changing **Configured power** selects Manual. **Automatic power increase**
 lets the heater raise its wattage in either mode. It is not an on/off switch.
@@ -228,8 +239,15 @@ Standalone Chihiros cooling fans (`DYFAN` / `DYNFAN`) support three modes:
 - **Auto:** temperature hysteresis using **Fan stop temperature** and **Fan start temperature**.
 - **Timed:** saved daily or overnight speed periods with a 24-hour timeline and **Eco mode**.
 
-The live water temperature readout is shown across all three modes. **Alert temperature**,
-**Calibration temperature**, and the **Timed schedule** editor live in the card settings.
+The live water temperature appears in all three modes. When Home Assistant
+Recorder has data, the card also shows the last 24 completed hours of hourly
+temperature readings, with the low, high, and average in Home Assistant's units.
+Select **Timed** to set up
+the first schedule; in **Timed** mode, select **Edit schedule** to set up or
+change the schedule.
+**Save and enable Timed** switches to Timed mode. **Clear schedule** asks for
+confirmation and returns the fan to Manual. **Alert temperature** and
+**Calibration temperature** are in **Settings**.
 
 ## Troubleshooting
 

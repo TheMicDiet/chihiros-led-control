@@ -170,15 +170,20 @@ function periodEditor(view: View, layout: LightLayout, periods: readonly LightPe
   </article>`;
 }
 
+export function sceneDraftDirty(view: View, layout: LightLayout): boolean {
+  const attrs = view.state(layout.parts.light_schedule_apply)?.attributes;
+  // Local edits, including a queued revert, remain unsaved until the write succeeds.
+  return !!view.lightEdit || !!attrs?.schedule_dirty;
+}
+
 export function lightEditor(view: View, layout: LightLayout) {
   const { t } = view;
   const apply = layout.parts.light_schedule_apply;
   if (!layout.scene_supported) return html`<p class="hint">${t.sceneUnsupported}</p>`;
   const attrs = view.state(apply)?.attributes;
   const periods = view.lightEdit?.periods ?? attrs?.draft_periods;
-  const saved = attrs?.saved_periods;
-  const dirty = (!!view.lightEdit && JSON.stringify(view.lightEdit.periods) !== JSON.stringify(saved))
-    || (!view.lightEdit && !!attrs?.schedule_dirty);
+  const saved = attrs?.draft_baseline_periods;
+  const dirty = sceneDraftDirty(view, layout);
   if (!apply || !periods?.length) return html`<p class="hint">${t.unavailable}</p>`;
   const add = () => {
     const weekdays = DAYS.filter((day) => !periods.some((p) => daysOf(p).includes(day)));
@@ -200,7 +205,11 @@ export function lightEditor(view: View, layout: LightLayout) {
       void view.confirm(t.discardLightDraft, t.useSavedLight, true).then((ok) => {
         if (ok) stage(view, saved);
       });
-    }}>${t.useSavedLight}</button></div>` : nothing}
+    }}>${t.useSavedLight}</button></div>` : dirty ? html`<div class="actions"><button @click=${() => {
+      void view.confirm(t.discardUnsavedLightDraft, t.discardDraft, true).then((ok) => {
+        if (ok) stage(view, [{ start: '00:00', end: '00:00', ramp_up_minutes: 0, weekdays: ['everyday'], brightness: 100 }]);
+      });
+    }}>${t.discardDraft}</button></div>` : nothing}
     ${view.lightEdit?.error ? html`<p class="warn" role="alert">${view.lightEdit.error}</p>
       <div class="actions"><button @click=${() => stage(view, periods)}>${t.retryDraft}</button></div>` : nothing}
     ${view.command(t.applyLightSchedule, apply, 'chihiros.set_schedule', { periods }, {

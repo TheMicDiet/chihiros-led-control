@@ -1,4 +1,9 @@
 {
+    "exceptions": {
+        "pump_color_not_saved": {
+            "message": "A pumpa elfogadta a színt, de a Home Assistant nem tudta menteni. A mentés megismétléséhez válaszd ki újra ugyanazt a színt."
+        }
+    },
     "services": {
         "set_co2_schedule": {
             "name": "CO₂-ütemezés beállítása",

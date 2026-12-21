@@ -54,6 +54,20 @@ def light_schedule_store(hass: HomeAssistant, address: str) -> Store[dict[str, A
     return Store(hass, 1, key)
 
 
+def _is_blank_scene(periods: list[dict[str, Any]] | None) -> bool:
+    """Return whether periods equal the untouched blank default scene."""
+    if not periods or len(periods) != 1:
+        return False
+    period = periods[0]
+    defaults = (period.get("start"), period.get("end"), period.get("ramp_up_minutes"), period.get("weekdays"))
+    if defaults != ("00:00", "00:00", 0, ["everyday"]):
+        return False
+    brightness = period.get("brightness")
+    if isinstance(brightness, dict):
+        return bool(brightness) and all(level == 100 for level in brightness.values())
+    return brightness == 100
+
+
 class LightScheduleStore:
     """Persist the local draft separately from the last successful schedule write."""
 
@@ -68,6 +82,8 @@ class LightScheduleStore:
         self.managed_periods: list[dict[str, Any]] | None = None
         self.draft_periods: list[dict[str, Any]] = []
         self.draft_curve: dict[str, list[list[int]]] | None = None
+        self.scene_baseline: list[dict[str, Any]] | None = None
+        self.curve_baseline: dict[str, list[list[int]]] = {}
         self.curve_channel: str | None = None
         self.curve_point = 0
         self.saved_kind = "unknown"
@@ -109,6 +125,12 @@ class LightScheduleStore:
         if "saved_kind" not in saved:
             self.saved_kind = self._legacy_kind()
         self.draft_curve = saved.get("draft_curve", self.saved_curve)
+        baseline = saved.get("scene_baseline", self.managed_periods if self.saved_kind == "scene" else None)
+        self.scene_baseline = None if _is_blank_scene(baseline) else baseline
+        self.curve_baseline = saved.get(
+            "curve_baseline",
+            self.saved_curve if self.saved_kind == "curve" and self.saved_curve is not None else {},
+        )
 
     def _legacy_kind(self) -> str:
         """Migrate only authoritative records, never infer a program from the draft."""
@@ -167,6 +189,8 @@ class LightScheduleStore:
             managed_periods=self.managed_periods,
             draft_periods=self.draft_periods,
             draft_curve=self.draft_curve,
+            scene_baseline=self.scene_baseline,
+            curve_baseline=self.curve_baseline,
             saved_kind=self.saved_kind,
         )
         if (last_sent := self.last_sent) is not None:
@@ -312,13 +336,16 @@ class LightSceneApplyButton(LightSceneEntity, ButtonEntity):
         """Expose the draft and the last known complete HA-managed baseline."""
         store = self._store
         saved = store.managed_periods
-        first = store.draft_periods[0]
-        blank = len(store.draft_periods) == 1 and first["start"] == first["end"] == "00:00"
         return {
             "draft_periods": store.draft_periods,
+            "draft_baseline_periods": store.scene_baseline,
             "saved_periods": [] if store.saved_kind == "cleared" else saved,
             "saved_kind": store.saved_kind,
-            "schedule_dirty": (not blank or saved is not None) and saved != store.draft_periods,
+            "schedule_dirty": (
+                not _is_blank_scene(store.draft_periods)
+                if store.scene_baseline is None
+                else store.scene_baseline != store.draft_periods
+            ),
         }
 
     async def async_press(self) -> None:

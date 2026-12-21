@@ -4,7 +4,7 @@ import { live } from 'lit/directives/live.js';
 import type { EntityId, LightLayout } from '../ha';
 import type { View } from '../ui';
 import { lightCurveEditor } from './light-curve';
-import { lightEditor, storedLight } from './light-schedule';
+import { lightEditor, sceneDraftDirty, storedLight } from './light-schedule';
 
 export function renderLight(view: View, layout: LightLayout, page: 'overview' | 'schedule' | 'settings'): TemplateResult {
   if (page === 'schedule') return scheduleEditor(view, layout);
@@ -17,14 +17,17 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
   const temporaryOn = temporary?.state === 'on';
   const acclimOn = acclim?.state === 'on';
   const manual = !p.auto_mode || autoState === 'off';
-  const schedule = view.state(p.light_schedule_apply)?.attributes;
   const curve = view.state(p.light_curve_apply)?.attributes;
   const canEditSchedule = p.light_curve_channel || (layout.scene_supported && p.light_schedule_apply);
-  const savedKind = curve?.saved_kind ?? schedule?.saved_kind;
-  const dirty = savedKind === 'curve' ? !!curve?.curve_dirty
-    : savedKind === 'scene' ? (!!view.lightEdit || !!schedule?.schedule_dirty)
-    : (!!view.lightEdit || !!schedule?.schedule_dirty || !!curve?.curve_dirty);
-  const notice = dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing;
+  const periodsDirty = sceneDraftDirty(view, layout);
+  const curveDirty = !!curve?.curve_dirty;
+  const dualSchedule = !!(p.light_curve_channel && layout.scene_supported);
+  const noticeText = periodsDirty && !curveDirty && dualSchedule
+    ? t.lightDraftChangedIn(t.lightPeriods)
+    : curveDirty && !periodsDirty && dualSchedule
+      ? t.lightDraftChangedIn(t.customLightCurve)
+      : periodsDirty || curveDirty ? t.lightDraftChanged : undefined;
+  const notice = noticeText ? html`<p class="warn">${noticeText}</p>` : nothing;
   const mode = !p.auto_mode || temporaryOn ? nothing : html`
     <div class="mode-picker" role="group" aria-label=${t.lightMode}><div class="chips">
       ${[false, true].map((auto) => {
@@ -68,6 +71,12 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
         ${view.field(t.temporaryBrightness, p.light_temporary_brightness, 'number')}
       </div>
     </section>` : nothing}
+    ${canEditSchedule ? html`<section class="settings-section">
+      <div><h3>${t.lampAuto}</h3></div>
+      ${notice}
+      <div class="actions"><button data-settings-trigger="schedule"
+        @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button></div>
+    </section>` : nothing}
     ${fanSettings(view, layout)}`;
 
   const anyOn = lights.some((id) => view.state(id)?.state === 'on');
@@ -90,6 +99,9 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
     rpm !== null ? `${view.fmt(rpm, 0)} ${view.unit(p.fan_rpm)}` : '',
     fanTemp !== null ? `${view.fmt(fanTemp)} ${view.unit(p.fan_temperature_celsius)}` : ''].filter(Boolean);
 
+  const showOverviewSchedule = canEditSchedule && !temporaryOn
+    && (!p.auto_mode || autoState !== 'off' || periodsDirty || curveDirty);
+
   return html`
     ${view.head(subtitle, anyAvailable, powerKnown && manual && !temporaryOn
       ? view.switchButton(t.lamp, anyOn, !anyAvailable, () => view.lampPower(lights, anyOn)) : undefined)}
@@ -99,9 +111,9 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
       : autoState === 'on' ? storedLight(view, layout)
       : html`<p class="note">${t.lightModeUnknown}</p>`}
     ${lights.map((id) => view.feedback(id))}
-    ${notice}
+    ${!temporaryOn ? notice : nothing}
     ${programStatus}
-    ${canEditSchedule ? html`<div class="actions"><button data-settings-trigger="schedule"
+    ${showOverviewSchedule ? html`<div class="actions"><button data-settings-trigger="schedule"
       @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button></div>` : nothing}
     ${temporaryControl(view, layout)}
     ${fan ? view.switchControl(t.fan, fan, fanBits.join(' · '), fanState?.attributes.preset_mode === 'Auto' ? { confirm: t.fanOffAutoConfirm } : undefined) : nothing}`;
@@ -114,6 +126,8 @@ function scheduleEditor(view: View, layout: LightLayout): TemplateResult {
   const savedKind = view.state(layout.parts.light_curve_apply)?.attributes.saved_kind;
   const showCurve = hasCurve && (!hasPeriods || (view.curveTab ?? savedKind === 'curve'));
   const both = hasCurve && hasPeriods;
+  const periodsDirty = sceneDraftDirty(view, layout);
+  const curveDirty = !!view.state(layout.parts.light_curve_apply)?.attributes.curve_dirty;
   return html`
     ${view.settingsHead(view.heading, t.editLightSchedule)}
     ${both ? html`<div class="mode-picker"><div class="chips" role="tablist" aria-label=${t.lightScheduleType}
@@ -129,9 +143,12 @@ function scheduleEditor(view: View, layout: LightLayout): TemplateResult {
       ${[false, true].map((curve) => {
         const selected = showCurve === curve;
         const id = curve ? 'curve' : 'periods';
+        const tabDirty = curve ? curveDirty : periodsDirty;
         return html`<button class="opt ${selected ? 'sel' : ''}" role="tab" id=${`${id}-tab`}
           tabindex=${selected ? 0 : -1} aria-selected=${selected} aria-controls=${`${id}-panel`}
-          @click=${() => view.chooseCurveTab(curve)}>${curve ? t.customLightCurve : t.lightPeriods}</button>`;
+          data-dirty=${tabDirty ? 'true' : nothing}
+          aria-description=${tabDirty ? t.lightDraftChanged : nothing}
+          @click=${() => view.chooseCurveTab(curve)}>${curve ? t.customLightCurve : t.lightPeriods}${tabDirty ? html`<span class="tab-dot" aria-hidden="true"></span>` : nothing}</button>`;
       })}
     </div></div>` : nothing}
     ${storedLight(view, layout, true)}

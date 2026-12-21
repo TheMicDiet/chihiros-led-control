@@ -329,6 +329,13 @@ def is_dosing_capable(device: object) -> bool:
     return candidate is DeviceKind.DOSING_PUMP or candidate == DeviceKind.DOSING_PUMP.value
 
 
+def _load_channel_colors(raw: object) -> dict[int, int]:
+    """Keep only digit-keyed, integer-valued channel colors from storage."""
+    if not isinstance(raw, dict):
+        return {}
+    return {int(channel): color for channel, color in raw.items() if str(channel).isdigit() and type(color) is int}
+
+
 @dataclass
 class DosingProgrammingTracker:
     """Persisted record of one pump's channel programming.
@@ -350,6 +357,8 @@ class DosingProgrammingTracker:
     history: DoseHistory = field(default_factory=DoseHistory)
     _device: dict[str, Any] = field(init=False, default_factory=dict)
     _volume_alerts: dict[int, bool] = field(init=False, default_factory=dict)
+    _channel_colors: dict[int, int] = field(init=False, default_factory=dict)
+    _unacknowledged_channel_colors: dict[int, int] = field(init=False, default_factory=dict)
     _channel_locks: dict[int, asyncio.Lock] = field(init=False, default_factory=dict)
     _save_lock: asyncio.Lock = field(init=False, default_factory=asyncio.Lock)
 
@@ -375,6 +384,8 @@ class DosingProgrammingTracker:
             self._volume_alerts = {
                 int(channel): bool(enabled) for channel, enabled in alerts.items() if str(channel).isdigit()
             }
+        self._channel_colors = _load_channel_colors(stored.get("channel_colors"))
+        self._unacknowledged_channel_colors.clear()
         dirty = self.history.load(stored)
         dirty = self._migrate_legacy_volume_alerts() or dirty
         if dirty:
@@ -400,6 +411,21 @@ class DosingProgrammingTracker:
         """Persist one pump channel's low-container alert preference separately from programming."""
         self._volume_alerts[channel] = enabled
         await self._async_save()
+
+    def channel_color(self, channel: int) -> int | None:
+        """Return the last color Home Assistant sent, not device readback."""
+        return self._channel_colors.get(channel)
+
+    def channel_color_needs_save(self, channel: int, color: int) -> bool:
+        """Return whether this color still needs the original save to be acknowledged."""
+        return self._unacknowledged_channel_colors.get(channel) == color
+
+    async def async_record_channel_color(self, channel: int, color: int) -> None:
+        """Remember a successful color write separately from mirrored programming."""
+        self._channel_colors[channel] = color
+        self._unacknowledged_channel_colors[channel] = color
+        await self._async_save()
+        self._unacknowledged_channel_colors.pop(channel, None)
 
     @property
     def channels(self) -> dict[int, dict[str, Any]]:
@@ -430,15 +456,19 @@ class DosingProgrammingTracker:
     async def async_clear_channel(self, channel: int) -> None:
         """Drop one channel's record (app's ``resetChannel``) and persist."""
         self.history.update(channel, None)
+        self._channel_colors.pop(channel, None)
+        self._unacknowledged_channel_colors.pop(channel, None)
         await self._async_save()
 
     async def _async_save(self) -> None:
-        """Persist channels, device settings, and UI-only volume alert preferences."""
+        """Persist programming and local channel preferences."""
         async with self._save_lock:
             snapshot = self.history.as_dict()
             snapshot["device"] = self._device
             if self._volume_alerts:
                 snapshot["volume_alerts"] = {str(ch): enabled for ch, enabled in self._volume_alerts.items()}
+            if self._channel_colors:
+                snapshot["channel_colors"] = {str(ch): color for ch, color in self._channel_colors.items()}
             await async_write_program(self._store, snapshot)
 
 

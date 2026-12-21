@@ -80,8 +80,10 @@ class ChihirosCard extends LitElement implements View {
   private tracked: readonly string[] = [];
   private settings = false;
   private settingsTrigger = "device";
+  private returnToSettings = false;
   private pumpChannel: number | null = null;
   private timeFormat?: Intl.DateTimeFormat;
+  private displayTimeFormat?: Intl.DateTimeFormat;
   private weekdayFormat?: Intl.DateTimeFormat;
   private readonly numberFormats = new Map<number, Intl.NumberFormat>();
   private readonly actions = new Map<string, ActionStatus>();
@@ -131,6 +133,7 @@ class ChihirosCard extends LitElement implements View {
       this.tracked = [];
       this.settings = false;
       this.settingsTrigger = "device";
+      this.returnToSettings = false;
       this.pumpChannel = null;
       this.lightDayNotice = "";
       this.curveMinute = 480;
@@ -161,6 +164,10 @@ class ChihirosCard extends LitElement implements View {
     this.requestUpdate();
   }
 
+  get hass(): HomeAssistant | undefined {
+    return this.home;
+  }
+
   set hass(home: HomeAssistant) {
     const previous = this.home;
     this.home = home;
@@ -171,6 +178,9 @@ class ChihirosCard extends LitElement implements View {
       this.timeFormat = undefined;
       this.weekdayFormat = undefined;
     }
+    const timePrefsChanged = zoneChanged || languageChanged ||
+      previous?.locale?.time_format !== home.locale?.time_format || previous?.locale?.time_zone !== home.locale?.time_zone;
+    if (timePrefsChanged) this.displayTimeFormat = undefined;
     if (languageChanged) this.strings = messages(language);
     for (const [id, edit] of this.selectEdits) {
       if (edit.ackTimer !== undefined && home.states[id]?.state === edit.value) this.finishSelect(id, edit);
@@ -200,7 +210,10 @@ class ChihirosCard extends LitElement implements View {
     this.loadLayout();
     const formatChanged = languageChanged || previous?.locale?.number_format !== home.locale?.number_format;
     if (formatChanged) this.numberFormats.clear();
-    if (!previous || zoneChanged || formatChanged || this.tracked.some((id) => previous.states[id] !== home.states[id])) {
+    const fanContextChanged = this.layout?.kind === "fan" && (previous?.connected !== home.connected ||
+      previous?.config?.unit_system?.temperature !== home.config?.unit_system?.temperature);
+    if (!previous || timePrefsChanged || formatChanged || fanContextChanged ||
+        this.tracked.some((id) => previous.states[id] !== home.states[id])) {
       this.requestUpdate();
     }
   }
@@ -314,10 +327,11 @@ class ChihirosCard extends LitElement implements View {
   private renderConfirm(): TemplateResult | typeof nothing {
     const state = this.confirmState;
     if (!state) return nothing;
-    return html`<dialog class="confirm-dialog" aria-modal="true"
+    return html`<dialog class="confirm-dialog" aria-label=${state.confirmLabel ?? this.t.confirm}
+      aria-describedby="confirmation-message"
       @cancel=${(ev: Event) => { ev.preventDefault(); this.resolveConfirm(false); }}
       @click=${(ev: MouseEvent) => { if (ev.target === ev.currentTarget) this.resolveConfirm(false); }}>
-      <p>${state.message}</p>
+      <p id="confirmation-message">${state.message}</p>
       <div class="actions">
         <button type="button" @click=${() => this.resolveConfirm(false)}>${this.t.cancel}</button>
         <button type="button" class=${state.destructive ? "danger" : "primary"}
@@ -335,7 +349,8 @@ class ChihirosCard extends LitElement implements View {
       <div class="actions"><button @click=${() => this.loadLayout(true)}>${this.t.retryDiscovery}</button></div>`;
     switch (layout.kind) {
       case "pump": return renderPump(this, layout, this.pumpChannel);
-      case "heater": return renderHeater(this, layout, this.settings);
+      case "heater": return renderHeater(this, layout, !this.settings ? "overview"
+        : this.settingsTrigger === "schedule" ? "schedule" : "settings");
       case "light": return renderLight(this, layout, !this.settings ? "overview"
         : this.settingsTrigger === "schedule" ? "schedule" : "settings");
       case "co2":
@@ -349,7 +364,8 @@ class ChihirosCard extends LitElement implements View {
         });
         return this.co2.render(this, layout, this.settings);
       case "stirrer": return renderStirrer(this, layout, this.settings);
-      case "fan": return renderFan(this, layout, this.settings);
+      case "fan": return renderFan(this, layout, !this.settings ? "overview"
+        : this.settingsTrigger === "schedule" ? "schedule" : "settings");
       case "other": return html`<p class="note">${this.t.unsupported}</p>`;
     }
   }
@@ -386,6 +402,7 @@ class ChihirosCard extends LitElement implements View {
   }
 
   open(channel?: number, trigger = channel === undefined ? "device" : String(channel)): void {
+    this.returnToSettings = this.settings && trigger === "schedule" && this.settingsTrigger !== "schedule";
     this.settings = true;
     this.settingsTrigger = trigger;
     this.pumpChannel = channel ?? null;
@@ -397,6 +414,21 @@ class ChihirosCard extends LitElement implements View {
   }
 
   private back(): void {
+    if (this.returnToSettings) {
+      this.returnToSettings = false;
+      this.settingsTrigger = "device";
+      this.settings = true;
+      this.lightDayNotice = "";
+      this.openRows.clear();
+      this.requestUpdate();
+      void this.updateComplete.then(() => {
+        if (!this.settings || this.settingsTrigger === "schedule") return;
+        const button = this.renderRoot.querySelector<HTMLButtonElement>('[data-settings-trigger="schedule"]')
+          ?? this.renderRoot.querySelector<HTMLButtonElement>("[data-settings-back]");
+        button?.focus();
+      });
+      return;
+    }
     const trigger = this.settingsTrigger;
     this.settings = false;
     this.pumpChannel = null;
@@ -423,6 +455,20 @@ class ChihirosCard extends LitElement implements View {
       this.numberFormats.set(digits, formatter);
     }
     return formatter.format(n);
+  }
+
+  formatTime(timestamp: number): string {
+    if (!this.displayTimeFormat) {
+      const language = this.home?.locale?.language || this.home?.language;
+      const preference = this.home?.locale?.time_format;
+      const hour12 = preference === "12" || (preference !== "24" &&
+        new Intl.DateTimeFormat(preference === "system" ? undefined : language, { hour: "numeric" }).resolvedOptions().hour12);
+      this.displayTimeFormat = new Intl.DateTimeFormat(language, {
+        hour: "numeric", minute: "2-digit", hourCycle: hour12 ? "h12" : "h23",
+        timeZone: this.home?.locale?.time_zone === "local" ? undefined : this.home?.config?.time_zone,
+      });
+    }
+    return this.displayTimeFormat.format(timestamp);
   }
 
   head(sub: string, available: boolean, control?: TemplateResult): TemplateResult {
@@ -927,9 +973,11 @@ class ChihirosCard extends LitElement implements View {
         return true;
       } catch (error) {
         if (device !== this.config?.device) return false;
-        const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
-        const message = code === "unauthorized" ? this.t.permissionDenied
-          : code === "invalid_format" ? this.t.requestRejected
+        const response = error as { code?: string; translation_domain?: string; translation_key?: string } | null;
+        const message = response?.code === "unauthorized" ? this.t.permissionDenied
+          : response?.code === "invalid_format" ? this.t.requestRejected
+          : response?.translation_domain === "chihiros" && response.translation_key === "pump_color_not_saved"
+            ? this.t.channelColorNotSaved
           : failure ?? (field ? this.t.settingFailed : this.t.commandFailed);
         if (field) {
           this.rejectedWrites.add(id);

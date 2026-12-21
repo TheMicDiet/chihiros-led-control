@@ -1,6 +1,6 @@
 import { html, nothing, svg } from "lit";
 import type { TemplateResult } from "lit";
-import type { EntityId, EntityState, LightPeriod, ServiceData } from "./ha";
+import type { EntityId, EntityState, HomeAssistant, LightPeriod, ServiceData } from "./ha";
 import type { Messages } from "./strings";
 
 export interface Segment {
@@ -53,6 +53,7 @@ export interface StirScheduleDraft {
 }
 
 export interface View {
+  readonly hass?: HomeAssistant;
   readonly t: Messages;
   readonly heading: string;
   readonly minuteOfDay: number;
@@ -93,6 +94,7 @@ export interface View {
   clearHeaterRow(key: string, startId: EntityId, endId: EntityId, tempId: EntityId): void;
   selectOption(id: EntityId, option: string): void;
   fmt(value: unknown, digits?: number): string;
+  formatTime(timestamp: number): string;
   head(sub: string, available: boolean, control?: TemplateResult): TemplateResult;
   settingsHead(heading?: string, sub?: string): TemplateResult;
   switchButton(label: string, on: boolean, disabled: boolean, onClick: () => void): TemplateResult;

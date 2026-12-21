@@ -51,6 +51,7 @@ export interface EntityState {
     readonly curve_channels?: Readonly<Record<string, number>>;
     readonly draft_curve?: LightCurve;
     readonly draft_periods?: readonly LightPeriod[];
+    readonly draft_baseline_periods?: readonly LightPeriod[] | null;
     readonly saved_periods?: readonly LightPeriod[] | null;
     readonly saved_kind?: "scene" | "curve" | "cleared" | "partial" | "unknown";
     readonly operation?: string;
@@ -62,6 +63,7 @@ export interface EntityState {
     readonly compensate?: boolean;
     readonly dose_delay?: boolean;
     readonly volume_alert?: boolean;
+    readonly last_sent_color?: number | null;
     readonly override_until?: string;
     readonly override_on?: boolean;
     readonly source?: string;
@@ -102,9 +104,26 @@ export interface HomeAssistant {
   readonly devices?: Readonly<Record<string, { name_by_user?: string | null }>>;
   readonly connected?: boolean;
   readonly language?: string;
-  readonly locale?: { readonly language?: string; readonly number_format?: string };
-  readonly config?: { readonly time_zone?: string };
+  readonly locale?: {
+    readonly language?: string;
+    readonly number_format?: string;
+    readonly time_format?: "12" | "24" | "language" | "system";
+    readonly time_zone?: "local" | "server";
+  };
+  readonly config?: {
+    readonly time_zone?: string;
+    readonly unit_system?: { readonly temperature?: string };
+  };
   callWS<T>(message: { type: "chihiros/device_entities"; device_id: string }): Promise<T>;
+  callWS<T>(message: {
+    type: "recorder/statistics_during_period";
+    start_time: string;
+    end_time: string;
+    statistic_ids: string[];
+    period: "hour";
+    units?: { temperature: "°C" | "°F" | "K" };
+    types: ("mean" | "min" | "max")[];
+  }): Promise<T>;
   callService(domain: string, service: string, data: ServiceData): Promise<unknown>;
   formatEntityState?(state: EntityState, value?: string): string;
 }
