@@ -27,7 +27,6 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later, async_track_point_in_time, async_track_time_change
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.storage import Store
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import ChihirosDataUpdateCoordinator
@@ -752,7 +751,7 @@ class Co2Schedule:
         self._retry_delay = CO2_RESYNC_FIRST_RETRY
 
 
-class ChihirosCo2OverrideSensor(CoordinatorEntity[ChihirosDataUpdateCoordinator], SensorEntity):
+class ChihirosCo2OverrideSensor(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator], SensorEntity):
     """Expose the persisted APRO override independently of schedule rows."""
 
     _attr_has_entity_name = True

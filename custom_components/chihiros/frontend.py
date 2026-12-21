@@ -208,6 +208,7 @@ def device_entities(hass: HomeAssistant, device_id: str) -> dict[str, Any] | Non
         ]
     if result["kind"] == "stirrer":
         result["master"] = _master_pump(hass, entry_id)
+        result["linked"] = bool(result["master"])
         result["available_pumps"] = sorted(
             (
                 {"address": candidate.device.address, "name": candidate.title}

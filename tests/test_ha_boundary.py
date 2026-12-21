@@ -713,6 +713,7 @@ async def test_linked_stirrer_mirrors_program_and_verbatim_dose(ha: HomeAssistan
     assert _payloads(stirrer, 21) == _payloads(pump, 21) == ["01 03 08 1e 00 19"]
     assert _payloads(pump, 27) == ["01 40 01 01 00 19"]  # Monday; pump reported today's dose.
     assert _payloads(stirrer, 27) == ["01 40 01 00 00 19"]  # Full replay uses ISO Monday and flag 0.
+    assert _payloads(stirrer, 5) == ["19 ff ff"]  # Uncovered channel cannot retain a standalone timer.
 
     stirrer.expect(165, 27, [1], fail=True)
     await _call(ha, DOMAIN, "dose_ml", address=PUMP, pump=2, ml=3.5)
@@ -1129,10 +1130,23 @@ async def test_stirrer_links_unprogrammed_pump_but_explicit_sync_reports_missing
     proxy.advertise(STIRRER, "DYMIXR-test", stirrer)
     await _add_device(ha, PUMP, pump_count=2)
     entry = await _add_device(ha, STIRRER, stirrer_channel_count=2)
-    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP)
+    await _call(
+        ha,
+        DOMAIN,
+        "set_stir_schedule",
+        address=STIRRER,
+        channel=1,
+        points=[{"start": "07:00", "minutes": 5}],
+    )
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP, delay=True)
     assert entry.data["master_address"] == PUMP
+    assert _payloads(stirrer, 5)[-2:] == ["19 ff ff", "1a ff ff"]
+    assert _payloads(stirrer, 32)[-2:] == ["00 00 00", "01 00 00"]
+    assert _payloads(stirrer, 31)[-1] == "01"
     with pytest.raises(HomeAssistantError, match="No channel programming recorded"):
         await _call(ha, DOMAIN, "mirror_stirrer", address=STIRRER)
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER)
+    assert _payloads(stirrer, 21)[-1] == "00 03 07 00 00 1e"
 
 
 async def test_stirrer_unlink_restores_standalone_and_rejects_linked_writes(
@@ -1268,12 +1282,117 @@ async def test_stirrer_unlink_failure_keeps_link_for_retry(ha: HomeAssistant, pr
         return []
 
     stirrer.expect(165, 32, [0], respond=reply)
-    with pytest.raises(BleakError):
+    with pytest.raises(HomeAssistantError, match="master recovery failed"):
         await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER)
     assert entry.data["master_address"] == PUMP
     failing = False
     await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER)
     assert "master_address" not in entry.data
+
+
+@pytest.mark.parametrize(("old_count", "new_count"), [(2, 4), (4, 2)])
+async def test_stirrer_options_count_serializes_pump_write(
+    ha: HomeAssistant, proxy: PeripheralProxy, old_count: int, new_count: int
+) -> None:
+    """A concurrent pump update uses the new mapping after the replay finishes."""
+    pump = _pump(proxy)
+    stirrer = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", stirrer)
+    await _add_device(ha, PUMP, pump_count=4)
+    entry = await _add_device(ha, STIRRER, stirrer_channel_count=old_count)
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP, mirror=False)
+    options = ha.config_entries.options
+    form = await options.async_init(entry.entry_id)
+    pause = proxy.pause_write(STIRRER, 32)
+    pump_written = asyncio.Event()
+
+    def mark_pump_write(_frame: bytes) -> list[bytes]:
+        pump_written.set()
+        return []
+
+    pump.expect(165, 21, [2], respond=mark_pump_write)
+    change = asyncio.create_task(
+        options.async_configure(form["flow_id"], {"stirrer_channel_count": str(new_count), "master_address": PUMP})
+    )
+    try:
+        await pause.wait(timeout=2)
+        update = asyncio.create_task(
+            ha.services.async_call(
+                DOMAIN,
+                "set_dosing_schedule",
+                {
+                    "address": PUMP,
+                    "channel": 3,
+                    "mode": "timer",
+                    "points": [{"start": "08:30", "ml": 2.5}],
+                    "daily_ml": 2.5,
+                },
+                blocking=True,
+            )
+        )
+        await asyncio.wait_for(pump_written.wait(), timeout=2)
+    finally:
+        pause.release.set()
+    result, _ = await asyncio.gather(change, update)
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    frames = _payloads(stirrer, 21)
+    assert ("02 03 08 1e 00 19" in frames) == (new_count == 4)
+    if new_count == 2:
+        assert "1b ff ff" in _payloads(stirrer, 5)
+
+
+async def test_stirrer_options_unlink_failure_is_retryable(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """A partial restore is rolled back to the master before offering a retry."""
+    _pump(proxy)
+    stirrer = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", stirrer)
+    await _add_device(ha, PUMP, pump_count=2)
+    entry = await _add_device(ha, STIRRER, stirrer_channel_count=2)
+    await _call(ha, DOMAIN, "set_stir_schedule", address=STIRRER, channel=1, points=[{"start": "07:00", "minutes": 5}])
+    await _call(
+        ha,
+        DOMAIN,
+        "set_dosing_schedule",
+        address=PUMP,
+        channel=1,
+        mode="timer",
+        points=[{"start": "08:30", "ml": 2.5}],
+        daily_ml=2.5,
+    )
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP)
+    fail = True
+
+    def reply(_frame: bytes) -> list[bytes]:
+        if fail:
+            raise BleakError("restore failed")
+        return []
+
+    stirrer.expect(165, 32, [1], respond=reply)
+    options = ha.config_entries.options
+    form = await options.async_init(entry.entry_id)
+    result = await options.async_configure(form["flow_id"], {"stirrer_channel_count": "2", "master_address": "none"})
+    assert result["type"] == FlowResultType.FORM
+    assert result["errors"]["base"] == "schedule_error"
+    assert entry.data["master_address"] == PUMP
+    assert _payloads(stirrer, 21)[-2:] == ["00 03 07 00 00 1e", "00 03 08 1e 00 19"]
+    fail = False
+    result = await options.async_configure(form["flow_id"], {"stirrer_channel_count": "2", "master_address": "none"})
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert "master_address" not in entry.data
+
+
+async def test_stirrer_saved_delay_applies_to_empty_master(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Linking replays saved dose delay even when there are no recorded timers."""
+    _pump(proxy)
+    stirrer = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", stirrer)
+    await _add_device(ha, PUMP, pump_count=2)
+    await _add_device(ha, STIRRER, stirrer_channel_count=2)
+    await _call(ha, DOMAIN, "set_dose_delay", address=PUMP, enabled=True)
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP, mirror=False)
+    assert _payloads(stirrer, 31) == []
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP)
+    assert _payloads(stirrer, 31) == ["01"]
 
 
 async def test_stirrer_service_respects_configured_channels(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
@@ -4206,6 +4325,7 @@ async def test_co2_override_apro_only_and_persisted(ha: HomeAssistant, proxy: Pe
     """APRO CO2 override persists across reload, reports supports_override, and rejects DYPCO2."""
     from custom_components.chihiros import frontend
 
+    assert await async_setup_component(ha, "homeassistant", {})
     proxy.advertise(APRO_CO2, "DYAPRCO2-test", ScriptedResponder())
     apro = await _add_device(ha, APRO_CO2)
     sw = _entity(ha, apro, "switch", "co2_schedule")
@@ -4220,6 +4340,11 @@ async def test_co2_override_apro_only_and_persisted(ha: HomeAssistant, proxy: Pe
     assert ha.states.get(sw).attributes["override_on"] is True
     deadline = ha.states.get(sw).attributes["override_until"]
     assert ha.states.is_state(override, "on")
+    assert ha.states.get(override).attributes["override_until"] == deadline
+
+    reported = ha.states.get(override).last_reported
+    await _call(ha, "homeassistant", "update_entity", entity_id=override)
+    assert ha.states.get(override).last_reported > reported
     assert ha.states.get(override).attributes["override_until"] == deadline
 
     await _replace_co2(ha, apro, [_co2_row(1, "09:00", "17:00", False)], [])

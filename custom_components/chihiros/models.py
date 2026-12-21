@@ -78,6 +78,7 @@ class StirrerChihirosData(ChihirosData):
     device: StirrerChihirosClient
     stirrer_states: list[StirrerChannelState]
     dosing_programming: DosingProgrammingTracker
+    mirror_channel_count: int | None = None
 
 
 @dataclass

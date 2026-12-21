@@ -112,6 +112,9 @@ export interface HomeAssistant {
   readonly entities?: Readonly<Record<string, { device_id?: string | null }>>;
   readonly devices?: Readonly<Record<string, { name_by_user?: string | null }>>;
   readonly connected?: boolean;
+  readonly connection: {
+    subscribeMessage<T>(callback: (event: T) => void, message: { type: "config_entries/subscribe" }): Promise<() => void>;
+  };
   readonly language?: string;
   readonly locale?: {
     readonly language?: string;
@@ -166,7 +169,8 @@ export type PumpLayout = Layout<"pump"> & {
 export type StirrerLayout = Layout<"stirrer"> & {
   readonly channels: readonly Channel<"switch" | "speed" | "pre_run">[];
   readonly master?: string | null;
-  readonly available_pumps: readonly { readonly address: string; readonly name: string }[];
+  readonly linked?: boolean;
+  readonly available_pumps?: readonly { readonly address: string; readonly name: string }[];
 };
 export type LightLayout = Layout<"light"> & {
   readonly scene_channel?: string;

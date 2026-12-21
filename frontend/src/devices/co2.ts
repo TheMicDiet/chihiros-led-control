@@ -16,13 +16,26 @@ function label(view: View, period: Co2Period, index: number): string {
   return period.row_id ? view.t.period(index + 1) : view.t.co2New(index + 1);
 }
 
+const CO2_SCHEDULE_PART = /^co2_schedule(?:_(\d+))?$/;
+
+function overrideAttributes(view: View, layout: Co2Layout) {
+  const sensor = view.state(layout.parts.co2_override);
+  if (sensor && sensor.state !== 'unavailable' && sensor.state !== 'unknown') return sensor.attributes;
+  for (const [part, id] of Object.entries(layout.parts)) {
+    if (!CO2_SCHEDULE_PART.test(part)) continue;
+    const attrs = view.state(id)?.attributes;
+    if (attrs?.override_until) return attrs;
+  }
+  return undefined;
+}
+
 // The switch carries both times in the same HA state update, even if a time entity is disabled.
 function savedProgram(view: View, layout: Co2Layout) {
   const periods: Required<Co2Period>[] = [];
   let unavailable = false;
   let recovery: string | undefined;
   for (const [key, id] of Object.entries(layout.parts)) {
-    const match = /^co2_schedule(?:_(\d+))?$/.exec(key);
+    const match = CO2_SCHEDULE_PART.exec(key);
     if (!match) continue;
     const state = view.state(id);
     const start = state?.attributes.on_time, end = state?.attributes.off_time;
@@ -261,7 +274,7 @@ export class Co2Editor {
 
   private overrideSection(view: View, layout: Co2Layout, unavailable: boolean): TemplateResult {
     const { t } = view;
-    const attrs = view.state(layout.parts.co2_override)?.attributes;
+    const attrs = overrideAttributes(view, layout);
     const deadlineMs = attrs?.override_until ? Date.parse(attrs.override_until) : 0;
     const remaining = deadlineMs ? Math.max(0, Math.ceil((deadlineMs - Date.now()) / 60_000)) : 0;
     const active = remaining > 0 && attrs ? { on: Boolean(attrs.override_on) } : undefined;
@@ -271,9 +284,7 @@ export class Co2Editor {
     const disabled = unavailable || overridePending;
     const startOverride = (on: boolean) => {
       if (!valid || disabled) return;
-      view.runDevice('co2_override', 'chihiros.co2_temporary_override', { minutes: parsed, on }, {
-        success: t.co2OverrideStarted(parsed, on),
-      });
+      view.runDevice('co2_override', 'chihiros.co2_temporary_override', { minutes: parsed, on });
     };
     const cancelOverride = () => {
       if (disabled) return;
@@ -281,8 +292,8 @@ export class Co2Editor {
         success: t.co2OverrideCancelled,
       });
     };
-    return html`<section class="settings-section">
-      <div><h3>${t.co2Override}</h3><p class="hint">${t.co2OverrideHint}</p></div>
+    return html`<section class="settings-section" aria-label=${t.co2Override}>
+      <h3>${t.co2Override}</h3>
       ${active ? html`<p class="note" role="status">${t.co2OverrideActive(remaining, active.on)}</p>` : nothing}
       <label>${t.co2OverrideMinutes}
         <input type="number" min="1" max="180" step="1" .value=${this.overrideMinutes}

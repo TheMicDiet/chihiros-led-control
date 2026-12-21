@@ -187,9 +187,9 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
   </section>`;
 }
 
-function masterSection(view: View, layout: StirrerLayout, master: string | null | undefined, masterName: string | undefined) {
+function masterSection(view: View, layout: StirrerLayout, linked: boolean, master: string | null | undefined, masterName: string | undefined) {
   const { t } = view;
-  const pumps = layout.available_pumps;
+  const pumps = layout.available_pumps ?? [];
   const feedback = 'stir_master';
   const disabled = view.actionState(feedback) === 'pending'
     || !layout.channels.some((ch) => view.available(ch.entities.switch));
@@ -204,7 +204,7 @@ function masterSection(view: View, layout: StirrerLayout, master: string | null 
   };
   return html`<section class="settings-section">
     <h3>${t.stirMasterPump}</h3>
-    ${master ? html`<p class="hint">${t.master(masterName ?? master)} · ${t.stirScheduleFromPump}</p>
+    ${linked ? html`<p class="hint">${master ? html`${t.master(masterName ?? master)} · ` : nothing}${t.stirScheduleFromPump}</p>
       <div class="actions">
         <button ?disabled=${disabled} @click=${() => view.runDevice(feedback, 'chihiros.mirror_stirrer', {}, {
           success: t.stirMirrorDone,
@@ -236,12 +236,13 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
     master = liveMaster;
     break;
   }
-  const masterName = master ? layout.available_pumps.find((pump) => pump.address === master)?.name : undefined;
+  const linked = master === undefined ? !!layout.linked : !!master;
+  const masterName = master ? layout.available_pumps?.find((pump) => pump.address === master)?.name : undefined;
   if (settings) {
-    const preRunChannels = master ? channels.filter((ch) => view.state(ch.entities.pre_run)) : [];
+    const preRunChannels = linked ? channels.filter((ch) => view.state(ch.entities.pre_run)) : [];
     return html`${view.settingsHead()}
-      ${masterSection(view, layout, master, masterName)}
-      ${master ? html`<section class="settings-section">
+      ${masterSection(view, layout, linked, master, masterName)}
+      ${linked ? html`<section class="settings-section">
         <h3>${t.beforeDose}</h3>
         <p class="hint">${t.preRunHint}</p>
         ${preRunChannels.length ? html`<p class="hint">${t.immediateHint}</p>
@@ -259,7 +260,7 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
     ? t.commandCount(states.filter((state) => state === 'on').length, channels.length)
     : t.stirChannels(channels.length);
   return html`${view.head(subtitle, channels.some((ch) => view.available(ch.entities.switch)))}
-    ${master ? html`<p class="hint">${t.master(masterName ?? master)} · ${t.stirScheduleFromPump}</p>` : nothing}
+    ${linked ? html`<p class="hint">${master ? html`${t.master(masterName ?? master)} · ` : nothing}${t.stirScheduleFromPump}</p>` : nothing}
     <p class="hint">${t.commanded}</p>
     ${repeat(channels, (ch) => ch.channel, (ch) => {
       const id = ch.entities.speed;
@@ -267,7 +268,7 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
       const speed = view.numberValue(id);
       const switchObj = view.state(ch.entities.switch);
       const state = switchObj?.state;
-      const saved = master ? undefined : switchObj?.attributes.saved_stir_schedule;
+      const saved = linked ? undefined : switchObj?.attributes.saved_stir_schedule;
       const parts = [
         state === 'on' || state === 'off' ? t.lastCommand(state === 'on') : '',
         saved && saved.points.length

@@ -77,6 +77,7 @@ class ChihirosCard extends LitElement implements View {
   private layout?: DeviceLayout | null;
   private loading?: Promise<DeviceLayout>;
   private refreshTimer?: number;
+  private entrySubscription?: Promise<() => void>;
   private tracked: readonly string[] = [];
   private settings = false;
   private settingsTrigger = "device";
@@ -112,6 +113,7 @@ class ChihirosCard extends LitElement implements View {
   connectedCallback(): void {
     super.connectedCallback();
     this.startClock();
+    this.subscribeEntries();
   }
 
   disconnectedCallback(): void {
@@ -123,6 +125,9 @@ class ChihirosCard extends LitElement implements View {
     this.resolveConfirm(false);
     window.clearTimeout(this.refreshTimer);
     window.clearTimeout(this.lightEdit?.ackTimer);
+    const subscription = this.entrySubscription;
+    this.entrySubscription = undefined;
+    if (subscription) void subscription.then((unsubscribe) => unsubscribe(), () => {});
   }
 
   setConfig(config: CardConfig): void {
@@ -171,6 +176,7 @@ class ChihirosCard extends LitElement implements View {
   set hass(home: HomeAssistant) {
     const previous = this.home;
     this.home = home;
+    this.subscribeEntries();
     const zoneChanged = previous?.config?.time_zone !== home.config?.time_zone;
     const language = home.locale?.language || home.language;
     const languageChanged = language !== (previous?.locale?.language || previous?.language);
@@ -269,6 +275,24 @@ class ChihirosCard extends LitElement implements View {
     return false;
   }
 
+  private subscribeEntries(): void {
+    if (!this.isConnected || !this.home || this.entrySubscription) return;
+    const subscription = this.home.connection.subscribeMessage<readonly {
+      type: string | null;
+      entry: { domain: string };
+    }[]>((events) => {
+      if ((this.layout?.kind === "stirrer" || this.layout == null) &&
+          events.some(({ entry }) => entry.domain === "chihiros")) {
+        window.clearTimeout(this.refreshTimer);
+        this.refreshTimer = window.setTimeout(() => this.loadLayout(true), 250);
+      }
+    }, { type: "config_entries/subscribe" });
+    this.entrySubscription = subscription;
+    void subscription.catch(() => {
+      if (this.entrySubscription === subscription) this.entrySubscription = undefined;
+    });
+  }
+
   private loadLayout(refresh = false): void {
     const device = this.config?.device;
     if (!device || !this.home || (!refresh && (this.loading || this.layout !== undefined))) return;
@@ -280,7 +304,7 @@ class ChihirosCard extends LitElement implements View {
       this.tracked = [...new Set([...Object.values(layout.parts).filter((id) => id !== undefined), ...layout.lights])];
       this.startClock();
     }, () => {
-      if (this.loading === request) this.layout = null;
+      if (this.loading === request && this.layout === undefined) this.layout = null;
     }).finally(() => {
       if (this.loading !== request) return;
       this.loading = undefined;

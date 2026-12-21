@@ -448,29 +448,34 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
         instead of unlinking it (the select normally submits its default, but a
         partial/automation-driven submission must not drop the link).
         """
-        if CONF_MASTER_ADDRESS in user_input:
-            selected = user_input[CONF_MASTER_ADDRESS]
-            master = None if selected in (None, "", UNLINKED_MASTER) else selected
-            selected_channel_count = int(user_input[CONF_STIRRER_CHANNEL_COUNT])
-            async with data.dosing_programming.channel_lock(-1):
-                if master is None and self.config_entry.data.get(CONF_MASTER_ADDRESS):
-                    await async_restore_standalone_stirrer(data, max(len(data.stirrer_states), selected_channel_count))
-                self._update_master_link(master)
-                data.coordinator.async_update_listeners()
-                set_stirrer_pre_run_entities_enabled(
-                    self.hass, data.device.address, selected_channel_count, enabled=master is not None
-                )
-                if master is not None:
-                    await self._async_mirror_new_master(
-                        master,
-                        data,
-                        channel_count=selected_channel_count,
+        selected = user_input.get(CONF_MASTER_ADDRESS, self.config_entry.data.get(CONF_MASTER_ADDRESS))
+        master = None if selected in (None, "", UNLINKED_MASTER) else selected
+        selected_channel_count = int(user_input[CONF_STIRRER_CHANNEL_COUNT])
+        async with data.dosing_programming.channel_lock(-1):
+            old_count = data.mirror_channel_count
+            if old_count is None:
+                old_count = len(data.stirrer_states)
+            old_master = self.config_entry.data.get(CONF_MASTER_ADDRESS)
+            if master is None and old_master:
+                try:
+                    await async_restore_standalone_stirrer(
+                        data, max(old_count, selected_channel_count), self._find_master(str(old_master))
                     )
-        return self.async_create_entry(
-            title="", data={CONF_STIRRER_CHANNEL_COUNT: int(user_input[CONF_STIRRER_CHANNEL_COUNT])}
-        )
+                except Exception as err:  # noqa: BLE001 — device failures must leave the form retryable
+                    return self._async_stirrer_form(error=str(err))
+            self._update_master_link(master)
+            data.mirror_channel_count = selected_channel_count
+            data.coordinator.async_update_listeners()
+            set_stirrer_pre_run_entities_enabled(
+                self.hass, data.device.address, selected_channel_count, enabled=master is not None
+            )
+            if master is not None:
+                await self._async_mirror_new_master(
+                    master, data, channel_count=selected_channel_count, clear_count=old_count
+                )
+        return self.async_create_entry(title="", data={CONF_STIRRER_CHANNEL_COUNT: selected_channel_count})
 
-    def _async_stirrer_form(self) -> ConfigFlowResult:
+    def _async_stirrer_form(self, *, error: str | None = None) -> ConfigFlowResult:
         """Render the stirrer options form (channel count + master pump)."""
         entry = self.config_entry
         current_count = entry.options.get(
@@ -487,7 +492,12 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
                 ),
             }
         )
-        return self.async_show_form(step_id="init", data_schema=data_schema)
+        return self.async_show_form(
+            step_id="init",
+            data_schema=data_schema,
+            errors={"base": "schedule_error"} if error else {},
+            description_placeholders={"error": error} if error else None,
+        )
 
     def _master_select_options(self, current_master: str) -> dict[str, str]:
         """Return the selectable master pumps as ``{address: label}`` plus unlink."""
@@ -515,13 +525,16 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
         stirrer_data: StirrerChihirosData,
         *,
         channel_count: int | None = None,
+        clear_count: int | None = None,
     ) -> None:
         """Replay the pump's recorded programming onto the stirrer (best effort)."""
         master_data = self._find_master(master_address)
-        if master_data is None or not master_data.dosing_programming.channels:
+        if master_data is None:
             return
         try:
-            await async_mirror_pump_to_stirrer(master_data, stirrer_data, channel_count=channel_count)
+            await async_mirror_pump_to_stirrer(
+                master_data, stirrer_data, channel_count=channel_count, clear_count=clear_count, allow_empty=True
+            )
         except Exception as ex:  # noqa: BLE001 — linking must succeed even if replay does not
             _LOGGER.warning(
                 "Linked %r to %r, but replaying the pump programming failed: %s",
