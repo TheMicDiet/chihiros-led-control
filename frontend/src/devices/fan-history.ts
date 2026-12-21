@@ -1,0 +1,139 @@
+import { LitElement, css, html, nothing, svg, type PropertyValues } from 'lit';
+import type { HomeAssistant } from '../ha';
+import type { Messages } from '../strings';
+
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+
+interface Statistic {
+  start: number;
+  mean: number | null;
+  min: number | null;
+  max: number | null;
+}
+
+class FanTemperatureHistory extends LitElement {
+  static properties = {
+    hass: { attribute: false }, entity: { type: String }, unit: { type: String }, labels: { attribute: false },
+    result: { state: true }, failed: { state: true },
+  };
+
+  static styles = css`
+    :host { display: block; border-top: 1px solid var(--divider-color); padding-top: 12px; }
+    h3 { margin: 0; font-size: 16px; font-weight: 600; }
+    p { margin: 8px 0 0; font-size: 13px; color: var(--secondary-text-color); }
+    svg { display: block; width: 100%; height: 100px; margin-top: 10px; overflow: visible; }
+    line { stroke: var(--divider-color); }
+    polyline { fill: none; stroke: var(--primary-color); stroke-width: 2; vector-effect: non-scaling-stroke; }
+    circle { fill: var(--primary-color); }
+    .axis { display: flex; justify-content: space-between; color: var(--secondary-text-color); font-size: 12px; }
+    dl { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 8px 0 0; }
+    dl div { min-width: 0; }
+    dt { color: var(--secondary-text-color); font-size: 12px; }
+    dd { margin: 0; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  `;
+
+  declare hass?: HomeAssistant;
+  declare entity: string;
+  declare unit: string;
+  declare labels: Messages;
+  private declare result?: Statistic[];
+  private declare failed: boolean;
+  private timer?: number;
+  private generation = 0;
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    this.timer = window.setInterval(() => void this.load(), HOUR / 12);
+  }
+
+  disconnectedCallback(): void {
+    super.disconnectedCallback();
+    window.clearInterval(this.timer);
+    this.generation++;
+  }
+
+  protected willUpdate(changed: PropertyValues<this>): void {
+    if (changed.has('entity') || changed.has('unit')
+      || (changed.has('hass') && changed.get('hass')?.connected !== true && this.hass?.connected)) {
+      this.generation++;
+      this.result = undefined;
+      this.failed = false;
+      void this.load();
+    }
+  }
+
+  private async load(): Promise<void> {
+    if (!this.hass || !this.entity) return;
+    const generation = ++this.generation;
+    const end = new Date(Math.floor(Date.now() / HOUR) * HOUR);
+    const start = new Date(end.getTime() - DAY);
+    const temperature = this.unit;
+    const units = temperature === '°C' || temperature === '°F' || temperature === 'K'
+      ? { temperature } as const : undefined;
+    try {
+      const response = await this.hass.callWS<Record<string, Statistic[]>>({
+        type: 'recorder/statistics_during_period', start_time: start.toISOString(), end_time: end.toISOString(),
+        statistic_ids: [this.entity], period: 'hour', units, types: ['mean', 'min', 'max'],
+      });
+      if (generation !== this.generation) return;
+      this.result = (response[this.entity] ?? []).filter((point) => Number.isFinite(point.start))
+        .sort((a, b) => a.start - b.start);
+      this.failed = false;
+    } catch {
+      if (generation !== this.generation) return;
+      this.result = undefined;
+      this.failed = true;
+    }
+  }
+
+  protected render() {
+    if (!this.labels) return nothing;
+    const points = (this.result ?? []).filter((point): point is Statistic & { mean: number } =>
+      typeof point.mean === 'number' && Number.isFinite(point.mean));
+    const minimums = points.map((point) => point.min).filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+    const maximums = points.map((point) => point.max).filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+    const low = minimums.length ? Math.min(...minimums) : undefined;
+    const high = maximums.length ? Math.max(...maximums) : undefined;
+    const average = points.length ? points.reduce((sum, point) => sum + point.mean, 0) / points.length : undefined;
+    const locale = this.hass?.locale?.language || this.hass?.language;
+    const numbers = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+    const format = (value: number) => `${numbers.format(value)} ${this.unit}`;
+    const floor = Math.min(...points.map((point) => point.mean));
+    const ceiling = Math.max(...points.map((point) => point.mean));
+    const end = Math.floor(Date.now() / HOUR) * HOUR;
+    const start = end - DAY;
+    const timeFormat = new Intl.DateTimeFormat(locale, {
+      timeZone: this.hass?.config?.time_zone, hour: 'numeric', minute: '2-digit',
+    });
+    const groups: { x: number; y: number; time: number }[][] = [];
+    for (const point of points) {
+      const current = { x: Math.max(0, Math.min(300, (point.start + HOUR / 2 - start) / DAY * 300)),
+        y: ceiling === floor ? 50 : 95 - (point.mean - floor) / (ceiling - floor) * 90, time: point.start };
+      const group = groups[groups.length - 1];
+      if (!group || current.time - group[group.length - 1].time > HOUR) groups.push([current]);
+      else group.push(current);
+    }
+    return html`<section aria-label=${this.labels.fanHistory}>
+      <h3>${this.labels.fanHistory}</h3>
+      ${this.failed ? html`<p role="status">${this.labels.fanHistoryUnavailable}</p>` : this.result && !points.length
+        ? html`<p>${this.labels.fanHistoryEmpty}</p>` : points.length ? html`
+          <svg viewBox="0 0 300 100" preserveAspectRatio="none" role="img" aria-label=${this.labels.fanHistory}>
+            <line x1="0" y1="99" x2="300" y2="99"></line>
+            ${groups.map((group) => group.length === 1
+              ? svg`<circle cx=${group[0].x} cy=${group[0].y} r="2"></circle>`
+              : svg`<polyline points=${group.map((point) => `${point.x},${point.y}`).join(' ')}></polyline>`)}
+          </svg>
+          <div class="axis" aria-hidden="true"><span>${timeFormat.format(start)}</span><span>${timeFormat.format(end)}</span></div>
+          <dl>
+            ${low !== undefined ? html`<div><dt>${this.labels.fanHistoryMin}</dt><dd>${format(low)}</dd></div>` : nothing}
+            ${high !== undefined ? html`<div><dt>${this.labels.fanHistoryMax}</dt><dd>${format(high)}</dd></div>` : nothing}
+            ${average !== undefined ? html`<div><dt>${this.labels.fanHistoryAverage}</dt><dd>${format(average)}</dd></div>` : nothing}
+          </dl>` : html`<p role="status">${this.labels.updating}</p>`}
+    </section>`;
+  }
+}
+
+if (!customElements.get('chihiros-fan-temperature-history')) {
+  customElements.define('chihiros-fan-temperature-history', FanTemperatureHistory);
+}

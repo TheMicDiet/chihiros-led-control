@@ -206,7 +206,7 @@ class _ApplyCurve(_CurveEntity, ButtonEntity):
             "saved_curve": saved,
             "draft_point_count": sum(map(len, draft.values())),
             "saved_point_count": sum(map(len, saved.values())) if saved is not None else None,
-            "curve_dirty": draft != (saved or {}),
+            "curve_dirty": draft != self._store.curve_baseline,
         }
 
     async def async_press(self) -> None:

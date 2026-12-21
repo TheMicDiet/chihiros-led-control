@@ -5,6 +5,9 @@ import { hhmm, icon, minutes, num, type View } from '../ui';
 import { calculate, clock, preview } from './pump-plan';
 
 const COLORS = ['#0d9488', '#7c3aed', '#2563eb', '#db2777', '#ca8a04', '#ea580c', '#0891b2', '#65a30d'];
+// My Chihiros 2.8.59 _ColorSelectWidget.getColors; the zero-based index is sent unchanged.
+const CHANNEL_COLORS = ['#98ff98', '#ff007f', '#ddff00', '#ff7f50', '#e6e6fa', '#0000ff', '#89ffff', '#00ffff',
+  '#ba55d3', '#ffa500', '#ffff00', '#00ff00', '#ffb6c1', '#ff0000', '#f5cffa'];
 const LOW = 0.2;
 const RING = 2 * Math.PI * 26;
 type Channel = PumpLayout['channels'][number];
@@ -198,11 +201,10 @@ function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
       ${!layout.legacy_pump ? html`
         <div class="settings-section">
           <strong>${t.channelColor}</strong>
-          <div class="chips" role="group" aria-label=${t.channelColor}>
-            ${COLORS.map((hex, index) => html`<button type="button" class="opt"
-              aria-label=${`${t.channelColor} ${index + 1}`}
-              title=${`${t.channelColor} ${index + 1}`}
-              style=${`width:32px;min-width:32px;height:32px;padding:0;border-radius:999px;background:${hex};border:2px solid var(--surface,#fff);box-shadow:0 0 0 1px rgba(0,0,0,0.18)`}
+          <div class="channel-colors" role="group" aria-label=${t.channelColor}>
+            ${CHANNEL_COLORS.map((hex, index) => html`<button type="button" class="opt"
+              aria-label=${t.channelColorNames[index]} title=${t.channelColorNames[index]}
+              aria-pressed=${saved?.last_sent_color === index} style=${`--swatch:${hex}`}
               ?disabled=${!view.available(e.schedule) || view.actionState(`color_${ch.channel}`) === 'pending'}
               @click=${() => view.run(e.schedule, 'chihiros.set_dosing_channel_color', { channel: ch.channel, color: index },
                 { success: t.channelColorSaved, feedbackKey: `color_${ch.channel}` })}></button>`)}
@@ -246,27 +248,35 @@ function channelView(view: View, ch: Channel, index: number): TemplateResult {
   const attributes = view.state(e.schedule)?.attributes;
   const written = attributes?.schedule_type;
   const draft = attributes?.schedule_dirty;
-  const ring = share === null ? '#e8ebef' : alertEnabled && share < LOW ? '#dc6803' : view.colors?.[index] || COLORS[index % COLORS.length];
+  const configuredColor = view.colors?.[index] || CHANNEL_COLORS[attributes?.last_sent_color ?? -1];
+  const ring = alertEnabled && share !== null && share < LOW ? '#dc6803' : configuredColor || COLORS[index % COLORS.length];
   const liquid = view.value(e.liquid);
   const name = liquid || t.pump(ch.channel);
   const status = on ? [t.scheduleOn, written && modeName(view, written)].filter(Boolean).join(' · ')
     : schedule === 'off' ? t.off : t.unavailable;
-  return html`<article><div class="row"><div class="ring">
-      <svg viewBox="0 0 64 64" role="img" aria-label=${level}>
-        <circle cx="32" cy="32" r="26" class="track"></circle>
-        ${share !== null && share > 0 ? svg`<circle cx="32" cy="32" r="26" class="fill" stroke=${ring}
-          stroke-dasharray=${`${(RING * share).toFixed(1)} ${RING.toFixed(1)}`} transform="rotate(-90 32 32)"></circle>` : nothing}
-      </svg><span>${share === null ? '–' : `${Math.round(share * 100)}%`}</span></div>
-      <div class="info"><div><strong>${name}</strong>${liquid ? html`<small>${t.pump(ch.channel)}</small>` : nothing}</div>
-        <span>${level}</span><span>${status}</span></div>
+  return html`<article><div class="row">
+      <button class="channel-settings" data-settings-trigger=${ch.channel}
+        aria-label=${t.settings(ch.channel)} aria-describedby=${`channel-info-${ch.channel}`}
+        @click=${() => view.open(ch.channel)}>
+        <span class="ring" aria-hidden="true">
+          <svg viewBox="0 0 64 64">
+            <circle cx="32" cy="32" r="26" class="track"></circle>
+            ${share !== null && share > 0 ? svg`<circle cx="32" cy="32" r="26" class="fill" stroke=${ring}
+              stroke-dasharray=${`${(RING * share).toFixed(1)} ${RING.toFixed(1)}`} transform="rotate(-90 32 32)"></circle>` : nothing}
+          </svg><span>${share === null ? '–' : `${Math.round(share * 100)}%`}</span>
+        </span>
+        <span class="info" id=${`channel-info-${ch.channel}`}>
+          <span><strong>${name}</strong>${liquid ? html`<small>${t.pump(ch.channel)}</small>` : nothing}</span>
+          <span>${level}</span><span>${status}</span>
+        </span>
+        ${icon('tune')}
+      </button>
       ${view.switchButton(t.switchLabel(ch.channel), on, schedule === null || (!written && !on),
         () => view.toggle(e.schedule, on ? { confirm: t.deactivateClearConfirm } : undefined))}</div>
     ${view.feedback(e.schedule)}
     ${schedule === 'off' && !written ? html`<p class="hint">${t.saveFirst}</p>` : nothing}
     ${draft && written ? html`<p class="warn">${t.unsavedDraft}</p>` : nothing}
-    <div class="actions">${view.doseButton(e.dose, e.dose_volume, name, ch.channel)}
-      <button class="icon tune" data-settings-trigger=${ch.channel} aria-label=${t.settings(ch.channel)} title=${t.settings(ch.channel)}
-        @click=${() => view.open(ch.channel)}>${icon('tune')}</button></div>
+    <div class="actions">${view.doseButton(e.dose, e.dose_volume, name, ch.channel)}</div>
     ${view.feedback(e.dose)}</article>`;
 }
 

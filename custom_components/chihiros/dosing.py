@@ -350,6 +350,7 @@ class DosingProgrammingTracker:
     history: DoseHistory = field(default_factory=DoseHistory)
     _device: dict[str, Any] = field(init=False, default_factory=dict)
     _volume_alerts: dict[int, bool] = field(init=False, default_factory=dict)
+    _channel_colors: dict[int, int] = field(init=False, default_factory=dict)
     _channel_locks: dict[int, asyncio.Lock] = field(init=False, default_factory=dict)
     _save_lock: asyncio.Lock = field(init=False, default_factory=asyncio.Lock)
 
@@ -375,6 +376,7 @@ class DosingProgrammingTracker:
             self._volume_alerts = {
                 int(channel): bool(enabled) for channel, enabled in alerts.items() if str(channel).isdigit()
             }
+        self._channel_colors = {int(channel): color for channel, color in stored.get("channel_colors", {}).items()}
         dirty = self.history.load(stored)
         dirty = self._migrate_legacy_volume_alerts() or dirty
         if dirty:
@@ -399,6 +401,15 @@ class DosingProgrammingTracker:
     async def async_set_volume_alert(self, channel: int, enabled: bool) -> None:
         """Persist one pump channel's low-container alert preference separately from programming."""
         self._volume_alerts[channel] = enabled
+        await self._async_save()
+
+    def channel_color(self, channel: int) -> int | None:
+        """Return the last color Home Assistant sent, not device readback."""
+        return self._channel_colors.get(channel)
+
+    async def async_record_channel_color(self, channel: int, color: int) -> None:
+        """Remember a successful color write separately from mirrored programming."""
+        self._channel_colors[channel] = color
         await self._async_save()
 
     @property
@@ -430,15 +441,18 @@ class DosingProgrammingTracker:
     async def async_clear_channel(self, channel: int) -> None:
         """Drop one channel's record (app's ``resetChannel``) and persist."""
         self.history.update(channel, None)
+        self._channel_colors.pop(channel, None)
         await self._async_save()
 
     async def _async_save(self) -> None:
-        """Persist channels, device settings, and UI-only volume alert preferences."""
+        """Persist programming and local channel preferences."""
         async with self._save_lock:
             snapshot = self.history.as_dict()
             snapshot["device"] = self._device
             if self._volume_alerts:
                 snapshot["volume_alerts"] = {str(ch): enabled for ch, enabled in self._volume_alerts.items()}
+            if self._channel_colors:
+                snapshot["channel_colors"] = {str(ch): color for ch, color in self._channel_colors.items()}
             await async_write_program(self._store, snapshot)
 
 

@@ -3177,6 +3177,50 @@ async def test_light_scene_draft_only_writes_on_explicit_replace(ha: HomeAssista
     assert ble.writes == before
 
 
+async def test_light_draft_baselines_survive_program_switches_and_reload(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Each editor tracks its own saved draft even while the other program is active."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYWPRO60-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    scene = _entity(ha, entry, "button", "light_schedule_apply")
+    curve = _entity(ha, entry, "button", "light_curve_apply")
+    selector = {"entry_id": entry.entry_id}
+    period = {
+        "start": "08:00", "end": "20:00", "ramp_up_minutes": 0,
+        "brightness": 70, "weekdays": ["everyday"],
+    }
+    points = {"0": [[480, 70], [1200, 0]]}
+    await _call(ha, DOMAIN, "update_light_draft", **selector, periods=[period])
+    await _call(ha, "button", "press", entity_id=scene)
+    await _call(ha, DOMAIN, "update_light_curve_draft", **selector, curve=points)
+    await _call(ha, "button", "press", entity_id=curve)
+    assert ha.states.get(scene).attributes["schedule_dirty"] is False
+    assert ha.states.get(curve).attributes["curve_dirty"] is False
+
+    changed_period = {**period, "start": "09:00"}
+    await _call(ha, DOMAIN, "update_light_draft", **selector, periods=[changed_period])
+    assert ha.states.get(scene).attributes["schedule_dirty"] is True
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.get(scene).attributes["schedule_dirty"] is True
+    assert ha.states.get(curve).attributes["curve_dirty"] is False
+    await _call(ha, DOMAIN, "update_light_draft", **selector, periods=[period])
+    assert ha.states.get(scene).attributes["schedule_dirty"] is False
+
+    await _call(ha, "button", "press", entity_id=scene)
+    assert ha.states.get(curve).attributes["curve_dirty"] is False
+    changed_points = {"0": [[480, 60], [1200, 0]]}
+    await _call(ha, DOMAIN, "update_light_curve_draft", **selector, curve=changed_points)
+    assert ha.states.get(curve).attributes["curve_dirty"] is True
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.get(curve).attributes["curve_dirty"] is True
+    await _call(ha, DOMAIN, "update_light_curve_draft", **selector, curve=points)
+    assert ha.states.get(curve).attributes["curve_dirty"] is False
+
+
 async def test_light_weekday_draft_preserves_channels_and_saved_program(
     ha: HomeAssistant, proxy: PeripheralProxy
 ) -> None:
@@ -3712,6 +3756,29 @@ async def test_standalone_fan_end_to_end_lifecycle(ha: HomeAssistant, proxy: Per
     assert await fan_schedule_store(ha, STANDALONE_FAN).async_load() is None
 
 
+@pytest.mark.parametrize(
+    ("threshold", "value", "pair"),
+    [("low", 24, (24, 26)), ("high", 30, (28, 30)), ("low", 99, (99, 100)), ("high", 1, (0, 1))],
+)
+async def test_fan_threshold_fills_unset_peer(
+    ha: HomeAssistant, proxy: PeripheralProxy, threshold: str, value: int, pair: tuple[int, int]
+) -> None:
+    """An unset threshold defaults two degrees away when possible and survives reload."""
+    ble = ScriptedResponder()
+    proxy.advertise(STANDALONE_FAN, "DYFAN-test", ble)
+    entry = await _add_device(ha, STANDALONE_FAN)
+    low = _entity(ha, entry, "number", "fan_low_temp")
+    high = _entity(ha, entry, "number", "fan_high_temp")
+    assert [ha.states.get(entity).state for entity in (low, high)] == ["unknown", "unknown"]
+
+    await _call(ha, "number", "set_value", entity_id=low if threshold == "low" else high, value=value)
+    assert any(frame[5] == 33 and frame[6:8] == bytes(pair) for frame in ble.writes)
+    assert [float(ha.states.get(entity).state) for entity in (low, high)] == list(pair)
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert [float(ha.states.get(entity).state) for entity in (low, high)] == list(pair)
+
+
 async def test_dosing_volume_alert_compensate_color_and_reset_total(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
     """Volume alerts stay separate from programming; compensate and channel color guards behave correctly."""
     ble = ScriptedResponder()
@@ -3731,8 +3798,13 @@ async def test_dosing_volume_alert_compensate_color_and_reset_total(ha: HomeAssi
     await _call(ha, DOMAIN, "reset_dosing_channel", entry_id=entry.entry_id, channel=1)
     assert ha.states.get(schedule).attributes["volume_alert"] is False
 
-    await _call(ha, DOMAIN, "set_dosing_channel_color", entry_id=entry.entry_id, channel=1, color=2)
-    assert any(frame[5] == 59 for frame in ble.writes)
+    assert ha.states.get(schedule).attributes["last_sent_color"] is None
+    await _call(ha, DOMAIN, "set_dosing_channel_color", entry_id=entry.entry_id, channel=1, color=14)
+    assert any(frame[5] == 59 and frame[6:8] == bytes([0, 14]) for frame in ble.writes)
+    assert ha.states.get(schedule).attributes["last_sent_color"] == 14
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.get(schedule).attributes["last_sent_color"] == 14
     ble.writes.clear()
     await _call(ha, DOMAIN, "reset_total_dosed", entry_id=entry.entry_id, channel=1)
     assert any((frame[0], frame[5], frame[6]) == (0xA5, 5, 21) for frame in ble.writes)

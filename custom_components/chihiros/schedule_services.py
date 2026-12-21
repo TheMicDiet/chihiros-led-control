@@ -207,6 +207,7 @@ async def async_apply_schedule(data: LedChihirosData, periods: list[dict[str, An
     accepted = [_period_details(period) for period in periods]
     async with _explicit_schedule(data, replacement=True, baseline=accepted, saved_kind="scene"):
         await _async_replace_schedule(data, periods)
+        data.light_schedule.scene_baseline = accepted
         _record_write(data, SERVICE_SET_SCHEDULE, periods=accepted)
     await async_refresh_status(data)
 
@@ -263,6 +264,7 @@ async def async_apply_auto_curve(data: LedChihirosData, curve: dict[int, list[li
         accepted = {str(channel): channel_points for channel, channel_points in curve.items()}
         if data.light_schedule.draft_curve is None:
             data.light_schedule.draft_curve = accepted
+        data.light_schedule.curve_baseline = accepted
         _record_write(data, SERVICE_SET_AUTO_CURVE, curve=accepted)
     await async_refresh_status(data)
 

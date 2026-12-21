@@ -547,9 +547,9 @@ test('confirmation doses the displayed amount even if another client changes the
   const before = await state(channel.dosed_today);
   expect(before.attributes.unit_of_measurement).toBe('fl. oz.');
   await pump.getByRole('button', { name: /Dose now · 2.5 mL/ }).click();
-  const dialog = pump.getByRole('dialog');
+  const dialog = pump.getByRole('dialog', { name: 'Dose now · 2.5 mL' });
   await expect(dialog).toBeVisible();
-  expect(await dialog.locator('p').textContent()).toContain('2.5 mL');
+  await expect(dialog).toHaveAccessibleDescription(/2\.5 mL/);
   await service('number', 'set_value', { entity_id: channel.dose_volume, value: 8 });
   await dialog.locator('.actions button').nth(1).click();
   await expect(dialog).toBeHidden();
@@ -749,7 +749,7 @@ test('light schedule separates weekday RGBW levels, active schedule and later dr
   expect(saved[1].weekdays).toEqual(['saturday', 'sunday']);
   expect(saved[1].brightness.blue).toBe(90);
   await lightField(lamp, 'Blue (%)', 10, 2);
-  await expect(lamp.getByText(/Draft differs/)).toBeVisible();
+  await expect(lamp.getByText(/unsaved draft changes/)).toBeVisible();
   await expect(savedLevels).toBeVisible();
   await back.click();
   await settings.click();
@@ -784,7 +784,7 @@ test('light schedule separates weekday RGBW levels, active schedule and later dr
   await lamp.getByRole('button', { name: 'Use saved schedule' }).click();
   await confirmDialog(lamp, true);
   await expect(lamp.getByLabel('Period 2 · Blue (%)')).toHaveValue('90');
-  await expect(lamp.getByText(/Draft differs/)).toHaveCount(0);
+  await expect(lamp.getByText(/unsaved draft changes/)).toHaveCount(0);
   expect((await state(p.light_schedule_apply)).attributes.draft_periods).toEqual(saved);
 });
 
@@ -863,6 +863,14 @@ test('lamp schedule tabs separate modes and share the curve draft with native co
   await expect(red).toHaveValue('35');
   await expect(restore).toHaveCount(0);
   await back.click();
+  const dirty = lamp.getByText(/unsaved draft changes/);
+  await expect(dirty).toHaveCount(0);
+  await service('chihiros', 'update_light_draft', {
+    ...scene, periods: [{ ...scene.periods[0], end: '18:00' }],
+  });
+  await expect(dirty).toBeVisible();
+  await service('chihiros', 'update_light_draft', scene);
+  await expect(dirty).toHaveCount(0);
   await edit.click();
   await expect(curveTab).toHaveAttribute('aria-selected', 'true');
   await curveTab.press('Home');
@@ -970,7 +978,8 @@ test('CO₂ confirms a complete draft, validates gaps and preserves concurrent e
   await expect(co2.getByText(/Scheduled daily: 15 min/)).toBeVisible();
 });
 
-test('standalone cooling fan uses Monday-MSB bitmask, fan calibration copy, and clears draft', async ({ page }) => {
+test('standalone cooling fan opens Timed setup, saves weekdays, and confirms clearing', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 840 });
   const fan = await card(page, 'Test coolingFan');
   const p = devices.coolingFan.layout.parts;
   const calState = await state(p.fan_calibrate_temp);
@@ -980,14 +989,87 @@ test('standalone cooling fan uses Monday-MSB bitmask, fan calibration copy, and 
   await field(fan, p.fan_calibrate_temp).blur();
   await expect(fan.getByRole('dialog')).toContainText('cooling fan sensor');
   await confirmDialog(fan, false);
+  const back = fan.getByRole('button', { name: 'Back', exact: true });
+  await back.click();
+  const timed = fan.getByRole('button', { name: 'Timed', exact: true });
+  await timed.press('Enter');
+  await expect(back).toBeFocused();
+  await back.press('Enter');
+  await expect(timed).toBeFocused();
+  await timed.press('Enter');
   for (const day of ['Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']) {
     await fan.getByRole('button', { name: day, exact: true }).click();
   }
-  await fan.getByRole('button', { name: 'Save schedule' }).click();
-  await expect.poll(async () => (await state(p.fan)).attributes.saved_fan_schedule?.[0]?.weekdays).toBe(64);
-  await fan.getByRole('button', { name: 'Clear schedule' }).click();
+  await fan.getByRole('button', { name: 'Save and enable Timed' }).click();
+  await expect(fan.getByText('Fan schedule saved.')).toBeVisible();
+  expect((await state(p.fan)).attributes.saved_fan_schedule?.[0]?.weekdays).toBe(64);
+  await back.click();
+  await expect(timed).toHaveAttribute('aria-pressed', 'true');
+  await fan.getByRole('button', { name: 'Edit schedule', exact: true }).click();
+
+  const clear = fan.getByRole('button', { name: 'Clear schedule', exact: true });
+  await clear.click();
+  await expect(fan.getByRole('dialog', { name: 'Clear schedule' })).toHaveAccessibleDescription(/switch to Manual/);
+  await confirmDialog(fan, false);
+  expect((await state(p.fan)).attributes.preset_mode).toBe('Timed');
+  await clear.click();
+  await confirmDialog(fan, true);
   await expect.poll(async () => (await state(p.fan)).attributes.saved_fan_schedule?.length).toBe(0);
   await expect(fan.getByRole('button', { name: 'Tuesday', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await back.click();
+  await expect(fan.getByRole('button', { name: 'Manual', exact: true })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('standalone fan displays Recorder temperature statistics in dashboard units', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 840 });
+  const fan = await card(page, 'Test coolingFan');
+  const id = devices.coolingFan.layout.parts.fan_temperature_celsius;
+  await expect(fan.getByText('No temperature history yet.')).toBeVisible();
+  const hour = 3600000;
+  const end = Math.floor(Date.now() / hour) * hour;
+  const query = {
+    type: 'recorder/statistics_during_period',
+    start_time: new Date(end - 24 * hour).toISOString(),
+    end_time: new Date(end).toISOString(),
+    statistic_ids: [id], period: 'hour', types: ['mean', 'min', 'max'],
+  };
+  await ws({
+    type: 'recorder/import_statistics',
+    metadata: {
+      statistic_id: id, source: 'recorder', name: null, has_sum: false, mean_type: 1,
+      unit_class: 'temperature', unit_of_measurement: '°C',
+    },
+    stats: [
+      { start: new Date(end - 2 * hour).toISOString(), mean: 25, min: 24, max: 26 },
+      { start: new Date(end - hour).toISOString(), mean: 27, min: 26, max: 28 },
+    ],
+  });
+  await expect.poll(async () => (await ws(query))[id]?.length).toBe(2);
+
+  await page.reload();
+  const history = fan.getByRole('region', { name: 'Water temperature · Last 24 hours' });
+  const chart = history.getByRole('img');
+  await chart.scrollIntoViewIfNeeded();
+  await expect(chart).toBeInViewport();
+  await expect(history.getByText('75.2 °F')).toBeVisible();
+  await expect(history.getByText('82.4 °F')).toBeVisible();
+  await expect(history.getByText('78.8 °F')).toBeVisible();
+});
+
+test('DYTDOSE card remembers the last color sent from the app palette', async ({ page }) => {
+  const pump = await card(page, 'Test generic');
+  const channel = devices.generic.layout.channels[1].entities;
+  const settings = pump.getByRole('button', { name: 'Pump 2 settings' });
+  await settings.click();
+  const palette = pump.getByRole('group', { name: 'Channel color (DYTDOSE)' });
+  await expect(palette.getByRole('button', { pressed: true })).toHaveCount(0);
+  const lilac = palette.getByRole('button', { name: 'Lilac', exact: true });
+  await lilac.click();
+  await expect(lilac).toHaveAttribute('aria-pressed', 'true');
+  expect((await state(channel.schedule)).attributes.last_sent_color).toBe(14);
+  await page.reload();
+  await settings.click();
+  await expect(lilac).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('APRO CO₂ override works even with zero periods configured', async ({ page }) => {
@@ -1039,7 +1121,8 @@ test('dosing pump renders SVG progress ring and exposes volume alert and interru
   await expect(ringFill).toBeVisible();
   const isSvgCircle = await ringFill.evaluate((el) => el.namespaceURI === 'http://www.w3.org/2000/svg');
   expect(isSvgCircle).toBe(true);
-  await pump.getByRole('button', { name: 'Pump 1 settings' }).click();
+  await pump.getByText('60%', { exact: true }).click();
+  await expect(pump.getByRole('button', { name: 'Back', exact: true })).toBeFocused();
   const alertSwitch = pump.getByRole('switch', { name: /Low-container alert/ });
   await alertSwitch.click();
   await expect(alertSwitch).toHaveAttribute('aria-checked', 'false');

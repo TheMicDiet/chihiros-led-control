@@ -109,7 +109,7 @@ class FanChihirosData(ChihirosData):
 
     device: FanChihirosClient
     fan_store: FanScheduleStore
-    fan_temp_pair: dict[str, int] = field(default_factory=lambda: {"low": 25, "high": 28})
+    fan_temp_pair: dict[str, int | None] = field(default_factory=lambda: {"low": None, "high": None})
 
     @property
     def fan_schedule(self) -> list[dict[str, Any]]:

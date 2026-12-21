@@ -575,11 +575,15 @@ async def _async_set_dosing_channel_color(hass: HomeAssistant, call: ServiceCall
     channel = int(call.data[ATTR_CHANNEL]) - 1
     _validate_pump_channel(data, channel)
     color = int(call.data["color"])
-    try:
-        await data.device.set_channel_color(channel, color)
-    except ValueError as ex:
-        raise HomeAssistantError(str(ex)) from ex
-    data.coordinator.async_update_listeners()
+    async with data.dosing_programming.channel_lock(channel):
+        try:
+            await data.device.set_channel_color(channel, color)
+        except ValueError as ex:
+            raise HomeAssistantError(str(ex)) from ex
+        try:
+            await data.dosing_programming.async_record_channel_color(channel, color)
+        finally:
+            data.coordinator.async_update_listeners()
 
 
 def _pump_schedule_frequency(data: dict[str, Any], daily_ml: float | None) -> int | None:

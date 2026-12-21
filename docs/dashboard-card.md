@@ -38,15 +38,15 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 ```
 
 The card follows your Home Assistant number format. Labels are available in
-English, German and Hungarian. The sliders icon opens **Settings**; on a pump, use
-the icon on the channel you want to edit. The back arrow returns to the
+English, German and Hungarian. The sliders icon opens **Settings**; on a pump, tap
+the channel that you want to edit. The back arrow returns to the
 main view without discarding changes already stored in Home Assistant.
 Leave a field to send its value. Correct highlighted fields before saving
 or enabling a period. Timelines show the last saved schedule, not unapplied drafts.
 
 ## Dosing pump
 
-<img src="images/dashboard/pump.png" width="408" alt="Two pump channels: Macronutrients has 67% left and its schedule is on; Micronutrients has 13% left and its schedule is off.">
+<img src="images/dashboard/pump.png" width="408" alt="Two pump channels with no container sizes set and both schedules off.">
 
 The ring shows the estimated amount left in each container. After a full
 refill, open that channel's settings, select **Refilled** under **Container**,
@@ -91,6 +91,11 @@ schedule switch when you're ready.
 **Dose now** action; it doesn't dispense liquid.
 Clear **Liquid** to revert to the channel name. For calibration, start
 **Calibrate pump**, then choose the channel under **Settings → System → Repairs**.
+
+On DYTDOSE pumps, **Channel color** uses the My Chihiros palette. The selected
+swatch shows the last color sent by Home Assistant, not the current device
+setting. The container ring uses that color unless a dashboard color override
+or a low-container warning takes precedence.
 
 The schedule switch always controls the **saved** program, never an edited
 draft. Save once before turning it on. Programs that don't fit the editor
@@ -228,8 +233,14 @@ Standalone Chihiros cooling fans (`DYFAN` / `DYNFAN`) support three modes:
 - **Auto:** temperature hysteresis using **Fan stop temperature** and **Fan start temperature**.
 - **Timed:** saved daily or overnight speed periods with a 24-hour timeline and **Eco mode**.
 
-The live water temperature readout is shown across all three modes. **Alert temperature**,
-**Calibration temperature**, and the **Timed schedule** editor live in the card settings.
+The live water temperature appears in all three modes. When Home Assistant
+Recorder has data, the card also shows the last 24 completed hours of hourly
+temperature readings, with the low, high, and average in Home Assistant's units.
+Select **Timed** to set up
+the first schedule or **Edit schedule** to change an existing one.
+**Save and enable Timed** switches to Timed mode. **Clear schedule** asks for
+confirmation and returns the fan to Manual. **Alert temperature** and
+**Calibration temperature** are in **Settings**.
 
 ## Troubleshooting
 

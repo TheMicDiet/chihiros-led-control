@@ -63,7 +63,9 @@ export const styles = css`
   .actions button:not(.icon) { flex: 1; padding: 6px 8px; }
   .actions button:first-child { flex-grow: 1.5; }
   .icon { flex: none; width: 44px; display: grid; place-items: center; }
-  .icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8;
+  .channel-settings { display: flex; flex: 1; align-items: center; gap: 10px; text-align: start;
+    padding: 0; border: 0; border-radius: 10px; background: transparent; }
+  :is(.icon, .channel-settings) > svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8;
     stroke-linecap: round; stroke-linejoin: round; }
   .actions .tune, .tune { border: 0; background: transparent; }
   /* The fallback keeps white text above 4.5:1 even with a white accent. */
@@ -96,6 +98,12 @@ export const styles = css`
   .seg, .weekdays { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
   .seg { padding: 4px; border-radius: 12px; background: var(--secondary-background-color); }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .channel-colors { display: grid; grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); gap: 4px; }
+  .channel-colors button { display: grid; place-items: center; }
+  .channel-colors button::before { content: ''; width: 23px; height: 23px; border-radius: 50%;
+    background: var(--swatch); border: 1px solid var(--secondary-text-color); }
+  .channel-colors button[aria-pressed=true] { border-color: var(--primary-text-color);
+    box-shadow: inset 0 0 0 1px var(--primary-text-color); }
   .weekdays { grid-template-columns: repeat(7, minmax(0, 1fr)); }
   .opt, .weekdays button { min-height: 44px; padding: 0; border: 1px solid var(--divider-color);
     border-radius: 9px; background: var(--card-background-color); font-size: 13px; }

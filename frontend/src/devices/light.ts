@@ -4,7 +4,7 @@ import { live } from 'lit/directives/live.js';
 import type { EntityId, LightLayout } from '../ha';
 import type { View } from '../ui';
 import { lightCurveEditor } from './light-curve';
-import { lightEditor, storedLight } from './light-schedule';
+import { lightEditor, sceneDraftDirty, storedLight } from './light-schedule';
 
 export function renderLight(view: View, layout: LightLayout, page: 'overview' | 'schedule' | 'settings'): TemplateResult {
   if (page === 'schedule') return scheduleEditor(view, layout);
@@ -17,13 +17,9 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
   const temporaryOn = temporary?.state === 'on';
   const acclimOn = acclim?.state === 'on';
   const manual = !p.auto_mode || autoState === 'off';
-  const schedule = view.state(p.light_schedule_apply)?.attributes;
   const curve = view.state(p.light_curve_apply)?.attributes;
   const canEditSchedule = p.light_curve_channel || (layout.scene_supported && p.light_schedule_apply);
-  const savedKind = curve?.saved_kind ?? schedule?.saved_kind;
-  const dirty = savedKind === 'curve' ? !!curve?.curve_dirty
-    : savedKind === 'scene' ? (!!view.lightEdit || !!schedule?.schedule_dirty)
-    : (!!view.lightEdit || !!schedule?.schedule_dirty || !!curve?.curve_dirty);
+  const dirty = sceneDraftDirty(view, layout) || !!curve?.curve_dirty;
   const notice = dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing;
   const mode = !p.auto_mode || temporaryOn ? nothing : html`
     <div class="mode-picker" role="group" aria-label=${t.lightMode}><div class="chips">

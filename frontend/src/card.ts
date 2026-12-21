@@ -161,6 +161,10 @@ class ChihirosCard extends LitElement implements View {
     this.requestUpdate();
   }
 
+  get hass(): HomeAssistant | undefined {
+    return this.home;
+  }
+
   set hass(home: HomeAssistant) {
     const previous = this.home;
     this.home = home;
@@ -314,10 +318,11 @@ class ChihirosCard extends LitElement implements View {
   private renderConfirm(): TemplateResult | typeof nothing {
     const state = this.confirmState;
     if (!state) return nothing;
-    return html`<dialog class="confirm-dialog" aria-modal="true"
+    return html`<dialog class="confirm-dialog" aria-label=${state.confirmLabel ?? this.t.confirm}
+      aria-describedby="confirmation-message"
       @cancel=${(ev: Event) => { ev.preventDefault(); this.resolveConfirm(false); }}
       @click=${(ev: MouseEvent) => { if (ev.target === ev.currentTarget) this.resolveConfirm(false); }}>
-      <p>${state.message}</p>
+      <p id="confirmation-message">${state.message}</p>
       <div class="actions">
         <button type="button" @click=${() => this.resolveConfirm(false)}>${this.t.cancel}</button>
         <button type="button" class=${state.destructive ? "danger" : "primary"}
@@ -349,7 +354,8 @@ class ChihirosCard extends LitElement implements View {
         });
         return this.co2.render(this, layout, this.settings);
       case "stirrer": return renderStirrer(this, layout, this.settings);
-      case "fan": return renderFan(this, layout, this.settings);
+      case "fan": return renderFan(this, layout, !this.settings ? "overview"
+        : this.settingsTrigger === "schedule" ? "schedule" : "settings");
       case "other": return html`<p class="note">${this.t.unsupported}</p>`;
     }
   }
