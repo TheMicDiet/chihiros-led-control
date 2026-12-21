@@ -941,6 +941,176 @@ co2_cancel_override:
       selector:
         text:
 
+co2_set_manual:
+  name: Set CO2 manual state (New/Smart CO2)
+  description: >
+    Toggle a New/Smart CO2 controller (DYNCO2 / DYNSCO2) on or off using frame
+    0x5A, 0x27 ([0x64] on / [0x00] off).
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    entry_id:
+      name: Config entry ID
+      selector:
+        text:
+    address:
+      name: Bluetooth address
+      example: AA:BB:CC:DD:EE:FF
+      selector:
+        text:
+    "on":
+      name: "On"
+      description: True to turn CO2 output on, false to turn it off.
+      required: true
+      selector:
+        boolean:
+
+co2_set_linked_scene:
+  name: Set CO2 linked scene (New/Smart CO2)
+  description: >
+    Write or cancel a linked-master scene on a New/Smart CO2 controller
+    (DYNCO2 / DYNSCO2) using frame 0xA5, 0x26.
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    entry_id:
+      name: Config entry ID
+      selector:
+        text:
+    address:
+      name: Bluetooth address
+      example: AA:BB:CC:DD:EE:FF
+      selector:
+        text:
+    start:
+      name: Start time
+      description: Scene start time in HH:MM format.
+      required: true
+      example: "09:00"
+      selector:
+        text:
+    end:
+      name: End time
+      description: Scene end time in HH:MM format (00:00 encodes as 23:59).
+      required: true
+      example: "17:00"
+      selector:
+        text:
+    weekdays:
+      name: Weekdays mask
+      description: Bitmask 1-127 (127 = every day).
+      default: 127
+      selector:
+        number:
+          min: 1
+          max: 127
+          step: 1
+          mode: box
+    offset_minutes:
+      name: Offset (minutes)
+      description: Shift window relative to linked master schedule (-720 to 720).
+      default: 0
+      selector:
+        number:
+          min: -720
+          max: 720
+          step: 1
+          mode: box
+    cancel:
+      name: Cancel scene
+      description: True to send cancel state (0xFF) for this scene.
+      default: false
+      selector:
+        boolean:
+
+set_co2_master:
+  name: Set CO2 master light (New/Smart CO2)
+  description: >
+    Link a New/Smart CO2 controller (DYNCO2 / DYNSCO2) to a Chihiros light and
+    set the delay offset in minutes (added to both start and end times). Omit
+    all master fields to unlink and cancel previously synced scenes.
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros CO2 controller. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    entry_id:
+      name: Config entry ID
+      selector:
+        text:
+    address:
+      name: Bluetooth address
+      example: AA:BB:CC:DD:EE:FF
+      selector:
+        text:
+    master_device_id:
+      name: Master light device ID
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    master_entry_id:
+      name: Master light entry ID
+      selector:
+        text:
+    master_address:
+      name: Master light Bluetooth address
+      example: AA:BB:CC:DD:EE:FF
+      selector:
+        text:
+    delay_minutes:
+      name: Delay offset (minutes)
+      description: Added to both start and end times relative to the light schedule (-720 to 720).
+      default: 0
+      selector:
+        number:
+          min: -720
+          max: 720
+          step: 1
+          mode: box
+    sync_now:
+      name: Sync immediately
+      description: Mirror the light's saved schedule right after linking.
+      default: true
+      selector:
+        boolean:
+
+sync_co2_from_master:
+  name: Sync CO2 from master light
+  description: >
+    Replay the linked master light's saved schedule onto a New/Smart CO2
+    controller (DYNCO2 / DYNSCO2), cancelling old windows first.
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros CO2 controller. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    entry_id:
+      name: Config entry ID
+      selector:
+        text:
+    address:
+      name: Bluetooth address
+      example: AA:BB:CC:DD:EE:FF
+      selector:
+        text:
+
 set_volume_alert:
   name: Set volume alert
   description: >

@@ -137,6 +137,14 @@ ENTITY_NAMES: tuple[EntityName, ...] = (
     _n("sensor", "fan_speed", "Fan speed", "Ventilátor fordulatszám", "Lüfterdrehzahl"),
     _n("sensor", "fan_temperature", "Temperature", "Hőmérséklet", "Temperatur"),
     _n(
+        "sensor",
+        "fan_ambient_temperature",
+        "Ambient temperature",
+        "Környezeti hőmérséklet",
+        "Umgebungstemperatur",
+    ),
+    _n("sensor", "fan_humidity", "Humidity", "Páratartalom", "Luftfeuchtigkeit"),
+    _n(
         "number",
         "fan_start_temperature",
         "Fan start temperature",
@@ -174,6 +182,16 @@ ENTITY_NAMES: tuple[EntityName, ...] = (
     # CO2 controller: independent, numbered schedules after the original row.
     _n("switch", "co2_schedule", "CO2 schedule", "CO2-ütemezés", "CO₂-Zeitplan"),
     _n("switch", "co2_schedule_row", "Schedule {period}", "Ütemezés {period}", "Zeitplan {period}"),
+    _n("switch", "co2_manual", "CO2 manual", "CO2 kézi", "CO₂ manuell"),
+    _n("select", "co2_master_light", "Master light", "Mester lámpa", "Master-Licht"),
+    _n("number", "co2_delay_minutes", "Scene delay offset", "Jelenet eltolás", "Szenen-Versatz"),
+    _n(
+        "button",
+        "co2_sync_master",
+        "Sync from master light",
+        "Szinkron a mester lámpáról",
+        "Vom Master-Licht synchronisieren",
+    ),
     _n("time", "co2_start", "Start time", "Kezdés", "Startzeit"),
     _n("time", "co2_end", "End time", "Befejezés", "Endzeit"),
     _n("time", "co2_start_row", "Schedule {period}: start", "Ütemezés {period}: kezdés", "Zeitplan {period}: Start"),

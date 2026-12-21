@@ -46,7 +46,7 @@ app = typer.Typer()
 dosing_app = typer.Typer(help="Control a Chihiros dosing pump (DYDOSE).")
 stirrer_app = typer.Typer(help="Control a Chihiros magnetic stirrer (DYMIXR).")
 heater_app = typer.Typer(help="Control a Chihiros heater (DYHET).")
-co2_app = typer.Typer(help="Control a Chihiros CO2 controller (DYCO2, DYPCO2, or DYAPRCO2).")
+co2_app = typer.Typer(help="Control a Chihiros CO2 controller (DYCO2, DYPCO2, DYAPRCO2, DYNCO2, or DYNSCO2).")
 fan_app = typer.Typer(help="Control a standalone Chihiros cooling fan (DYFAN / DYNFAN).")
 app.add_typer(dosing_app, name="dosing", rich_help_panel="Dosing & stirring")
 app.add_typer(stirrer_app, name="stirrer", rich_help_panel="Dosing & stirring")
@@ -447,6 +447,32 @@ def co2_cancel_override(device_address: str) -> None:
     _run_co2_func(device_address, lambda dev: dev.cancel_temporary_override())
 
 
+@co2_app.command("manual")
+def co2_manual(
+    device_address: str,
+    on: Annotated[bool, typer.Option("--on/--off")] = True,
+) -> None:
+    """Toggle a New/Smart CO2 controller (DYNCO2 / DYNSCO2) on or off."""
+    _run_co2_func(device_address, lambda dev: dev.set_linked_manual(on=on))
+
+
+@co2_app.command("linked-scene")
+def co2_linked_scene(
+    device_address: str,
+    start: str,
+    end: str,
+    weekdays: Annotated[int, typer.Option(min=1, max=127)] = 127,
+    offset: Annotated[int, typer.Option(min=-720, max=720, help="Minutes offset from linked master.")] = 0,
+    cancel: Annotated[bool, typer.Option("--cancel")] = False,
+) -> None:
+    """Write or cancel a linked-master scene on a DYNCO2 / DYNSCO2 controller."""
+    window_start, window_end = time(*_parse_clock(start)), time(*_parse_clock(end))
+    _run_co2_func(
+        device_address,
+        lambda dev: dev.set_linked_scene(window_start, window_end, weekdays, cancel=cancel, offset_minutes=offset),
+    )
+
+
 @fan_app.command("set-speed")
 def fan_set_speed(device_address: str, speed: Annotated[int, typer.Argument(min=0, max=100)]) -> None:
     """Set manual speed (0-100%) on a standalone cooling fan."""
@@ -478,6 +504,21 @@ def fan_set_eco(
 ) -> None:
     """Toggle eco mode on a standalone cooling fan."""
     _run_fan_func(device_address, lambda dev: dev.set_eco_mode(enable))
+
+
+@fan_app.command("calibrate")
+def fan_calibrate(
+    device_address: str,
+    temp_c: Annotated[float, typer.Argument(min=0.0, max=100.0)],
+) -> None:
+    """Calibrate the cooling fan probe to a reference temperature (°C)."""
+    _run_fan_func(device_address, lambda dev: dev.calibrate_temperature(temp_c))
+
+
+@fan_app.command("clear-schedule")
+def fan_clear_schedule(device_address: str) -> None:
+    """Clear all timed schedules on a standalone cooling fan."""
+    _run_fan_func(device_address, lambda dev: dev.clear_schedule())
 
 
 @dosing_app.command("dose")

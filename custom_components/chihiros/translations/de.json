@@ -80,6 +80,14 @@
                     "row_id": "Zeitplan"
                 }
             },
+            "co2_linked": {
+                "title": "Verknüpfte CO₂-Steuerung",
+                "description": "Spiegelt den Zeitplan einer Master-Leuchte mit optionalem Versatz auf diese CO₂-Steuerung.",
+                "data": {
+                    "master_address": "Master-Licht",
+                    "delay_minutes": "Szenen-Versatz (Minuten)"
+                }
+            },
             "init": {
                 "title": "Chihiros-Einstellungen",
                 "description": "Wähle aus, wie viele Kanäle dieses Geräts du verwenden möchtest.",
@@ -777,6 +785,9 @@
             "co2_schedule_row": {
                 "name": "Zeitplan {period}"
             },
+            "co2_manual": {
+                "name": "CO₂ manuell"
+            },
             "heater_automatic_power": {
                 "name": "Automatische Leistungserhöhung"
             },
@@ -826,6 +837,9 @@
             },
             "fan_calibration_temperature": {
                 "name": "Kalibriertemperatur"
+            },
+            "co2_delay_minutes": {
+                "name": "Szenen-Versatz"
             },
             "heater_temperature": {
                 "name": "Solltemperatur"
@@ -886,6 +900,9 @@
             "curve_apply": {
                 "name": "Lichtkurve ersetzen und aktivieren"
             },
+            "co2_sync_master": {
+                "name": "Vom Master-Licht synchronisieren"
+            },
             "heater_schedule_save": {
                 "name": "Heizzeitplan speichern"
             },
@@ -918,6 +935,9 @@
             },
             "curve_point": {
                 "name": "Punkt des Kurvenentwurfs"
+            },
+            "co2_master_light": {
+                "name": "Master-Licht"
             },
             "heater_temperature_unit": {
                 "name": "Temperatureinheit"
@@ -1127,6 +1147,12 @@
             },
             "fan_temperature": {
                 "name": "Temperatur"
+            },
+            "fan_ambient_temperature": {
+                "name": "Umgebungstemperatur"
+            },
+            "fan_humidity": {
+                "name": "Luftfeuchtigkeit"
             },
             "heater_alarms": {
                 "name": "Alarme"

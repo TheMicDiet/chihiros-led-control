@@ -122,6 +122,14 @@
           "row_id": "Schedule"
         }
       },
+      "co2_linked": {
+        "title": "Linked CO2 controller",
+        "description": "Mirror a master Chihiros light's schedule onto this CO2 controller with an optional offset.",
+        "data": {
+          "master_address": "Master light",
+          "delay_minutes": "Scene delay offset (minutes)"
+        }
+      },
       "init": {
         "title": "Chihiros options",
         "description": "Choose how many channels this device should expose",
@@ -229,6 +237,9 @@
       "co2_schedule_row": {
         "name": "Schedule {period}"
       },
+      "co2_manual": {
+        "name": "CO2 manual"
+      },
       "heater_automatic_power": {
         "name": "Automatic power increase"
       },
@@ -278,6 +289,9 @@
       },
       "fan_calibration_temperature": {
         "name": "Calibration temperature"
+      },
+      "co2_delay_minutes": {
+        "name": "Scene delay offset"
       },
       "heater_temperature": {
         "name": "Target temperature"
@@ -338,6 +352,9 @@
       "curve_apply": {
         "name": "Replace and enable light curve"
       },
+      "co2_sync_master": {
+        "name": "Sync from master light"
+      },
       "heater_schedule_save": {
         "name": "Save heater schedule"
       },
@@ -370,6 +387,9 @@
       },
       "curve_point": {
         "name": "Curve draft point"
+      },
+      "co2_master_light": {
+        "name": "Master light"
       },
       "heater_temperature_unit": {
         "name": "Temperature unit"
@@ -579,6 +599,12 @@
       },
       "fan_temperature": {
         "name": "Temperature"
+      },
+      "fan_ambient_temperature": {
+        "name": "Ambient temperature"
+      },
+      "fan_humidity": {
+        "name": "Humidity"
       },
       "heater_alarms": {
         "name": "Alarms"

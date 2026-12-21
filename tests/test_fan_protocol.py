@@ -73,13 +73,13 @@ def test_fan_schedule_and_reset_frames() -> None:
 
 @pytest.mark.unit
 def test_fan_temperature_notification_parser() -> None:
-    """Standalone fan 0x5B/0x25 frames decode three live temperatures."""
+    """Standalone fan 0x5B/0x25 frames decode humidity, ambient temperature, and water temperature."""
     raw = bytes([0x5B, 0x01, 0x0B, 0x00, 0x01, 0x25, 0x09, 0xF6, 0x0A, 0x28, 0x01, 0x18, 0x00])
     parsed = fan_proto.parse_notification(raw)
     assert parsed is not None
-    assert parsed.t1_c == pytest.approx(25.5)
-    assert parsed.t2_c == pytest.approx(26.0)
-    assert parsed.t3_c == pytest.approx(28.0)
+    assert parsed.humidity_percent == pytest.approx(25.5)
+    assert parsed.ambient_temperature_celsius == pytest.approx(26.0)
+    assert parsed.water_temperature_celsius == pytest.approx(28.0)
 
 
 @pytest.mark.component
@@ -96,9 +96,11 @@ async def test_fan_driver_dispatches_temperature_notifications() -> None:
     try:
         await fan.set_speed(40)
         assert fan.last_temperature_notification is not None
-        assert fan.last_temperature_notification.t1_c == pytest.approx(25.5)
+        assert fan.last_temperature_notification.water_temperature_celsius == pytest.approx(28.0)
         assert len(received) == 1
-        assert received[0].t1_c == pytest.approx(25.5)
+        assert received[0].humidity_percent == pytest.approx(25.5)
+        assert received[0].ambient_temperature_celsius == pytest.approx(26.0)
+        assert received[0].water_temperature_celsius == pytest.approx(28.0)
     finally:
         await fan.disconnect()
 
@@ -183,3 +185,12 @@ def test_co2_linked_scene_applies_offset_and_midnight_end() -> None:
         co2_proto.create_linked_scene_command((0, 9), datetime.time(10, 0), datetime.time(10, 0))
     with pytest.raises(ValueError, match="differ"):
         co2_proto.create_linked_scene_command((0, 10), datetime.time(23, 59), datetime.time(0, 0))
+
+
+@pytest.mark.unit
+def test_co2_new_manual_command_frames() -> None:
+    """New/Smart CO2 manual command encodes 0x5A/0x27 with 0x64 (on) or 0x00 (off)."""
+    on_frame = co2_proto.create_new_co2_manual_command((0, 11), on=True)
+    off_frame = co2_proto.create_new_co2_manual_command((0, 12), on=False)
+    assert list(on_frame[:7]) == [0x5A, 0x01, 0x06, 0x00, 0x0B, 0x27, 0x64]
+    assert list(off_frame[:7]) == [0x5A, 0x01, 0x06, 0x00, 0x0C, 0x27, 0x00]

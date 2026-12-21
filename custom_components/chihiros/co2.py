@@ -24,6 +24,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later, async_track_point_in_time, async_track_time_change
+from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
@@ -86,6 +87,9 @@ class _StoredCo2ScheduleRequired(TypedDict):
 class _StoredCo2Schedule(_StoredCo2ScheduleRequired, total=False):
     override_until: str
     override_on: bool
+    synced_scenes: list[dict[str, Any]]
+    synced_delay_minutes: int
+    manual_on: bool
 
 
 def _read_saved_schedule(
@@ -158,6 +162,10 @@ class Co2Schedule:
         self._override_until: datetime.datetime | None = None
         self._override_on: bool | None = None
         self._cancel_override_expiry: Callable[[], None] | None = None
+        self._synced_scenes: list[dict[str, Any]] = []
+        self._synced_delay_minutes = 0
+        self._manual_on: bool | None = None
+        self.linking_lock = asyncio.Lock()
         self._unsubscribes = [client.add_schedule_interruption_callback(self._async_interrupted)]
 
     @property
@@ -234,6 +242,46 @@ class Co2Schedule:
         self._coordinator.async_update_listeners()
 
     @property
+    def manual_on(self) -> bool | None:
+        """Return the last commanded manual CO2 state, if known."""
+        return self._manual_on
+
+    async def async_set_manual_state(self, on: bool) -> None:
+        """Persist the latest commanded manual state and notify listeners."""
+        async with self._lock:
+            self._check_open()
+            self._manual_on = on
+            await self._async_save_state(self._stored_state(self._rows, self._pending_clear))
+        self._coordinator.async_update_listeners()
+
+    @property
+    def synced_scenes(self) -> list[dict[str, Any]]:
+        """Return the last un-delayed master-light scenes synced to this controller."""
+        return list(self._synced_scenes)
+
+    @property
+    def synced_delay_minutes(self) -> int:
+        """Return the delay offset applied when the stored scenes were written."""
+        return self._synced_delay_minutes
+
+    async def async_set_synced_scenes(self, scenes: list[dict[str, Any]], *, delay_minutes: int = 0) -> None:
+        """Persist the latest synced master-light scene snapshot and applied delay."""
+        async with self._lock:
+            self._check_open()
+            self._synced_scenes = list(scenes)
+            self._synced_delay_minutes = delay_minutes
+            await self._async_save_state(self._stored_state(self._rows, self._pending_clear))
+        self._coordinator.async_update_listeners()
+
+    def _restore_synced_scenes(self, saved: _StoredCo2Schedule) -> None:
+        raw = saved.get("synced_scenes")
+        if isinstance(raw, list):
+            self._synced_scenes = [dict(item) for item in raw if isinstance(item, dict)]
+        raw_delay = saved.get("synced_delay_minutes")
+        if isinstance(raw_delay, int) and not isinstance(raw_delay, bool):
+            self._synced_delay_minutes = raw_delay
+
+    @property
     def rows(self) -> Mapping[int, Co2ScheduleRow]:
         """Return the persisted windows in their display order."""
         return self._rows
@@ -288,6 +336,9 @@ class Co2Schedule:
         self._next_row = saved["next_row"]
         self._rows = rows
         self._restore_override(saved)
+        self._restore_synced_scenes(saved)
+        if isinstance(raw_manual := saved.get("manual_on"), bool):
+            self._manual_on = raw_manual
 
     @callback
     def async_start(self) -> None:
@@ -605,9 +656,17 @@ class Co2Schedule:
                 ]
             ),
         }
+        self._add_optional_state(state)
+        return state
+
+    def _add_optional_state(self, state: _StoredCo2Schedule) -> None:
         if (override := self.override_state) is not None:
             state["override_until"], state["override_on"] = override
-        return state
+        if self._synced_scenes or self._synced_delay_minutes:
+            state["synced_scenes"] = list(self._synced_scenes)
+            state["synced_delay_minutes"] = self._synced_delay_minutes
+        if self._manual_on is not None:
+            state["manual_on"] = self._manual_on
 
     async def _async_save_state(
         self, state: _StoredCo2Schedule, *, after_save: Callable[[], None] | None = None
@@ -787,6 +846,68 @@ def co2_switches(data: Co2ChihirosData, row_id: int) -> tuple[SwitchEntity, ...]
 def co2_times(data: Co2ChihirosData, row_id: int) -> tuple[TimeEntity, ...]:
     """Create the start and end time entities for one CO2 schedule."""
     return ChihirosCo2Time(data, row_id, is_start=True), ChihirosCo2Time(data, row_id, is_start=False)
+
+
+class ChihirosCo2ManualSwitch(
+    PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator], SwitchEntity, RestoreEntity
+):
+    """Manual valve toggle for New/Smart CO2 controllers (DYNCO2 / DYNSCO2)."""
+
+    _attr_should_poll = False
+    _attr_has_entity_name = True
+    _attr_assumed_state = True
+    _attr_icon = "mdi:molecule-co2"
+    _attr_translation_key = "co2_manual"
+    _attr_is_on = False
+
+    def __init__(self, data: Co2ChihirosData) -> None:
+        """Initialize the manual CO2 switch."""
+        super().__init__(data.coordinator)
+        self._device = data.device
+        self._schedule = data.co2_schedule
+        self._attr_unique_id = chihiros_unique_id(data.coordinator.address, "co2_manual")
+        self._attr_device_info = chihiros_device_info(data.device, data.coordinator.address)
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return the last commanded manual state shared with services and master sync."""
+        return self._schedule.manual_on if self._schedule.manual_on is not None else self._attr_is_on
+
+    @property
+    def available(self) -> bool:
+        """Return whether the device is reachable (or faked)."""
+        return self.coordinator.always_available or super().available
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the last commanded manual state when storage has none."""
+        await super().async_added_to_hass()
+        if (
+            self._schedule.manual_on is None
+            and (last_state := await self.async_get_last_state())
+            and last_state.state in ("on", "off")
+        ):
+            self._attr_is_on = last_state.state == "on"
+
+    async def _async_set_manual(self, *, on: bool) -> None:
+        try:
+            await self._device.set_linked_manual(on=on)
+        except (ValueError, *_CO2_WRITE_ERRORS) as ex:
+            raise HomeAssistantError(f"Could not set manual CO2 state for {self._device.name}: {ex}") from ex
+        self._attr_is_on = on
+        await self._schedule.async_set_manual_state(on)
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Send manual ON (0x5A/0x27 [0x64])."""
+        await self._async_set_manual(on=True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Send manual OFF (0x5A/0x27 [0x00])."""
+        await self._async_set_manual(on=False)
+
+
+def co2_manual_switch(data: Co2ChihirosData) -> list[SwitchEntity]:
+    """Create the manual switch entity when the controller supports linked commands."""
+    return [ChihirosCo2ManualSwitch(data)] if data.device.supports_linked_co2 else []
 
 
 @callback

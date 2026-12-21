@@ -101,13 +101,18 @@ def create_fan_reset_schedule_command(msg_id: tuple[int, int]) -> bytearray:
 
 
 def parse_notification(data: bytes | bytearray) -> FanTemperatureNotification | None:
-    """Parse standalone fan live temperature frames (``0x5B / 0x25``)."""
+    """Parse standalone fan live telemetry frames (``0x5B / 0x25``)."""
     if len(data) < 12 or data[0] != FAN_NOTIFY_HEADER or data[5] != FAN_NOTIFY_TEMPS_MODE:
         return None
-    t1 = ((data[6] << 8) | data[7]) / 100
-    t2 = ((data[8] << 8) | data[9]) / 100
-    t3 = ((data[10] << 8) | data[11]) / 10
-    return FanTemperatureNotification(t1_c=t1, t2_c=t2, t3_c=t3, raw=bytes(data))
+    humidity = ((data[6] << 8) | data[7]) / 100
+    ambient_temp = ((data[8] << 8) | data[9]) / 100
+    water_temp = ((data[10] << 8) | data[11]) / 10
+    return FanTemperatureNotification(
+        humidity_percent=humidity,
+        ambient_temperature_celsius=ambient_temp,
+        water_temperature_celsius=water_temp,
+        raw=bytes(data),
+    )
 
 
 __all__ = [

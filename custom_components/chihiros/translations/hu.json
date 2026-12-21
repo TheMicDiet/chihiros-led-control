@@ -50,6 +50,18 @@
             }
         }
     },
+    "options": {
+        "step": {
+            "co2_linked": {
+                "title": "Összekapcsolt CO₂-vezérlő",
+                "description": "Egy mester Chihiros lámpa ütemezésének tükrözése erre a CO₂-vezérlőre opcionális eltolással.",
+                "data": {
+                    "master_address": "Mester lámpa",
+                    "delay_minutes": "Jelenet eltolás (perc)"
+                }
+            }
+        }
+    },
     "entity": {
         "light": {
             "white": {
@@ -98,6 +110,9 @@
             },
             "co2_schedule_row": {
                 "name": "Ütemezés {period}"
+            },
+            "co2_manual": {
+                "name": "CO2 kézi"
             },
             "heater_automatic_power": {
                 "name": "Automatikus teljesítménynövelés"
@@ -148,6 +163,9 @@
             },
             "fan_calibration_temperature": {
                 "name": "Hőmérséklet-kalibráció"
+            },
+            "co2_delay_minutes": {
+                "name": "Jelenet eltolás"
             },
             "heater_temperature": {
                 "name": "Célhőmérséklet"
@@ -208,6 +226,9 @@
             "curve_apply": {
                 "name": "Fénygörbe cseréje és bekapcsolása"
             },
+            "co2_sync_master": {
+                "name": "Szinkron a mester lámpáról"
+            },
             "heater_schedule_save": {
                 "name": "Fűtési ütemezés mentése"
             },
@@ -240,6 +261,9 @@
             },
             "curve_point": {
                 "name": "Görbetervezet pontja"
+            },
+            "co2_master_light": {
+                "name": "Mester lámpa"
             },
             "heater_temperature_unit": {
                 "name": "Mértékegység"
@@ -449,6 +473,12 @@
             },
             "fan_temperature": {
                 "name": "Hőmérséklet"
+            },
+            "fan_ambient_temperature": {
+                "name": "Környezeti hőmérséklet"
+            },
+            "fan_humidity": {
+                "name": "Páratartalom"
             },
             "heater_alarms": {
                 "name": "Riasztások"

@@ -55,6 +55,7 @@ MAG_STIRRER = DeviceModel("Mag Stirrer", ("DYMIXR",), MagStirrerSpec())
 HEATER = DeviceModel("Heater", ("DYHET", "DYH1T"), HeaterSpec())
 CO2_CONTROLLER = DeviceModel("CO2 Controller", ("DYPCO2", "DYAPRCO2"), Co2ControllerSpec(replay_on_availability=True))
 LEGACY_CO2_CONTROLLER = DeviceModel("CO2 Controller", ("DYCO2",), Co2ControllerSpec())
+NEW_CO2_CONTROLLER = DeviceModel("CO2 Controller", ("DYNCO2", "DYNSCO2"), Co2ControllerSpec())
 COOLING_FAN = DeviceModel("Cooling Fan", ("DYFAN", "DYNFAN"), FanSpec())
 
 SUPPORTED_MODELS: tuple[DeviceModel, ...] = (
@@ -122,12 +123,13 @@ SUPPORTED_MODELS: tuple[DeviceModel, ...] = (
     HEATER,
     CO2_CONTROLLER,
     LEGACY_CO2_CONTROLLER,
+    NEW_CO2_CONTROLLER,
     COOLING_FAN,
 )
 
 GENERIC_MODELS_BY_DEVICE_TYPE = MappingProxyType({"white": GENERIC_WHITE, "rgb": GENERIC_RGB, "wrgb": GENERIC_WRGB})
 MODEL_BY_CODE = MappingProxyType({code: model for model in SUPPORTED_MODELS for code in model.advertised_codes})
-KNOWN_UNSUPPORTED_DEVICE_PREFIXES = ("DYCHIL", "DYNCO2", "DYNSCO2")
+KNOWN_UNSUPPORTED_DEVICE_PREFIXES = ("DYCHIL",)
 
 
 def iter_model_codes_by_specificity() -> tuple[tuple[str, DeviceModel], ...]:

@@ -78,6 +78,8 @@ class ChihirosCo2Controller(BaseChihirosDevice):
         self, windows: Sequence[commands.Co2Window], *, disabled: Sequence[commands.Co2Window] = ()
     ) -> None:
         """Replace the complete schedule, explicitly disabling the supplied windows first."""
+        if self.supports_linked_co2:
+            raise ValueError("Classic CO2 schedules are not supported on DYNCO2 / DYNSCO2 controllers")
         enabled_windows = tuple(windows)
         disabled_windows = tuple(disabled)
         commands.validate_schedule_windows(enabled_windows)
@@ -112,6 +114,40 @@ class ChihirosCo2Controller(BaseChihirosDevice):
         self._require_temporary_override()
         async with self._lock:
             frame = commands.create_cancel_override_command(self.get_next_msg_id())
+            await self._send_command([bytes(frame)], 1, notification_wait=0)
+
+    @property
+    def supports_linked_co2(self) -> bool:
+        """Return whether this controller supports New/Smart CO2 linked commands."""
+        return (self.name or "").upper().startswith(("DYNCO2", "DYNSCO2"))
+
+    def _require_linked_co2(self) -> None:
+        if not self.supports_linked_co2:
+            raise ValueError("Linked CO2 commands are only supported on DYNCO2 / DYNSCO2 controllers")
+
+    async def set_linked_manual(self, *, on: bool) -> None:
+        """Send the New/Smart CO2 manual toggle frame (``0x5A, 0x27``)."""
+        self._require_linked_co2()
+        async with self._lock:
+            frame = commands.create_new_co2_manual_command(self.get_next_msg_id(), on=on)
+            await self._send_command([bytes(frame)], 1, notification_wait=0)
+
+    async def set_linked_scene(
+        self,
+        start: datetime.time,
+        end: datetime.time,
+        weekdays: int = 0x7F,
+        *,
+        cancel: bool = False,
+        offset_minutes: int = 0,
+    ) -> None:
+        """Send a New/Smart CO2 linked-master scene frame (``0xA5, 0x26``)."""
+        self._require_linked_co2()
+        commands.create_linked_scene_command((0, 0), start, end, weekdays, cancel=cancel, offset_minutes=offset_minutes)
+        async with self._lock:
+            frame = commands.create_linked_scene_command(
+                self.get_next_msg_id(), start, end, weekdays, cancel=cancel, offset_minutes=offset_minutes
+            )
             await self._send_command([bytes(frame)], 1, notification_wait=0)
 
     def _schedule_frames(self, windows: Sequence[commands.Co2Window], *, enabled: bool) -> Iterator[bytearray]:

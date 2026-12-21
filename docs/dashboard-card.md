@@ -200,6 +200,11 @@ On `DYAPRCO2` controllers, the overview also exposes **Temporary override (APRO)
 controls backed by `chihiros.co2_temporary_override` and
 `chihiros.co2_cancel_override` (even when zero daily periods are configured).
 
+On `DYNCO2` and `DYNSCO2` controllers, the card shows the linked master light,
+the configured delay offset, and the shifted daily schedule timeline. Open
+**Settings** to link or unlink a master light, change the delay offset, or
+select **Sync now** to re-sync from the linked light.
+
 **Save schedule** applies the full program (it asks for confirmation only
 when removing all periods). Until then, edits stay in this card, even when
 you go back to the overview. Turning off a saved period there also turns
@@ -239,7 +244,8 @@ Standalone Chihiros cooling fans (`DYFAN` / `DYNFAN`) support three modes:
 - **Auto:** temperature hysteresis using **Fan stop temperature** and **Fan start temperature**.
 - **Timed:** saved daily or overnight speed periods with a 24-hour timeline and **Eco mode**.
 
-The live water temperature appears in all three modes. When Home Assistant
+The live water temperature appears in all three modes, alongside live ambient
+temperature and humidity readings when reported. When Home Assistant
 Recorder has data, the card also shows the last 24 completed hours of hourly
 temperature readings, with the low, high, and average in Home Assistant's units.
 Select **Timed** to set up

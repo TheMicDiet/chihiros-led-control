@@ -523,3 +523,48 @@ async def test_co2_temporary_override_apro_only() -> None:
             await controller.cancel_temporary_override()
         assert transport.connections == 0
         assert transport.writes == []
+
+
+@pytest.mark.component
+async def test_co2_linked_commands_new_and_smart_only() -> None:
+    """Linked manual and scene commands succeed on DYNCO2/DYNSCO2 and are rejected locally on other models."""
+    for prefix in ("DYNCO2", "DYNSCO2"):
+        transport = ScriptedTransport(name=f"{prefix}-test", realtime=False)
+        controller = ChihirosCo2Controller(ScriptedBLEDevice(transport.name, transport.address), transport=transport)
+        try:
+            assert controller.supports_linked_co2 is True
+            await controller.set_linked_manual(on=True)
+            await controller.set_linked_manual(on=False)
+            await controller.set_linked_scene(datetime.time(9, 0), datetime.time(17, 0), 0x7F, offset_minutes=15)
+            await controller.set_linked_scene(datetime.time(9, 0), datetime.time(0, 0), 0x3F, cancel=True)
+            assert [(f[0], f[5], list(f[6:-1])) for f in transport.writes if f[5] in (0x26, 0x27)] == [
+                (0x5A, 0x27, [0x64]),
+                (0x5A, 0x27, [0x00]),
+                (0xA5, 0x26, [9, 15, 17, 15, 0x7F, 0x64]),
+                (0xA5, 0x26, [9, 0, 23, 59, 0x3F, 0xFF]),
+            ]
+        finally:
+            await controller.disconnect()
+
+    for prefix in ("DYPCO2", "DYAPRCO2", "DYCO2"):
+        transport = ScriptedTransport(name=f"{prefix}-test", realtime=False)
+        controller = ChihirosCo2Controller(ScriptedBLEDevice(transport.name, transport.address), transport=transport)
+        assert controller.supports_linked_co2 is False
+        with pytest.raises(ValueError, match="DYNCO2 / DYNSCO2"):
+            await controller.set_linked_manual(on=True)
+        with pytest.raises(ValueError, match="DYNCO2 / DYNSCO2"):
+            await controller.set_linked_scene(datetime.time(9, 0), datetime.time(17, 0))
+        assert transport.connections == 0
+        assert transport.writes == []
+
+
+@pytest.mark.component
+@pytest.mark.parametrize("prefix", ["DYNCO2", "DYNSCO2"])
+async def test_co2_replace_schedule_rejected_on_linked_models(prefix: str) -> None:
+    """Classic schedule replacement is rejected locally on DYNCO2 and DYNSCO2."""
+    transport = ScriptedTransport(name=f"{prefix}-test", realtime=False)
+    controller = ChihirosCo2Controller(ScriptedBLEDevice(transport.name, transport.address), transport=transport)
+    with pytest.raises(ValueError, match="DYNCO2 / DYNSCO2"):
+        await controller.replace_schedule([(datetime.time(9, 0), datetime.time(17, 0))])
+    assert transport.connections == 0
+    assert transport.writes == []

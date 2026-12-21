@@ -12,6 +12,7 @@ import voluptuous as vol
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 
+from .co2_linking import async_propagate_light_to_linked_co2
 from .const import DOMAIN
 from .coordinator import MODE_AUTO
 from .models import ChihirosData, LedChihirosData
@@ -90,6 +91,32 @@ AUTO_CURVE_SCHEMA = vol.Schema(
 )
 
 
+def _finalize_explicit_schedule(
+    data: LedChihirosData,
+    *,
+    previous: str,
+    revision: int,
+    completed: bool,
+    replacement: bool,
+    baseline: list[dict[str, Any]] | None,
+    saved_kind: str,
+) -> bool:
+    store = data.light_schedule
+    store.saved_kind = previous
+    if data.device.schedule_revision == revision:
+        return False
+    store.saved_kind = saved_kind if completed else "partial"
+    store.managed_periods = baseline if completed else None
+    store.auto_controller = data.device.controller_mode if completed else None
+    store.acclimation.cancel()
+    if replacement:
+        store.temporary.cancel()
+        store.manual_levels.clear()
+        if completed:
+            data.coordinator.async_record_mode(MODE_AUTO)
+    return completed
+
+
 @asynccontextmanager
 async def _explicit_schedule(
     data: LedChihirosData,
@@ -114,20 +141,22 @@ async def _explicit_schedule(
             yield
             completed = True
         finally:
-            store.saved_kind = previous
-            if data.device.schedule_revision != revision:
-                store.saved_kind = saved_kind if completed else "partial"
-                store.managed_periods = baseline if completed else None
-                store.auto_controller = data.device.controller_mode if completed else None
-                store.acclimation.cancel()
-                if replacement:
-                    store.temporary.cancel()
-                    store.manual_levels.clear()
-                    if completed:
-                        data.coordinator.async_record_mode(MODE_AUTO)
+            propagate = _finalize_explicit_schedule(
+                data,
+                previous=previous,
+                revision=revision,
+                completed=completed,
+                replacement=replacement,
+                baseline=baseline,
+                saved_kind=saved_kind,
+            )
             store.async_changed()
             data.coordinator.async_update_listeners()
             await store.async_flush()
+            if propagate:
+                data.coordinator.hass.async_create_task(
+                    async_propagate_light_to_linked_co2(data.coordinator.hass, data)
+                )
 
 
 async def _async_add_schedule_service(call: ServiceCall) -> None:

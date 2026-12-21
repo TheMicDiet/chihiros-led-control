@@ -22,7 +22,8 @@ async def async_setup_entry(
     """Set up time entities for the configured Chihiros device."""
     data = hass.data[DOMAIN][entry.entry_id]
     if isinstance(data, Co2ChihirosData):
-        async_setup_co2_entities(data, entry, async_add_entities, co2_times)
+        if not data.device.supports_linked_co2:
+            async_setup_co2_entities(data, entry, async_add_entities, co2_times)
         return
     if entities := [
         *light_control_entities(data, "time"),
