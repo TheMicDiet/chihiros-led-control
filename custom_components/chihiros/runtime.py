@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, time
 from typing import Any, Protocol
 
 from bleak.backends.device import BLEDevice
@@ -262,6 +262,9 @@ class Co2ChihirosClient(BaseChihirosClient, Protocol):
     @property
     def supports_temporary_override(self) -> bool: ...
 
+    @property
+    def supports_linked_co2(self) -> bool: ...
+
     def add_schedule_interruption_callback(self, callback: Callable[[bool], None]) -> Callable[[], None]: ...
 
     async def replace_schedule(self, windows: Sequence[Co2Window], *, disabled: Sequence[Co2Window] = ()) -> None: ...
@@ -271,6 +274,18 @@ class Co2ChihirosClient(BaseChihirosClient, Protocol):
     async def set_temporary_override(self, duration_minutes: int, *, on: bool, duration_seconds: int = 0) -> None: ...
 
     async def cancel_temporary_override(self) -> None: ...
+
+    async def set_linked_manual(self, *, on: bool) -> None: ...
+
+    async def set_linked_scene(
+        self,
+        start: time,
+        end: time,
+        weekdays: int = 0x7F,
+        *,
+        cancel: bool = False,
+        offset_minutes: int = 0,
+    ) -> None: ...
 
 
 class FanChihirosClient(BaseChihirosClient, Protocol):

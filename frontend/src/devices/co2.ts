@@ -70,6 +70,10 @@ export class Co2Editor {
   private error?: string;
   private saved?: Periods;
   private overrideMinutes = '30';
+  private sceneStart = '09:00';
+  private sceneEnd = '17:00';
+  private sceneWeekdays = '127';
+  private sceneOffset = '0';
 
   constructor(private readonly update: () => void, private readonly save: Save) {}
 
@@ -187,6 +191,7 @@ export class Co2Editor {
       ${!settings && this.draft ? html`<p class="warn">${t.co2Dirty}</p>` : nothing}
       ${settings ? this.editor(view, periods) : this.overview(view, periods)}
       ${!settings && layout.supports_override ? this.overrideSection(view, layout, unavailable) : nothing}
+      ${!settings && layout.supports_linked_co2 ? this.linkedSection(view, unavailable) : nothing}
       ${this.error ? html`<p class="warn" role="alert">${this.error}</p>` : nothing}
       ${this.pending || (settings && this.saved && this.saved.length === periods.length
         && this.saved.every((row, i) => row.start === periods[i].start && row.end === periods[i].end && row.enabled === periods[i].enabled))
@@ -235,6 +240,66 @@ export class Co2Editor {
         <button ?disabled=${disabled} @click=${cancelOverride}>${t.co2OverrideCancel}</button>
       </div>
       ${view.feedback('co2_override')}
+    </section>`;
+  }
+
+  private linkedSection(view: View, unavailable: boolean): TemplateResult {
+    const { t } = view;
+    const weekdays = Number(this.sceneWeekdays);
+    const offset = Number(this.sceneOffset);
+    const validTimes = validTime(this.sceneStart) && validTime(this.sceneEnd) && this.sceneStart !== this.sceneEnd;
+    const validMask = this.sceneWeekdays.trim() !== '' && Number.isInteger(weekdays) && weekdays >= 1 && weekdays <= 127;
+    const validOffset = this.sceneOffset.trim() !== '' && Number.isInteger(offset) && offset >= -720 && offset <= 720;
+    const validScene = validTimes && validMask && validOffset;
+    const manualPending = view.actionState('co2_manual') === 'pending';
+    const scenePending = view.actionState('co2_linked_scene') === 'pending';
+    const sendManual = (on: boolean) => {
+      if (unavailable || manualPending) return;
+      view.runDevice('co2_manual', 'chihiros.co2_set_manual', { on }, { success: t.co2ManualSent(on) });
+    };
+    const sendScene = (cancel: boolean) => {
+      if (unavailable || scenePending || !validScene) return;
+      view.runDevice(
+        'co2_linked_scene',
+        'chihiros.co2_set_linked_scene',
+        { start: this.sceneStart, end: this.sceneEnd, weekdays, offset_minutes: offset, cancel },
+        { success: t.co2SceneSent(cancel) },
+      );
+    };
+    return html`<section class="settings-section">
+      <div><h3>${t.co2Linked}</h3><p class="hint">${t.co2LinkedHint}</p></div>
+      <div class="actions">
+        <button ?disabled=${unavailable || manualPending} @click=${() => sendManual(true)}>${t.co2ManualOn}</button>
+        <button ?disabled=${unavailable || manualPending} @click=${() => sendManual(false)}>${t.co2ManualOff}</button>
+      </div>
+      ${view.feedback('co2_manual')}
+      <div class="grid2">
+        <label>${t.start}
+          <input type="time" required .value=${this.sceneStart} ?disabled=${unavailable || scenePending}
+            @input=${(ev: Event) => { this.sceneStart = (ev.currentTarget as HTMLInputElement).value; this.update(); }}>
+        </label>
+        <label>${t.end}
+          <input type="time" required .value=${this.sceneEnd} ?disabled=${unavailable || scenePending}
+            @input=${(ev: Event) => { this.sceneEnd = (ev.currentTarget as HTMLInputElement).value; this.update(); }}>
+        </label>
+      </div>
+      <div class="grid2">
+        <label>${t.co2SceneWeekdays}
+          <input type="number" min="1" max="127" step="1" .value=${this.sceneWeekdays}
+            aria-invalid=${validMask ? 'false' : 'true'} ?disabled=${unavailable || scenePending}
+            @input=${(ev: Event) => { this.sceneWeekdays = (ev.currentTarget as HTMLInputElement).value; this.update(); }}>
+        </label>
+        <label>${t.co2SceneOffset}
+          <input type="number" min="-720" max="720" step="1" .value=${this.sceneOffset}
+            aria-invalid=${validOffset ? 'false' : 'true'} ?disabled=${unavailable || scenePending}
+            @input=${(ev: Event) => { this.sceneOffset = (ev.currentTarget as HTMLInputElement).value; this.update(); }}>
+        </label>
+      </div>
+      <div class="actions">
+        <button ?disabled=${unavailable || scenePending || !validScene} @click=${() => sendScene(false)}>${t.co2SceneSend}</button>
+        <button ?disabled=${unavailable || scenePending || !validScene} @click=${() => sendScene(true)}>${t.co2SceneCancel}</button>
+      </div>
+      ${view.feedback('co2_linked_scene')}
     </section>`;
   }
 }

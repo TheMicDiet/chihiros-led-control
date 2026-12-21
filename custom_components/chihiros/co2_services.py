@@ -22,6 +22,8 @@ _OVERRIDE_ERRORS = (*BLEAK_RETRY_EXCEPTIONS, CharacteristicMissingError, ValueEr
 SERVICE_SET_CO2_SCHEDULE = "set_co2_schedule"
 SERVICE_CO2_TEMPORARY_OVERRIDE = "co2_temporary_override"
 SERVICE_CO2_CANCEL_OVERRIDE = "co2_cancel_override"
+SERVICE_CO2_SET_MANUAL = "co2_set_manual"
+SERVICE_CO2_SET_LINKED_SCENE = "co2_set_linked_scene"
 
 
 def _row_id(value: Any) -> int:
@@ -109,24 +111,74 @@ async def _async_co2_cancel_override(call: ServiceCall) -> None:
     await data.co2_schedule.async_clear_override_state()
 
 
+SET_CO2_MANUAL_SCHEMA = vol.Schema(
+    {
+        **DEVICE_SELECTOR_SCHEMA,
+        vol.Required("on"): vol.Boolean(),
+    }
+)
+
+SET_CO2_LINKED_SCENE_SCHEMA = vol.Schema(
+    {
+        **DEVICE_SELECTOR_SCHEMA,
+        vol.Required("start"): _time,
+        vol.Required("end"): _time,
+        vol.Optional("weekdays", default=127): vol.All(vol.Coerce(int), vol.Range(min=1, max=127)),
+        vol.Optional("offset_minutes", default=0): vol.All(vol.Coerce(int), vol.Range(min=-720, max=720)),
+        vol.Optional("cancel", default=False): vol.Boolean(),
+    }
+)
+
+
+def _require_linked_co2(data: Any) -> Co2ChihirosData:
+    if not isinstance(data, Co2ChihirosData):
+        raise HomeAssistantError(f"{data.device.name} is not a CO2 controller")
+    if not data.device.supports_linked_co2:
+        raise HomeAssistantError("Linked CO2 commands are only supported on DYNCO2 / DYNSCO2 controllers")
+    return data
+
+
+async def _async_co2_set_manual(call: ServiceCall) -> None:
+    data = _require_linked_co2(resolve_service_device(call.hass, call.data))
+    on = bool(call.data["on"])
+    try:
+        await data.device.set_linked_manual(on=on)
+    except _OVERRIDE_ERRORS as ex:
+        raise HomeAssistantError(f"Could not set manual CO2 state: {ex}") from ex
+
+
+async def _async_co2_set_linked_scene(call: ServiceCall) -> None:
+    data = _require_linked_co2(resolve_service_device(call.hass, call.data))
+    try:
+        await data.device.set_linked_scene(
+            call.data["start"],
+            call.data["end"],
+            int(call.data["weekdays"]),
+            cancel=bool(call.data["cancel"]),
+            offset_minutes=int(call.data["offset_minutes"]),
+        )
+    except _OVERRIDE_ERRORS as ex:
+        raise HomeAssistantError(f"Could not update linked CO2 scene: {ex}") from ex
+
+
+_CO2_SERVICES = (
+    (SERVICE_SET_CO2_SCHEDULE, _async_set_co2_schedule, SET_CO2_SCHEDULE_SCHEMA),
+    (SERVICE_CO2_TEMPORARY_OVERRIDE, _async_co2_temporary_override, SET_CO2_OVERRIDE_SCHEMA),
+    (SERVICE_CO2_CANCEL_OVERRIDE, _async_co2_cancel_override, vol.Schema(DEVICE_SELECTOR_SCHEMA)),
+    (SERVICE_CO2_SET_MANUAL, _async_co2_set_manual, SET_CO2_MANUAL_SCHEMA),
+    (SERVICE_CO2_SET_LINKED_SCENE, _async_co2_set_linked_scene, SET_CO2_LINKED_SCENE_SCHEMA),
+)
+
+
 def async_register_co2_service(hass: HomeAssistant) -> None:
     """Register the services while a CO2 controller is configured."""
-    if not hass.services.has_service(DOMAIN, SERVICE_SET_CO2_SCHEDULE):
-        hass.services.async_register(
-            DOMAIN, SERVICE_SET_CO2_SCHEDULE, _async_set_co2_schedule, schema=SET_CO2_SCHEDULE_SCHEMA
-        )
-    if not hass.services.has_service(DOMAIN, SERVICE_CO2_TEMPORARY_OVERRIDE):
-        hass.services.async_register(
-            DOMAIN, SERVICE_CO2_TEMPORARY_OVERRIDE, _async_co2_temporary_override, schema=SET_CO2_OVERRIDE_SCHEMA
-        )
-    if not hass.services.has_service(DOMAIN, SERVICE_CO2_CANCEL_OVERRIDE):
-        hass.services.async_register(
-            DOMAIN, SERVICE_CO2_CANCEL_OVERRIDE, _async_co2_cancel_override, schema=vol.Schema(DEVICE_SELECTOR_SCHEMA)
-        )
+    for name, handler, schema in _CO2_SERVICES:
+        if not hass.services.has_service(DOMAIN, name):
+            hass.services.async_register(DOMAIN, name, handler, schema=schema)
 
 
 def async_remove_co2_service(hass: HomeAssistant) -> None:
     """Remove the services after the last CO2 controller is unloaded."""
-    for service in (SERVICE_SET_CO2_SCHEDULE, SERVICE_CO2_TEMPORARY_OVERRIDE, SERVICE_CO2_CANCEL_OVERRIDE):
-        if hass.services.has_service(DOMAIN, service):
-            hass.services.async_remove(DOMAIN, service)
+    for name, _handler, _schema in _CO2_SERVICES:
+        if hass.services.has_service(DOMAIN, name):
+            hass.services.async_remove(DOMAIN, name)

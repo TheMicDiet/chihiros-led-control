@@ -777,6 +777,9 @@
             "co2_schedule_row": {
                 "name": "Zeitplan {period}"
             },
+            "co2_manual": {
+                "name": "CO₂ manuell"
+            },
             "heater_automatic_power": {
                 "name": "Automatische Leistungserhöhung"
             },

@@ -99,6 +99,9 @@
             "co2_schedule_row": {
                 "name": "Ütemezés {period}"
             },
+            "co2_manual": {
+                "name": "CO2 kézi"
+            },
             "heater_automatic_power": {
                 "name": "Automatikus teljesítménynövelés"
             },

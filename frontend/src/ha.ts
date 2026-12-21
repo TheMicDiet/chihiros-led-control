@@ -169,6 +169,7 @@ export type LightLayout = Layout<"light"> & {
 export type HeaterLayout = Layout<"heater">;
 export type Co2Layout = Layout<"co2"> & {
   readonly supports_override?: boolean;
+  readonly supports_linked_co2?: boolean;
 };
 export type FanLayout = Layout<"fan">;
 export type DeviceLayout = PumpLayout | StirrerLayout | LightLayout | HeaterLayout | Co2Layout | FanLayout | Layout<"other">;

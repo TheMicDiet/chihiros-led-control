@@ -182,6 +182,7 @@ ENTITY_NAMES: tuple[EntityName, ...] = (
     # CO2 controller: independent, numbered schedules after the original row.
     _n("switch", "co2_schedule", "CO2 schedule", "CO2-ütemezés", "CO₂-Zeitplan"),
     _n("switch", "co2_schedule_row", "Schedule {period}", "Ütemezés {period}", "Zeitplan {period}"),
+    _n("switch", "co2_manual", "CO2 manual", "CO2 kézi", "CO₂ manuell"),
     _n("time", "co2_start", "Start time", "Kezdés", "Startzeit"),
     _n("time", "co2_end", "End time", "Befejezés", "Endzeit"),
     _n("time", "co2_start_row", "Schedule {period}: start", "Ütemezés {period}: kezdés", "Zeitplan {period}: Start"),

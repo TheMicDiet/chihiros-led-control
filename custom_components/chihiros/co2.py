@@ -24,6 +24,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later, async_track_point_in_time, async_track_time_change
+from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
@@ -787,6 +788,58 @@ def co2_switches(data: Co2ChihirosData, row_id: int) -> tuple[SwitchEntity, ...]
 def co2_times(data: Co2ChihirosData, row_id: int) -> tuple[TimeEntity, ...]:
     """Create the start and end time entities for one CO2 schedule."""
     return ChihirosCo2Time(data, row_id, is_start=True), ChihirosCo2Time(data, row_id, is_start=False)
+
+
+class ChihirosCo2ManualSwitch(
+    PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator], SwitchEntity, RestoreEntity
+):
+    """Manual valve toggle for New/Smart CO2 controllers (DYNCO2 / DYNSCO2)."""
+
+    _attr_should_poll = False
+    _attr_has_entity_name = True
+    _attr_assumed_state = True
+    _attr_icon = "mdi:molecule-co2"
+    _attr_translation_key = "co2_manual"
+    _attr_is_on = False
+
+    def __init__(self, data: Co2ChihirosData) -> None:
+        """Initialize the manual CO2 switch."""
+        super().__init__(data.coordinator)
+        self._device = data.device
+        self._attr_unique_id = chihiros_unique_id(data.coordinator.address, "co2_manual")
+        self._attr_device_info = chihiros_device_info(data.device, data.coordinator.address)
+
+    @property
+    def available(self) -> bool:
+        """Return whether the device is reachable (or faked)."""
+        return self.coordinator.always_available or super().available
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the last commanded manual state."""
+        await super().async_added_to_hass()
+        if (last_state := await self.async_get_last_state()) and last_state.state in ("on", "off"):
+            self._attr_is_on = last_state.state == "on"
+
+    async def _async_set_manual(self, *, on: bool) -> None:
+        try:
+            await self._device.set_linked_manual(on=on)
+        except (ValueError, *_CO2_WRITE_ERRORS) as ex:
+            raise HomeAssistantError(f"Could not set manual CO2 state for {self._device.name}: {ex}") from ex
+        self._attr_is_on = on
+        self.async_write_ha_state()
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Send manual ON (0x5A/0x27 [0x64])."""
+        await self._async_set_manual(on=True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Send manual OFF (0x5A/0x27 [0x00])."""
+        await self._async_set_manual(on=False)
+
+
+def co2_manual_switch(data: Co2ChihirosData) -> list[SwitchEntity]:
+    """Create the manual switch entity when the controller supports linked commands."""
+    return [ChihirosCo2ManualSwitch(data)] if data.device.supports_linked_co2 else []
 
 
 @callback

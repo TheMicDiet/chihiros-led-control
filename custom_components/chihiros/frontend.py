@@ -150,7 +150,10 @@ def _device_options(data: Any, device: dr.DeviceEntry) -> dict[str, Any]:
     if kind == "light":
         return _light_options(data)
     if kind == "co2":
-        return {"supports_override": bool(getattr(data.device, "supports_temporary_override", False))}
+        return {
+            "supports_override": bool(getattr(data.device, "supports_temporary_override", False)),
+            "supports_linked_co2": bool(getattr(data.device, "supports_linked_co2", False)),
+        }
     return {}
 
 
