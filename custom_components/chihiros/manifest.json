@@ -158,6 +158,14 @@
       "connectable": true
     },
     {
+      "local_name": "DYNCO2*",
+      "connectable": true
+    },
+    {
+      "local_name": "DYNSCO2*",
+      "connectable": true
+    },
+    {
       "service_data_uuid": "6e400001-b5a3-f393-e0a9-e50e24dcca9e",
       "connectable": true
     }

@@ -131,11 +131,20 @@ def test_factory_created_device_uses_generic_wrgb_model() -> None:
 
 
 @pytest.mark.parametrize("prefix", ["DYNCO2", "DYNSCO2"])
-def test_factory_rejects_known_unsupported_devices(prefix: str) -> None:
-    """Unsupported CO2 devices cannot be constructed as fallback LED clients."""
+def test_factory_created_new_co2_uses_co2_client(prefix: str) -> None:
+    """New/Smart CO2 devices construct ChihirosCo2Controller with linked CO2 support."""
+    device = create_device(FakeBLEDevice(f"{prefix}-123"))  # type: ignore[arg-type]
+
+    assert device.device_kind is DeviceKind.CO2_CONTROLLER
+    assert device.model_name == "CO2 Controller"
+    assert device.supports_linked_co2 is True
+
+
+def test_factory_rejects_known_unsupported_devices() -> None:
+    """Unsupported chiller devices cannot be constructed as fallback LED clients."""
 
     async def create() -> None:
-        create_device(FakeBLEDevice(f"{prefix}-123"))  # type: ignore[arg-type]
+        create_device(FakeBLEDevice("DYCHIL-123"))  # type: ignore[arg-type]
 
     with pytest.raises(UnsupportedDeviceError, match="Unsupported Chihiros device"):
         asyncio.run(create())

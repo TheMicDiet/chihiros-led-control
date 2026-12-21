@@ -53,8 +53,6 @@ def test_manifest_bluetooth_matchers_exclude_unsupported_families() -> None:
         "DYPWSK",  # power socket
         "DYNDOC",  # doctor
         "DYNGATE",  # new-gen gateway
-        "DYNCO2",  # new-gen CO2
-        "DYNSCO2",  # smart CO2
         "DYLITE",  # unsupported light
         "DYSET",  # unknown accessory
         "DYTEST",  # test device
