@@ -65,8 +65,12 @@ export const styles = css`
   .icon { flex: none; width: 44px; display: grid; place-items: center; }
   .channel-settings { display: flex; flex: 1; align-items: center; gap: 10px; text-align: start;
     padding: 0; border: 0; border-radius: 10px; background: transparent; }
-  :is(.icon, .channel-settings) > svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8;
+  .channel-settings-icon { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; }
+  :is(.icon, .channel-settings-icon) > svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8;
     stroke-linecap: round; stroke-linejoin: round; }
+  .channel-settings:active .channel-settings-icon {
+    background: color-mix(in srgb, currentColor 14%, transparent);
+  }
   .actions .tune, .tune { border: 0; background: transparent; }
   /* The fallback keeps white text above 4.5:1 even with a white accent. */
   .actions .primary { color: #fff; background: #304757;
@@ -85,7 +89,13 @@ export const styles = css`
     text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
   .stack { display: flex; flex-direction: column; gap: 12px; }
   @media (hover: hover) {
-    button:not(.switch):not(:disabled):hover { box-shadow: inset 0 0 0 24px color-mix(in srgb, currentColor 7%, transparent); }
+    button:not(.switch, .channel-settings, :disabled):hover {
+      box-shadow: inset 0 0 0 24px color-mix(in srgb, currentColor 7%, transparent);
+    }
+    .channel-settings:hover:not(:active) .channel-settings-icon {
+      background: color-mix(in srgb, currentColor 7%, transparent);
+    }
+    .channel-settings:hover strong { text-decoration: underline; text-underline-offset: 3px; }
     .actions .primary:not(:disabled):hover { box-shadow: inset 0 0 0 2px color-mix(in srgb, currentColor 30%, transparent); }
   }
   fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }

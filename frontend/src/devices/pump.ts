@@ -269,7 +269,7 @@ function channelView(view: View, ch: Channel, index: number): TemplateResult {
           <span><strong>${name}</strong>${liquid ? html`<small>${t.pump(ch.channel)}</small>` : nothing}</span>
           <span>${level}</span><span>${status}</span>
         </span>
-        ${icon('tune')}
+        <span class="channel-settings-icon">${icon('tune')}</span>
       </button>
       ${view.switchButton(t.switchLabel(ch.channel), on, schedule === null || (!written && !on),
         () => view.toggle(e.schedule, on ? { confirm: t.deactivateClearConfirm } : undefined))}</div>
