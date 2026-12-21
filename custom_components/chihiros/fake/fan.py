@@ -35,12 +35,15 @@ class FakeFanDevice(FakeBaseDevice):
         self.alert_temp_c = 35
         self.calibrated_temp_c: float | None = None
         self.current_temp_c = 26.5
+        self.ambient_temp_c = 24.0
+        self.humidity_percent = 55.0
         self.eco_mode = False
         self.schedule: list[FanSchedulePeriod] = []
 
     def _push_temperature(self) -> None:
-        t12 = max(0, min(0xFFFF, round(self.current_temp_c * 100)))
-        t3 = max(0, min(0xFFFF, round(self.current_temp_c * 10)))
+        humidity = max(0, min(0xFFFF, round(self.humidity_percent * 100)))
+        ambient = max(0, min(0xFFFF, round(self.ambient_temp_c * 100)))
+        water = max(0, min(0xFFFF, round(self.current_temp_c * 10)))
         raw = bytes(
             [
                 FAN_NOTIFY_HEADER,
@@ -49,12 +52,12 @@ class FakeFanDevice(FakeBaseDevice):
                 0x00,
                 0x01,
                 FAN_NOTIFY_TEMPS_MODE,
-                (t12 >> 8) & 0xFF,
-                t12 & 0xFF,
-                (t12 >> 8) & 0xFF,
-                t12 & 0xFF,
-                (t3 >> 8) & 0xFF,
-                t3 & 0xFF,
+                (humidity >> 8) & 0xFF,
+                humidity & 0xFF,
+                (ambient >> 8) & 0xFF,
+                ambient & 0xFF,
+                (water >> 8) & 0xFF,
+                water & 0xFF,
                 0x00,
             ]
         )
