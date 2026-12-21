@@ -4034,3 +4034,79 @@ async def test_stirrer_saved_schedule_and_curve_button_guards(ha: HomeAssistant,
     assert ha.states.is_state(restore, "unavailable")
     await _call(ha, "button", "press", entity_id=remove)
     await _call(ha, "button", "press", entity_id=restore)
+
+
+async def test_inactive_curve_restore_uses_baseline_when_scene_is_active(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Curve restore stays available against the saved baseline even after a scene replaces the lamp."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYRGBV-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    channel = _entity(ha, entry, "select", "light_curve_channel")
+    minute = _entity(ha, entry, "number", "light_curve_minutes")
+    restore = _entity(ha, entry, "button", "light_curve_restore")
+    apply = _entity(ha, entry, "button", "light_curve_apply")
+
+    baseline = {"0": [[510, 75]], "2": [[1500, 100]]}
+    await _call(ha, DOMAIN, "update_light_curve_draft", entry_id=entry.entry_id, curve=baseline)
+    await _call(ha, "button", "press", entity_id=apply)
+    assert ha.states.get(apply).attributes["saved_kind"] == "curve"
+    assert ha.states.get(apply).attributes["curve_dirty"] is False
+    assert ha.states.is_state(restore, "unavailable")
+
+    await _call(
+        ha,
+        DOMAIN,
+        "set_schedule",
+        entry_id=entry.entry_id,
+        periods=[{"start": "08:30", "end": "18:00", "brightness": 80}],
+    )
+    assert ha.states.get(apply).attributes["saved_kind"] == "scene"
+    assert ha.states.get(apply).attributes["saved_curve"] is None
+
+    ble.writes.clear()
+    await _call(ha, DOMAIN, "update_light_curve_draft", entry_id=entry.entry_id, curve={"0": [[540, 50]]})
+    assert ha.states.get(apply).attributes["curve_dirty"] is True
+    assert not ha.states.is_state(restore, "unavailable")
+
+    await _call(ha, "button", "press", entity_id=restore)
+    assert ha.states.get(apply).attributes["curve_dirty"] is False
+    assert ha.states.is_state(restore, "unavailable")
+    assert ha.states.get(channel).attributes["draft_curve"] == baseline
+    assert not ble.writes
+
+    # Verify the restored draft does not alias curve_baseline when edited afterwards.
+    await _call(ha, "number", "set_value", entity_id=minute, value=540)
+    assert ha.states.get(apply).attributes["curve_dirty"] is True
+    await _call(ha, "button", "press", entity_id=restore)
+    assert ha.states.get(channel).attributes["draft_curve"] == baseline
+    assert ha.states.get(apply).attributes["curve_dirty"] is False
+    assert not ble.writes
+
+
+@pytest.mark.parametrize(
+    ("raw_colors", "expected_ch1", "expected_ch2"),
+    [
+        ("invalid", None, None),
+        (["0", 14], None, None),
+        ({"bad": 1, "-1": 2, "0": True, "1": "14"}, None, None),
+        ({"0": 1.5, "1": None}, None, None),
+        ({"0": 14, "bad": 1, "1": False, "2": "red", "3": 7.0}, 14, None),
+    ],
+)
+async def test_malformed_dosing_channel_colors_ignored_on_load(
+    ha: HomeAssistant,
+    proxy: PeripheralProxy,
+    raw_colors: object,
+    expected_ch1: int | None,
+    expected_ch2: int | None,
+) -> None:
+    """Malformed channel_colors entries in dosing programming storage are safely ignored on load."""
+    await _pump_store(ha, "programming").async_save({"channel_colors": raw_colors})
+    proxy.advertise(PUMP, "DYTDOS-test", ScriptedResponder())
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    schedule_1 = _entity(ha, entry, "switch", "dosing_pump_1_schedule")
+    schedule_2 = _entity(ha, entry, "switch", "dosing_pump_2_schedule")
+    assert ha.states.get(schedule_1).attributes["last_sent_color"] == expected_ch1
+    assert ha.states.get(schedule_2).attributes["last_sent_color"] == expected_ch2

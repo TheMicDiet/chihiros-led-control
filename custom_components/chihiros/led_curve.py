@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
+
 from homeassistant.components.button import ButtonEntity
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.components.select import SelectEntity
@@ -180,13 +182,14 @@ class _RestoreCurve(_CurveEntity, ButtonEntity):
 
     @property
     def available(self) -> bool:
-        saved = self._store.saved_curve
-        return saved is not None and saved != self._store.curve
+        baseline = self._store.curve_baseline
+        return bool(baseline) and baseline != self._store.curve
 
     async def async_press(self) -> None:
-        if self._store.saved_curve is None:
+        baseline = self._store.curve_baseline
+        if not baseline:
             raise HomeAssistantError("No saved curve is available to restore")
-        self._store.draft_curve = self._store.saved_curve
+        self._store.draft_curve = deepcopy(baseline)
         self._draft_changed()
 
 

@@ -329,6 +329,13 @@ def is_dosing_capable(device: object) -> bool:
     return candidate is DeviceKind.DOSING_PUMP or candidate == DeviceKind.DOSING_PUMP.value
 
 
+def _load_channel_colors(raw: object) -> dict[int, int]:
+    """Keep only digit-keyed, integer-valued channel colors from storage."""
+    if not isinstance(raw, dict):
+        return {}
+    return {int(channel): color for channel, color in raw.items() if str(channel).isdigit() and type(color) is int}
+
+
 @dataclass
 class DosingProgrammingTracker:
     """Persisted record of one pump's channel programming.
@@ -377,7 +384,7 @@ class DosingProgrammingTracker:
             self._volume_alerts = {
                 int(channel): bool(enabled) for channel, enabled in alerts.items() if str(channel).isdigit()
             }
-        self._channel_colors = {int(channel): color for channel, color in stored.get("channel_colors", {}).items()}
+        self._channel_colors = _load_channel_colors(stored.get("channel_colors"))
         self._unacknowledged_channel_colors.clear()
         dirty = self.history.load(stored)
         dirty = self._migrate_legacy_volume_alerts() or dirty
