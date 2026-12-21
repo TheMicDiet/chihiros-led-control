@@ -19,8 +19,15 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
   const manual = !p.auto_mode || autoState === 'off';
   const curve = view.state(p.light_curve_apply)?.attributes;
   const canEditSchedule = p.light_curve_channel || (layout.scene_supported && p.light_schedule_apply);
-  const dirty = sceneDraftDirty(view, layout) || !!curve?.curve_dirty;
-  const notice = dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing;
+  const periodsDirty = sceneDraftDirty(view, layout);
+  const curveDirty = !!curve?.curve_dirty;
+  const dualSchedule = !!(p.light_curve_channel && layout.scene_supported);
+  const noticeText = periodsDirty && !curveDirty && dualSchedule
+    ? t.lightDraftChangedIn(t.lightPeriods)
+    : curveDirty && !periodsDirty && dualSchedule
+      ? t.lightDraftChangedIn(t.customLightCurve)
+      : periodsDirty || curveDirty ? t.lightDraftChanged : undefined;
+  const notice = noticeText ? html`<p class="warn">${noticeText}</p>` : nothing;
   const mode = !p.auto_mode || temporaryOn ? nothing : html`
     <div class="mode-picker" role="group" aria-label=${t.lightMode}><div class="chips">
       ${[false, true].map((auto) => {
@@ -110,6 +117,8 @@ function scheduleEditor(view: View, layout: LightLayout): TemplateResult {
   const savedKind = view.state(layout.parts.light_curve_apply)?.attributes.saved_kind;
   const showCurve = hasCurve && (!hasPeriods || (view.curveTab ?? savedKind === 'curve'));
   const both = hasCurve && hasPeriods;
+  const periodsDirty = sceneDraftDirty(view, layout);
+  const curveDirty = !!view.state(layout.parts.light_curve_apply)?.attributes.curve_dirty;
   return html`
     ${view.settingsHead(view.heading, t.editLightSchedule)}
     ${both ? html`<div class="mode-picker"><div class="chips" role="tablist" aria-label=${t.lightScheduleType}
@@ -125,9 +134,12 @@ function scheduleEditor(view: View, layout: LightLayout): TemplateResult {
       ${[false, true].map((curve) => {
         const selected = showCurve === curve;
         const id = curve ? 'curve' : 'periods';
+        const tabDirty = curve ? curveDirty : periodsDirty;
         return html`<button class="opt ${selected ? 'sel' : ''}" role="tab" id=${`${id}-tab`}
           tabindex=${selected ? 0 : -1} aria-selected=${selected} aria-controls=${`${id}-panel`}
-          @click=${() => view.chooseCurveTab(curve)}>${curve ? t.customLightCurve : t.lightPeriods}</button>`;
+          data-dirty=${tabDirty ? 'true' : nothing}
+          aria-description=${tabDirty ? t.lightDraftChanged : nothing}
+          @click=${() => view.chooseCurveTab(curve)}>${curve ? t.customLightCurve : t.lightPeriods}${tabDirty ? html`<span class="tab-dot" aria-hidden="true"></span>` : nothing}</button>`;
       })}
     </div></div>` : nothing}
     ${storedLight(view, layout, true)}

@@ -205,7 +205,11 @@ export function lightEditor(view: View, layout: LightLayout) {
       void view.confirm(t.discardLightDraft, t.useSavedLight, true).then((ok) => {
         if (ok) stage(view, saved);
       });
-    }}>${t.useSavedLight}</button></div>` : nothing}
+    }}>${t.useSavedLight}</button></div>` : dirty ? html`<div class="actions"><button @click=${() => {
+      void view.confirm(t.discardUnsavedLightDraft, t.discardDraft, true).then((ok) => {
+        if (ok) stage(view, [{ start: '00:00', end: '00:00', ramp_up_minutes: 0, weekdays: ['everyday'], brightness: 100 }]);
+      });
+    }}>${t.discardDraft}</button></div>` : nothing}
     ${view.lightEdit?.error ? html`<p class="warn" role="alert">${view.lightEdit.error}</p>
       <div class="actions"><button @click=${() => stage(view, periods)}>${t.retryDraft}</button></div>` : nothing}
     ${view.command(t.applyLightSchedule, apply, 'chihiros.set_schedule', { periods }, {

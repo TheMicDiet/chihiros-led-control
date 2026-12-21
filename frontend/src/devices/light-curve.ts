@@ -199,7 +199,11 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
     ${attrs?.curve_dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing}
     ${view.available(p.light_curve_restore) ? view.command(t.restoreCurve, p.light_curve_restore, 'button.press', {}, {
       disabled: busy, confirm: t.discardCurveDraft,
-    }) : nothing}
+    }) : attrs?.curve_dirty ? html`<div class="actions"><button ?disabled=${busy} @click=${() => {
+      void view.confirm(t.discardUnsavedCurveDraft, t.discardDraft, true).then((ok) => {
+        if (ok) stage({});
+      });
+    }}>${t.discardDraft}</button></div>` : nothing}
     ${view.pressButton(t.applyCurve, p.light_curve_apply, undefined, {
       disabled: busy || status === 'failed' || !attrs?.draft_point_count, confirm: confirm ? t.replaceConfirm : undefined,
     })}

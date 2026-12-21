@@ -3259,6 +3259,68 @@ async def test_light_legacy_inactive_draft_baseline(
     assert ha.states.get(curve_apply).attributes["curve_dirty"] is (changed and active == "scene")
 
 
+@pytest.mark.parametrize("saved_kind", ["unknown", "curve"])
+async def test_light_blank_scene_dict_brightness_not_dirty(
+    ha: HomeAssistant, proxy: PeripheralProxy, saved_kind: str
+) -> None:
+    """A multi-channel blank draft equals the default blank scene when no scene is saved."""
+    blank_dict = {
+        "start": "00:00",
+        "end": "00:00",
+        "ramp_up_minutes": 0,
+        "weekdays": ["everyday"],
+        "brightness": {"red": 100, "green": 100, "blue": 100, "white": 100},
+    }
+    record: dict[str, object] = {
+        "saved_kind": saved_kind,
+        "managed_periods": None,
+        "scene_baseline": [blank_dict],
+        "draft_periods": [blank_dict],
+        "draft_curve": {},
+        "curve_baseline": {},
+    }
+    if saved_kind == "curve":
+        curve = {"0": [[480, 70], [1200, 0]]}
+        record["draft_curve"] = curve
+        record["curve_baseline"] = curve
+        record["last_sent"] = {
+            "sent_at": dt_util.utcnow().isoformat(),
+            "attributes": {"operation": "set_auto_curve", "curve": curve},
+        }
+    key = f"chihiros_light_controls_{FAN.lower().replace(':', '_')}"
+    await Store(ha, 1, key).async_save(record)
+    ble = ScriptedResponder()
+    proxy.advertise(FAN, "DYVVD3-test", ble)
+    entry = await _add_device(ha, FAN)
+    scene_apply = _entity(ha, entry, "button", "light_schedule_apply")
+    attrs = ha.states.get(scene_apply).attributes
+    assert attrs["draft_baseline_periods"] is None
+    assert attrs["schedule_dirty"] is False
+
+    await _call(ha, DOMAIN, "update_light_draft", entry_id=entry.entry_id, periods=[{**blank_dict, "end": "22:00"}])
+    assert ha.states.get(scene_apply).attributes["schedule_dirty"] is True
+    await _call(ha, DOMAIN, "update_light_draft", entry_id=entry.entry_id, periods=[blank_dict])
+    assert ha.states.get(scene_apply).attributes["schedule_dirty"] is False
+
+
+async def test_light_discard_unsaved_curve_draft_clears_dirty(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Clearing an unsaved curve draft with no baseline clears curve_dirty."""
+    ble = ScriptedResponder()
+    proxy.advertise(FAN, "DYVVD3-test", ble)
+    entry = await _add_device(ha, FAN)
+    curve_apply = _entity(ha, entry, "button", "light_curve_apply")
+    curve_restore = _entity(ha, entry, "button", "light_curve_restore")
+    assert ha.states.get(curve_apply).attributes["curve_dirty"] is False
+    assert ha.states.is_state(curve_restore, "unavailable")
+
+    await _call(ha, DOMAIN, "update_light_curve_draft", entry_id=entry.entry_id, curve={"0": [[480, 60]]})
+    assert ha.states.get(curve_apply).attributes["curve_dirty"] is True
+    assert ha.states.is_state(curve_restore, "unavailable")
+
+    await _call(ha, DOMAIN, "update_light_curve_draft", entry_id=entry.entry_id, curve={})
+    assert ha.states.get(curve_apply).attributes["curve_dirty"] is False
+
+
 async def test_light_interrupted_acclimatization_keeps_scene_draft_baseline(
     ha: HomeAssistant, proxy: PeripheralProxy
 ) -> None:

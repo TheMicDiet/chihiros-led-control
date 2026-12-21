@@ -101,6 +101,7 @@ test.beforeAll(async () => {
     apro: await addDevice('12'),
     stirrer: await addDevice('0F', { stirrer_channel_count: 2 }),
     fan: await addDevice('05'),
+    wrgb: await addDevice('02'),
     coolingFan: await addDevice('15'),
     generic: await addDevice('14', { pump_count: 2 }),
   };
@@ -963,6 +964,33 @@ test('lamp keeps a queued revert marked unsaved before Home Assistant sees the e
   await expect(dirty).toBeVisible();
   forwardEdit();
   await expect(dirty).toHaveCount(0);
+});
+
+test('dual-mode lamp flags the dirty tab and offers Discard draft when no saved scene exists', async ({ page }) => {
+  const device_id = devices.wrgb.id;
+  const p = devices.wrgb.layout.parts;
+  await service('chihiros', 'set_auto_curve', { device_id, curve: { 0: [[540, 50]] } });
+  await service('chihiros', 'update_light_curve_draft', { device_id, curve: { 0: [[540, 50]] } });
+  await service('chihiros', 'update_light_draft', {
+    device_id,
+    periods: [{ start: '00:00', end: '22:00', ramp_up_minutes: 0, weekdays: ['everyday'], brightness: 100 }],
+  });
+  const lamp = await card(page, 'Test wrgb');
+  await expect(lamp.getByText(/Lighting periods.*unsaved draft changes/)).toBeVisible();
+  await lamp.getByRole('button', { name: 'Edit schedule', exact: true }).click();
+  const periodsTab = lamp.getByRole('tab', { name: 'Lighting periods', exact: true });
+  const curveTab = lamp.getByRole('tab', { name: 'Custom curve', exact: true });
+  await expect(periodsTab).toHaveAttribute('data-dirty', 'true');
+  await expect(curveTab).not.toHaveAttribute('data-dirty');
+  await expect(curveTab).toHaveAttribute('aria-selected', 'true');
+  await periodsTab.click();
+  await expect(lamp.getByRole('button', { name: 'Use saved schedule' })).toHaveCount(0);
+  await lamp.getByRole('button', { name: 'Discard draft' }).click();
+  await confirmDialog(lamp, true);
+  await expect(periodsTab).not.toHaveAttribute('data-dirty');
+  await lamp.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(lamp.getByText(/unsaved draft changes/)).toHaveCount(0);
+  expect((await state(p.light_curve_apply)).attributes.saved_curve).toEqual({ 0: [[540, 50]] });
 });
 
 test('CO₂ periods appear and disappear without reloading the dashboard', async ({ page }) => {

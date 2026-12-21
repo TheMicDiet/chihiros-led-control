@@ -121,6 +121,8 @@ export const styles = css`
   .mode-picker .chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mode-picker .chips:has(.opt:nth-child(3):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .mode-picker .opt { padding: 6px 8px; text-wrap: balance; }
+  .tab-dot { display: inline-block; width: 7px; height: 7px; margin-inline-start: 6px; border-radius: 50%;
+    background: var(--warning-color, #d97706); vertical-align: middle; }
   .power-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
   .power-presets .opt { padding: 6px 8px; text-align: center; }
   .override-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
