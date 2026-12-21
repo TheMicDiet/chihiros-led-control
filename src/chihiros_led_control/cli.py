@@ -469,9 +469,7 @@ def co2_linked_scene(
     window_start, window_end = _parse_co2_window(start, end)
     _run_co2_func(
         device_address,
-        lambda dev: dev.set_linked_scene(
-            window_start, window_end, weekdays, cancel=cancel, offset_minutes=offset
-        ),
+        lambda dev: dev.set_linked_scene(window_start, window_end, weekdays, cancel=cancel, offset_minutes=offset),
     )
 
 

@@ -141,9 +141,7 @@ class ChihirosCo2Controller(BaseChihirosDevice):
     ) -> None:
         """Send a New/Smart CO2 linked-master scene frame (``0xA5, 0x26``)."""
         self._require_linked_co2()
-        commands.create_linked_scene_command(
-            (0, 0), start, end, weekdays, cancel=cancel, offset_minutes=offset_minutes
-        )
+        commands.create_linked_scene_command((0, 0), start, end, weekdays, cancel=cancel, offset_minutes=offset_minutes)
         async with self._lock:
             frame = commands.create_linked_scene_command(
                 self.get_next_msg_id(), start, end, weekdays, cancel=cancel, offset_minutes=offset_minutes

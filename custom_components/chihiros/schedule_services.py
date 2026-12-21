@@ -305,9 +305,7 @@ def _resolve_light(call: ServiceCall) -> LedChihirosData:
 def _record_write(data: LedChihirosData, operation: str, **details: Any) -> None:
     data.light_schedule.async_record_write(operation, **details)
     data.coordinator.async_update_listeners()
-    data.coordinator.hass.async_create_task(
-        async_propagate_light_to_linked_co2(data.coordinator.hass, data)
-    )
+    data.coordinator.hass.async_create_task(async_propagate_light_to_linked_co2(data.coordinator.hass, data))
 
 
 def _period_details(period: dict[str, Any], *, include_brightness: bool = True) -> dict[str, Any]:
