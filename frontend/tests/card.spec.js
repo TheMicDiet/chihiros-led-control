@@ -893,7 +893,9 @@ test('lamp keeps the dirty notice when a revert never reaches Home Assistant', a
   await service('chihiros', 'update_light_draft', draft);
   let disconnect;
   let intercepted = false;
+  let connections = 0;
   await page.routeWebSocket('**/api/websocket', (client) => {
+    connections += 1;
     const server = client.connectToServer();
     client.onMessage((data) => {
       const msg = JSON.parse(data.toString());
@@ -919,9 +921,11 @@ test('lamp keeps the dirty notice when a revert never reaches Home Assistant', a
   await expect(dirty).toBeVisible();
 
   await disconnect();
+  await expect.poll(() => connections).toBeGreaterThan(1);
   await expect(dirty).toBeVisible();
   expect((await state(devices.fan.layout.parts.light_schedule_apply)).attributes.draft_periods[0].end).toBe('18:00');
   await edit.click();
+  await expect(lamp.getByRole('button', { name: 'Back', exact: true })).toBeVisible();
   await expect(dirty).toBeVisible();
   await lamp.getByRole('button', { name: 'Use saved schedule' }).click();
   await confirmDialog(lamp, true);
@@ -1158,9 +1162,7 @@ test('standalone fan displays Recorder temperature statistics in dashboard units
 
   await ws({ type: 'config/entity_registry/update', entity_id: id, disabled_by: 'user' });
   await request(`/api/config/config_entries/entry/${devices.coolingFan.entry}/reload`, {});
-  await expect.poll(async () => (await fetch(`${origin}/api/states/${id}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  })).status).toBe(404);
+  await expect.poll(async () => (await request('/api/states')).some((item) => item.entity_id === id)).toBe(false);
 
   let disconnected = false;
   await page.routeWebSocket('**/api/websocket', (client) => {
