@@ -307,3 +307,56 @@ def test_cli_strips_control_sequences_from_wrong_family_error() -> None:
     assert result.exit_code == 2
     assert "DYMIXR?[31m-evil" in unstyle(result.output)  # the escape byte itself was replaced
     assert "not a dosing pump" in unstyle(result.output)
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (["09:00", "00:00"], (0xA5, 0x26, [9, 0, 23, 59, 0x7F, 0x64])),
+        (["22:00", "06:00"], (0xA5, 0x26, [22, 0, 6, 0, 0x7F, 0x64])),
+        (["09:00", "17:00", "--offset", "-60"], (0xA5, 0x26, [8, 0, 16, 0, 0x7F, 0x64])),
+        (["09:00", "17:00", "--cancel"], (0xA5, 0x26, [9, 0, 17, 0, 0x7F, 0xFF])),
+    ],
+)
+def test_co2_linked_scene_cli_encodings(args: list[str], expected: tuple[int, int, list[int]]) -> None:
+    """Linked-scene CLI accepts midnight end, overnight windows, negative offsets, and cancel."""
+    peripheral = BluetoothPeripheral("DYNCO2-test")
+    result = RUNNER.invoke(app, ["co2", "linked-scene", ADDRESS, *args], obj=peripheral.access)
+    assert result.exit_code == 0, result.output or result.exception
+    assert [(f[0], f[5], list(f[6:-1])) for f in peripheral.ble.writes if f[5] == 0x26] == [expected]
+
+
+@pytest.mark.parametrize("offset", ["721", "-721"])
+def test_co2_linked_scene_rejects_out_of_range_offset(offset: str) -> None:
+    """Out-of-range offsets fail argument validation before opening Bluetooth."""
+    peripheral = BluetoothPeripheral("DYNCO2-test")
+    result = RUNNER.invoke(
+        app,
+        ["co2", "linked-scene", ADDRESS, "09:00", "17:00", "--offset", offset],
+        obj=peripheral.access,
+    )
+    assert result.exit_code == 2
+    assert peripheral.ble.connections == 0
+    assert peripheral.ble.writes == []
+
+
+@pytest.mark.parametrize(("flag", "value"), [("--on", 0x64), ("--off", 0x00)])
+def test_co2_manual_cli_command(flag: str, value: int) -> None:
+    """The co2 manual CLI toggles New/Smart CO2 controllers on and off."""
+    peripheral = BluetoothPeripheral("DYNSCO2-test")
+    result = RUNNER.invoke(app, ["co2", "manual", ADDRESS, flag], obj=peripheral.access)
+    assert result.exit_code == 0, result.output or result.exception
+    assert [(f[0], f[5], list(f[6:-1])) for f in peripheral.ble.writes if f[5] == 0x27] == [(0x5A, 0x27, [value])]
+
+
+def test_fan_calibrate_and_clear_schedule_cli_commands() -> None:
+    """Fan calibrate and clear-schedule CLI commands emit the expected frames."""
+    calibrate = BluetoothPeripheral("DYFAN-test")
+    res_cal = RUNNER.invoke(app, ["fan", "calibrate", ADDRESS, "25.4"], obj=calibrate.access)
+    assert res_cal.exit_code == 0, res_cal.output or res_cal.exception
+    assert [(f[0], f[5], list(f[6:-1])) for f in calibrate.ble.writes if f[5] == 47] == [(0x5A, 47, [25, 4])]
+
+    clear = BluetoothPeripheral("DYFAN-test")
+    res_clear = RUNNER.invoke(app, ["fan", "clear-schedule", ADDRESS], obj=clear.access)
+    assert res_clear.exit_code == 0, res_clear.output or res_clear.exception
+    assert [(f[0], f[5], list(f[6:-1])) for f in clear.ble.writes if f[5] == 5] == [(0x5A, 5, [0x28, 0xFF, 0xFF])]

@@ -12,7 +12,7 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .co2 import async_setup_co2_entities, co2_switches
+from .co2 import async_setup_co2_entities, co2_manual_switch, co2_switches
 from .const import DOMAIN
 from .container import container_entities
 from .entity import chihiros_device_info, chihiros_unique_id
@@ -36,7 +36,9 @@ _LOGGER = logging.getLogger(__name__)
 def _setup_co2_switches(
     chihiros_data: Co2ChihirosData, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    if not chihiros_data.device.supports_linked_co2:
+    if chihiros_data.device.supports_linked_co2:
+        async_add_entities(co2_manual_switch(chihiros_data))
+    else:
         async_setup_co2_entities(chihiros_data, entry, async_add_entities, co2_switches)
 
 

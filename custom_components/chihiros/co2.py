@@ -88,6 +88,7 @@ class _StoredCo2Schedule(_StoredCo2ScheduleRequired, total=False):
     override_until: str
     override_on: bool
     synced_scenes: list[dict[str, Any]]
+    synced_delay_minutes: int
     manual_on: bool
 
 
@@ -162,7 +163,9 @@ class Co2Schedule:
         self._override_on: bool | None = None
         self._cancel_override_expiry: Callable[[], None] | None = None
         self._synced_scenes: list[dict[str, Any]] = []
+        self._synced_delay_minutes = 0
         self._manual_on: bool | None = None
+        self.linking_lock = asyncio.Lock()
         self._unsubscribes = [client.add_schedule_interruption_callback(self._async_interrupted)]
 
     @property
@@ -256,11 +259,17 @@ class Co2Schedule:
         """Return the last un-delayed master-light scenes synced to this controller."""
         return list(self._synced_scenes)
 
-    async def async_set_synced_scenes(self, scenes: list[dict[str, Any]]) -> None:
-        """Persist the latest synced master-light scene snapshot."""
+    @property
+    def synced_delay_minutes(self) -> int:
+        """Return the delay offset applied when the stored scenes were written."""
+        return self._synced_delay_minutes
+
+    async def async_set_synced_scenes(self, scenes: list[dict[str, Any]], *, delay_minutes: int = 0) -> None:
+        """Persist the latest synced master-light scene snapshot and applied delay."""
         async with self._lock:
             self._check_open()
             self._synced_scenes = list(scenes)
+            self._synced_delay_minutes = delay_minutes
             await self._async_save_state(self._stored_state(self._rows, self._pending_clear))
         self._coordinator.async_update_listeners()
 
@@ -268,6 +277,9 @@ class Co2Schedule:
         raw = saved.get("synced_scenes")
         if isinstance(raw, list):
             self._synced_scenes = [dict(item) for item in raw if isinstance(item, dict)]
+        raw_delay = saved.get("synced_delay_minutes")
+        if isinstance(raw_delay, int) and not isinstance(raw_delay, bool):
+            self._synced_delay_minutes = raw_delay
 
     @property
     def rows(self) -> Mapping[int, Co2ScheduleRow]:
@@ -644,13 +656,17 @@ class Co2Schedule:
                 ]
             ),
         }
+        self._add_optional_state(state)
+        return state
+
+    def _add_optional_state(self, state: _StoredCo2Schedule) -> None:
         if (override := self.override_state) is not None:
             state["override_until"], state["override_on"] = override
-        if self._synced_scenes:
+        if self._synced_scenes or self._synced_delay_minutes:
             state["synced_scenes"] = list(self._synced_scenes)
+            state["synced_delay_minutes"] = self._synced_delay_minutes
         if self._manual_on is not None:
             state["manual_on"] = self._manual_on
-        return state
 
     async def _async_save_state(
         self, state: _StoredCo2Schedule, *, after_save: Callable[[], None] | None = None

@@ -50,6 +50,18 @@
             }
         }
     },
+    "options": {
+        "step": {
+            "co2_linked": {
+                "title": "Összekapcsolt CO₂-vezérlő",
+                "description": "Egy mester Chihiros lámpa ütemezésének tükrözése erre a CO₂-vezérlőre opcionális eltolással.",
+                "data": {
+                    "master_address": "Mester lámpa",
+                    "delay_minutes": "Jelenet eltolás (perc)"
+                }
+            }
+        }
+    },
     "entity": {
         "light": {
             "white": {

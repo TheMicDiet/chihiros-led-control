@@ -24,9 +24,17 @@ export interface LightPeriod {
   readonly brightness: number | LightLevels;
 }
 
+export interface LinkedCo2State {
+  readonly linked_master?: string | null;
+  readonly linked_master_name?: string | null;
+  readonly linked_delay_minutes?: number;
+  readonly synced_scenes?: readonly { readonly start: string; readonly end: string; readonly weekdays: number }[];
+  readonly available_lights?: readonly { readonly address: string; readonly name: string }[];
+}
+
 export interface EntityState {
   readonly state: string;
-  readonly attributes: {
+  readonly attributes: LinkedCo2State & {
     readonly options?: readonly string[];
     readonly schedule_type?: string | null;
     readonly saved_schedule?: SavedSchedule | null;
@@ -167,14 +175,9 @@ export type LightLayout = Layout<"light"> & {
   readonly min_fan_speed?: number;
 };
 export type HeaterLayout = Layout<"heater">;
-export type Co2Layout = Layout<"co2"> & {
+export type Co2Layout = Layout<"co2"> & LinkedCo2State & {
   readonly supports_override?: boolean;
   readonly supports_linked_co2?: boolean;
-  readonly linked_master?: string | null;
-  readonly linked_master_name?: string | null;
-  readonly linked_delay_minutes?: number;
-  readonly synced_scenes?: readonly { readonly start: string; readonly end: string; readonly weekdays: number }[];
-  readonly available_lights?: readonly { readonly address: string; readonly name: string }[];
 };
 export type FanLayout = Layout<"fan">;
 export type DeviceLayout = PumpLayout | StirrerLayout | LightLayout | HeaterLayout | Co2Layout | FanLayout | Layout<"other">;

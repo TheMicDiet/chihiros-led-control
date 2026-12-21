@@ -78,6 +78,8 @@ class ChihirosCo2Controller(BaseChihirosDevice):
         self, windows: Sequence[commands.Co2Window], *, disabled: Sequence[commands.Co2Window] = ()
     ) -> None:
         """Replace the complete schedule, explicitly disabling the supplied windows first."""
+        if self.supports_linked_co2:
+            raise ValueError("Classic CO2 schedules are not supported on DYNCO2 / DYNSCO2 controllers")
         enabled_windows = tuple(windows)
         disabled_windows = tuple(disabled)
         commands.validate_schedule_windows(enabled_windows)

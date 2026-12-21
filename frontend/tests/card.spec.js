@@ -104,6 +104,7 @@ test.beforeAll(async () => {
     wrgb: await addDevice('02'),
     coolingFan: await addDevice('15'),
     generic: await addDevice('14', { pump_count: 2 }),
+    newCo2: await addDevice('16'),
   };
   await ws({ type: 'lovelace/dashboards/create', url_path: 'chihiros-cards', title: 'Chihiros', icon: 'mdi:fishbowl', show_in_sidebar: true, require_admin: false });
   await ws({ type: 'lovelace/config/save', url_path: 'chihiros-cards', config: { title: 'Chihiros', views: [{ title: 'Overview', path: 'overview', type: 'masonry', cards: Object.entries(devices).map(([name, device]) => ({ type: 'custom:chihiros-card', device: device.id, title: `Test ${name}` })) }] } });
@@ -1162,6 +1163,28 @@ test('standalone cooling fan opens Timed setup, saves weekdays, and confirms cle
   await expect(fan.getByRole('button', { name: 'Manual', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('standalone cooling fan displays water, ambient temperature, and humidity telemetry', async ({ page }) => {
+  const fan = await card(page, 'Test coolingFan');
+  const p = devices.coolingFan.layout.parts;
+  const metrics = fan.locator('.big > div');
+  await expect(metrics).toHaveCount(3);
+  for (const [label, entityId, celsius] of [
+    ['Water temperature', p.fan_temperature_celsius, 26.5],
+    ['Ambient temperature', p.fan_ambient_temperature_celsius, 24.0],
+    ['Humidity', p.fan_humidity_percent, 55.0],
+  ]) {
+    await expect.poll(async () => (await state(entityId)).state).not.toBe('unknown');
+    const entity = await state(entityId);
+    const unit = entity.attributes.unit_of_measurement;
+    const expected = unit === '°F' ? (celsius * 9) / 5 + 32 : celsius;
+    expect(Number(entity.state)).toBeCloseTo(expected, 1);
+    const formatted = new Intl.NumberFormat('en', { maximumFractionDigits: 1 }).format(Number(entity.state));
+    const block = metrics.filter({ hasText: label });
+    await expect(block.locator('.value')).toHaveText(formatted);
+    await expect(block.locator('.unit')).toHaveText(unit);
+  }
+});
+
 test('standalone fan displays Recorder temperature statistics in dashboard units', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 840 });
   const fan = await card(page, 'Test coolingFan');
@@ -1278,6 +1301,82 @@ test('APRO CO₂ override works even with zero periods configured', async ({ pag
   await expect(apro.getByText('Temporary ON sent for 30 min.')).toBeVisible();
   await apro.getByRole('button', { name: 'Cancel' }).click();
   await expect(apro.getByText('Temporary override cancelled.')).toBeVisible();
+});
+
+test('DYNCO2 linked-light card manages linking, offset validation, live sync, and unlinking', async ({ page }) => {
+  const co2 = await card(page, 'Test newCo2');
+  const p = devices.newCo2.layout.parts;
+  const masterEntity = p.co2_master_light;
+  expect(masterEntity).toBeTruthy();
+
+  await expect(co2.getByText('Not linked to a light yet. Open Settings to link a master light.')).toBeVisible();
+  await expect(co2.getByText('Controller does not report valve position.')).toBeVisible();
+  await expect(co2.getByRole('button', { name: 'Add period' })).toHaveCount(0);
+  await expect(co2.getByRole('switch', { name: /Period \d+/ })).toHaveCount(0);
+  await expect(co2.getByRole('button', { name: 'Save schedule' })).toHaveCount(0);
+  await expect(co2.getByRole('button', { name: 'Override on' })).toHaveCount(0);
+
+  await service('chihiros', 'set_schedule', {
+    device_id: devices.fan.id,
+    periods: [{ start: '09:00', end: '18:00', brightness: 70 }],
+  });
+  const masterLight = (await state(masterEntity)).attributes.available_lights
+    .find((light) => light.address === 'FA:CE:C0:00:00:05');
+  expect(masterLight).toBeTruthy();
+
+  const settings = co2.getByRole('button', { name: 'Settings · Test newCo2' });
+  const back = co2.getByRole('button', { name: 'Back', exact: true });
+  await settings.click();
+
+  const select = co2.getByLabel('Master light', { exact: true });
+  const delay = co2.getByLabel('Delay offset (min)', { exact: true });
+  const save = co2.getByRole('button', { name: 'Save & sync', exact: true });
+  const delayError = co2.getByText('Enter a whole number between −720 and 720 minutes.');
+  await expect(select).toHaveValue('');
+  await expect(delay).toBeDisabled();
+
+  await select.selectOption(masterLight.address);
+  await expect(delay).toBeEnabled();
+  await delay.fill('999');
+  await expect(delay).toHaveAttribute('aria-invalid', 'true');
+  await expect(delayError).toBeVisible();
+  await expect(save).toBeDisabled();
+
+  await select.selectOption('');
+  await expect(delayError).toHaveCount(0);
+  await expect(delay).toBeDisabled();
+  await expect(delay).toHaveAttribute('aria-invalid', 'false');
+  await expect(save).toBeEnabled();
+
+  await select.selectOption(masterLight.address);
+  await delay.fill('-60');
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(co2.getByText('Master light saved and synced.')).toBeVisible();
+  const syncNow = co2.getByRole('button', { name: 'Sync now', exact: true });
+  const unlink = co2.getByRole('button', { name: 'Unlink', exact: true });
+  await expect(syncNow).toBeVisible();
+  await expect(unlink).toBeVisible();
+  await expect.poll(async () => (await state(masterEntity)).attributes.linked_delay_minutes).toBe(-60);
+
+  await back.click();
+  await expect(co2.getByText(`Linked to ${masterLight.name} · -60 min`)).toBeVisible();
+  await expect(co2.getByText(/08:00–17:00/)).toBeVisible();
+  await expect(co2.getByRole('img', { name: /08:00–17:00/ })).toBeVisible();
+
+  await settings.click();
+  await syncNow.click();
+  await expect(co2.getByText('Synced from master light.')).toBeVisible();
+  await unlink.click();
+  await expect(co2.getByText('Master light unlinked.')).toBeVisible();
+  await expect(select).toHaveValue('');
+  await expect(syncNow).toHaveCount(0);
+  await expect(unlink).toHaveCount(0);
+  await expect.poll(async () => (await state(masterEntity)).attributes.linked_master).toBeNull();
+
+  await back.click();
+  await expect(co2.getByText('Not linked to a light yet. Open Settings to link a master light.')).toBeVisible();
+  await expect(co2.getByRole('img')).toHaveCount(0);
 });
 
 test('stirrer Channel 1 draft seeds from saved schedule and uses Monday-MSB bitmask', async ({ page }) => {

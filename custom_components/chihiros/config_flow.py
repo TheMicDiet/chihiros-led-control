@@ -18,7 +18,12 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import selector
 
 from .co2 import co2_schedule_name
-from .co2_linking import async_cancel_synced_scenes, async_sync_co2_from_light, find_light_data_by_address
+from .co2_linking import (
+    async_cancel_synced_scenes,
+    async_sync_co2_from_light,
+    co2_linked_card_state,
+    find_light_data_by_address,
+)
 from .const import CONF_CO2_DELAY_MINUTES, CONF_CO2_MASTER_ADDRESS, CONF_MASTER_ADDRESS, DOMAIN
 from .discovery import ChihirosDiscovery, discovery_title
 from .dosing import (
@@ -34,7 +39,7 @@ from .dosing import (
 )
 from .fake import iter_enabled_fake_devices
 from .master_slave_services import async_mirror_pump_to_stirrer
-from .models import Co2ChihirosData, DosingChihirosData, LedChihirosData, StirrerChihirosData
+from .models import Co2ChihirosData, DosingChihirosData, StirrerChihirosData
 from .stirrer import is_stirrer_capable, set_stirrer_pre_run_entities_enabled
 from .vendor.chihiros_led_control import (
     ChihirosDevice,
@@ -304,10 +309,11 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
         if user_input is not None:
             return await self._async_save_co2_linked(data, user_input)
         choices = {UNLINKED_MASTER: "None (unlinked)"}
-        for light in self.hass.data.get(DOMAIN, {}).values():
-            if isinstance(light, LedChihirosData):
-                choices[light.device.address] = light.title or light.device.name
+        for item in co2_linked_card_state(self.hass, self.config_entry, data)["available_lights"]:
+            choices[item["address"]] = item["name"]
         current_master = str(self.config_entry.data.get(CONF_CO2_MASTER_ADDRESS) or UNLINKED_MASTER)
+        if current_master != UNLINKED_MASTER and current_master not in choices:
+            choices[current_master] = current_master
         current_delay = int(self.config_entry.data.get(CONF_CO2_DELAY_MINUTES, 0) or 0)
         return self.async_show_form(
             step_id="co2_linked",

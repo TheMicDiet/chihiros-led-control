@@ -80,6 +80,14 @@
                     "row_id": "Zeitplan"
                 }
             },
+            "co2_linked": {
+                "title": "Verknüpfte CO₂-Steuerung",
+                "description": "Spiegelt den Zeitplan einer Master-Leuchte mit optionalem Versatz auf diese CO₂-Steuerung.",
+                "data": {
+                    "master_address": "Master-Licht",
+                    "delay_minutes": "Szenen-Versatz (Minuten)"
+                }
+            },
             "init": {
                 "title": "Chihiros-Einstellungen",
                 "description": "Wähle aus, wie viele Kanäle dieses Geräts du verwenden möchtest.",

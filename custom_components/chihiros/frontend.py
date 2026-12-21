@@ -18,7 +18,8 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-from .const import CONF_CO2_DELAY_MINUTES, CONF_CO2_MASTER_ADDRESS, CONF_MASTER_ADDRESS, DOMAIN
+from .co2_linking import co2_linked_card_state
+from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .coordinator import ATTR_FIRMWARE_VERSION
 from .dosing import is_legacy_dosing_pump
 from .models import (
@@ -154,23 +155,7 @@ def _co2_options(hass: HomeAssistant, entry_id: str, data: Co2ChihirosData) -> d
     if not supports_linked:
         return options
     entry = hass.config_entries.async_get_entry(entry_id)
-    master_addr = entry.data.get(CONF_CO2_MASTER_ADDRESS) if entry else None
-    delay = int(entry.data.get(CONF_CO2_DELAY_MINUTES, 0) or 0) if entry else 0
-    lights = [
-        {"address": light.device.address, "name": light.title or light.device.name}
-        for light in hass.data.get(DOMAIN, {}).values()
-        if isinstance(light, LedChihirosData)
-    ]
-    lights.sort(key=lambda item: item["name"].lower())
-    target = str(master_addr or "").upper()
-    master_name = next((item["name"] for item in lights if item["address"].upper() == target), None)
-    options.update(
-        linked_master=master_addr,
-        linked_master_name=master_name,
-        linked_delay_minutes=delay,
-        synced_scenes=data.co2_schedule.synced_scenes,
-        available_lights=lights,
-    )
+    options.update(co2_linked_card_state(hass, entry, data))
     return options
 
 

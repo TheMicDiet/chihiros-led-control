@@ -462,11 +462,11 @@ def co2_linked_scene(
     start: str,
     end: str,
     weekdays: Annotated[int, typer.Option(min=1, max=127)] = 127,
-    offset: Annotated[int, typer.Option(help="Minutes offset from linked master.")] = 0,
+    offset: Annotated[int, typer.Option(min=-720, max=720, help="Minutes offset from linked master.")] = 0,
     cancel: Annotated[bool, typer.Option("--cancel")] = False,
 ) -> None:
     """Write or cancel a linked-master scene on a DYNCO2 / DYNSCO2 controller."""
-    window_start, window_end = _parse_co2_window(start, end)
+    window_start, window_end = time(*_parse_clock(start)), time(*_parse_clock(end))
     _run_co2_func(
         device_address,
         lambda dev: dev.set_linked_scene(window_start, window_end, weekdays, cancel=cancel, offset_minutes=offset),

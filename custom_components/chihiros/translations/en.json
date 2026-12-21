@@ -126,6 +126,14 @@
                     "row_id": "Schedule"
                 }
             },
+            "co2_linked": {
+                "title": "Linked CO2 controller",
+                "description": "Mirror a master Chihiros light's schedule onto this CO2 controller with an optional offset.",
+                "data": {
+                    "master_address": "Master light",
+                    "delay_minutes": "Scene delay offset (minutes)"
+                }
+            },
             "init": {
                 "data": {
                     "master_address": "Master pump",

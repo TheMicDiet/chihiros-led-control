@@ -556,3 +556,15 @@ async def test_co2_linked_commands_new_and_smart_only() -> None:
             await controller.set_linked_scene(datetime.time(9, 0), datetime.time(17, 0))
         assert transport.connections == 0
         assert transport.writes == []
+
+
+@pytest.mark.component
+@pytest.mark.parametrize("prefix", ["DYNCO2", "DYNSCO2"])
+async def test_co2_replace_schedule_rejected_on_linked_models(prefix: str) -> None:
+    """Classic schedule replacement is rejected locally on DYNCO2 and DYNSCO2."""
+    transport = ScriptedTransport(name=f"{prefix}-test", realtime=False)
+    controller = ChihirosCo2Controller(ScriptedBLEDevice(transport.name, transport.address), transport=transport)
+    with pytest.raises(ValueError, match="DYNCO2 / DYNSCO2"):
+        await controller.replace_schedule([(datetime.time(9, 0), datetime.time(17, 0))])
+    assert transport.connections == 0
+    assert transport.writes == []

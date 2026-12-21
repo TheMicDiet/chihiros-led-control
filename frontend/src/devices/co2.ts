@@ -33,6 +33,20 @@ function savedProgram(view: View, layout: Co2Layout) {
   return { periods, unavailable, recovery };
 }
 
+function linkedState(view: View, layout: Co2Layout) {
+  const attrs = view.state(layout.parts.co2_master_light)?.attributes;
+  const linkedMaster = attrs?.linked_master !== undefined ? attrs.linked_master : (layout.linked_master ?? null);
+  const linkedMasterName = attrs?.linked_master_name !== undefined
+    ? attrs.linked_master_name
+    : (layout.linked_master_name ?? null);
+  const delay = attrs?.linked_delay_minutes ?? layout.linked_delay_minutes ?? 0;
+  const syncedScenes = attrs?.synced_scenes ?? layout.synced_scenes ?? [];
+  const lights = attrs?.available_lights ?? layout.available_lights ?? [];
+  const availabilityEntity = layout.parts.co2_master_light ?? layout.parts.co2_sync_master ?? layout.parts.co2_manual;
+  const available = availabilityEntity ? view.available(availabilityEntity) : true;
+  return { linkedMaster, linkedMasterName, delay, syncedScenes, lights, available };
+}
+
 function validTime(value: string): boolean {
   return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
 }
@@ -196,16 +210,16 @@ export class Co2Editor {
   }
 
   private renderLinked(view: View, layout: Co2Layout, settings: boolean): TemplateResult {
-    const linkedName = layout.linked_master_name || layout.linked_master;
-    const delay = layout.linked_delay_minutes ?? 0;
+    const { linkedMaster, linkedMasterName, delay, syncedScenes, available } = linkedState(view, layout);
+    const linkedName = linkedMasterName || linkedMaster;
     const subtitle = linkedName
       ? view.t.co2LinkedStatus(linkedName, delay)
       : view.t.co2LinkedUnlinkedHint;
     if (settings) {
-      return html`${view.settingsHead()}${this.masterLightSection(view, layout, false)}`;
+      return html`${view.settingsHead()}${this.masterLightSection(view, layout, !available)}`;
     }
-    return html`${view.head(subtitle, true)}
-      ${linkedName ? this.linkedSummary(view, layout.synced_scenes ?? [], delay) : nothing}
+    return html`${view.head(subtitle, available)}
+      ${linkedName ? this.linkedSummary(view, syncedScenes, delay) : nothing}
       <p class="hint">${view.t.co2Notice}</p>`;
   }
 
@@ -228,16 +242,16 @@ export class Co2Editor {
       .sort((a, b) => a.start - b.start);
     if (!shifted.length) return html`<p class="hint">${t.co2None}</p>`;
     const segments = shifted.flatMap((w) => w.start < w.end
-      ? [{ start: w.start, end: w.end, title: `${w.startStr}–${w.endStr}` }]
+      ? [{ start: w.start, end: w.end, title: `${w.startStr}–${w.endStr}`, until: w.endStr }]
       : [
-          { start: w.start, end: 1440, title: `${w.startStr}–${w.endStr}` },
-          { start: 0, end: w.end, title: `${w.startStr}–${w.endStr}` },
+          { start: w.start, end: 1440, title: `${w.startStr}–${w.endStr}`, until: w.endStr },
+          { start: 0, end: w.end, title: `${w.startStr}–${w.endStr}`, until: w.endStr },
         ]);
     const active = segments.find((seg) => seg.start <= now && now < seg.end);
     const next = shifted.find((w) => w.start > now);
     const total = segments.reduce((sum, seg) => sum + seg.end - seg.start, 0);
     return html`<div class="co2-summary">
-      <div class="row"><strong>${t.co2Now(!!active)}</strong>${active ? t.co2Until(fmt(active.end)) : nothing}</div>
+      <div class="row"><strong>${t.co2Now(!!active)}</strong>${active ? t.co2Until(active.until) : nothing}</div>
       <div>${t.co2NextStart(next?.startStr ?? shifted[0].startStr, !next)}</div>
       <div class="hint">${t.co2Total(Math.floor(total / 60), total % 60)} · ${shifted.map((w) => `${w.startStr}–${w.endStr}`).join(', ')}</div>
     </div>
@@ -291,25 +305,32 @@ export class Co2Editor {
 
   private masterLightSection(view: View, layout: Co2Layout, unavailable: boolean): TemplateResult {
     const { t } = view;
-    const lights = layout.available_lights ?? [];
-    const savedAddress = layout.linked_master ?? '';
-    const savedDelay = String(layout.linked_delay_minutes ?? 0);
+    const { linkedMaster, delay, lights } = linkedState(view, layout);
+    const savedAddress = linkedMaster ?? '';
+    const savedDelay = String(delay);
     const draft = this.masterDraft ?? { address: savedAddress, delay: savedDelay };
     const delayNum = Number(draft.delay);
     const validDelay = draft.delay.trim() !== '' && Number.isInteger(delayNum) && delayNum >= -720 && delayNum <= 720;
+    const delayError = Boolean(draft.address) && !validDelay;
     const pending = view.actionState('co2_master') === 'pending';
     const disabled = unavailable || pending;
+    const canSave = !disabled && (!draft.address || validDelay);
+    const clearDraft = () => {
+      this.masterDraft = undefined;
+      this.update();
+    };
     const patch = (next: Partial<{ address: string; delay: string }>) => {
       this.masterDraft = { ...draft, ...next };
       this.update();
     };
     const saveMaster = () => {
-      if (disabled || !validDelay) return;
+      if (!canSave) return;
       const payload: Record<string, string | number | boolean> = draft.address
         ? { master_address: draft.address, delay_minutes: delayNum, sync_now: true }
         : { delay_minutes: 0 };
       view.runDevice('co2_master', 'chihiros.set_co2_master', payload, {
         success: draft.address ? t.co2MasterSaved : t.co2MasterUnlinked,
+        onSuccess: clearDraft,
       });
     };
     const syncNow = () => {
@@ -318,9 +339,10 @@ export class Co2Editor {
     };
     const unlink = () => {
       if (disabled) return;
-      this.masterDraft = { address: '', delay: '0' };
-      view.runDevice('co2_master', 'chihiros.set_co2_master', { delay_minutes: 0 }, { success: t.co2MasterUnlinked });
-      this.update();
+      view.runDevice('co2_master', 'chihiros.set_co2_master', { delay_minutes: 0 }, {
+        success: t.co2MasterUnlinked,
+        onSuccess: clearDraft,
+      });
     };
     return html`<section class="settings-section">
       <div><h3>${t.co2Linked}</h3><p class="hint">${t.co2LinkedHint}</p></div>
@@ -333,12 +355,12 @@ export class Co2Editor {
       </label>
       <label>${t.co2SceneOffset}
         <input type="number" min="-720" max="720" step="1" .value=${draft.delay}
-          aria-invalid=${validDelay ? 'false' : 'true'} ?disabled=${disabled || !draft.address}
+          aria-invalid=${delayError ? 'true' : 'false'} ?disabled=${disabled || !draft.address}
           @input=${(ev: Event) => patch({ delay: (ev.currentTarget as HTMLInputElement).value })}>
       </label>
-      ${!validDelay ? html`<p class="field-error" role="alert">${t.co2SceneOffsetRange}</p>` : nothing}
+      ${delayError ? html`<p class="field-error" role="alert">${t.co2SceneOffsetRange}</p>` : nothing}
       <div class="actions">
-        <button class="primary" ?disabled=${disabled || !validDelay} @click=${saveMaster}>${t.co2MasterSave}</button>
+        <button class="primary" ?disabled=${!canSave} @click=${saveMaster}>${t.co2MasterSave}</button>
         ${savedAddress ? html`<button ?disabled=${disabled} @click=${syncNow}>${t.co2MasterSyncNow}</button>
           <button ?disabled=${disabled} @click=${unlink}>${t.co2MasterUnlink}</button>` : nothing}
       </div>

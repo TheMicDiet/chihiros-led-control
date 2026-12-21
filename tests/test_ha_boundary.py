@@ -4178,3 +4178,180 @@ async def test_malformed_dosing_channel_colors_ignored_on_load(
     schedule_2 = _entity(ha, entry, "switch", "dosing_pump_2_schedule")
     assert ha.states.get(schedule_1).attributes["last_sent_color"] == expected_ch1
     assert ha.states.get(schedule_2).attributes["last_sent_color"] == expected_ch2
+
+
+def _co2_frames(ble: ScriptedResponder, *modes: int) -> list[tuple[int, int, list[int]]]:
+    return [(frame[0], frame[5], list(frame[6:-1])) for frame in ble.writes if frame[5] in modes]
+
+
+async def test_dynco2_entities_manual_switch_and_classic_schedule_rejected(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """DYNCO2 exposes linked/manual entities, omits classic ones, rejects classic schedule, and persists manual."""
+    ble = ScriptedResponder()
+    proxy.advertise(CO2, "DYNCO2-test", ble)
+    entry = await _add_device(ha, CO2)
+    manual = _entity(ha, entry, "switch", "co2_manual")
+    _entity(ha, entry, "select", "co2_master_light")
+    _entity(ha, entry, "number", "co2_delay_minutes")
+    _entity(ha, entry, "button", "co2_sync_master")
+
+    registry = er.async_get(ha)
+    unique_ids = [item.unique_id for item in er.async_entries_for_config_entry(registry, entry.entry_id)]
+    for forbidden in ("co2_schedule", "co2_start", "co2_end"):
+        assert not any(forbidden in uid for uid in unique_ids), unique_ids
+
+    with pytest.raises(HomeAssistantError, match="DYNCO2 / DYNSCO2"):
+        await _call(
+            ha,
+            DOMAIN,
+            "set_co2_schedule",
+            entry_id=entry.entry_id,
+            expected=[],
+            periods=[{"start": "09:00", "end": "17:00", "enabled": True}],
+        )
+
+    await _call(ha, "switch", "turn_on", entity_id=manual)
+    assert ha.states.is_state(manual, "on")
+    assert _co2_frames(ble, 0x27) == [(0x5A, 0x27, [0x64])]
+
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.is_state(manual, "on")
+
+    await _call(ha, "switch", "turn_off", entity_id=manual)
+    assert ha.states.is_state(manual, "off")
+    await _call(ha, DOMAIN, "co2_set_manual", entry_id=entry.entry_id, on=True)
+    assert ha.states.is_state(manual, "on")
+    assert _co2_frames(ble, 0x27) == [(0x5A, 0x27, [0x64]), (0x5A, 0x27, [0x00]), (0x5A, 0x27, [0x64])]
+
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.is_state(manual, "on")
+
+
+async def test_dynco2_master_linking_eager_sync_delay_reset_and_unlink(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Master-light changes eagerly propagate, cancel shifted windows, follow delay edits, reset, and unlink."""
+    light_ble, co2_ble = ScriptedResponder(), ScriptedResponder()
+    proxy.advertise(LIGHT, "DYNA2-test", light_ble)
+    proxy.advertise(CO2, "DYNCO2-test", co2_ble)
+    light_entry = await _add_device(ha, LIGHT)
+    co2_entry = await _add_device(ha, CO2)
+    master = _entity(ha, co2_entry, "select", "co2_master_light")
+    delay = _entity(ha, co2_entry, "number", "co2_delay_minutes")
+
+    await _call(ha, DOMAIN, "set_co2_master", entry_id=co2_entry.entry_id, master_address=LIGHT, delay_minutes=-60)
+    attrs = ha.states.get(master).attributes
+    assert attrs["linked_master"] == LIGHT
+    assert attrs["linked_master_name"] == "DYNA2-test"
+    assert attrs["linked_delay_minutes"] == -60
+    assert attrs["synced_scenes"] == []
+    assert attrs["available_lights"] == [{"address": LIGHT, "name": "DYNA2-test"}]
+
+    co2_ble.writes.clear()
+    await _call(ha, DOMAIN, "set_schedule", entry_id=light_entry.entry_id, periods=[{"start": "09:00", "end": "17:00"}])
+    assert _co2_frames(co2_ble, 0x26) == [(0xA5, 0x26, [8, 0, 16, 0, 0x7F, 0x64])]
+    assert ha.states.get(master).attributes["synced_scenes"] == [{"start": "09:00", "end": "17:00", "weekdays": 127}]
+
+    co2_ble.writes.clear()
+    await _call(ha, DOMAIN, "set_schedule", entry_id=light_entry.entry_id, periods=[{"start": "10:00", "end": "18:00"}])
+    assert _co2_frames(co2_ble, 0x26) == [
+        (0xA5, 0x26, [8, 0, 16, 0, 0x7F, 0xFF]),
+        (0xA5, 0x26, [9, 0, 17, 0, 0x7F, 0x64]),
+    ]
+
+    co2_ble.writes.clear()
+    await _call(ha, "number", "set_value", entity_id=delay, value=-30)
+    assert _co2_frames(co2_ble, 0x26) == [
+        (0xA5, 0x26, [9, 0, 17, 0, 0x7F, 0xFF]),
+        (0xA5, 0x26, [9, 30, 17, 30, 0x7F, 0x64]),
+    ]
+
+    co2_ble.writes.clear()
+    await _call(ha, DOMAIN, "reset_schedule", entry_id=light_entry.entry_id)
+    assert _co2_frames(co2_ble, 0x26) == [(0xA5, 0x26, [9, 30, 17, 30, 0x7F, 0xFF])]
+    assert ha.states.get(master).attributes["synced_scenes"] == []
+
+    co2_ble.writes.clear()
+    await _call(ha, DOMAIN, "set_schedule", entry_id=light_entry.entry_id, periods=[{"start": "09:00", "end": "17:00"}])
+    assert _co2_frames(co2_ble, 0x26) == [(0xA5, 0x26, [8, 30, 16, 30, 0x7F, 0x64])]
+
+    co2_ble.writes.clear()
+    await _call(ha, "select", "select_option", entity_id=master, option="None")
+    assert _co2_frames(co2_ble, 0x26) == [(0xA5, 0x26, [8, 30, 16, 30, 0x7F, 0xFF])]
+    assert float(ha.states.get(delay).state) == 0
+    assert ha.states.get(master).attributes["linked_master"] is None
+
+
+async def test_dynco2_duplicate_light_names_unloaded_master_and_options_flow(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Duplicate light labels are disambiguated, and an unloaded master remains visible in select and options."""
+    second_light = "AA:BB:CC:00:00:03"
+    proxy.advertise(LIGHT, "DYNA2-test", ScriptedResponder())
+    proxy.advertise(second_light, "DYNA2-test", ScriptedResponder())
+    proxy.advertise(CO2, "DYNCO2-test", ScriptedResponder())
+    await _add_device(ha, LIGHT)
+    light2_entry = await _add_device(ha, second_light)
+    co2_entry = await _add_device(ha, CO2)
+    master = _entity(ha, co2_entry, "select", "co2_master_light")
+    delay = _entity(ha, co2_entry, "number", "co2_delay_minutes")
+
+    options = ha.states.get(master).attributes["options"]
+    assert options == ["None", "DYNA2-test (00:02)", "DYNA2-test (00:03)"]
+    await _call(ha, "select", "select_option", entity_id=master, option="DYNA2-test (00:03)")
+    assert ha.states.get(master).attributes["linked_master"] == second_light
+    await _call(ha, "number", "set_value", entity_id=delay, value=-15)
+
+    assert await ha.config_entries.async_unload(light2_entry.entry_id)
+    assert await ha.config_entries.async_reload(co2_entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.get(master).state == second_light
+
+    result = await ha.config_entries.options.async_init(co2_entry.entry_id)
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == "co2_linked"
+    defaults = result["data_schema"]({})
+    assert defaults == {"master_address": second_light, "delay_minutes": -15}
+
+
+@pytest.mark.parametrize(("brightness", "expected_on", "expected_byte"), [(0, False, 0x00), (50, True, 0x64)])
+async def test_dynco2_constant_period_sends_manual_and_leaves_synced_scenes_empty(
+    ha: HomeAssistant,
+    proxy: PeripheralProxy,
+    brightness: int,
+    expected_on: bool,
+    expected_byte: int,
+) -> None:
+    """A start == end period drives manual CO2 output without persisting a scene that would fail cancel."""
+    from custom_components.chihiros.co2_linking import async_sync_co2_from_light, extract_light_scenes
+
+    co2_ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYNA2-test", ScriptedResponder())
+    proxy.advertise(CO2, "DYNCO2-test", co2_ble)
+    light_entry = await _add_device(ha, LIGHT)
+    co2_entry = await _add_device(ha, CO2)
+    master = _entity(ha, co2_entry, "select", "co2_master_light")
+    light_data = ha.data[DOMAIN][light_entry.entry_id]
+    co2_data = ha.data[DOMAIN][co2_entry.entry_id]
+
+    light_data.light_schedule.saved_kind = "scene"
+    light_data.light_schedule.managed_periods = [{"start": "09:00", "end": "09:00", "brightness": brightness}]
+    scenes, manual_on = extract_light_scenes(light_data)
+    assert len(scenes) == 1
+    assert manual_on is expected_on
+
+    assert await async_sync_co2_from_light(co2_entry, co2_data, light_data) is True
+    assert _co2_frames(co2_ble, 0x27) == [(0x5A, 0x27, [expected_byte])]
+    assert _co2_frames(co2_ble, 0x26) == []
+    assert co2_data.co2_schedule.synced_scenes == []
+
+    # Subsequent sync with a normal period and unlink must succeed without ValueError.
+    co2_ble.writes.clear()
+    await _call(ha, "select", "select_option", entity_id=master, option="DYNA2-test")
+    assert _co2_frames(co2_ble, 0x27) == [(0x5A, 0x27, [expected_byte])]
+    assert co2_data.co2_schedule.synced_scenes == []
+    await _call(ha, "select", "select_option", entity_id=master, option="None")
+    assert ha.states.get(master).attributes["linked_master"] is None
