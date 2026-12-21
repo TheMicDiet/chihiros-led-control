@@ -3188,8 +3188,11 @@ async def test_light_draft_baselines_survive_program_switches_and_reload(
     curve = _entity(ha, entry, "button", "light_curve_apply")
     selector = {"entry_id": entry.entry_id}
     period = {
-        "start": "08:00", "end": "20:00", "ramp_up_minutes": 0,
-        "brightness": 70, "weekdays": ["everyday"],
+        "start": "08:00",
+        "end": "20:00",
+        "ramp_up_minutes": 0,
+        "brightness": 70,
+        "weekdays": ["everyday"],
     }
     points = {"0": [[480, 70], [1200, 0]]}
     await _call(ha, DOMAIN, "update_light_draft", **selector, periods=[period])
