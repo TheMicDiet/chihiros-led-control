@@ -82,6 +82,7 @@ class ChihirosCard extends LitElement implements View {
   private settingsTrigger = "device";
   private pumpChannel: number | null = null;
   private timeFormat?: Intl.DateTimeFormat;
+  private displayTimeFormat?: Intl.DateTimeFormat;
   private weekdayFormat?: Intl.DateTimeFormat;
   private readonly numberFormats = new Map<number, Intl.NumberFormat>();
   private readonly actions = new Map<string, ActionStatus>();
@@ -175,6 +176,9 @@ class ChihirosCard extends LitElement implements View {
       this.timeFormat = undefined;
       this.weekdayFormat = undefined;
     }
+    const timePrefsChanged = zoneChanged || languageChanged ||
+      previous?.locale?.time_format !== home.locale?.time_format || previous?.locale?.time_zone !== home.locale?.time_zone;
+    if (timePrefsChanged) this.displayTimeFormat = undefined;
     if (languageChanged) this.strings = messages(language);
     for (const [id, edit] of this.selectEdits) {
       if (edit.ackTimer !== undefined && home.states[id]?.state === edit.value) this.finishSelect(id, edit);
@@ -204,7 +208,7 @@ class ChihirosCard extends LitElement implements View {
     this.loadLayout();
     const formatChanged = languageChanged || previous?.locale?.number_format !== home.locale?.number_format;
     if (formatChanged) this.numberFormats.clear();
-    if (!previous || zoneChanged || formatChanged || this.tracked.some((id) => previous.states[id] !== home.states[id])) {
+    if (!previous || timePrefsChanged || formatChanged || this.tracked.some((id) => previous.states[id] !== home.states[id])) {
       this.requestUpdate();
     }
   }
@@ -429,6 +433,20 @@ class ChihirosCard extends LitElement implements View {
       this.numberFormats.set(digits, formatter);
     }
     return formatter.format(n);
+  }
+
+  formatTime(timestamp: number): string {
+    if (!this.displayTimeFormat) {
+      const language = this.home?.locale?.language || this.home?.language;
+      const preference = this.home?.locale?.time_format;
+      const hour12 = preference === "12" || (preference !== "24" &&
+        new Intl.DateTimeFormat(preference === "system" ? undefined : language, { hour: "numeric" }).resolvedOptions().hour12);
+      this.displayTimeFormat = new Intl.DateTimeFormat(language, {
+        hour: "numeric", minute: "2-digit", hourCycle: hour12 ? "h12" : "h23",
+        timeZone: this.home?.locale?.time_zone === "local" ? undefined : this.home?.config?.time_zone,
+      });
+    }
+    return this.displayTimeFormat.format(timestamp);
   }
 
   head(sub: string, available: boolean, control?: TemplateResult): TemplateResult {
@@ -933,9 +951,11 @@ class ChihirosCard extends LitElement implements View {
         return true;
       } catch (error) {
         if (device !== this.config?.device) return false;
-        const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
-        const message = code === "unauthorized" ? this.t.permissionDenied
-          : code === "invalid_format" ? this.t.requestRejected
+        const response = error as { code?: string; translation_domain?: string; translation_key?: string } | null;
+        const message = response?.code === "unauthorized" ? this.t.permissionDenied
+          : response?.code === "invalid_format" ? this.t.requestRejected
+          : response?.translation_domain === "chihiros" && response.translation_key === "pump_color_not_saved"
+            ? this.t.channelColorNotSaved
           : failure ?? (field ? this.t.settingFailed : this.t.commandFailed);
         if (field) {
           this.rejectedWrites.add(id);

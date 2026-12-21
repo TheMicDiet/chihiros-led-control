@@ -103,6 +103,8 @@ class FanScheduleStore:
         self.lock = asyncio.Lock()
         self.periods: list[dict[str, Any]] = []
         self.mode: str = FAN_PRESET_MANUAL
+        self.temp_pair: dict[str, int | None] = {"low": None, "high": None}
+        self.has_temp_pair = False
 
     async def async_load(self) -> None:
         """Load persisted periods and mode, ignoring malformed records."""
@@ -112,14 +114,26 @@ class FanScheduleStore:
             mode = stored.get("mode")
             if mode in FAN_PRESET_MODES:
                 self.mode = mode
+            self._load_temp_pair(stored.get("temp_pair"))
         elif isinstance(stored, list):
             self.periods = _normalize_stored_periods(stored)
             if self.periods:
                 self.mode = FAN_PRESET_TIMED
 
+    def _load_temp_pair(self, pair: Any) -> None:
+        if not isinstance(pair, dict):
+            return
+        low, high = pair.get("low"), pair.get("high")
+        if type(low) is int and type(high) is int and 0 <= low < high <= 100:
+            self.temp_pair = {"low": low, "high": high}
+            self.has_temp_pair = True
+
     async def async_save(self) -> None:
-        """Persist the current periods and operating mode."""
-        await self._store.async_save({"periods": self.periods, "mode": self.mode})
+        """Persist the current periods, operating mode, and last accepted thresholds."""
+        record: dict[str, Any] = {"periods": self.periods, "mode": self.mode}
+        if self.has_temp_pair:
+            record["temp_pair"] = self.temp_pair
+        await self._store.async_save(record)
 
 
 def _schedule_periods(saved: list[dict[str, Any]]) -> list[FanSchedulePeriod]:
@@ -235,6 +249,7 @@ class ChihirosStandaloneFanEntity(_StandaloneFanBase, FanEntity, RestoreEntity):
         low, high = _normalized_pair(low, high)
         await self._fan_data.device.set_temperature_range(low, high)
         pair["low"], pair["high"] = low, high
+        self._fan_data.fan_store.has_temp_pair = True
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         if preset_mode not in FAN_PRESET_MODES:
@@ -300,12 +315,20 @@ class _StandaloneFanTempNumber(_StandaloneFanBase, RestoreNumber):
             self._value = max(self._attr_native_min_value, min(self._attr_native_max_value, float(last.native_value)))
 
 
-async def _async_apply_temp_pair(data: FanChihirosData, low: int, high: int) -> None:
-    low, high = _normalized_pair(low, high)
-
+async def _async_apply_temp_pair(data: FanChihirosData, threshold: str, value: int) -> None:
     async def apply() -> None:
+        pair = data.fan_temp_pair
+        if threshold == "low":
+            low = max(0, min(99, value))
+            peer = pair["high"]
+            high = min(100, low + 2) if peer is None else max(peer, low + 1)
+        else:
+            high = max(1, min(100, value))
+            peer = pair["low"]
+            low = max(0, high - 2) if peer is None else min(peer, high - 1)
         await data.device.set_temperature_range(low, high)
-        data.fan_temp_pair["low"], data.fan_temp_pair["high"] = low, high
+        pair["low"], pair["high"] = low, high
+        data.fan_store.has_temp_pair = True
         data.fan_mode = FAN_PRESET_AUTO
         await data.fan_store.async_save()
 
@@ -324,7 +347,7 @@ class ChihirosStandaloneFanLowTempNumber(_StandaloneFanTempNumber):
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        if self._value is not None:
+        if self._value is not None and not self._fan_data.fan_store.has_temp_pair:
             self._fan_data.fan_temp_pair["low"] = int(self._value)
 
     @property
@@ -333,10 +356,7 @@ class ChihirosStandaloneFanLowTempNumber(_StandaloneFanTempNumber):
         return float(value) if value is not None else None
 
     async def async_set_native_value(self, value: float) -> None:
-        low = max(0, min(99, int(value)))
-        peer = self._fan_data.fan_temp_pair["high"]
-        high = min(100, low + 2) if peer is None else max(peer, low + 1)
-        await _async_apply_temp_pair(self._fan_data, low, high)
+        await _async_apply_temp_pair(self._fan_data, "low", int(value))
 
 
 class ChihirosStandaloneFanHighTempNumber(_StandaloneFanTempNumber):
@@ -350,7 +370,7 @@ class ChihirosStandaloneFanHighTempNumber(_StandaloneFanTempNumber):
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        if self._value is not None:
+        if self._value is not None and not self._fan_data.fan_store.has_temp_pair:
             self._fan_data.fan_temp_pair["high"] = int(self._value)
 
     @property
@@ -359,10 +379,7 @@ class ChihirosStandaloneFanHighTempNumber(_StandaloneFanTempNumber):
         return float(value) if value is not None else None
 
     async def async_set_native_value(self, value: float) -> None:
-        high = max(1, min(100, int(value)))
-        peer = self._fan_data.fan_temp_pair["low"]
-        low = max(0, high - 2) if peer is None else min(peer, high - 1)
-        await _async_apply_temp_pair(self._fan_data, low, high)
+        await _async_apply_temp_pair(self._fan_data, "high", int(value))
 
 
 class ChihirosStandaloneFanAlertTempNumber(_StandaloneFanTempNumber):

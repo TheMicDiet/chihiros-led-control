@@ -3224,6 +3224,73 @@ async def test_light_draft_baselines_survive_program_switches_and_reload(
     assert ha.states.get(curve).attributes["curve_dirty"] is False
 
 
+@pytest.mark.parametrize("active,changed", [("curve", True), ("curve", False), ("scene", True), ("scene", False)])
+async def test_light_legacy_inactive_draft_baseline(
+    ha: HomeAssistant, proxy: PeripheralProxy, active: str, changed: bool
+) -> None:
+    """Legacy inactive drafts are not mistaken for previously applied programs."""
+    default = {"start": "00:00", "end": "00:00", "ramp_up_minutes": 0, "weekdays": ["everyday"], "brightness": 100}
+    scene = {**default, "start": "08:00", "end": "20:00", "brightness": 70}
+    curve = {"0": [[480, 70], [1200, 0]]}
+    record = {
+        "saved_kind": active,
+        "managed_periods": [scene] if active == "scene" else None,
+        "draft_periods": [scene] if active == "scene" or changed else [default],
+        "draft_curve": curve if active == "curve" or changed else {},
+    }
+    if active == "curve":
+        record["last_sent"] = {
+            "sent_at": dt_util.utcnow().isoformat(),
+            "attributes": {"operation": "set_auto_curve", "curve": curve},
+        }
+    key = f"chihiros_light_controls_{LIGHT.lower().replace(':', '_')}"
+    await Store(ha, 1, key).async_save(record)
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYWPRO60-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    scene_apply = _entity(ha, entry, "button", "light_schedule_apply")
+    curve_apply = _entity(ha, entry, "button", "light_curve_apply")
+    assert ha.states.get(scene_apply).attributes["schedule_dirty"] is (changed and active == "curve")
+    assert ha.states.get(curve_apply).attributes["curve_dirty"] is (changed and active == "scene")
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.get(scene_apply).attributes["schedule_dirty"] is (changed and active == "curve")
+    assert ha.states.get(curve_apply).attributes["curve_dirty"] is (changed and active == "scene")
+
+
+async def test_light_interrupted_acclimatization_keeps_scene_draft_baseline(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """The preview follows the reduced program while the editor retains its original baseline."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYWPRO60-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    scene = _entity(ha, entry, "button", "light_schedule_apply")
+    acclim = _entity(ha, entry, "switch", "light_acclimatization")
+    auto = _entity(ha, entry, "switch", "auto_mode")
+    selector = {"entry_id": entry.entry_id}
+    period = {
+        "start": "08:00",
+        "end": "20:00",
+        "ramp_up_minutes": 0,
+        "brightness": 80,
+        "weekdays": ["everyday"],
+    }
+    await _call(ha, DOMAIN, "update_light_draft", **selector, periods=[period])
+    await _call(ha, "button", "press", entity_id=scene)
+    await _call(ha, "switch", "turn_on", entity_id=acclim)
+    await _call(ha, "switch", "turn_off", entity_id=auto)
+    attrs = ha.states.get(scene).attributes
+    assert attrs["saved_periods"][0]["brightness"] == 40
+    assert attrs["draft_baseline_periods"] == [period]
+    await _call(ha, DOMAIN, "update_light_draft", **selector, periods=[{**period, "brightness": 60}])
+    assert ha.states.get(scene).attributes["schedule_dirty"] is True
+    await _call(ha, DOMAIN, "update_light_draft", **selector, periods=[period])
+    attrs = ha.states.get(scene).attributes
+    assert attrs["schedule_dirty"] is False
+    assert attrs["saved_periods"][0]["brightness"] == 40
+
+
 async def test_light_weekday_draft_preserves_channels_and_saved_program(
     ha: HomeAssistant, proxy: PeripheralProxy
 ) -> None:
@@ -3782,6 +3849,31 @@ async def test_fan_threshold_fills_unset_peer(
     assert [float(ha.states.get(entity).state) for entity in (low, high)] == list(pair)
 
 
+async def test_fan_threshold_pair_survives_disabled_peer(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """A disabled number cannot lose or overwrite the last accepted threshold pair."""
+    ble = ScriptedResponder()
+    proxy.advertise(STANDALONE_FAN, "DYFAN-test", ble)
+    entry = await _add_device(ha, STANDALONE_FAN)
+    low = _entity(ha, entry, "number", "fan_low_temp")
+    high = _entity(ha, entry, "number", "fan_high_temp")
+    await _call(ha, "number", "set_value", entity_id=low, value=24)
+    registry = er.async_get(ha)
+    registry.async_update_entity(high, disabled_by=er.RegistryEntryDisabler.USER)
+    await ha.async_block_till_done()
+    await _call(ha, "number", "set_value", entity_id=low, value=30)
+    assert any(frame[5] == 33 and frame[6:8] == bytes((30, 31)) for frame in ble.writes)
+
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    registry.async_update_entity(high, disabled_by=None)
+    await ha.async_block_till_done()
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert [float(ha.states.get(entity).state) for entity in (low, high)] == [30, 31]
+    await _call(ha, "number", "set_value", entity_id=high, value=35)
+    assert ble.writes[-1][5:8] == bytes((33, 30, 35))
+
+
 async def test_dosing_volume_alert_compensate_color_and_reset_total(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
     """Volume alerts stay separate from programming; compensate and channel color guards behave correctly."""
     ble = ScriptedResponder()
@@ -3818,6 +3910,35 @@ async def test_dosing_volume_alert_compensate_color_and_reset_total(ha: HomeAssi
     legacy_entry = await _add_device(ha, legacy_addr, pump_count=2)
     with pytest.raises(HomeAssistantError, match="DYDOSE"):
         await _call(ha, DOMAIN, "set_dosing_channel_color", entry_id=legacy_entry.entry_id, channel=1, color=1)
+
+
+async def test_dosing_color_retries_failed_storage_without_sending_again(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """A failed save is distinct from a failed pump command, and retry only writes storage."""
+    ble = ScriptedResponder()
+    proxy.advertise(PUMP, "DYTDOS-test", ble)
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    schedule = _entity(ha, entry, "switch", "dosing_pump_1_schedule")
+    path = Path(_pump_store(ha, "programming").path)
+    path.parent.mkdir(exist_ok=True)
+    path.unlink(missing_ok=True)
+    path.mkdir()
+    try:
+        with pytest.raises(HomeAssistantError) as failure:
+            await _call(ha, DOMAIN, "set_dosing_channel_color", entry_id=entry.entry_id, channel=1, color=14)
+        assert failure.value.translation_key == "pump_color_not_saved"
+        assert any(frame[5] == 59 and frame[6:8] == bytes([0, 14]) for frame in ble.writes)
+        assert ha.states.get(schedule).attributes["last_sent_color"] == 14
+    finally:
+        path.rmdir()
+
+    ble.writes.clear()
+    await _call(ha, DOMAIN, "set_dosing_channel_color", entry_id=entry.entry_id, channel=1, color=14)
+    assert not any(frame[5] == 59 for frame in ble.writes)
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.get(schedule).attributes["last_sent_color"] == 14
 
 
 async def test_co2_override_apro_only_and_persisted(ha: HomeAssistant, proxy: PeripheralProxy) -> None:

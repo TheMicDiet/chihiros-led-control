@@ -94,6 +94,7 @@ export interface View {
   clearHeaterRow(key: string, startId: EntityId, endId: EntityId, tempId: EntityId): void;
   selectOption(id: EntityId, option: string): void;
   fmt(value: unknown, digits?: number): string;
+  formatTime(timestamp: number): string;
   head(sub: string, available: boolean, control?: TemplateResult): TemplateResult;
   settingsHead(heading?: string, sub?: string): TemplateResult;
   switchButton(label: string, on: boolean, disabled: boolean, onClick: () => void): TemplateResult;

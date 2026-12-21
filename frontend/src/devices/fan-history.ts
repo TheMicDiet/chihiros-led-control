@@ -1,6 +1,7 @@
 import { LitElement, css, html, nothing, svg, type PropertyValues } from 'lit';
 import type { HomeAssistant } from '../ha';
 import type { Messages } from '../strings';
+import type { View } from '../ui';
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -12,9 +13,15 @@ interface Statistic {
   max: number | null;
 }
 
+interface Snapshot {
+  start: number;
+  end: number;
+  points: Statistic[];
+}
+
 class FanTemperatureHistory extends LitElement {
   static properties = {
-    hass: { attribute: false }, entity: { type: String }, unit: { type: String }, labels: { attribute: false },
+    hass: { attribute: false }, view: { attribute: false }, entity: { type: String }, unit: { type: String }, labels: { attribute: false },
     result: { state: true }, failed: { state: true },
   };
 
@@ -34,10 +41,11 @@ class FanTemperatureHistory extends LitElement {
   `;
 
   declare hass?: HomeAssistant;
+  declare view: View;
   declare entity: string;
   declare unit: string;
   declare labels: Messages;
-  private declare result?: Statistic[];
+  private declare result?: Snapshot;
   private declare failed: boolean;
   private timer?: number;
   private generation = 0;
@@ -45,6 +53,7 @@ class FanTemperatureHistory extends LitElement {
   connectedCallback(): void {
     super.connectedCallback();
     this.timer = window.setInterval(() => void this.load(), HOUR / 12);
+    if (this.hasUpdated) void this.load();
   }
 
   disconnectedCallback(): void {
@@ -77,8 +86,13 @@ class FanTemperatureHistory extends LitElement {
         statistic_ids: [this.entity], period: 'hour', units, types: ['mean', 'min', 'max'],
       });
       if (generation !== this.generation) return;
-      this.result = (response[this.entity] ?? []).filter((point) => Number.isFinite(point.start))
-        .sort((a, b) => a.start - b.start);
+      this.result = {
+        start: start.getTime(),
+        end: end.getTime(),
+        points: (response[this.entity] ?? [])
+          .filter((point) => Number.isFinite(point.start) && point.start >= start.getTime() && point.start < end.getTime())
+          .sort((a, b) => a.start - b.start),
+      };
       this.failed = false;
     } catch {
       if (generation !== this.generation) return;
@@ -89,23 +103,18 @@ class FanTemperatureHistory extends LitElement {
 
   protected render() {
     if (!this.labels) return nothing;
-    const points = (this.result ?? []).filter((point): point is Statistic & { mean: number } =>
+    const points = (this.result?.points ?? []).filter((point): point is Statistic & { mean: number } =>
       typeof point.mean === 'number' && Number.isFinite(point.mean));
     const minimums = points.map((point) => point.min).filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
     const maximums = points.map((point) => point.max).filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
     const low = minimums.length ? Math.min(...minimums) : undefined;
     const high = maximums.length ? Math.max(...maximums) : undefined;
     const average = points.length ? points.reduce((sum, point) => sum + point.mean, 0) / points.length : undefined;
-    const locale = this.hass?.locale?.language || this.hass?.language;
-    const numbers = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
-    const format = (value: number) => `${numbers.format(value)} ${this.unit}`;
+    const format = (value: number) => `${this.view.fmt(value, 1)} ${this.unit}`;
     const floor = Math.min(...points.map((point) => point.mean));
     const ceiling = Math.max(...points.map((point) => point.mean));
-    const end = Math.floor(Date.now() / HOUR) * HOUR;
-    const start = end - DAY;
-    const timeFormat = new Intl.DateTimeFormat(locale, {
-      timeZone: this.hass?.config?.time_zone, hour: 'numeric', minute: '2-digit',
-    });
+    const end = this.result?.end ?? 0;
+    const start = this.result?.start ?? 0;
     const groups: { x: number; y: number; time: number }[][] = [];
     for (const point of points) {
       const current = { x: Math.max(0, Math.min(300, (point.start + HOUR / 2 - start) / DAY * 300)),
@@ -124,7 +133,7 @@ class FanTemperatureHistory extends LitElement {
               ? svg`<circle cx=${group[0].x} cy=${group[0].y} r="2"></circle>`
               : svg`<polyline points=${group.map((point) => `${point.x},${point.y}`).join(' ')}></polyline>`)}
           </svg>
-          <div class="axis" aria-hidden="true"><span>${timeFormat.format(start)}</span><span>${timeFormat.format(end)}</span></div>
+          <div class="axis" aria-hidden="true"><span>${this.view.formatTime(start)}</span><span>${this.view.formatTime(end)}</span></div>
           <dl>
             ${low !== undefined ? html`<div><dt>${this.labels.fanHistoryMin}</dt><dd>${format(low)}</dd></div>` : nothing}
             ${high !== undefined ? html`<div><dt>${this.labels.fanHistoryMax}</dt><dd>${format(high)}</dd></div>` : nothing}

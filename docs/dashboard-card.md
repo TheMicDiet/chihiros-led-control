@@ -95,7 +95,9 @@ Clear **Liquid** to revert to the channel name. For calibration, start
 On DYTDOSE pumps, **Channel color** uses the My Chihiros palette. The selected
 swatch shows the last color sent by Home Assistant, not the current device
 setting. The container ring uses that color unless a dashboard color override
-or a low-container warning takes precedence.
+or a low-container warning takes precedence. If the pump accepts a color
+but Home Assistant cannot save it, select the same color again to retry
+saving without sending another command to the pump.
 
 The schedule switch always controls the **saved** program, never an edited
 draft. Save once before turning it on. Programs that don't fit the editor
@@ -119,9 +121,10 @@ support, **Add period**
 lets you give different days different settings. A number under a day shows
 which other period owns it. Selecting the day moves it to the period you're
 editing. Leave a day unassigned for no scheduled lighting that day.
-Other lamps use one period every day. **Use saved schedule** discards your
-edits and restores the last complete schedule to the editor without writing
-to the lamp.
+Other lamps use one period every day. **Use saved schedule** restores the last
+complete schedule you sent, before any acclimatization adjustments, without
+writing to the lamp. The unsaved-draft notice clears when Home Assistant
+confirms the restored draft.
 
 The same ramp applies at sunrise and sunset. Both must fit in the period.
 An end of `00:00` is sent as `23:59`; other overnight ranges aren't supported.

@@ -1,4 +1,9 @@
 {
+    "exceptions": {
+        "pump_color_not_saved": {
+            "message": "Die Pumpe hat die Farbe übernommen, aber Home Assistant konnte sie nicht speichern. Wähle dieselbe Farbe erneut, um sie zu speichern."
+        }
+    },
     "config": {
         "abort": {
             "already_configured": "Dieses Gerät ist bereits eingerichtet.",

@@ -104,7 +104,12 @@ export interface HomeAssistant {
   readonly devices?: Readonly<Record<string, { name_by_user?: string | null }>>;
   readonly connected?: boolean;
   readonly language?: string;
-  readonly locale?: { readonly language?: string; readonly number_format?: string };
+  readonly locale?: {
+    readonly language?: string;
+    readonly number_format?: string;
+    readonly time_format?: "12" | "24" | "language" | "system";
+    readonly time_zone?: "local" | "server";
+  };
   readonly config?: { readonly time_zone?: string };
   callWS<T>(message: { type: "chihiros/device_entities"; device_id: string }): Promise<T>;
   callWS<T>(message: {

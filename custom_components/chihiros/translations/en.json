@@ -1,4 +1,9 @@
 {
+    "exceptions": {
+        "pump_color_not_saved": {
+            "message": "The pump accepted the color, but Home Assistant could not save it. Select the same color to retry saving."
+        }
+    },
     "services": {
         "set_co2_schedule": {
             "name": "Set CO2 schedule",

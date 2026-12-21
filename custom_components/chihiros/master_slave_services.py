@@ -30,6 +30,7 @@ from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.service import async_register_admin_service
+from homeassistant.util.file import WriteError
 
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .dosing import deserialize_points, is_legacy_dosing_pump, serialize_points
@@ -575,13 +576,21 @@ async def _async_set_dosing_channel_color(hass: HomeAssistant, call: ServiceCall
     channel = int(call.data[ATTR_CHANNEL]) - 1
     _validate_pump_channel(data, channel)
     color = int(call.data["color"])
-    async with data.dosing_programming.channel_lock(channel):
+    await _async_apply_channel_color(data, channel, color)
+
+
+async def _async_apply_channel_color(data: DosingChihirosData, channel: int, color: int) -> None:
+    programming = data.dosing_programming
+    async with programming.channel_lock(channel):
+        if not programming.channel_color_needs_save(channel, color):
+            try:
+                await data.device.set_channel_color(channel, color)
+            except ValueError as ex:
+                raise HomeAssistantError(str(ex)) from ex
         try:
-            await data.device.set_channel_color(channel, color)
-        except ValueError as ex:
-            raise HomeAssistantError(str(ex)) from ex
-        try:
-            await data.dosing_programming.async_record_channel_color(channel, color)
+            await programming.async_record_channel_color(channel, color)
+        except WriteError as ex:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="pump_color_not_saved") from ex
         finally:
             data.coordinator.async_update_listeners()
 

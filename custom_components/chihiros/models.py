@@ -109,7 +109,11 @@ class FanChihirosData(ChihirosData):
 
     device: FanChihirosClient
     fan_store: FanScheduleStore
-    fan_temp_pair: dict[str, int | None] = field(default_factory=lambda: {"low": None, "high": None})
+
+    @property
+    def fan_temp_pair(self) -> dict[str, int | None]:
+        """Return the stored or legacy-restored temperature thresholds."""
+        return self.fan_store.temp_pair
 
     @property
     def fan_schedule(self) -> list[dict[str, Any]]:

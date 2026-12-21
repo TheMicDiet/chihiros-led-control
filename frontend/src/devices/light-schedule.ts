@@ -173,7 +173,7 @@ function periodEditor(view: View, layout: LightLayout, periods: readonly LightPe
 export function sceneDraftDirty(view: View, layout: LightLayout): boolean {
   const attrs = view.state(layout.parts.light_schedule_apply)?.attributes;
   if (!view.lightEdit) return !!attrs?.schedule_dirty;
-  return JSON.stringify(view.lightEdit.periods) !== JSON.stringify(attrs?.draft_baseline_periods);
+  return !!attrs?.schedule_dirty || JSON.stringify(view.lightEdit.periods) !== JSON.stringify(attrs?.draft_baseline_periods);
 }
 
 export function lightEditor(view: View, layout: LightLayout) {
@@ -182,7 +182,7 @@ export function lightEditor(view: View, layout: LightLayout) {
   if (!layout.scene_supported) return html`<p class="hint">${t.sceneUnsupported}</p>`;
   const attrs = view.state(apply)?.attributes;
   const periods = view.lightEdit?.periods ?? attrs?.draft_periods;
-  const saved = attrs?.saved_periods;
+  const saved = attrs?.draft_baseline_periods;
   const dirty = sceneDraftDirty(view, layout);
   if (!apply || !periods?.length) return html`<p class="hint">${t.unavailable}</p>`;
   const add = () => {

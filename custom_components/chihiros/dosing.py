@@ -351,6 +351,7 @@ class DosingProgrammingTracker:
     _device: dict[str, Any] = field(init=False, default_factory=dict)
     _volume_alerts: dict[int, bool] = field(init=False, default_factory=dict)
     _channel_colors: dict[int, int] = field(init=False, default_factory=dict)
+    _saved_channel_colors: dict[int, int] = field(init=False, default_factory=dict)
     _channel_locks: dict[int, asyncio.Lock] = field(init=False, default_factory=dict)
     _save_lock: asyncio.Lock = field(init=False, default_factory=asyncio.Lock)
 
@@ -377,6 +378,7 @@ class DosingProgrammingTracker:
                 int(channel): bool(enabled) for channel, enabled in alerts.items() if str(channel).isdigit()
             }
         self._channel_colors = {int(channel): color for channel, color in stored.get("channel_colors", {}).items()}
+        self._saved_channel_colors = self._channel_colors.copy()
         dirty = self.history.load(stored)
         dirty = self._migrate_legacy_volume_alerts() or dirty
         if dirty:
@@ -406,6 +408,10 @@ class DosingProgrammingTracker:
     def channel_color(self, channel: int) -> int | None:
         """Return the last color Home Assistant sent, not device readback."""
         return self._channel_colors.get(channel)
+
+    def channel_color_needs_save(self, channel: int, color: int) -> bool:
+        """Return whether this color was sent successfully but not yet stored."""
+        return self._channel_colors.get(channel) == color and self._saved_channel_colors.get(channel) != color
 
     async def async_record_channel_color(self, channel: int, color: int) -> None:
         """Remember a successful color write separately from mirrored programming."""
@@ -451,9 +457,13 @@ class DosingProgrammingTracker:
             snapshot["device"] = self._device
             if self._volume_alerts:
                 snapshot["volume_alerts"] = {str(ch): enabled for ch, enabled in self._volume_alerts.items()}
-            if self._channel_colors:
-                snapshot["channel_colors"] = {str(ch): color for ch, color in self._channel_colors.items()}
-            await async_write_program(self._store, snapshot)
+            colors = self._channel_colors.copy()
+            if colors:
+                snapshot["channel_colors"] = {str(ch): color for ch, color in colors.items()}
+            await async_write_program(self._store, snapshot, after_save=lambda: self._mark_colors_saved(colors))
+
+    def _mark_colors_saved(self, colors: dict[int, int]) -> None:
+        self._saved_channel_colors = colors
 
 
 def serialize_points(points: list[DosingWorkPoint]) -> list[dict[str, Any]]:

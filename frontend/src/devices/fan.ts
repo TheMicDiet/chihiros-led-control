@@ -189,7 +189,7 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
         <span class="value">${view.fmt(temp)}</span><span class="unit">${unit}</span></div>
     </div>` : nothing}
     ${p.fan_temperature_celsius ? html`<chihiros-fan-temperature-history
-      .hass=${view.hass} .entity=${p.fan_temperature_celsius} .unit=${unit} .labels=${t}>
+      .hass=${view.hass} .view=${view} .entity=${p.fan_temperature_celsius} .unit=${unit} .labels=${t}>
     </chihiros-fan-temperature-history>` : nothing}
     ${auto ? html`<section class="settings-section">
       <div class="grid2">

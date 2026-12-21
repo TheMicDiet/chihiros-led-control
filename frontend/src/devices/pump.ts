@@ -254,18 +254,20 @@ function channelView(view: View, ch: Channel, index: number): TemplateResult {
   const name = liquid || t.pump(ch.channel);
   const status = on ? [t.scheduleOn, written && modeName(view, written)].filter(Boolean).join(' · ')
     : schedule === 'off' ? t.off : t.unavailable;
+  const infoId = `channel-info-${ch.channel}`;
+  const percentageId = `channel-percentage-${ch.channel}`;
   return html`<article><div class="row">
       <button class="channel-settings" data-settings-trigger=${ch.channel}
-        aria-label=${t.settings(ch.channel)} aria-describedby=${`channel-info-${ch.channel}`}
+        aria-label=${t.settings(ch.channel)} aria-describedby=${share === null ? infoId : `${percentageId} ${infoId}`}
         @click=${() => view.open(ch.channel)}>
-        <span class="ring" aria-hidden="true">
-          <svg viewBox="0 0 64 64">
+        <span class="ring">
+          <svg viewBox="0 0 64 64" aria-hidden="true">
             <circle cx="32" cy="32" r="26" class="track"></circle>
             ${share !== null && share > 0 ? svg`<circle cx="32" cy="32" r="26" class="fill" stroke=${ring}
               stroke-dasharray=${`${(RING * share).toFixed(1)} ${RING.toFixed(1)}`} transform="rotate(-90 32 32)"></circle>` : nothing}
-          </svg><span>${share === null ? '–' : `${Math.round(share * 100)}%`}</span>
+          </svg><span id=${percentageId}>${share === null ? '–' : `${view.fmt(share * 100, 0)}%`}</span>
         </span>
-        <span class="info" id=${`channel-info-${ch.channel}`}>
+        <span class="info" id=${infoId}>
           <span><strong>${name}</strong>${liquid ? html`<small>${t.pump(ch.channel)}</small>` : nothing}</span>
           <span>${level}</span><span>${status}</span>
         </span>

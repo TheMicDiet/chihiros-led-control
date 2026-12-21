@@ -122,19 +122,11 @@ class LightScheduleStore:
         ]
         self.scene_baseline = saved.get(
             "scene_baseline",
-            self.managed_periods
-            if self.saved_kind == "scene" and self.managed_periods is not None
-            else self.draft_periods
-            if self.saved_kind == "curve"
-            else blank,
+            self.managed_periods if self.saved_kind == "scene" and self.managed_periods is not None else blank,
         )
         self.curve_baseline = saved.get(
             "curve_baseline",
-            self.saved_curve
-            if self.saved_kind == "curve" and self.saved_curve is not None
-            else self.curve
-            if self.saved_kind == "scene"
-            else {},
+            self.saved_curve if self.saved_kind == "curve" and self.saved_curve is not None else {},
         )
 
     def _legacy_kind(self) -> str:

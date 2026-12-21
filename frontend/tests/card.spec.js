@@ -884,6 +884,49 @@ test('lamp schedule tabs separate modes and share the curve draft with native co
   await expect(page.getByText('Replace and enable light curve', { exact: true })).toBeVisible();
 });
 
+test('lamp keeps the dirty notice when a revert never reaches Home Assistant', async ({ page }) => {
+  const device_id = devices.fan.id;
+  const scene = { device_id, periods: [{ start: '08:00', end: '17:00', brightness: 70 }] };
+  const draft = { device_id, periods: [{ ...scene.periods[0], end: '18:00' }] };
+  await service('chihiros', 'set_schedule', scene);
+  await service('chihiros', 'update_light_draft', draft);
+  let disconnect;
+  let intercepted = false;
+  await page.routeWebSocket('**/api/websocket', (client) => {
+    const server = client.connectToServer();
+    client.onMessage((data) => {
+      const msg = JSON.parse(data.toString());
+      if (!intercepted && msg.type === 'call_service' && msg.domain === 'chihiros' &&
+          msg.service === 'update_light_draft') {
+        intercepted = true;
+        disconnect = () => client.close({ code: 1011, reason: 'Connection lost' });
+        return;
+      }
+      server.send(data);
+    });
+  });
+  await page.reload();
+  await expect(page.locator('chihiros-card h2')).toHaveCount(Object.keys(devices).length);
+  const lamp = await card(page, 'Test fan');
+  const dirty = lamp.getByText(/unsaved draft changes/);
+  const edit = lamp.getByRole('button', { name: 'Edit schedule', exact: true });
+  await edit.click();
+  await lamp.getByRole('button', { name: 'Use saved schedule' }).click();
+  await confirmDialog(lamp, true);
+  await expect.poll(() => intercepted).toBe(true);
+  await lamp.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(dirty).toBeVisible();
+
+  await disconnect();
+  await expect(dirty).toBeVisible();
+  expect((await state(devices.fan.layout.parts.light_schedule_apply)).attributes.draft_periods[0].end).toBe('18:00');
+  await edit.click();
+  await expect(dirty).toBeVisible();
+  await lamp.getByRole('button', { name: 'Use saved schedule' }).click();
+  await confirmDialog(lamp, true);
+  await expect(dirty).toHaveCount(0);
+});
+
 test('CO₂ periods appear and disappear without reloading the dashboard', async ({ page }) => {
   const co2 = await card(page, 'Test co2');
   await expect(co2.getByRole('switch', { name: 'Period 1' })).toBeVisible();
@@ -1027,6 +1070,7 @@ test('standalone fan displays Recorder temperature statistics in dashboard units
   await expect(fan.getByText('No temperature history yet.')).toBeVisible();
   const hour = 3600000;
   const end = Math.floor(Date.now() / hour) * hour;
+  await page.clock.setFixedTime(new Date(end + hour - 1000));
   const query = {
     type: 'recorder/statistics_during_period',
     start_time: new Date(end - 24 * hour).toISOString(),
@@ -1054,6 +1098,29 @@ test('standalone fan displays Recorder temperature statistics in dashboard units
   await expect(history.getByText('75.2 °F')).toBeVisible();
   await expect(history.getByText('82.4 °F')).toBeVisible();
   await expect(history.getByText('78.8 °F')).toBeVisible();
+
+  const preferences = { key: 'language' };
+  const original = await ws({ type: 'frontend/get_user_data', ...preferences });
+  await page.clock.setFixedTime(new Date(end + hour + 60000));
+  await ws({
+    type: 'frontend/set_user_data', ...preferences, value: {
+      ...original.value, language: 'en', number_format: 'decimal_comma', time_format: '24', time_zone: 'local',
+    },
+  });
+  await expect(history.getByText('78,8 °F')).toBeVisible();
+  const axis = history.locator('.axis span').last();
+  const localHour = await page.evaluate((timestamp) => new Date(timestamp).getHours(), end);
+  await expect(axis).toHaveText(new RegExp(`^0?${localHour}:00$`));
+
+  // Reinsert the same element: no property changes should be needed to fetch a new window.
+  await fan.locator('chihiros-fan-temperature-history').evaluate((element) => {
+    const parent = element.parentNode;
+    const next = element.nextSibling;
+    element.remove();
+    parent.insertBefore(element, next);
+  });
+  await expect(axis).toHaveText(new RegExp(`^0?${(localHour + 1) % 24}:00$`));
+  await ws({ type: 'frontend/set_user_data', ...preferences, value: original.value });
 });
 
 test('DYTDOSE card remembers the last color sent from the app palette', async ({ page }) => {
@@ -1121,6 +1188,7 @@ test('dosing pump renders SVG progress ring and exposes volume alert and interru
   await expect(ringFill).toBeVisible();
   const isSvgCircle = await ringFill.evaluate((el) => el.namespaceURI === 'http://www.w3.org/2000/svg');
   expect(isSvgCircle).toBe(true);
+  await expect(pump.getByRole('button', { name: 'Pump 1 settings' })).toHaveAccessibleDescription(/^60% /);
   await pump.getByText('60%', { exact: true }).click();
   await expect(pump.getByRole('button', { name: 'Back', exact: true })).toBeFocused();
   const alertSwitch = pump.getByRole('switch', { name: /Low-container alert/ });
