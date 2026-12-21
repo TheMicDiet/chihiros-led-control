@@ -1,4 +1,5 @@
 import { html, nothing, type TemplateResult } from 'lit';
+import { live } from 'lit/directives/live.js';
 import type { Co2Layout, Co2Period } from '../ha';
 import { icon, minutes, type View } from '../ui';
 
@@ -347,14 +348,14 @@ export class Co2Editor {
     return html`<section class="settings-section">
       <div><h3>${t.co2Linked}</h3><p class="hint">${t.co2LinkedHint}</p></div>
       <label>${t.co2MasterLight}
-        <select .value=${draft.address} ?disabled=${disabled}
+        <select aria-label=${t.co2MasterLight} .value=${live(draft.address)} ?disabled=${disabled}
           @change=${(ev: Event) => patch({ address: (ev.currentTarget as HTMLSelectElement).value })}>
           <option value="">${t.co2LinkedNone}</option>
           ${lights.map((light) => html`<option value=${light.address}>${light.name}</option>`)}
         </select>
       </label>
       <label>${t.co2SceneOffset}
-        <input type="number" min="-720" max="720" step="1" .value=${draft.delay}
+        <input type="number" min="-720" max="720" step="1" .value=${live(draft.delay)}
           aria-invalid=${delayError ? 'true' : 'false'} ?disabled=${disabled || !draft.address}
           @input=${(ev: Event) => patch({ delay: (ev.currentTarget as HTMLInputElement).value })}>
       </label>
