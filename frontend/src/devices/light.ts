@@ -71,6 +71,12 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
         ${view.field(t.temporaryBrightness, p.light_temporary_brightness, 'number')}
       </div>
     </section>` : nothing}
+    ${canEditSchedule ? html`<section class="settings-section">
+      <div><h3>${t.lampAuto}</h3></div>
+      ${notice}
+      <div class="actions"><button data-settings-trigger="schedule"
+        @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button></div>
+    </section>` : nothing}
     ${fanSettings(view, layout)}`;
 
   const anyOn = lights.some((id) => view.state(id)?.state === 'on');
@@ -93,6 +99,9 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
     rpm !== null ? `${view.fmt(rpm, 0)} ${view.unit(p.fan_rpm)}` : '',
     fanTemp !== null ? `${view.fmt(fanTemp)} ${view.unit(p.fan_temperature_celsius)}` : ''].filter(Boolean);
 
+  const showOverviewSchedule = canEditSchedule && !temporaryOn
+    && (!p.auto_mode || autoState !== 'off' || periodsDirty || curveDirty);
+
   return html`
     ${view.head(subtitle, anyAvailable, powerKnown && manual && !temporaryOn
       ? view.switchButton(t.lamp, anyOn, !anyAvailable, () => view.lampPower(lights, anyOn)) : undefined)}
@@ -102,9 +111,9 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
       : autoState === 'on' ? storedLight(view, layout)
       : html`<p class="note">${t.lightModeUnknown}</p>`}
     ${lights.map((id) => view.feedback(id))}
-    ${notice}
+    ${!temporaryOn ? notice : nothing}
     ${programStatus}
-    ${canEditSchedule ? html`<div class="actions"><button data-settings-trigger="schedule"
+    ${showOverviewSchedule ? html`<div class="actions"><button data-settings-trigger="schedule"
       @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button></div>` : nothing}
     ${temporaryControl(view, layout)}
     ${fan ? view.switchControl(t.fan, fan, fanBits.join(' · '), fanState?.attributes.preset_mode === 'Auto' ? { confirm: t.fanOffAutoConfirm } : undefined) : nothing}`;

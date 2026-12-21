@@ -80,6 +80,7 @@ class ChihirosCard extends LitElement implements View {
   private tracked: readonly string[] = [];
   private settings = false;
   private settingsTrigger = "device";
+  private returnToSettings = false;
   private pumpChannel: number | null = null;
   private timeFormat?: Intl.DateTimeFormat;
   private displayTimeFormat?: Intl.DateTimeFormat;
@@ -132,6 +133,7 @@ class ChihirosCard extends LitElement implements View {
       this.tracked = [];
       this.settings = false;
       this.settingsTrigger = "device";
+      this.returnToSettings = false;
       this.pumpChannel = null;
       this.lightDayNotice = "";
       this.curveMinute = 480;
@@ -347,7 +349,8 @@ class ChihirosCard extends LitElement implements View {
       <div class="actions"><button @click=${() => this.loadLayout(true)}>${this.t.retryDiscovery}</button></div>`;
     switch (layout.kind) {
       case "pump": return renderPump(this, layout, this.pumpChannel);
-      case "heater": return renderHeater(this, layout, this.settings);
+      case "heater": return renderHeater(this, layout, !this.settings ? "overview"
+        : this.settingsTrigger === "schedule" ? "schedule" : "settings");
       case "light": return renderLight(this, layout, !this.settings ? "overview"
         : this.settingsTrigger === "schedule" ? "schedule" : "settings");
       case "co2":
@@ -399,6 +402,7 @@ class ChihirosCard extends LitElement implements View {
   }
 
   open(channel?: number, trigger = channel === undefined ? "device" : String(channel)): void {
+    this.returnToSettings = this.settings && trigger === "schedule" && this.settingsTrigger !== "schedule";
     this.settings = true;
     this.settingsTrigger = trigger;
     this.pumpChannel = channel ?? null;
@@ -410,6 +414,21 @@ class ChihirosCard extends LitElement implements View {
   }
 
   private back(): void {
+    if (this.returnToSettings) {
+      this.returnToSettings = false;
+      this.settingsTrigger = "device";
+      this.settings = true;
+      this.lightDayNotice = "";
+      this.openRows.clear();
+      this.requestUpdate();
+      void this.updateComplete.then(() => {
+        if (!this.settings || this.settingsTrigger === "schedule") return;
+        const button = this.renderRoot.querySelector<HTMLButtonElement>('[data-settings-trigger="schedule"]')
+          ?? this.renderRoot.querySelector<HTMLButtonElement>("[data-settings-back]");
+        button?.focus();
+      });
+      return;
+    }
     const trigger = this.settingsTrigger;
     this.settings = false;
     this.pumpChannel = null;

@@ -113,7 +113,9 @@ marked as estimated when a channel has no pump-reported counter.
 last program Home Assistant sent, not a live measurement, with a timeline for
 today's active period. Switching modes does not send draft changes.
 Neither mode is selected until Home Assistant has a record of a successful
-mode command.
+mode command. On the overview, **Edit schedule** appears in **Schedule** mode,
+when mode is unknown, or when there are unsaved draft changes (hidden during
+temporary light); it is always available in **Settings**.
 
 Open **Edit schedule → Lighting periods** to edit the period draft. Choose the
 start, end, ramp length and brightness of each channel. On lamps with weekday
@@ -166,12 +168,13 @@ mode is the last one Home Assistant selected, not a reading from the heater.
   send your draft. If Home Assistant has no record of the program, the heater
   may still have one.
 
-Open **Settings** to compare the last schedule sent with your draft. Use
-**Add period** and the minus buttons to edit up to five non-overlapping
-periods. **Save and enable Auto** replaces the entire program. Overnight
-periods are allowed; a midnight end is sent as 23:59. To clear the program,
-remove all draft periods, then choose **More actions → Clear schedule and
-select Auto** and confirm.
+Open **Edit schedule** (shown on the overview in **Auto** mode or when a draft
+has unsaved changes, and also available via **Settings → Edit schedule**) to
+compare the last schedule sent with your draft. Use **Add period** and the minus
+buttons to edit up to five non-overlapping periods. **Save and enable Auto**
+replaces the entire program. Overnight periods are allowed; a midnight end is
+sent as 23:59. To clear the program, remove all draft periods, then choose
+**More actions → Clear schedule and select Auto** and confirm.
 
 Changing **Configured power** selects Manual. **Automatic power increase**
 lets the heater raise its wattage in either mode. It is not an on/off switch.
@@ -240,7 +243,8 @@ The live water temperature appears in all three modes. When Home Assistant
 Recorder has data, the card also shows the last 24 completed hours of hourly
 temperature readings, with the low, high, and average in Home Assistant's units.
 Select **Timed** to set up
-the first schedule or **Edit schedule** to change an existing one.
+the first schedule; in **Timed** mode, select **Edit schedule** to set up or
+change the schedule.
 **Save and enable Timed** switches to Timed mode. **Clear schedule** asks for
 confirmation and returns the fan to Manual. **Alert temperature** and
 **Calibration temperature** are in **Settings**.

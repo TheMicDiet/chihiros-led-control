@@ -174,7 +174,7 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
       <div class="chips">
         ${presets.map((preset) => {
           const current = presetMode === preset;
-          const setup = preset === 'Timed' && !saved.length;
+          const setup = preset === 'Timed' && !saved.length && !timed;
           return html`<button class="opt ${current ? 'sel' : ''}" aria-pressed=${current}
             data-settings-trigger=${setup ? 'schedule' : nothing}
             ?disabled=${!setup && (!available || view.actionState(id) === 'pending')} @click=${() => {
@@ -203,7 +203,7 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
       ${saved.map((period) => html`<p class="hint">${period.start}–${period.end} · ${period.speed}%</p>`)}
       ${timelineSegments.length ? view.timeline(timelineSegments, '#0284c7') : nothing}
     </section>` : nothing}
-    ${saved.length ? html`<div class="actions"><button data-settings-trigger="schedule"
+    ${timed ? html`<div class="actions"><button data-settings-trigger="schedule"
       @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button></div>` : nothing}
     ${!auto && !timed ? html`
       ${view.switchControl(t.fan, id)}

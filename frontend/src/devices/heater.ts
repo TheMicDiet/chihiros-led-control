@@ -26,7 +26,7 @@ function savedSchedule(view: View, p: HeaterLayout['parts'], showTimeline = true
   </div>`;
 }
 
-export function renderHeater(view: View, layout: HeaterLayout, settings: boolean): TemplateResult {
+export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' | 'schedule' | 'settings'): TemplateResult {
   const t = view.t;
   const p = layout.parts;
   const mode = view.value(p.heater_mode);
@@ -44,7 +44,7 @@ export function renderHeater(view: View, layout: HeaterLayout, settings: boolean
     const unit = view.unit(id);
     return unit ? `${label} (${unit})` : label;
   };
-  if (settings) {
+  if (page === 'schedule') {
     const slots = [1, 2, 3, 4, 5].map((n) => {
       const key = `heater_${n}`;
       const start = p[`heater_scene_${n}_start`];
@@ -63,7 +63,7 @@ export function renderHeater(view: View, layout: HeaterLayout, settings: boolean
     const activeIds = active.flatMap((slot) => slot.ids);
     const empty = slots.every((slot) => !slot.used);
     return html`
-      ${view.settingsHead()}
+      ${view.settingsHead(view.heading, t.editLightSchedule)}
       ${savedSchedule(view, p, false)}
       <div><h3>${t.scheduleDraft}</h3>
         <p class="hint">${t.scheduleHint}</p>
@@ -87,17 +87,30 @@ export function renderHeater(view: View, layout: HeaterLayout, settings: boolean
       ${active.length ? html`${view.pressButton(t.heaterSaveReplace, p.heater_schedule_save, undefined, {
         depends: activeIds, disabled: empty || activeIds.some((id) => view.value(id) === null),
       })}` : nothing}
-      <details class="heater-more-actions">
+      ${empty ? html`<details class="heater-more-actions">
         <summary>${t.heaterMoreActions}</summary>
-        ${empty ? view.command(t.clearHeater, p.heater_schedule_save, 'button.press', {}, {
+        ${view.command(t.clearHeater, p.heater_schedule_save, 'button.press', {}, {
           depends: activeIds, disabled: activeIds.some((id) => view.value(id) === null),
           confirm: t.clearHeaterConfirm, success: t.heaterCleared, schedule: true,
-        }) : nothing}
-        ${p.heater_reset_work_time ? view.command(t.heaterResetRuntime, p.heater_reset_work_time, 'button.press', {}, {
+        })}
+      </details>` : nothing}`;
+  }
+  if (page === 'settings') {
+    return html`
+      ${view.settingsHead()}
+      ${p.heater_schedule_save ? html`<section class="settings-section">
+        <div><h3>${t.heaterAutoLabel}</h3></div>
+        ${draftNotice}
+        <div class="actions"><button data-settings-trigger="schedule"
+          @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button></div>
+      </section>` : nothing}
+      ${p.heater_reset_work_time ? html`<details class="heater-more-actions">
+        <summary>${t.heaterMoreActions}</summary>
+        ${view.command(t.heaterResetRuntime, p.heater_reset_work_time, 'button.press', {}, {
           confirm: t.heaterResetRuntimeConfirm, confirmLabel: t.heaterResetRuntime, destructive: true,
           success: t.heaterRuntimeResetDone,
-        }) : nothing}
-      </details>
+        })}
+      </details>` : nothing}
       ${runtimeHours !== null ? html`<div class="meter">
         <div class="meterhead"><span>${t.heaterRuntime(view.fmt(runtimeHours, 0))}</span>
           <strong>${Math.round(Math.min(1, runtimeHours / 2160) * 100)}%</strong></div>
@@ -172,5 +185,8 @@ export function renderHeater(view: View, layout: HeaterLayout, settings: boolean
       ${share === null ? nothing : html`<div class="track"><i style=${`width:${(share * 100).toFixed(1)}%`}></i></div>`}
     </div>` : nothing}
     ${mode === 'auto' ? savedSchedule(view, p) : nothing}
-    ${draftNotice}`;
+    ${draftNotice}
+    ${p.heater_schedule_save && (mode === 'auto' || draftNotice !== nothing) ? html`<div class="actions">
+      <button data-settings-trigger="schedule" @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button>
+    </div>` : nothing}`;
 }

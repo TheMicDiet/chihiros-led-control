@@ -439,6 +439,8 @@ test('cancelling a heater schedule clear preserves Manual mode', async ({ page }
   const parts = devices.heater.layout.parts;
   await service('select', 'select_option', { entity_id: parts.heater_mode, option: 'manual' });
   await heater.getByRole('button', { name: 'Settings · Test heater' }).click();
+  await heater.getByRole('button', { name: 'Edit schedule', exact: true }).click();
+  await expect(heater.locator('header.head p.sub')).toHaveText('Edit schedule');
   const clear = heater.getByRole('button', { name: 'Clear schedule and select Auto' });
   const add = heater.getByRole('button', { name: 'Add period' });
   await expect(add).toBeEnabled();
@@ -476,6 +478,7 @@ test('heater Auto uses the last saved program, not the draft or automatic power 
   const heater = await card(page, 'Test heater');
   const p = devices.heater.layout.parts;
   const settings = heater.getByRole('button', { name: 'Settings · Test heater' });
+  const edit = heater.getByRole('button', { name: 'Edit schedule', exact: true });
   const back = heater.getByRole('button', { name: 'Back', exact: true });
   const auto = heater.getByRole('button', { name: 'Auto', exact: true });
   const manual = heater.getByRole('button', { name: 'Manual', exact: true });
@@ -486,7 +489,9 @@ test('heater Auto uses the last saved program, not the draft or automatic power 
   const dirty = heater.getByText(/Selecting Auto does not apply the draft/);
 
   await manual.click();
+  await expect(edit).toHaveCount(0);
   await settings.click();
+  await edit.click();
   // Cover a full day so the simulated heating state is independent of test time.
   for (const [n, start, end] of [[1, '22:00', '08:00'], [2, '08:00', '22:00']]) {
     await heater.getByRole('button', { name: 'Add period' }).click();
@@ -508,6 +513,7 @@ test('heater Auto uses the last saved program, not the draft or automatic power 
   await setScheduleField(heater, p.heater_scene_1_temperature, low);
   await setScheduleField(heater, p.heater_scene_2_temperature, low);
   await expect(dirty).toBeVisible();
+  await back.click();
   const power = heater.getByRole('switch', { name: /Automatic power increase/ });
   await power.click();
   await expect(power).toHaveAttribute('aria-checked', 'true');
@@ -515,17 +521,19 @@ test('heater Auto uses the last saved program, not the draft or automatic power 
   await expect(auto).toHaveAttribute('aria-pressed', 'true');
   await expect(saved).toBeVisible();
   await expect(dirty).toBeVisible();
+  await expect(edit).toBeVisible();
   await expect(heater.getByText(/Heating · 30 W/)).toBeVisible();
 
   await manual.click();
   await expect(heater.getByRole('button', { name: 'Raise target temperature' })).toBeVisible();
   await expect(saved).toHaveCount(0);
+  await expect(edit).toBeVisible();
   await auto.click();
   await expect(saved).toBeVisible();
   await expect(dirty).toBeVisible();
   await expect.poll(async () => (await state(p.heater_measured_power_watts)).state).toBe('30');
 
-  await settings.click();
+  await edit.click();
   await heater.getByRole('button', { name: 'Remove period 1' }).click();
   await expect.poll(async () => (await state(p.heater_scene_1_end)).state.slice(0, 5)).toBe('22:00');
   await heater.getByRole('button', { name: 'Remove period 1' }).click();
@@ -670,7 +678,18 @@ test('light editor rejects overnight drafts and keeps keyboard focus in the card
   await manual.click();
   await expect(manual).toHaveAttribute('aria-pressed', 'true');
   const edit = fan.getByRole('button', { name: 'Edit schedule', exact: true });
+  const settings = fan.getByRole('button', { name: 'Settings · Test fan' });
   const back = fan.getByRole('button', { name: 'Back', exact: true });
+  await expect(edit).toHaveCount(0);
+  await settings.click();
+  await edit.press('Enter');
+  await expect(back).toBeFocused();
+  await back.press('Enter');
+  await expect(edit).toBeFocused();
+  await back.press('Enter');
+  await expect(settings).toBeFocused();
+  await expect(edit).toHaveCount(0);
+  await settings.click();
   await edit.press('Enter');
   await expect(back).toBeFocused();
   const replace = fan.getByRole('button', { name: 'Save and enable schedule' });
@@ -683,7 +702,11 @@ test('light editor rejects overnight drafts and keeps keyboard focus in the card
   await lightField(fan, 'End', '00:00');
   await expect(replace).toBeEnabled();
   await back.press('Enter');
+  await expect(edit).toBeVisible();
   await expect(edit).toBeFocused();
+  await back.press('Enter');
+  await expect(settings).toBeFocused();
+  await expect(edit).toBeVisible();
   expect((await state(parts.auto_mode)).state).toBe('off');
 });
 
@@ -697,6 +720,8 @@ test('temporary light distinguishes manual settings from current output', async 
   await expect(lamp.getByText(/min remaining · 50%/)).toBeVisible();
   await expect(lamp.getByRole('slider')).toHaveCount(0);
   await expect(lamp.getByRole('switch', { name: 'Test fan · Lamp', exact: true })).toHaveCount(0);
+  await expect(lamp.getByRole('button', { name: 'Edit schedule', exact: true })).toHaveCount(0);
+  await expect(lamp.getByText(/unsaved draft changes/)).toHaveCount(0);
   await lamp.getByRole('button', { name: 'End temporary light' }).click();
   await expect.poll(async () => (await state(parts.light_temporary_light)).state).toBe('off');
   expect((await state(parts.rgbw)).state).toBe('off');
@@ -1114,7 +1139,15 @@ test('standalone cooling fan opens Timed setup, saves weekdays, and confirms cle
   expect((await state(p.fan)).attributes.saved_fan_schedule?.[0]?.weekdays).toBe(64);
   await back.click();
   await expect(timed).toHaveAttribute('aria-pressed', 'true');
-  await fan.getByRole('button', { name: 'Edit schedule', exact: true }).click();
+  const edit = fan.getByRole('button', { name: 'Edit schedule', exact: true });
+  await expect(edit).toBeVisible();
+  const auto = fan.getByRole('button', { name: 'Auto', exact: true });
+  await auto.click();
+  await expect(auto).toHaveAttribute('aria-pressed', 'true');
+  await expect(edit).toHaveCount(0);
+  await timed.click();
+  await expect(timed).toHaveAttribute('aria-pressed', 'true');
+  await edit.click();
 
   const clear = fan.getByRole('button', { name: 'Clear schedule', exact: true });
   await clear.click();
