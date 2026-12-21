@@ -44,6 +44,8 @@ ATTR_LAST_NOTIFICATION = "last_notification"
 ATTR_SCHEDULE_POINTS = "schedule_points"
 ATTR_FAN_RPM = "fan_rpm"
 ATTR_FAN_TEMPERATURE_CELSIUS = "fan_temperature_celsius"
+ATTR_FAN_AMBIENT_TEMPERATURE_CELSIUS = "fan_ambient_temperature_celsius"
+ATTR_FAN_HUMIDITY_PERCENT = "fan_humidity_percent"
 ATTR_DOSING_LIFETIME_UL = "dosing_lifetime_ul"
 ATTR_DOSING_DAILY_UL = "dosing_daily_ul"
 ATTR_DOSING_SCHEDULE_MODE = "schedule_mode"
@@ -265,8 +267,10 @@ def _apply_fan_status_notification(
 def _apply_fan_temperature_notification(
     coordinator: ChihirosDataUpdateCoordinator, notification: FanTemperatureNotification
 ) -> None:
-    """Store standalone fan live temperature notification data."""
-    coordinator.data[ATTR_FAN_TEMPERATURE_CELSIUS] = notification.t1_c
+    """Store standalone fan live telemetry notification data."""
+    coordinator.data[ATTR_FAN_TEMPERATURE_CELSIUS] = notification.water_temperature_celsius
+    coordinator.data[ATTR_FAN_AMBIENT_TEMPERATURE_CELSIUS] = notification.ambient_temperature_celsius
+    coordinator.data[ATTR_FAN_HUMIDITY_PERCENT] = notification.humidity_percent
     coordinator.data[ATTR_LAST_NOTIFICATION] = _notification_to_debug_dict(notification, "fan_temperature")
 
 

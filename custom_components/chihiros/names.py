@@ -137,6 +137,14 @@ ENTITY_NAMES: tuple[EntityName, ...] = (
     _n("sensor", "fan_speed", "Fan speed", "Ventilátor fordulatszám", "Lüfterdrehzahl"),
     _n("sensor", "fan_temperature", "Temperature", "Hőmérséklet", "Temperatur"),
     _n(
+        "sensor",
+        "fan_ambient_temperature",
+        "Ambient temperature",
+        "Környezeti hőmérséklet",
+        "Umgebungstemperatur",
+    ),
+    _n("sensor", "fan_humidity", "Humidity", "Páratartalom", "Luftfeuchtigkeit"),
+    _n(
         "number",
         "fan_start_temperature",
         "Fan start temperature",

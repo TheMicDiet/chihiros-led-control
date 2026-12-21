@@ -122,6 +122,10 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
   const presets = state?.attributes.preset_modes ?? [];
   const temp = view.value(p.fan_temperature_celsius);
   const unit = view.unit(p.fan_temperature_celsius) || view.hass?.config?.unit_system?.temperature || '°C';
+  const ambientTemp = view.value(p.fan_ambient_temperature_celsius);
+  const ambientUnit = view.unit(p.fan_ambient_temperature_celsius) || unit;
+  const humidity = view.value(p.fan_humidity_percent);
+  const humidityUnit = view.unit(p.fan_humidity_percent) || '%';
   const saved = state?.attributes.saved_fan_schedule ?? [];
   const lowTemp = num(view.value(p.fan_low_temp));
   const highTemp = num(view.value(p.fan_high_temp));
@@ -184,9 +188,13 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
         })}
       </div>
     </div>` : nothing}
-    ${temp !== null ? html`<div class="big">
-      <div><div class="hint">${t.heaterWater}</div>
-        <span class="value">${view.fmt(temp)}</span><span class="unit">${unit}</span></div>
+    ${temp !== null || ambientTemp !== null || humidity !== null ? html`<div class="big">
+      ${temp !== null ? html`<div><div class="hint">${t.heaterWater}</div>
+        <span class="value">${view.fmt(temp)}</span><span class="unit">${unit}</span></div>` : nothing}
+      ${ambientTemp !== null ? html`<div><div class="hint">${t.fanAmbientTemp}</div>
+        <span class="value">${view.fmt(ambientTemp)}</span><span class="unit">${ambientUnit}</span></div>` : nothing}
+      ${humidity !== null ? html`<div><div class="hint">${t.fanHumidity}</div>
+        <span class="value">${view.fmt(humidity)}</span><span class="unit">${humidityUnit}</span></div>` : nothing}
     </div>` : nothing}
     ${p.fan_temperature_celsius ? html`<chihiros-fan-temperature-history
       .hass=${view.hass} .view=${view} .entity=${p.fan_temperature_celsius} .unit=${unit} .labels=${t}>

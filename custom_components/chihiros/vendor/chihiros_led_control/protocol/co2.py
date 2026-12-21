@@ -42,10 +42,22 @@ CO2_OVERRIDE_MIN_MINUTES = 1
 CO2_OVERRIDE_MAX_MINUTES = 180
 CO2_OVERRIDE_FILL = [CO2_SKIP] * 7
 
-# New/Smart CO2 linked-master scene frame (0xA5, 0x26).
+# New/Smart CO2 linked-master scene frame (0xA5, 0x26) and manual toggle (0x5A, 0x27).
 CO2_LINKED_SCENE_COMMAND = 0x26
+CO2_LINKED_MANUAL_COMMAND = 0x27
 CO2_LINKED_STATE_ON = 0x64
+CO2_LINKED_STATE_OFF = 0x00
 CO2_LINKED_STATE_CANCEL = 0xFF
+
+
+def create_new_co2_manual_command(msg_id: tuple[int, int], *, on: bool) -> bytearray:
+    """Encode ``setNewCo2ManualCode`` (``0x5A, 0x27, [0x64|0x00]``).
+
+    Matches ``ChihirosNewCo2::onMasterDeviceDataChange``: sends ``100`` when
+    the linked master output is above zero and ``0`` otherwise.
+    """
+    state = CO2_LINKED_STATE_ON if on else CO2_LINKED_STATE_OFF
+    return create_command_encoding(CO2_COMMAND_ID, CO2_LINKED_MANUAL_COMMAND, msg_id, [state])
 
 
 def create_temporary_override_command(
@@ -165,6 +177,7 @@ __all__ = [
     "Co2Window",
     "create_cancel_override_command",
     "create_linked_scene_command",
+    "create_new_co2_manual_command",
     "create_reset_schedule_command",
     "create_schedule_slot_command",
     "create_schedule_window_command",

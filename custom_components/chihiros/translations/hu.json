@@ -450,6 +450,12 @@
             "fan_temperature": {
                 "name": "Hőmérséklet"
             },
+            "fan_ambient_temperature": {
+                "name": "Környezeti hőmérséklet"
+            },
+            "fan_humidity": {
+                "name": "Páratartalom"
+            },
             "heater_alarms": {
                 "name": "Riasztások"
             },

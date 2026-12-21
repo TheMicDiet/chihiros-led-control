@@ -3840,6 +3840,8 @@ async def test_standalone_fan_end_to_end_lifecycle(ha: HomeAssistant, proxy: Per
     entry = await _add_device(ha, STANDALONE_FAN)
     fan_id = _entity(ha, entry, "fan", "fan")
     temp_id = _entity(ha, entry, "sensor", "fan_temperature_celsius")
+    ambient_temp_id = _entity(ha, entry, "sensor", "fan_ambient_temperature_celsius")
+    humidity_id = _entity(ha, entry, "sensor", "fan_humidity_percent")
     low_id = _entity(ha, entry, "number", "fan_low_temp")
     high_id = _entity(ha, entry, "number", "fan_high_temp")
     registry = er.async_get(ha)
@@ -3848,7 +3850,9 @@ async def test_standalone_fan_end_to_end_lifecycle(ha: HomeAssistant, proxy: Per
 
     await _call(ha, "fan", "turn_on", entity_id=fan_id, percentage=60)
     assert ha.states.is_state(fan_id, "on")
-    assert ha.states.get(temp_id).state == "25.5"
+    assert ha.states.get(temp_id).state == "28.0"
+    assert ha.states.get(ambient_temp_id).state == "26.0"
+    assert ha.states.get(humidity_id).state == "25.5"
 
     await _call(ha, "number", "set_value", entity_id=low_id, value=24)
     assert ha.states.get(fan_id).attributes["preset_mode"] == "Auto"
@@ -4028,13 +4032,15 @@ async def test_dosing_color_retries_failed_storage_without_sending_again(
     finally:
         path.rmdir()
 
+    # Another programming save can persist the color before the user retries.
     if intervening_save:
         await _call(ha, DOMAIN, "set_volume_alert", entry_id=entry.entry_id, channel=2, enabled=False)
     ble.writes.clear()
     await _call(ha, DOMAIN, "set_dosing_channel_color", entry_id=entry.entry_id, channel=1, color=14)
     assert not any(frame[5] == 59 for frame in ble.writes)
+    # Once the failed request has been acknowledged, explicit repeats re-send.
     await _call(ha, DOMAIN, "set_dosing_channel_color", entry_id=entry.entry_id, channel=1, color=14)
-    assert any(frame[5] == 59 for frame in ble.writes)
+    assert any(frame[5] == 59 and frame[6:8] == bytes([0, 14]) for frame in ble.writes)
     assert await ha.config_entries.async_reload(entry.entry_id)
     await ha.async_block_till_done()
     assert ha.states.get(schedule).attributes["last_sent_color"] == 14

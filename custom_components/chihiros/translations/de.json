@@ -1128,6 +1128,12 @@
             "fan_temperature": {
                 "name": "Temperatur"
             },
+            "fan_ambient_temperature": {
+                "name": "Umgebungstemperatur"
+            },
+            "fan_humidity": {
+                "name": "Luftfeuchtigkeit"
+            },
             "heater_alarms": {
                 "name": "Alarme"
             },

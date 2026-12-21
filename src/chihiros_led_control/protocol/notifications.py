@@ -96,11 +96,11 @@ class HeaterStatusNotification:
 
 @dataclass(frozen=True)
 class FanTemperatureNotification:
-    """Three live temperatures reported by a standalone cooling fan (``0x5B / 0x25``)."""
+    """Live telemetry reported by a standalone cooling fan (``0x5B / 0x25``)."""
 
-    t1_c: float
-    t2_c: float
-    t3_c: float
+    humidity_percent: float
+    ambient_temperature_celsius: float
+    water_temperature_celsius: float
     raw: bytes = field(default=b"", compare=False)
 
 

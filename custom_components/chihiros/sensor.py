@@ -19,7 +19,14 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import REVOLUTIONS_PER_MINUTE, UnitOfPower, UnitOfTemperature, UnitOfTime, UnitOfVolume
+from homeassistant.const import (
+    PERCENTAGE,
+    REVOLUTIONS_PER_MINUTE,
+    UnitOfPower,
+    UnitOfTemperature,
+    UnitOfTime,
+    UnitOfVolume,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -33,6 +40,8 @@ from .coordinator import (
     ATTR_DOSING_DAILY_UL,
     ATTR_DOSING_LIFETIME_UL,
     ATTR_DOSING_SCHEDULE_MODE,
+    ATTR_FAN_AMBIENT_TEMPERATURE_CELSIUS,
+    ATTR_FAN_HUMIDITY_PERCENT,
     ATTR_FAN_RPM,
     ATTR_FAN_TEMPERATURE_CELSIUS,
     ATTR_FIRMWARE_VERSION,
@@ -96,6 +105,22 @@ STANDALONE_FAN_SENSOR_DESCRIPTIONS = (
         translation_key="fan_temperature",
         device_class=SensorDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+    ),
+    SensorEntityDescription(
+        key=ATTR_FAN_AMBIENT_TEMPERATURE_CELSIUS,
+        translation_key="fan_ambient_temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+    ),
+    SensorEntityDescription(
+        key=ATTR_FAN_HUMIDITY_PERCENT,
+        translation_key="fan_humidity",
+        device_class=SensorDeviceClass.HUMIDITY,
+        native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
     ),

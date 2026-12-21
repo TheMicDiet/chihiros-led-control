@@ -580,6 +580,12 @@
             "fan_temperature": {
                 "name": "Temperature"
             },
+            "fan_ambient_temperature": {
+                "name": "Ambient temperature"
+            },
+            "fan_humidity": {
+                "name": "Humidity"
+            },
             "heater_alarms": {
                 "name": "Alarms"
             },
