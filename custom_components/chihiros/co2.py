@@ -15,6 +15,7 @@ from bleak_retry_connector import BLEAK_RETRY_EXCEPTIONS
 from homeassistant.components.bluetooth.passive_update_coordinator import (
     PassiveBluetoothCoordinatorEntity,
 )
+from homeassistant.components.sensor import SensorEntity
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.components.time import TimeEntity
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
@@ -748,6 +749,39 @@ class Co2Schedule:
     def _async_reset_retry(self) -> None:
         self._async_cancel_retry()
         self._retry_delay = CO2_RESYNC_FIRST_RETRY
+
+
+class ChihirosCo2OverrideSensor(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator], SensorEntity):
+    """Expose the persisted APRO override independently of schedule rows."""
+
+    _attr_has_entity_name = True
+    _attr_name = "CO2 temporary override"
+    _attr_icon = "mdi:timer-outline"
+
+    def __init__(self, data: Co2ChihirosData) -> None:
+        """Connect the override state to coordinator updates."""
+        super().__init__(data.coordinator)
+        self._schedule = data.co2_schedule
+        self._attr_unique_id = chihiros_unique_id(data.coordinator.address, "co2_override")
+        self._attr_device_info = chihiros_device_info(data.device, data.coordinator.address)
+
+    @property
+    def available(self) -> bool:
+        """The stored command remains known even when the device is unreachable."""
+        return True
+
+    @property
+    def native_value(self) -> str:
+        """Return the commanded override, not the physical valve state."""
+        override = self._schedule.override_state
+        return "inactive" if override is None else "on" if override[1] else "off"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose the deadline and commanded state for the card and automations."""
+        if (override := self._schedule.override_state) is not None:
+            return {"override_until": override[0], "override_on": override[1]}
+        return {}
 
 
 class ChihirosCo2Entity(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator]):

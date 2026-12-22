@@ -34,6 +34,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .co2 import ChihirosCo2OverrideSensor
 from .const import DOMAIN
 from .container import container_entities
 from .coordinator import (
@@ -56,9 +57,9 @@ from .coordinator import (
 from .dosing import DosingCalibrationTracker, DosingDailyTotals, is_legacy_dosing_pump
 from .entity import chihiros_device_info, chihiros_unique_id
 from .heater import ChihirosHeaterAlarmSensor, heater_client, is_heater_capable
-from .models import ChihirosData, DosingChihirosData, FanChihirosData, LedChihirosData
-from .runtime import BaseChihirosClient, DosingChihirosClient, has_led_feature, is_device_kind
-from .vendor.chihiros_led_control.models import DeviceKind, LedFeature
+from .models import ChihirosData, Co2ChihirosData, DosingChihirosData, FanChihirosData, LedChihirosData
+from .runtime import BaseChihirosClient, DosingChihirosClient, has_led_feature
+from .vendor.chihiros_led_control.models import LedFeature
 from .vendor.chihiros_led_control.protocol.dosing import DYDOSE_REPORTED_MODES
 
 _LOGGER = logging.getLogger(__name__)
@@ -201,7 +202,9 @@ async def async_setup_entry(
 ) -> None:
     """Set up notification sensors for Chihiros LED Control."""
     chihiros_data: ChihirosData = hass.data[DOMAIN][entry.entry_id]
-    if is_device_kind(chihiros_data.device, DeviceKind.CO2_CONTROLLER):
+    if isinstance(chihiros_data, Co2ChihirosData):
+        if chihiros_data.device.supports_temporary_override:
+            async_add_entities([ChihirosCo2OverrideSensor(chihiros_data)])
         return
     if isinstance(chihiros_data, DosingChihirosData):
         _async_setup_dosing_sensors(hass, chihiros_data, async_add_entities)

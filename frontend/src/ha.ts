@@ -38,6 +38,7 @@ export interface EntityState {
     readonly options?: readonly string[];
     readonly schedule_type?: string | null;
     readonly saved_schedule?: SavedSchedule | null;
+    readonly stirrer_master?: string | null;
     readonly saved_stir_schedule?: {
       readonly active: boolean;
       readonly frequency: number;
@@ -111,6 +112,9 @@ export interface HomeAssistant {
   readonly entities?: Readonly<Record<string, { device_id?: string | null }>>;
   readonly devices?: Readonly<Record<string, { name_by_user?: string | null }>>;
   readonly connected?: boolean;
+  readonly connection: {
+    subscribeMessage<T>(callback: (event: T) => void, message: { type: "config_entries/subscribe" }): Promise<() => void>;
+  };
   readonly language?: string;
   readonly locale?: {
     readonly language?: string;
@@ -164,8 +168,9 @@ export type PumpLayout = Layout<"pump"> & {
 };
 export type StirrerLayout = Layout<"stirrer"> & {
   readonly channels: readonly Channel<"switch" | "speed" | "pre_run">[];
-  readonly linked?: boolean;
   readonly master?: string | null;
+  readonly linked?: boolean;
+  readonly available_pumps?: readonly { readonly address: string; readonly name: string }[];
 };
 export type LightLayout = Layout<"light"> & {
   readonly scene_channel?: string;

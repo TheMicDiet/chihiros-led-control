@@ -32,9 +32,9 @@ or connection failure can leave the stirrer running.
 
 ## Timer schedules
 
-Replace a channel's timer schedule with `chihiros.set_stir_schedule`; run
-times are given in minutes and must be at least 2 minutes apart (the
-repetition is picked with a `weekdays` selector):
+On an unlinked stirrer, use **Settings → Timer schedule** on the card or
+call `chihiros.set_stir_schedule`. Run times are given in minutes and must
+be at least 2 minutes apart (repetition is picked with a `weekdays` selector):
 
 ```yaml
 service: chihiros.set_stir_schedule
@@ -77,7 +77,9 @@ frames. Home Assistant cannot broadcast, so mirroring is explicit:
   Legacy DYDOSE channels need a full HA save in Monday-first order before
   slot-only edits or replay to a stirrer.
 - `chihiros.set_stirrer_master` links a stirrer to a pump and replays the
-  pump's recorded programming on linking; omit the master fields to unlink.
+  pump's recorded programming on linking. Omit the master fields to unlink:
+  Home Assistant reapplies any saved standalone timers and clears the channels
+  without saved timers.
 - `chihiros.mirror_stirrer` replays the pump's full recorded programming on
   demand (including the dose-delay frame).
 - `chihiros.dose_ml` and `chihiros.reset_dosing_channel` broadcast their

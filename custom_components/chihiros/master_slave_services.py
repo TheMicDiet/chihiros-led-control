@@ -35,6 +35,7 @@ from homeassistant.util.file import WriteError
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .dosing import deserialize_points, is_legacy_dosing_pump, serialize_points
 from .models import DosingChihirosData, PendingDosingWrite, StirrerChihirosData
+from .runtime import StirrerChihirosClient
 from .service_utils import (
     ATTR_ADDRESS,
     ATTR_DEVICE_ID,
@@ -57,6 +58,7 @@ from .vendor.chihiros_led_control.protocol.dosing import (
     DOSE_VOLUME_MAX_ML,
     DosingMode,
     DosingWorkPoint,
+    create_reset_dosing_channel_command,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -235,6 +237,12 @@ def _linked_stirrers(hass: HomeAssistant, master_address: str) -> list[StirrerCh
     return slaves
 
 
+def _stirrer_linked_to(hass: HomeAssistant, data: StirrerChihirosData, master_address: str) -> bool:
+    """Recheck ownership after waiting for a stirrer's programming lock."""
+    entry = _resolve_config_entry(hass, data.device)
+    return entry is not None and str(entry.data.get(ATTR_MASTER_ADDRESS, "")).upper() == master_address.upper()
+
+
 def _resolve_master(hass: HomeAssistant, call_data: dict[str, Any]) -> DosingChihirosData | None:
     """Resolve the master pump from the service data, or None for unlink."""
     if call_data.get(ATTR_MASTER_DEVICE_ID):
@@ -325,27 +333,43 @@ async def _apply_channel_setup(
         raise HomeAssistantError(f"Corrupt programming record for channel {channel + 1}: {ex}") from ex
 
 
+def _validate_legacy_replay(channels: dict[int, dict[str, Any]], configured_channels: int) -> None:
+    """Reject ambiguous weekday masks before writing any replay frames."""
+    for channel, setup in channels.items():
+        if channel < configured_channels and setup.get("active") and not _has_monday_first_settings(setup):
+            raise _weekday_mask_required(channel)
+
+
+async def _replay_master_channel(
+    client: StirrerChihirosClient, channel: int, setup: dict[str, Any] | None, *, legacy_pump: bool
+) -> None:
+    """Replay a master slot or clear timers that its program will not overwrite."""
+    if setup is None or (legacy_pump and not setup.get("active")):
+        await _restore_stirrer_channel(client, channel, None)
+    if setup is not None:
+        await _apply_channel_setup(client, channel, setup, legacy_pump=legacy_pump, start_as_slave=True)
+
+
 async def _replay_recorded_channels(
     master_data: DosingChihirosData,
     stirrer_data: StirrerChihirosData,
-    channel_count: int | None = None,
+    channel_count: int | None,
+    clear_count: int | None,
 ) -> list[int]:
-    """Replay recorded pump channels, returning skipped 1-based channels."""
-    tracker = master_data.dosing_programming
+    """Replay recorded pump channels and clear all uncovered physical slots."""
+    configured_channels = channel_count or len(stirrer_data.stirrer_states)
     legacy_pump = is_legacy_dosing_pump(master_data.device)
-    configured_channels = len(stirrer_data.stirrer_states) if channel_count is None else channel_count
-    skipped: list[int] = []
-    for channel in sorted(tracker.channels):
-        if configured_channels and channel >= configured_channels:
-            skipped.append(channel + 1)
-            continue
-        async with tracker.channel_lock(channel):
-            setup = tracker.channels.get(channel)
-            if setup is not None:
-                await _apply_channel_setup(
-                    stirrer_data.device, channel, setup, legacy_pump=legacy_pump, start_as_slave=True
-                )
-    return skipped
+    # Snapshot before awaiting: callers hold the stirrer ownership lock, while
+    # pump writes hold their own channel locks before acquiring that lock.
+    channels = master_data.dosing_programming.channels
+    if legacy_pump:
+        _validate_legacy_replay(channels, configured_channels)
+    client = stirrer_data.device
+    standalone_count = max(stirrer_data.dosing_programming.channels, default=-1) + 1
+    for channel in range(max(configured_channels, clear_count or 0, standalone_count)):
+        setup = channels.get(channel) if channel < configured_channels else None
+        await _replay_master_channel(client, channel, setup, legacy_pump=legacy_pump)
+    return [channel + 1 for channel in sorted(channels) if channel >= configured_channels]
 
 
 async def async_mirror_pump_to_stirrer(
@@ -354,6 +378,8 @@ async def async_mirror_pump_to_stirrer(
     channel_count: int | None = None,
     *,
     delay: bool | None = None,
+    allow_empty: bool = False,
+    clear_count: int | None = None,
 ) -> None:
     """Replay the pump's full recorded programming onto a stirrer (startAsSlave).
 
@@ -362,7 +388,7 @@ async def async_mirror_pump_to_stirrer(
     the record.
     """
     tracker = master_data.dosing_programming
-    if not tracker.channels:
+    if not tracker.channels and not allow_empty:
         raise HomeAssistantError(
             f"No channel programming recorded for {master_data.device.name}; "
             "program the pump with set_dosing_schedule first"
@@ -370,7 +396,9 @@ async def async_mirror_pump_to_stirrer(
     if delay is None:
         delay = bool(tracker.device_settings.get("dose_delay", False))
     stirrer = stirrer_client(stirrer_data.device)
-    skipped = await _replay_recorded_channels(master_data, stirrer_data, channel_count=channel_count)
+    skipped = await _replay_recorded_channels(
+        master_data, stirrer_data, channel_count=channel_count, clear_count=clear_count
+    )
     await stirrer.set_dose_delay(delay)
     if skipped:
         _LOGGER.warning(
@@ -382,12 +410,26 @@ async def async_mirror_pump_to_stirrer(
 
 
 def _channel_stirrers(hass: HomeAssistant, address: str, channel: int) -> dict[str, StirrerChihirosData]:
-    """Only mirror channels exposed by the linked stirrer."""
-    return {
-        slave.device.address: slave
-        for slave in _linked_stirrers(hass, address)
-        if not slave.stirrer_states or channel < len(slave.stirrer_states)
-    }
+    """Find linked stirrers; check their channel count under their ownership lock."""
+    return {slave.device.address: slave for slave in _linked_stirrers(hass, address)}
+
+
+async def _mirror_channel_if_linked(
+    hass: HomeAssistant,
+    slave: StirrerChihirosData,
+    master_address: str,
+    channel: int,
+    setup: dict[str, Any],
+    *,
+    legacy_pump: bool,
+) -> None:
+    """Write the pump program only if it still owns the stirrer."""
+    async with slave.dosing_programming.channel_lock(-1):
+        count = slave.mirror_channel_count
+        if count is None:
+            count = len(slave.stirrer_states)
+        if channel < count and _stirrer_linked_to(hass, slave, master_address):
+            await _apply_channel_setup(slave.device, channel, setup, legacy_pump=legacy_pump)
 
 
 async def _mirror_to_linked_stirrers(
@@ -408,7 +450,7 @@ async def _mirror_to_linked_stirrers(
     for address in tuple(pending):
         slave = slaves[address]
         try:
-            await _apply_channel_setup(slave.device, channel, setup, legacy_pump=legacy_pump)
+            await _mirror_channel_if_linked(hass, slave, data.device.address, channel, setup, legacy_pump=legacy_pump)
         except Exception as ex:  # noqa: BLE001 — collect every failure for the combined error
             failures.append(f"{slave.device.name}: {ex}")
             continue
@@ -430,7 +472,9 @@ async def async_broadcast_frame_to_linked_stirrers(
     failures: list[str] = []
     for slave in _linked_stirrers(hass, master_address):
         try:
-            await stirrer_client(slave.device).send_frame(frame)
+            async with slave.dosing_programming.channel_lock(-1):
+                if _stirrer_linked_to(hass, slave, master_address):
+                    await stirrer_client(slave.device).send_frame(frame)
         except Exception as ex:  # noqa: BLE001 — collect every failure for the combined error
             failures.append(f"{slave.device.name}: {ex}")
     if failures:
@@ -492,7 +536,9 @@ async def _mirror_dose_delay(hass: HomeAssistant, address: str, enabled: bool) -
     failures: list[str] = []
     for slave in _linked_stirrers(hass, address):
         try:
-            await stirrer_client(slave.device).set_dose_delay(enabled)
+            async with slave.dosing_programming.channel_lock(-1):
+                if _stirrer_linked_to(hass, slave, address):
+                    await stirrer_client(slave.device).set_dose_delay(enabled)
         except Exception as ex:  # noqa: BLE001 — attempt every slave before reporting errors
             failures.append(f"{slave.device.name}: {ex}")
     if failures:
@@ -845,32 +891,96 @@ def _resolve_stirrer_target(hass: HomeAssistant, call: ServiceCall) -> tuple[Sti
     return data, _require_config_entry(hass, data)
 
 
+async def _restore_stirrer_channel(client: StirrerChihirosClient, channel: int, setup: dict[str, Any] | None) -> None:
+    """Restore a standalone timer or remove the mirrored slots."""
+    active = bool(setup and setup.get("active"))
+    if not active:
+        # Inactive standalone writes do not replace timer slots. Reset first
+        # so a later activation cannot resurrect a mirrored pump schedule.
+        await client.program_channel(channel, active=False)
+        await client.send_frame(create_reset_dosing_channel_command(client.get_next_msg_id(), channel))
+    if setup:
+        mode, points = _recorded_schedule(setup)
+        if mode != DosingMode.TIMER or not points:
+            raise ValueError("missing standalone timer schedule")
+        await client.set_stir_schedule(channel, points, frequency=setup.get("frequency", 127), active=active)
+
+
+async def _recover_master_channels(
+    data: StirrerChihirosData, master: DosingChihirosData | None, touched: range
+) -> list[str]:
+    """Attempt to return each touched channel to the still-linked master."""
+    if master is None:
+        return ["linked master is not loaded"]
+    legacy = is_legacy_dosing_pump(master.device)
+    owned_count = data.mirror_channel_count or len(data.stirrer_states)
+    channels = master.dosing_programming.channels
+    failures: list[str] = []
+    for channel in touched:
+        setup = channels.get(channel) if channel < owned_count else None
+        try:
+            await _replay_master_channel(data.device, channel, setup, legacy_pump=legacy)
+        except Exception as err:  # noqa: BLE001 — attempt recovery of every touched channel
+            failures.append(f"channel {channel + 1}: {err}")
+    return failures
+
+
+async def async_restore_standalone_stirrer(
+    data: StirrerChihirosData, channel_count: int, master: DosingChihirosData | None
+) -> None:
+    """Restore standalone programs, recovering master ownership on a partial failure."""
+    channels = data.dosing_programming.channels
+    for channel in range(channel_count):
+        try:
+            await _restore_stirrer_channel(data.device, channel, channels.get(channel))
+        except Exception as err:
+            failures = await _recover_master_channels(data, master, range(channel + 1))
+            if failures:
+                raise HomeAssistantError(
+                    f"Standalone restore failed: {err}; master recovery failed: {'; '.join(failures)}"
+                ) from err
+            if isinstance(err, KeyError | ValueError):
+                raise HomeAssistantError(f"Corrupt standalone programming for channel {channel + 1}: {err}") from err
+            raise
+
+
 async def _async_set_stirrer_master(hass: HomeAssistant, call: ServiceCall) -> None:
     """Link a stirrer to a master pump (or unlink) and optionally mirror."""
     data, entry = _resolve_stirrer_target(hass, call)
     master = _resolve_master(hass, call.data)
-    if master is None:
-        stored = {key: value for key, value in entry.data.items() if key != ATTR_MASTER_ADDRESS}
-    else:
-        stored = {**entry.data, ATTR_MASTER_ADDRESS: master.device.address}
-    hass.config_entries.async_update_entry(entry, data=stored)
-    set_stirrer_pre_run_entities_enabled(
-        hass, data.device.address, len(data.stirrer_states), enabled=master is not None
-    )
-    if master is not None and call.data[ATTR_MIRROR]:
-        await async_mirror_pump_to_stirrer(master, data, delay=call.data.get(ATTR_DELAY))
+    async with data.dosing_programming.channel_lock(-1):
+        if master is None:
+            if not entry.data.get(ATTR_MASTER_ADDRESS):
+                return
+            master_address = str(entry.data[ATTR_MASTER_ADDRESS])
+            master_entry = _config_entry_for_address(hass, master_address)
+            linked_master = hass.data.get(DOMAIN, {}).get(master_entry.entry_id) if master_entry else None
+            await async_restore_standalone_stirrer(
+                data, len(data.stirrer_states), linked_master if isinstance(linked_master, DosingChihirosData) else None
+            )
+            stored = {key: value for key, value in entry.data.items() if key != ATTR_MASTER_ADDRESS}
+        else:
+            stored = {**entry.data, ATTR_MASTER_ADDRESS: master.device.address}
+        hass.config_entries.async_update_entry(entry, data=stored)
+        data.coordinator.async_update_listeners()
+        set_stirrer_pre_run_entities_enabled(
+            hass, data.device.address, len(data.stirrer_states), enabled=master is not None
+        )
+        if master is not None and call.data[ATTR_MIRROR]:
+            await async_mirror_pump_to_stirrer(master, data, delay=call.data.get(ATTR_DELAY), allow_empty=True)
 
 
 async def _async_mirror_stirrer(hass: HomeAssistant, call: ServiceCall) -> None:
     """Replay the linked pump's programming onto the stirrer."""
     data, entry = _resolve_stirrer_target(hass, call)
-    master_address = str(entry.data.get(ATTR_MASTER_ADDRESS, ""))
-    if not master_address:
-        raise HomeAssistantError(f"{data.device.name} has no master pump linked")
-    master = resolve_service_device(hass, {ATTR_ADDRESS: master_address})
-    if not isinstance(master, DosingChihirosData):
-        raise HomeAssistantError(f"Linked master {master.device.name} is not a dosing pump")
-    await async_mirror_pump_to_stirrer(master, data, delay=call.data.get(ATTR_DELAY))
+    async with data.dosing_programming.channel_lock(-1):
+        master_address = str(entry.data.get(ATTR_MASTER_ADDRESS, ""))
+        if not master_address:
+            raise HomeAssistantError(f"{data.device.name} has no master pump linked")
+        master = resolve_service_device(hass, {ATTR_ADDRESS: master_address})
+        if not isinstance(master, DosingChihirosData):
+            raise HomeAssistantError(f"Linked master {master.device.name} is not a dosing pump")
+        await async_mirror_pump_to_stirrer(master, data, delay=call.data.get(ATTR_DELAY))
 
 
 def async_register_stirrer_link_services(hass: HomeAssistant) -> None:

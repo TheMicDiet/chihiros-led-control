@@ -615,21 +615,68 @@ test('stirrer reports both channel commands rather than motor motion', async ({ 
   await expect(first).toHaveAttribute('aria-checked', 'false');
 });
 
-test('linking a pump unlocks pre-run without a page reload', async ({ page }) => {
+test('stirrer keeps its layout across an entry reload', async ({ page }) => {
+  const stirrer = await card(page, 'Test stirrer');
+  await stirrer.getByRole('button', { name: 'Settings · Test stirrer' }).click();
+  const picker = stirrer.getByRole('combobox', { name: 'Master pump' });
+  await expect(picker.locator('option[value="FA:CE:C0:00:00:04"]')).toHaveCount(1);
+  await stirrer.evaluate((element) => {
+    const observer = new MutationObserver(() => {
+      if (element.textContent.includes('This device is not a Chihiros device')) element.dataset.discoveryFailed = 'true';
+    });
+    observer.observe(element, { childList: true, subtree: true, characterData: true });
+  });
+  await request(`/api/config/config_entries/entry/${devices.stirrer.entry}/reload`, {});
+  await expect(picker.locator('option[value="FA:CE:C0:00:00:04"]')).toHaveCount(1);
+  await expect(stirrer).not.toHaveAttribute('data-discovery-failed', 'true');
+});
+
+test('linking a pump replaces standalone stirrer controls without a page reload', async ({ page }) => {
   // HA coalesces registry updates for 30 seconds before reloading the entry.
   test.setTimeout(60_000);
   const stirrer = await card(page, 'Test stirrer');
-  await stirrer.getByRole('button', { name: 'Settings · Test stirrer' }).click();
-  await expect(stirrer.getByText(/Link a dosing pump/i)).toBeVisible();
+  const device_id = devices.stirrer.id;
+  expect((await ws({ type: 'chihiros/device_entities', device_id })).linked).toBe(false);
+  const settings = stirrer.getByRole('button', { name: 'Settings · Test stirrer' });
+  const back = stirrer.getByRole('button', { name: 'Back', exact: true });
+  const timeline = stirrer.getByRole('img', { name: /08:15 · 12 min/ });
+  await service('chihiros', 'set_stir_schedule', {
+    device_id, channel: 1, active: true, points: [{ start: '08:15', minutes: 12 }],
+  });
+  await expect(timeline).toBeVisible();
+  await settings.click();
+  const start = stirrer.getByLabel('Start time');
+  await expect(start).toHaveValue('08:15');
   const preRun = devices.stirrer.layout.channels[0].entities.pre_run;
   await expect(field(stirrer, preRun)).toHaveCount(0);
-  await service('chihiros', 'set_stirrer_master', {
-    device_id: devices.stirrer.id, master_device_id: devices.pump.id, mirror: false,
-  });
-  await expect(field(stirrer, preRun)).toBeEnabled({ timeout: 45_000 });
-  await field(stirrer, preRun).fill('45');
-  await field(stirrer, preRun).blur();
-  await expect.poll(async () => Number((await state(preRun)).state)).toBe(45);
+  await stirrer.getByRole('combobox', { name: 'Master pump' }).selectOption('FA:CE:C0:00:00:04');
+  await stirrer.getByRole('button', { name: 'Link pump', exact: true }).click();
+  try {
+    await expect(stirrer.getByText(/Edit the schedule on the linked pump\./)).toBeVisible();
+    await expect.poll(async () => (await ws({ type: 'chihiros/device_entities', device_id })).linked).toBe(true);
+    await expect(start).toHaveCount(0);
+    await service('chihiros', 'set_dosing_schedule', {
+      device_id: devices.pump.id, channel: 2, mode: 'timer', daily_ml: 1, active: false,
+      points: [{ start: '10:15', ml: 1 }],
+    });
+    await stirrer.getByRole('button', { name: 'Sync now', exact: true }).click();
+    await expect(stirrer.getByText('Stirrer channels synced from linked pump.')).toBeVisible();
+    await expect(field(stirrer, preRun)).toBeEnabled({ timeout: 45_000 });
+    await field(stirrer, preRun).fill('45');
+    await field(stirrer, preRun).blur();
+    await expect.poll(async () => Number((await state(preRun)).state)).toBe(45);
+    await back.click();
+    await expect(stirrer.getByText(/Linked pump:/)).toBeVisible();
+    await expect(timeline).toHaveCount(0);
+    await settings.click();
+    await stirrer.getByRole('button', { name: 'Unlink pump', exact: true }).click();
+    await confirmDialog(stirrer, true);
+    await expect(start).toHaveValue('08:15');
+    await back.click();
+    await expect(timeline).toBeVisible();
+  } finally {
+    await service('chihiros', 'set_stirrer_master', { device_id });
+  }
 });
 
 test('fan temperature uses the Home Assistant Fahrenheit unit', async ({ page }) => {
@@ -1283,11 +1330,31 @@ test('DYTDOSE card remembers the last color sent from the app palette', async ({
   await expect(lilac).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('APRO override countdown uses period attributes when the override sensor is disabled', async ({ page }) => {
+  const apro = await card(page, 'Test apro');
+  const id = devices.apro.layout.parts.co2_override;
+  await ws({ type: 'config/entity_registry/update', entity_id: id, disabled_by: 'user' });
+  try {
+    await request(`/api/config/config_entries/entry/${devices.apro.entry}/reload`, {});
+    await expect.poll(async () => (await request('/api/states')).some((item) => item.entity_id === id)).toBe(false);
+    await apro.getByRole('region', { name: 'Temporary override (APRO)' }).getByRole('button', { name: 'Turn on' }).click();
+    await expect(apro.getByText(/Override active \(ON\) · ~\d+ min left\./)).toBeVisible();
+    await page.reload();
+    await expect(apro.getByText(/Override active \(ON\) · ~\d+ min left\./)).toBeVisible();
+    await apro.getByRole('button', { name: 'Cancel' }).click();
+    await expect(apro.getByText(/Override active/)).toHaveCount(0);
+  } finally {
+    await ws({ type: 'config/entity_registry/update', entity_id: id, disabled_by: null });
+    await request(`/api/config/config_entries/entry/${devices.apro.entry}/reload`, {});
+  }
+});
+
 test('APRO CO₂ override works even with zero periods configured', async ({ page }) => {
   const apro = await card(page, 'Test apro');
-  await apro.getByRole('button', { name: 'Override on' }).click();
-  await expect(apro.getByText(/Override active \(ON\)/)).toBeVisible();
-  await apro.getByRole('button', { name: 'Cancel' }).click();
+  const override = apro.getByRole('region', { name: 'Temporary override (APRO)' });
+  await override.getByRole('button', { name: 'Turn off' }).click();
+  await expect(override.getByText(/Override active \(OFF\)/)).toBeVisible();
+  await override.getByRole('button', { name: 'Cancel' }).click();
   await expect(apro.getByText('Temporary override cancelled.')).toBeVisible();
 
   await apro.getByRole('button', { name: 'Settings · Test apro' }).click();
@@ -1297,10 +1364,14 @@ test('APRO CO₂ override works even with zero periods configured', async ({ pag
   await expect(apro.getByText('Schedule saved.')).toBeVisible();
   await apro.getByRole('button', { name: 'Back' }).click();
   await expect(apro.getByText('No periods configured')).toBeVisible();
-  await apro.getByRole('button', { name: 'Override on' }).click();
-  await expect(apro.getByText('Temporary ON sent for 30 min.')).toBeVisible();
+  await override.getByRole('button', { name: 'Turn on' }).click();
+  await expect(override.getByRole('status')).toHaveText(/Override active \(ON\) · ~\d+ min left\./);
+  await page.reload();
+  await expect(apro.getByText('No periods configured')).toBeVisible();
+  await expect(apro.getByText(/Override active \(ON\) · ~\d+ min left\./)).toBeVisible();
   await apro.getByRole('button', { name: 'Cancel' }).click();
   await expect(apro.getByText('Temporary override cancelled.')).toBeVisible();
+  await expect(apro.getByText(/Override active/)).toHaveCount(0);
 });
 
 test('DYNCO2 linked-light card manages linking, offset validation, live sync, and unlinking', async ({ page }) => {
@@ -1314,7 +1385,7 @@ test('DYNCO2 linked-light card manages linking, offset validation, live sync, an
   await expect(co2.getByRole('button', { name: 'Add period' })).toHaveCount(0);
   await expect(co2.getByRole('switch', { name: /Period \d+/ })).toHaveCount(0);
   await expect(co2.getByRole('button', { name: 'Save schedule' })).toHaveCount(0);
-  await expect(co2.getByRole('button', { name: 'Override on' })).toHaveCount(0);
+  await expect(co2.getByRole('region', { name: 'Temporary override (APRO)' })).toHaveCount(0);
 
   await service('chihiros', 'set_schedule', {
     device_id: devices.fan.id,
@@ -1397,6 +1468,25 @@ test('stirrer Channel 1 draft seeds from saved schedule and uses Monday-MSB bitm
   await expect(stirrer.getByRole('button', { name: 'Sunday', exact: true })).toHaveAttribute('aria-pressed', 'false');
   await stirrer.getByRole('button', { name: 'Save timer schedule' }).click();
   await expect.poll(async () => (await state(ch1)).attributes.saved_stir_schedule?.frequency).toBe(64);
+});
+
+test('stirrer pump picker follows entry disable, removal and addition while open', async ({ page }) => {
+  const stirrer = await card(page, 'Test stirrer');
+  await stirrer.getByRole('button', { name: 'Settings · Test stirrer' }).click();
+  const option = stirrer.locator('select[name="master_address"] option[value="FA:CE:C0:00:00:14"]');
+  await expect(option).toHaveCount(1);
+  await ws({ type: 'config_entries/disable', entry_id: devices.generic.entry, disabled_by: 'user' });
+  await expect(option).toHaveCount(0);
+  await ws({ type: 'config_entries/disable', entry_id: devices.generic.entry, disabled_by: null });
+  await expect(option).toHaveCount(1);
+  const response = await fetch(`${origin}/api/config/config_entries/entry/${devices.generic.entry}`, {
+    method: 'DELETE', headers: { Authorization: `Bearer ${token}` },
+  });
+  expect(response.ok).toBe(true);
+  await expect(option).toHaveCount(0);
+  devices.generic = await addDevice('14', { pump_count: 2 });
+  await expect(option).toHaveCount(1);
+  await ws({ type: 'lovelace/config/save', url_path: 'chihiros-cards', config: { title: 'Chihiros', views: [{ title: 'Overview', path: 'overview', type: 'masonry', cards: Object.entries(devices).map(([name, device]) => ({ type: 'custom:chihiros-card', device: device.id, title: `Test ${name}` })) }] } });
 });
 
 test('dosing pump renders SVG progress ring and exposes volume alert and interrupt compensation', async ({ page }) => {

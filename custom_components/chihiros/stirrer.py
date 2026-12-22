@@ -24,7 +24,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .const import DOMAIN
+from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .coordinator import ChihirosDataUpdateCoordinator
 from .entity import chihiros_device_info, chihiros_unique_id
 from .models import StirrerChannelState, StirrerChihirosData
@@ -136,10 +136,13 @@ class ChihirosStirSwitch(
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Expose the locally recorded timer schedule for dashboard cards."""
+        """Expose the master link and the locally recorded standalone timer schedule."""
+        registry_entry = self.registry_entry
+        entry = self.hass.config_entries.async_get_entry(registry_entry.config_entry_id) if registry_entry else None
+        master = entry.data.get(CONF_MASTER_ADDRESS) if entry else None
         record = self._chihiros_data.dosing_programming.channels.get(self._channel)
-        if not record:
-            return {"saved_stir_schedule": None}
+        if not record or master:
+            return {"stirrer_master": master, "saved_stir_schedule": None}
         raw_points = record.get("points") or []
         points = [
             {
@@ -150,11 +153,12 @@ class ChihirosStirSwitch(
             if "start_hour" in point and "start_minute" in point and "volume_ml" in point
         ]
         return {
+            "stirrer_master": master,
             "saved_stir_schedule": {
                 "active": bool(record.get("active", True)),
                 "frequency": int(record.get("frequency", 127)),
                 "points": points,
-            }
+            },
         }
 
     async def async_turn_on(self, **kwargs: object) -> None:
