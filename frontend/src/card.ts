@@ -74,7 +74,8 @@ class ChihirosCard extends LitElement implements View {
   private config?: CardConfig;
   private home?: HomeAssistant;
   private strings = messages();
-  private layout?: DeviceLayout | null;
+  // Home Assistant assigns the public layout property in Sections views.
+  private deviceLayout?: DeviceLayout | null;
   private loading?: Promise<DeviceLayout>;
   private refreshTimer?: number;
   private tracked: readonly string[] = [];
@@ -128,7 +129,7 @@ class ChihirosCard extends LitElement implements View {
   setConfig(config: CardConfig): void {
     if (this.config?.device !== config.device) {
       this.flushStep();
-      this.layout = undefined;
+      this.deviceLayout = undefined;
       this.loading = undefined;
       this.tracked = [];
       this.settings = false;
@@ -186,7 +187,7 @@ class ChihirosCard extends LitElement implements View {
       if (edit.ackTimer !== undefined && home.states[id]?.state === edit.value) this.finishSelect(id, edit);
     }
     if (this.lightEdit?.ackTimer !== undefined) {
-      const applyId = this.layout?.parts.light_schedule_apply;
+      const applyId = this.deviceLayout?.parts.light_schedule_apply;
       const savedDraft = applyId ? home.states[applyId]?.attributes.draft_periods : undefined;
       if (JSON.stringify(savedDraft) === JSON.stringify(this.lightEdit.periods)) {
         window.clearTimeout(this.lightEdit.ackTimer);
@@ -194,13 +195,13 @@ class ChihirosCard extends LitElement implements View {
       }
     }
     const device = this.config?.device;
-    const firmware = this.layout?.parts.firmware_version;
+    const firmware = this.deviceLayout?.parts.firmware_version;
     if (previous && device && (
       previous.connected === false && home.connected ||
       previous.devices?.[device] !== home.devices?.[device] ||
       previous.entities !== home.entities && this.registryChanged(previous, home, device) ||
       firmware && previous.states[firmware]?.state !== home.states[firmware]?.state ||
-      this.layout?.kind === "stirrer" && this.layout.channels.some(({ entities }) =>
+      this.deviceLayout?.kind === "stirrer" && this.deviceLayout.channels.some(({ entities }) =>
         entities.pre_run && !!previous.states[entities.pre_run] !== !!home.states[entities.pre_run])
     )) {
       // HA publishes multiple registry events when adding a period or reloading a device.
@@ -210,7 +211,7 @@ class ChihirosCard extends LitElement implements View {
     this.loadLayout();
     const formatChanged = languageChanged || previous?.locale?.number_format !== home.locale?.number_format;
     if (formatChanged) this.numberFormats.clear();
-    const fanContextChanged = this.layout?.kind === "fan" && (previous?.connected !== home.connected ||
+    const fanContextChanged = this.deviceLayout?.kind === "fan" && (previous?.connected !== home.connected ||
       previous?.config?.unit_system?.temperature !== home.config?.unit_system?.temperature);
     if (!previous || timePrefsChanged || formatChanged || fanContextChanged ||
         this.tracked.some((id) => previous.states[id] !== home.states[id])) {
@@ -219,7 +220,7 @@ class ChihirosCard extends LitElement implements View {
   }
 
   getCardSize(): number {
-    const layout = this.layout;
+    const layout = this.deviceLayout;
     return 2 + 3 * (layout?.kind === "pump" || layout?.kind === "stirrer" ? layout.channels.length : 2);
   }
 
@@ -232,7 +233,7 @@ class ChihirosCard extends LitElement implements View {
   }
 
   get heading(): string {
-    return this.config?.title || this.layout?.name || "Chihiros";
+    return this.config?.title || this.deviceLayout?.name || "Chihiros";
   }
 
   get colors(): readonly string[] | undefined {
@@ -271,16 +272,16 @@ class ChihirosCard extends LitElement implements View {
 
   private loadLayout(refresh = false): void {
     const device = this.config?.device;
-    if (!device || !this.home || (!refresh && (this.loading || this.layout !== undefined))) return;
+    if (!device || !this.home || (!refresh && (this.loading || this.deviceLayout !== undefined))) return;
     const request = this.home.callWS<DeviceLayout>({ type: "chihiros/device_entities", device_id: device });
     this.loading = request;
     void request.then((layout) => {
       if (this.loading !== request) return;
-      this.layout = layout;
+      this.deviceLayout = layout;
       this.tracked = [...new Set([...Object.values(layout.parts).filter((id) => id !== undefined), ...layout.lights])];
       this.startClock();
     }, () => {
-      if (this.loading === request) this.layout = null;
+      if (this.loading === request) this.deviceLayout = null;
     }).finally(() => {
       if (this.loading !== request) return;
       this.loading = undefined;
@@ -289,7 +290,7 @@ class ChihirosCard extends LitElement implements View {
   }
 
   private startClock(): void {
-    const kind = this.layout?.kind;
+    const kind = this.deviceLayout?.kind;
     if (!this.isConnected || this.clock !== undefined || (kind !== "heater" && kind !== "light" && kind !== "co2" && kind !== "fan" && kind !== "stirrer")) return;
     this.clock = window.setTimeout(() => {
       this.clock = undefined;
@@ -343,7 +344,7 @@ class ChihirosCard extends LitElement implements View {
   private body(): TemplateResult {
     const device = this.config?.device;
     if (!device) return html`<p class="note">${this.t.noDevice}</p>`;
-    const layout = this.layout;
+    const layout = this.deviceLayout;
     if (layout === undefined) return html`<p class="note" role="status">${this.t.loading}</p>`;
     if (layout === null) return html`<p class="note" role="status">${this.t.notFound}</p>
       <div class="actions"><button @click=${() => this.loadLayout(true)}>${this.t.retryDiscovery}</button></div>`;
@@ -477,7 +478,7 @@ class ChihirosCard extends LitElement implements View {
         ${available ? (sub ? html`<p class="sub">${sub}</p>` : nothing)
           : html`<p class="offline" role="status">${this.t.unavailable}</p>`}
       </div>
-      ${this.layout?.kind === "pump" ? nothing : html`
+      ${this.deviceLayout?.kind === "pump" ? nothing : html`
         <button class="icon tune" data-settings-trigger="device"
           aria-label=${`${this.t.settingsOf} · ${this.heading}`} title=${this.t.settingsOf}
           @click=${() => this.open()}>${icon("tune")}</button>`}
@@ -819,7 +820,7 @@ class ChihirosCard extends LitElement implements View {
   }
 
   stageLight(periods: readonly LightPeriod[], complete: boolean, dayNotice = ""): void {
-    const id = this.layout?.parts.light_schedule_apply;
+    const id = this.deviceLayout?.parts.light_schedule_apply;
     if (!id) return;
     this.lightDayNotice = dayNotice;
     this.clearSaved();

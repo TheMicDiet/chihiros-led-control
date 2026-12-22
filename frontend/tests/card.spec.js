@@ -111,6 +111,65 @@ test.beforeAll(async () => {
 });
 test.beforeEach(async ({ page }) => { await login(page); });
 
+test('cards in a Sections dashboard survive state updates during layout discovery', async ({ page }) => {
+  const probe = 'sensor.chihiros_sections_probe';
+  await request(`/api/states/${probe}`, { state: 'before' });
+  await ws({ type: 'lovelace/dashboards/create', url_path: 'chihiros-sections', title: 'Chihiros Sections', show_in_sidebar: false, require_admin: false });
+  await ws({ type: 'lovelace/config/save', url_path: 'chihiros-sections', config: {
+    title: 'Chihiros Sections', views: [{ title: 'Sections', path: 'sections', type: 'sections', sections: [{
+      type: 'grid', cards: [
+        { type: 'custom:chihiros-card', device: devices.pump.id, title: 'Sections pump' },
+        { type: 'custom:chihiros-card', device: devices.wrgb.id, title: 'Sections lamp' },
+        { type: 'entity', entity: probe },
+      ],
+    }] }],
+  } });
+
+  // Hold real discovery responses while HA forwards its grid layout and publishes a state update.
+  const held = [];
+  let release = false;
+  await page.routeWebSocket('**/api/websocket', (client) => {
+    const server = client.connectToServer();
+    const discoveryIds = new Set();
+    client.onMessage((data) => {
+      for (const msg of [JSON.parse(data.toString())].flat()) {
+        if (msg.type === 'chihiros/device_entities') discoveryIds.add(msg.id);
+      }
+      server.send(data);
+    });
+    server.onMessage((data) => {
+      const parsed = JSON.parse(data.toString());
+      const messages = [parsed].flat();
+      const delayed = messages.filter((msg) => msg.type === 'result' && discoveryIds.has(msg.id));
+      if (release || !delayed.length) {
+        client.send(data);
+        return;
+      }
+      const remaining = messages.filter((msg) => !delayed.includes(msg));
+      const send = (items) => client.send(JSON.stringify(Array.isArray(parsed) ? items : items[0]));
+      if (remaining.length) send(remaining);
+      for (const msg of delayed) {
+        discoveryIds.delete(msg.id);
+        held.push(() => send([msg]));
+      }
+    });
+  });
+  const section = page.locator('hui-grid-section');
+  try {
+    await page.goto(`${origin}/chihiros-sections/sections`);
+    await expect.poll(() => held.length).toBe(2);
+    const probeCard = section.locator('hui-entity-card');
+    await expect(probeCard.getByText('before', { exact: true })).toBeVisible();
+    await request(`/api/states/${probe}`, { state: 'after' });
+    await expect(probeCard.getByText('after', { exact: true })).toBeVisible();
+  } finally {
+    release = true;
+    held.forEach((send) => send());
+  }
+  await expect(section.locator('chihiros-card h2')).toHaveText(['Sections pump', 'Sections lamp']);
+  await expect(section.locator('hui-error-card')).toHaveCount(0);
+});
+
 test('Chihiros appears once in the card picker with or without a legacy resource', async ({ page }) => {
   async function expectCardPickerEntry() {
     await page.getByRole('button', { name: 'Edit dashboard', exact: true }).click();
