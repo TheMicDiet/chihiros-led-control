@@ -58,6 +58,7 @@ ATTR_HEATER_ALARMS = "heater_alarms"
 ATTR_HEATER_ALARM_BITS = "heater_alarm_bits"
 
 DOSING_STATUS_INTERVAL = timedelta(minutes=5)
+HEATER_STATUS_INTERVAL = timedelta(minutes=15)
 
 MODE_MANUAL = "manual"
 MODE_AUTO = "auto"
@@ -159,11 +160,15 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
         self._remove_bluetooth_callback = self.async_start()
 
     @callback
-    def async_start_dosing_refresh(self) -> None:
-        """Refresh pump counters periodically even after doses made outside Home Assistant."""
+    def async_start_dosing_refresh(self, interval: timedelta = DOSING_STATUS_INTERVAL) -> None:
+        """Ask the device for its status periodically, so readings change without user action.
+
+        Pumps refresh their counters after doses made outside Home Assistant; heaters
+        their water temperature and power, which they only report when asked.
+        """
         if self._remove_dosing_refresh is None:
             self._remove_dosing_refresh = async_track_time_interval(
-                self.hass, self._async_refresh_dosing_status, DOSING_STATUS_INTERVAL
+                self.hass, self._async_refresh_dosing_status, interval
             )
 
     async def _async_refresh_dosing_status(self, _now: datetime) -> None:
