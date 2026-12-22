@@ -1,75 +1,14 @@
-import { randomUUID } from 'node:crypto';
 import { test, expect } from '@playwright/test';
+import { addDevice, login, onboard, origin, request, service, state, ws } from './home-assistant.js';
 
-const origin = `http://127.0.0.1:${process.env.HA_PORT || 8125}`;
-const credentials = { username: 'cardtest', password: process.env.CARD_TEST_PASSWORD || randomUUID() };
-let token;
 let devices;
 
-async function request(path, data, authenticated = true) {
-  const response = await fetch(`${origin}${path}`, {
-    method: data === undefined ? 'GET' : 'POST',
-    headers: {
-      ...(authenticated ? { Authorization: `Bearer ${token}` } : {}),
-      ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
-    },
-    ...(data === undefined ? {} : { body: JSON.stringify(data) }),
-  });
-  const text = await response.text();
-  if (!response.ok) throw new Error(`${path}: ${response.status} ${text}`);
-  return text ? JSON.parse(text) : null;
-}
-
-async function ws(message) {
-  const socket = new WebSocket(`${origin.replace('http:', 'ws:')}/api/websocket`);
-  try {
-    return await new Promise((resolve, reject) => {
-      socket.onerror = () => reject(new Error('Home Assistant websocket failed'));
-      socket.onmessage = ({ data }) => {
-        const reply = JSON.parse(data);
-        if (reply.type === 'auth_required') socket.send(JSON.stringify({ type: 'auth', access_token: token }));
-        if (reply.type === 'auth_invalid') reject(new Error('Home Assistant websocket authentication failed'));
-        if (reply.type === 'auth_ok') socket.send(JSON.stringify({ id: 1, ...message }));
-        if (reply.type === 'result') {
-          if (reply.success) resolve(reply.result);
-          else reject(new Error(JSON.stringify(reply.error)));
-        }
-      };
-    });
-  } finally {
-    socket.close();
-  }
-}
-
-async function addDevice(suffix, details) {
-  let flow = await request('/api/config/config_entries/flow', { handler: 'chihiros' });
-  const path = `/api/config/config_entries/flow/${flow.flow_id}`;
-  flow = await request(path, { address: `FA:CE:C0:00:00:${suffix}` });
-  if (flow.type === 'form') flow = await request(path, details);
-  if (flow.type !== 'create_entry') throw new Error(`Chihiros setup failed: ${JSON.stringify(flow)}`);
-  const registry = await ws({ type: 'config/device_registry/list' });
-  const device = registry.find((item) => item.config_entries.includes(flow.result.entry_id));
-  if (!device) throw new Error(`Device missing for ${suffix}`);
-  return { entry: flow.result.entry_id, id: device.id, layout: await ws({ type: 'chihiros/device_entities', device_id: device.id }) };
-}
-
-async function service(domain, action, data) {
-  await request(`/api/services/${domain}/${action}`, data);
-}
-async function state(id) { return request(`/api/states/${id}`); }
 async function optionFlow(entry, step, data) {
   let flow = await request('/api/config/config_entries/options/flow', { handler: entry });
   const path = `/api/config/config_entries/options/flow/${flow.flow_id}`;
   flow = await request(path, { next_step_id: step });
   flow = await request(path, data);
   if (flow.type !== 'create_entry') throw new Error(`Options failed: ${JSON.stringify(flow)}`);
-}
-async function login(page) {
-  await page.goto(`${origin}/chihiros-cards/overview`);
-  await page.locator('input[name="username"]').fill(credentials.username);
-  await page.locator('input[name="password"]').fill(credentials.password);
-  await page.getByRole('button', { name: /log in/i }).click();
-  await expect(page.locator('chihiros-card h2')).toHaveCount(Object.keys(devices).length, { timeout: 15_000 });
 }
 async function card(page, title) {
   // Pump settings replace the device heading with the channel name.
@@ -83,17 +22,7 @@ function field(cardElement, id) { return cardElement.locator(`input[data-entity=
 test.describe.configure({ mode: 'serial' });
 test.beforeAll(async () => {
   test.setTimeout(240_000);
-  await expect.poll(async () => {
-    try { return (await fetch(`${origin}/api/onboarding`)).ok; } catch { return false; }
-  }, { timeout: 180_000, intervals: [1000, 2000, 5000] }).toBe(true);
-  const client = `${origin}/`;
-  const user = await request('/api/onboarding/users', { client_id: client, name: 'Card Test', ...credentials, language: 'en' }, false);
-  const response = await fetch(`${origin}/auth/token`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code: user.auth_code, client_id: client }) });
-  if (!response.ok) throw new Error(`Token exchange: ${response.status} ${await response.text()}`);
-  token = (await response.json()).access_token;
-  await request('/api/onboarding/core_config', {});
-  await request('/api/onboarding/analytics', {});
-  await request('/api/onboarding/integration', { client_id: client, redirect_uri: client });
+  await onboard('Card Test');
   devices = {
     pump: await addDevice('04', { pump_count: 2 }),
     heater: await addDevice('10'),
@@ -109,7 +38,7 @@ test.beforeAll(async () => {
   await ws({ type: 'lovelace/dashboards/create', url_path: 'chihiros-cards', title: 'Chihiros', icon: 'mdi:fishbowl', show_in_sidebar: true, require_admin: false });
   await ws({ type: 'lovelace/config/save', url_path: 'chihiros-cards', config: { title: 'Chihiros', views: [{ title: 'Overview', path: 'overview', type: 'masonry', cards: Object.entries(devices).map(([name, device]) => ({ type: 'custom:chihiros-card', device: device.id, title: `Test ${name}` })) }] } });
 });
-test.beforeEach(async ({ page }) => { await login(page); });
+test.beforeEach(async ({ page }) => { await login(page, '/chihiros-cards/overview', Object.keys(devices).length); });
 
 test('cards in a Sections dashboard survive state updates during layout discovery', async ({ page }) => {
   const probe = 'sensor.chihiros_sections_probe';
@@ -1538,10 +1467,7 @@ test('stirrer pump picker follows entry disable, removal and addition while open
   await expect(option).toHaveCount(0);
   await ws({ type: 'config_entries/disable', entry_id: devices.generic.entry, disabled_by: null });
   await expect(option).toHaveCount(1);
-  const response = await fetch(`${origin}/api/config/config_entries/entry/${devices.generic.entry}`, {
-    method: 'DELETE', headers: { Authorization: `Bearer ${token}` },
-  });
-  expect(response.ok).toBe(true);
+  await request(`/api/config/config_entries/entry/${devices.generic.entry}`, undefined, true, 'DELETE');
   await expect(option).toHaveCount(0);
   devices.generic = await addDevice('14', { pump_count: 2 });
   await expect(option).toHaveCount(1);

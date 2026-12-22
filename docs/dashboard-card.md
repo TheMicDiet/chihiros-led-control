@@ -1,8 +1,8 @@
 # Chihiros dashboard card
 
 Add one **Chihiros** card per device. Choose a device and the card shows the
-controls its model supports. The screenshots below use simulated devices in
-Home Assistant. The doses, times and temperatures are examples, not recommendations.
+controls its model supports. The screenshots show a simulated planted aquarium
+in Home Assistant. The doses, times and temperatures are examples, not recommendations.
 
 [Setup](#add-the-card) · [Dosing pump](#dosing-pump) · [Lamp](#lamp) ·
 [Heater](#heater) · [CO₂ controller](#co2-controller) · [Magnetic stirrer](#magnetic-stirrer) · [Cooling fan](#cooling-fan)
@@ -46,7 +46,7 @@ or enabling a period. Timelines show the last saved schedule, not unapplied draf
 
 ## Dosing pump
 
-<img src="images/dashboard/pump.png" width="408" alt="Two pump channels with no container sizes set and both schedules off.">
+<img src="images/dashboard/pump.png" width="408" alt="Fertilizer doser with 360 of 500 mL of macronutrients and 140 of 500 mL of micronutrients. Both schedules are on.">
 
 The ring shows the estimated amount left in each container. After a full
 refill, open that channel's settings, select **Refilled** under **Container**,
@@ -220,7 +220,7 @@ See [CO₂ schedule recovery](co2.md#schedule-recovery-and-bluetooth-outages).
 
 ## Magnetic stirrer
 
-<img src="images/dashboard/stirrer.png" width="408" alt="Two stirrer channels with speed settings of 14 and 20.">
+<img src="images/dashboard/stirrer.png" width="408" alt="Two stirrer channels with speeds of 14 and 20 and timelines showing three timers and one timer, respectively.">
 
 Each channel has its own switch and speed slider. **Set speed** on a stopped
 channel is the configured speed, not a running motor. The stirrer doesn't
@@ -238,7 +238,7 @@ then enter 0–999 seconds per channel. Edit the schedule on the linked pump.
 
 ## Cooling fan
 
-<img src="images/dashboard/fan.png" width="408" alt="Standalone cooling fan in Timed mode with water temperature and overnight schedule timeline.">
+<img src="images/dashboard/fan.png" width="408" alt="Cooling fan in Timed mode showing water and ambient temperatures, humidity, and a timeline with daytime and overnight periods.">
 
 Standalone Chihiros cooling fans (`DYFAN` / `DYNFAN`) support three modes:
 

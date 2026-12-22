@@ -38,7 +38,7 @@ After installation, restart if prompted and select your device. If setup doesn�
 
 The optional [Chihiros dashboard card](docs/dashboard-card.md) comes with the integration. Here’s how it looks in Home Assistant with simulated devices.
 
-[![Home Assistant dashboard with a dosing pump, two lights, fan controls, a heater, a CO₂ controller and a magnetic stirrer](docs/images/dashboard/overview.png)](docs/dashboard-card.md)
+[![Planted aquarium dashboard with a light, fertilizer doser, magnetic stirrer, heater, CO₂ controller and cooling fan, all with schedules configured](docs/images/dashboard/overview.png)](docs/dashboard-card.md)
 
 ## Command line
 

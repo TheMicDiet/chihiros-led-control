@@ -5,7 +5,8 @@
   "scripts": {
     "build": "node bundle.mjs",
     "check": "tsc --noEmit && node bundle.mjs --check",
-    "test:e2e": "bash tests/run-ha.sh"
+    "test:e2e": "bash tests/run-ha.sh",
+    "screenshots": "node bundle.mjs --check && bash tests/run-ha.sh --screenshots"
   },
   "dependencies": {
     "lit": "3.3.3"
