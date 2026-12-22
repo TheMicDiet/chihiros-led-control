@@ -77,6 +77,7 @@ class ChihirosCard extends LitElement implements View {
   // Home Assistant assigns the public layout property in Sections views.
   private deviceLayout?: DeviceLayout | null;
   private loading?: Promise<DeviceLayout>;
+  private refreshAfterLoad = false;
   private refreshTimer?: number;
   private entrySubscription?: Promise<() => void>;
   private registrySubscription?: Promise<() => void>;
@@ -133,6 +134,7 @@ class ChihirosCard extends LitElement implements View {
     this.fieldFocus = undefined;
     this.resolveConfirm(false);
     window.clearTimeout(this.refreshTimer);
+    this.refreshAfterLoad = false;
     window.clearTimeout(this.lightEdit?.ackTimer);
     this.clearTransientTimers();
     const subscription = this.entrySubscription;
@@ -160,6 +162,7 @@ class ChihirosCard extends LitElement implements View {
       this.flushStep();
       this.deviceLayout = undefined;
       this.loading = undefined;
+      this.refreshAfterLoad = false;
       this.tracked = [];
       this.settings = false;
       this.settingsTrigger = "device";
@@ -376,8 +379,9 @@ class ChihirosCard extends LitElement implements View {
       type: string | null;
       entry: { domain: string };
     }[]>((events) => {
+      // HA sends an initial snapshot (type: null), not a change to the requested layout.
       if ((this.deviceLayout?.kind === "stirrer" || this.deviceLayout?.kind === "co2" || this.deviceLayout == null) &&
-          events.some(({ entry }) => entry.domain === "chihiros")) {
+          events.some(({ type, entry }) => type !== null && entry.domain === "chihiros")) {
         this.scheduleLayoutRefresh();
       }
     }, { type: "config_entries/subscribe" });
@@ -389,7 +393,11 @@ class ChihirosCard extends LitElement implements View {
 
   private loadLayout(refresh = false): void {
     const device = this.config?.device;
-    if (!device || !this.home || (!refresh && (this.loading || this.deviceLayout !== undefined))) return;
+    if (!device || !this.home || (!refresh && this.deviceLayout !== undefined)) return;
+    if (this.loading) {
+      this.refreshAfterLoad ||= refresh;
+      return;
+    }
     const request = this.home.callWS<DeviceLayout>({ type: "chihiros/device_entities", device_id: device });
     this.loading = request;
     void request.then((layout) => {
@@ -402,6 +410,10 @@ class ChihirosCard extends LitElement implements View {
     }).finally(() => {
       if (this.loading !== request) return;
       this.loading = undefined;
+      if (this.refreshAfterLoad) {
+        this.refreshAfterLoad = false;
+        this.loadLayout(true);
+      }
       this.requestUpdate();
     });
   }
