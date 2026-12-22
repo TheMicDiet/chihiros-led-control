@@ -21,6 +21,7 @@ from .coordinator import MODE_AUTO, ChihirosDataUpdateCoordinator
 from .entity import chihiros_device_info, chihiros_unique_id
 from .models import ChihirosData, HeaterChihirosData
 from .runtime import HeaterChihirosClient
+from .storage import DeferredProgramStore
 from .vendor.chihiros_led_control.protocol.heater import HEATER_MAX_SCENES, HeaterScene, validate_heater_scenes
 
 STORAGE_VERSION = 1
@@ -110,15 +111,14 @@ class HeaterScheduleStore:
 
     def __init__(self, hass: HomeAssistant, address: str) -> None:
         """Create the store; call ``async_load`` before use."""
-        self._store = heater_schedule_store(hass, address)
         self.schedule = HeaterSchedule()
         self.saved_scenes: tuple[HeaterScene, ...] | None = None
-        self._dirty = False
+        self._state = DeferredProgramStore(hass, heater_schedule_store(hass, address), self._data, 1)
         self.signal = f"{STORAGE_KEY}_{address.lower()}"
 
     async def async_load(self) -> None:
         """Load known scenes, ignoring anything else."""
-        data = await self._store.async_load()
+        data = await self._state.store.async_load()
         if not isinstance(data, dict):
             return
         raw_scenes = data.get("scenes", [])
@@ -150,14 +150,15 @@ class HeaterScheduleStore:
     @callback
     def async_save(self) -> None:
         """Save the draft shortly."""
-        self._dirty = True
-        self._store.async_delay_save(self._data, 1)
+        self._state.async_mark_dirty()
 
     async def async_flush(self) -> None:
-        """Persist pending draft edits before unloading."""
-        if self._dirty:
-            await self._store.async_save(self._data())
-            self._dirty = False
+        """Persist the current scene state before sending a device write."""
+        await self._state.async_flush()
+
+    async def async_close(self) -> None:
+        """Finish all draft writes before unloading."""
+        await self._state.async_close()
 
 
 async def _replace_heater_scenes(

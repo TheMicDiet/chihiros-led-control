@@ -13,7 +13,9 @@ from homeassistant.util import dt as dt_util  # noqa: E402
 from custom_components.chihiros.container import PumpScheduleConfig, PumpScheduleDraft  # noqa: E402
 from custom_components.chihiros.dose_history import DoseHistory  # noqa: E402
 from custom_components.chihiros.dosing import (  # noqa: E402
+    CALIBRATION_STORAGE_KEY,
     PROGRAMMING_STORAGE_KEY,
+    DosingCalibrationTracker,
     DosingDailyTotals,
     DosingProgrammingTracker,
     ScheduledDose,
@@ -76,7 +78,25 @@ async def test_idle_checkpoint_and_container_baseline(tmp_path):
     assert totals.containers.remaining_ml(0) == 99
     await totals.async_add_scheduled([ScheduledDose(0, now, 2)], now + timedelta(minutes=2))
     assert totals.scheduled_lifetime_ml(0) == 2
-    totals.async_close()
+    await totals.async_close()
+
+
+async def test_calibration_load_ignores_nondecimal_digit_keys(tmp_path):
+    """Malformed Unicode digit keys cannot prevent valid calibrations from loading."""
+    hass = HomeAssistant(str(tmp_path))
+    key = f"{CALIBRATION_STORAGE_KEY}_aa_bb"
+    await Store(hass, 1, key).async_save(
+        {
+            "channels": {
+                "²": {"calibrated": "2026-01-01T00:00:00+00:00"},
+                "1": {"calibrated": "2026-01-02T00:00:00+00:00"},
+            }
+        }
+    )
+    tracker = DosingCalibrationTracker(hass, "AA:BB")
+    await tracker.async_load()
+    assert tracker.calibrated_at(1).isoformat() == "2026-01-02T00:00:00+00:00"
+    assert tracker.calibrated_at(0) is None
 
 
 def test_corrupt_draft_values_are_ignored():

@@ -402,7 +402,7 @@ async def test_dosing_distinguishes_reported_volume_from_persisted_local_total(
     assert (ha.states.get(local).state, ha.states.get(reported).state) == ("2.5", "2.7")
 
     assert await ha.config_entries.async_reload(entry.entry_id)
-    await ha.async_block_till_done()
+    await ha.async_block_till_done(wait_background_tasks=True)
     assert (ha.states.get(local).state, ha.states.get(reported).state) == ("2.5", "2.7")
     assert _payloads(ble, 27) == ["01 00 02 00 19"]
 
@@ -415,6 +415,7 @@ async def test_dydose_schedule_modes_come_from_device_info(ha: HomeAssistant, pr
     info[9:37:9] = bytes([4, 2, 3, 255])
     ble.expect(90, 4, [1], respond=[bytes(info), bytes(info[:20])])
     entry = await _add_device(ha, PUMP, pump_count=4)
+    await ha.async_block_till_done(wait_background_tasks=True)
     modes = [_entity(ha, entry, "sensor", f"dosing_pump_{i}_schedule_mode") for i in range(1, 5)]
     assert [ha.states.get(entity).state for entity in modes] == ["inactive", "timer", "free", "unknown"]
     assert ha.states.get(modes[0]).attributes["options"] == ["single", "auto", "timer", "free", "inactive"]

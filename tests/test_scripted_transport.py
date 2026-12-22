@@ -172,6 +172,25 @@ async def test_idle_disconnect_survives_gc_and_races_explicit_disconnect(explici
         await light.disconnect()
 
 
+async def test_cancelled_idle_disconnect_finishes_cleanup_before_reconnect() -> None:
+    """A command racing idle teardown cannot leave the retired client connected."""
+    ble = ScriptedTransport(realtime=False, idle_disconnect_delay=0.01)
+    light = _light(ble)
+    await light.query_status()
+    hold = ble.pause("disconnect")
+    await asyncio.wait_for(hold.wait(), 5)
+    query = asyncio.create_task(light.query_status())
+    try:
+        await asyncio.sleep(0)
+        assert not query.done()
+        hold.release.set()
+        await asyncio.wait_for(query, 5)
+        assert [client.is_connected for client in ble.clients] == [False, True]
+    finally:
+        hold.release.set()
+        await light.disconnect()
+
+
 async def test_unexpected_write_error_closes_reused_connection() -> None:
     """An ordinary application error must not strand a reused BLE connection."""
     ble = ScriptedTransport(realtime=False)

@@ -355,11 +355,12 @@ def _record_write(data: LedChihirosData, operation: str, **details: Any) -> None
 
 
 def _period_details(period: dict[str, Any], *, include_brightness: bool = True) -> dict[str, Any]:
+    weekdays = period.get(ATTR_WEEKDAYS)
     details = {
         ATTR_START: parse_schedule_time(period[ATTR_START]).strftime("%H:%M"),
         ATTR_END: parse_schedule_time(period[ATTR_END]).strftime("%H:%M"),
         ATTR_RAMP_UP_MINUTES: period[ATTR_RAMP_UP_MINUTES],
-        ATTR_WEEKDAYS: period.get(ATTR_WEEKDAYS) or [WeekdaySelect.everyday.value],
+        ATTR_WEEKDAYS: [WeekdaySelect.everyday.value] if weekdays is None else weekdays,
     }
     if include_brightness:
         details[ATTR_BRIGHTNESS] = brightness_from_service_data(period)

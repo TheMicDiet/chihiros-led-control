@@ -407,6 +407,7 @@ __all__ = [
     "DOSING_SCHEDULE_MAX_POINTS",
     "DosingMode",
     "DosingWorkPoint",
+    "MessageIdSource",
     "split_dose_volume_ml",
     "encode_dose_volume_ml",
     "create_dosing_set_command",

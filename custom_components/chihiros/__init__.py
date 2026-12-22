@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from contextlib import AsyncExitStack
 from typing import cast
 
@@ -11,6 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util.file import WriteError
 
 from .co2 import Co2Schedule, co2_schedule_store
 from .co2_linking import async_notify_light_entries_changed
@@ -61,6 +63,8 @@ from .standalone_fan import FanScheduleStore, async_register_fan_service, async_
 from .stirrer import entry_stirrer_channel_count, set_stirrer_pre_run_entities_enabled
 from .stirrer_services import async_register_stirrer_service, async_remove_stirrer_service
 from .vendor.chihiros_led_control.models import DeviceKind
+
+_LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [
     Platform.LIGHT,
@@ -155,7 +159,7 @@ async def _async_create_entry_data(
     if client.device_kind is DeviceKind.DOSING_PUMP:
         totals = DosingDailyTotals(hass, address, entry_pump_count(entry, client))
         async_remove_excess_pump_entities(hass, entry, address, totals.pump_count)
-        cleanup.callback(totals.async_close)
+        cleanup.push_async_callback(totals.async_close)
         await totals.async_load()
         programming = DosingProgrammingTracker(hass, address, DoseHistory(legacy_pump=is_legacy_dosing_pump(client)))
         await programming.async_load()
@@ -221,9 +225,13 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if isinstance(chihiros_data, Co2ChihirosData):
             await chihiros_data.co2_schedule.async_close()
         await chihiros_data.coordinator.async_close()
-        await _async_close_family_data(chihiros_data)
-        _async_update_services(hass)
-        await chihiros_data.device.disconnect()
+        try:
+            await _async_close_family_data(chihiros_data)
+        except WriteError:
+            _LOGGER.exception("Could not save device state while unloading %s", entry.title)
+        finally:
+            _async_update_services(hass)
+            await chihiros_data.device.disconnect()
     return unload_ok
 
 
@@ -232,12 +240,11 @@ async def _async_close_family_data(chihiros_data: ChihirosData) -> None:
     if isinstance(chihiros_data, LedChihirosData):
         chihiros_data.light_schedule.temporary.close()
         chihiros_data.light_schedule.acclimation.close()
-        await chihiros_data.light_schedule.async_flush()
+        await chihiros_data.light_schedule.async_close()
     elif isinstance(chihiros_data, HeaterChihirosData):
-        await chihiros_data.heater_schedule.async_flush()
+        await chihiros_data.heater_schedule.async_close()
     elif isinstance(chihiros_data, DosingChihirosData):
-        chihiros_data.dosing_totals.async_close()
-        await chihiros_data.dosing_totals.async_save()
+        await chihiros_data.dosing_totals.async_close()
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

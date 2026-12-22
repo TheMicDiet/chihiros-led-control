@@ -23,7 +23,7 @@ from .acclimation import Acclimation
 from .entity import chihiros_device_info, chihiros_unique_id
 from .models import LedChihirosData
 from .schedule_services import _primary_channel, async_apply_schedule
-from .storage import async_write_program
+from .storage import DeferredProgramStore
 from .temporary_light import TemporaryLight
 from .vendor.chihiros_led_control.models import LedControllerMode, LedSpec
 
@@ -89,15 +89,13 @@ class LightScheduleStore:
         self.curve_channel: str | None = None
         self.curve_point = 0
         self.saved_kind = "unknown"
-        self._dirty = False
-        self._revision = 0
         self._hass = hass
         self._signal = f"chihiros_light_draft_{address}"
-        self._store = light_schedule_store(hass, address)
+        self._state = DeferredProgramStore(hass, light_schedule_store(hass, address), self._storage_data, 5)
 
     async def async_load(self) -> None:
         """Load the local record without sending any commands."""
-        saved = await self._store.async_load() or {}
+        saved = await self._state.store.async_load() or {}
         values = {field.name: saved[field.name] for field in fields(self.draft) if field.name in saved}
         self.draft = LightSceneDraft(**values)
         self.manual_levels = saved.get("manual_levels", {})
@@ -191,7 +189,7 @@ class LightScheduleStore:
         data.update(
             temporary=self.temporary.dump(),
             acclimation=self.acclimation.dump(),
-            manual_levels=self.manual_levels,
+            manual_levels=self.manual_levels.copy(),
             auto_controller=self.auto_controller,
             managed_periods=self.managed_periods,
             draft_periods=self.draft_periods,
@@ -219,9 +217,7 @@ class LightScheduleStore:
     @callback
     def async_changed(self) -> None:
         """Persist local changes shortly."""
-        self._dirty = True
-        self._revision += 1
-        self._store.async_delay_save(self._storage_data, 5)
+        self._state.async_mark_dirty()
         self.notify_draft()
 
     @callback
@@ -230,15 +226,15 @@ class LightScheduleStore:
         async_dispatcher_send(self._hass, self._signal)
 
     async def async_flush(self) -> None:
-        """Persist pending edits before unload."""
-        if self._dirty:
-            revision = self._revision
-            try:
-                await async_write_program(self._store, self._storage_data())
-            except WriteError as ex:
-                raise HomeAssistantError("Failed to save light schedule state") from ex
-            if self._revision == revision:
-                self._dirty = False
+        """Persist pending edits and report errors before destructive device commands."""
+        try:
+            await self._state.async_flush()
+        except WriteError as ex:
+            raise HomeAssistantError("Failed to save light schedule state") from ex
+
+    async def async_close(self) -> None:
+        """Finish persistence before the config entry can reload or remove the store."""
+        await self._state.async_close()
 
 
 def supports_light_schedule(data: LedChihirosData) -> bool:

@@ -31,6 +31,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 
 from .const import DOMAIN
+from .dosing_services import DosePersistenceError
 from .models import DosingChihirosData
 from .service_utils import finite_float
 
@@ -283,6 +284,9 @@ class ChihirosCalibrationRepairFlow(RepairsFlow):
         if user_input is not None:
             try:
                 await _async_run_test_dose(self.hass, self._calibration_data, self._calibration_pump)
+            except DosePersistenceError as ex:
+                _LOGGER.warning("Test dose succeeded but its local accounting could not be saved: %s", ex)
+                return await self.async_step_calibrate_accuracy()
             except Exception as ex:  # noqa: BLE001 — wizard steps must not crash on failure
                 _LOGGER.warning(
                     "Test dose for pump %d on %r failed: %s",

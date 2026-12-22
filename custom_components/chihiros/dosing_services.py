@@ -23,6 +23,10 @@ ATTR_ML = "ml"
 ATTR_PUMP = "pump"
 
 
+class DosePersistenceError(HomeAssistantError):
+    """The physical dose succeeded but its local accounting could not be saved."""
+
+
 DOSE_ML_SCHEMA = vol.Schema(
     {
         **DEVICE_SELECTOR_SCHEMA,
@@ -123,6 +127,6 @@ async def async_trigger_dose_ml(
             ex,
         )
     if storage_error is not None:
-        raise HomeAssistantError(
+        raise DosePersistenceError(
             f"Dose succeeded, but recording local totals failed: {storage_error}"
         ) from storage_error

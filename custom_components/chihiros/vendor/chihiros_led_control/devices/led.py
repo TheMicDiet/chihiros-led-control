@@ -159,7 +159,9 @@ class ChihirosDevice(BaseChihirosDevice):
     async def _finish_schedule_cleanup(self, failure: BaseException) -> None:
         """Complete failed-replacement cleanup before propagating cancellation."""
         _, cancelled = await finish_shielded_cleanup(self._clear_failed_schedule())
-        if cancelled or isinstance(failure, asyncio.CancelledError):
+        if isinstance(failure, asyncio.CancelledError):
+            raise failure
+        if cancelled:
             raise asyncio.CancelledError from failure
 
     async def _send_schedule_replacement(

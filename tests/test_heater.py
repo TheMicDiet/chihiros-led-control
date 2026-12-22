@@ -689,18 +689,19 @@ async def test_heater_scene_replacement_refreshes_power_and_clears_empty_schedul
 
 
 @pytest.mark.component
-@pytest.mark.parametrize("stage", ["reset", "delay", "auto"])
+@pytest.mark.parametrize("stage", ["reset", "delay", "auto", "auto_deferred"])
 async def test_heater_scene_replacement_uses_later_power_readback(stage: str) -> None:
     """A later power readback wins over the status readback before the shared write."""
-    transport = ScriptedTransport(name="DYHET-test", realtime=False)
+    transport = ScriptedTransport(name="DYHET-test", realtime=stage == "auto_deferred")
     transport.expect(90, 4, [1], respond=[_heater_power_frame(600, 0)])
-    if stage == "delay":
+    if stage in ("delay", "auto_deferred"):
 
-        def report_during_delay(_frame: bytes) -> tuple[()]:
+        def report_deferred(_frame: bytes) -> tuple[()]:
             asyncio.get_running_loop().call_soon(transport.notify, _heater_power_frame(800, 0))
             return ()
 
-        transport.expect(90, 5, [40, 255, 255], respond=report_during_delay)
+        command = 40 if stage == "delay" else 18
+        transport.expect(90, 5, [command, 255, 255], respond=report_deferred)
     else:
         command = 40 if stage == "reset" else 18
         transport.expect(90, 5, [command, 255, 255], respond=[_heater_power_frame(800, 0)])

@@ -60,6 +60,7 @@ from .vendor.chihiros_led_control.protocol.dosing import (
     DOSING_SCHEDULE_MAX_POINTS,
     DosingMode,
     DosingWorkPoint,
+    create_dosing_schedule_command,
     create_reset_dosing_channel_command,
 )
 from .vendor.chihiros_led_control.protocol.stirrer import validate_stirrer_work_points
@@ -886,6 +887,8 @@ def _validate_standalone_setup(setup: dict[str, Any]) -> tuple[list[DosingWorkPo
     if mode != DosingMode.TIMER or not points:
         raise ValueError("missing standalone timer schedule")
     validate_stirrer_work_points(points)
+    # Exercise the actual timer encoder before clearing any existing slots.
+    create_dosing_schedule_command((0, 0), 0, DosingMode.TIMER, points)
     frequency = setup.get("frequency", 127)
     if isinstance(frequency, bool) or not isinstance(frequency, int) or not 0 <= frequency <= 255:
         raise ValueError("invalid standalone schedule frequency")
@@ -930,7 +933,7 @@ def _validate_standalone_channels(channels: dict[int, dict[str, Any]], channel_c
         if setup := channels.get(channel):
             try:
                 _validate_standalone_setup(setup)
-            except (KeyError, TypeError, ValueError) as err:
+            except (KeyError, TypeError, ValueError, OverflowError) as err:
                 raise HomeAssistantError(f"Corrupt standalone programming for channel {channel + 1}: {err}") from err
 
 

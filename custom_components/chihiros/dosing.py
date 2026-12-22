@@ -19,7 +19,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .dose_history import DoseHistory
-from .storage import async_write_program
+from .storage import DeferredProgramStore, async_write_program
 from .vendor.chihiros_led_control.models import DeviceKind, DosingPumpSpec
 from .vendor.chihiros_led_control.protocol.dosing import DosingWorkPoint
 
@@ -86,7 +86,7 @@ class DosingDailyTotals:
     hass: HomeAssistant
     address: str
     pump_count: int = PUMP_COUNT
-    _store: Store[dict[str, Any]] = field(init=False)
+    _state: DeferredProgramStore[dict[str, Any]] = field(init=False)
     _date: str = field(init=False)
     _channels: list[_ChannelTotals] = field(init=False)
     containers: DosingContainerTracker = field(init=False)
@@ -99,12 +99,13 @@ class DosingDailyTotals:
         """Initialize storage metadata."""
         from .container import DosingContainerTracker
 
-        self._store = Store(
+        store = Store[dict[str, Any]](
             self.hass,
             STORAGE_VERSION,
             f"{STORAGE_KEY}_{self.address.lower().replace(':', '_')}",
             atomic_writes=True,
         )
+        self._state = DeferredProgramStore(self.hass, store, self._data, 10)
         self.pump_count = normalize_pump_count(self.pump_count)
         self._date = self._today()
         self.containers = DosingContainerTracker(self)
@@ -117,7 +118,7 @@ class DosingDailyTotals:
     async def async_load(self) -> None:
         """Load today's totals from Home Assistant storage."""
         self._closed = False
-        stored = await self._store.async_load()
+        stored = await self._state.store.async_load()
         if not isinstance(stored, dict):
             stored = {}
         self._channels = _ChannelTotals.load(stored, self.pump_count)
@@ -216,18 +217,20 @@ class DosingDailyTotals:
     @callback
     def async_delay_save(self) -> None:
         """Coalesce draft edits and pump counter notifications."""
-        self._store.async_delay_save(self._data, 10)
+        self._state.async_mark_dirty()
 
     async def async_save(self) -> None:
         """Persist the checkpoint, totals and container levels in one atomic write."""
-        await self._store.async_save(self._data())
+        self._state.async_mark_dirty()
+        await self._state.async_flush()
 
-    def async_close(self) -> None:
-        """Cancel scheduled callbacks."""
+    async def async_close(self) -> None:
+        """Cancel scheduled callbacks and finish all pending accounting writes."""
         self._closed = True
         if self._unsub_midnight_reset:
             self._unsub_midnight_reset()
             self._unsub_midnight_reset = None
+        await self._state.async_close()
 
     def _ensure_today_sync(self) -> None:
         if self._date != self._today():
@@ -293,7 +296,7 @@ class DosingCalibrationTracker:
             self._channels = {
                 int(channel): record
                 for channel, record in channels.items()
-                if isinstance(channel, str) and channel.isdigit() and isinstance(record, dict)
+                if isinstance(channel, str) and channel.isdecimal() and isinstance(record, dict)
             }
 
     @property
@@ -336,7 +339,7 @@ def _load_channel_colors(raw: object) -> dict[int, int]:
     """Keep only digit-keyed, integer-valued channel colors from storage."""
     if not isinstance(raw, dict):
         return {}
-    return {int(channel): color for channel, color in raw.items() if str(channel).isdigit() and type(color) is int}
+    return {int(channel): color for channel, color in raw.items() if str(channel).isdecimal() and type(color) is int}
 
 
 @dataclass
@@ -385,7 +388,7 @@ class DosingProgrammingTracker:
         alerts = stored.get("volume_alerts")
         if isinstance(alerts, dict):
             self._volume_alerts = {
-                int(channel): bool(enabled) for channel, enabled in alerts.items() if str(channel).isdigit()
+                int(channel): bool(enabled) for channel, enabled in alerts.items() if str(channel).isdecimal()
             }
         self._channel_colors = _load_channel_colors(stored.get("channel_colors"))
         self._unacknowledged_channel_colors.clear()

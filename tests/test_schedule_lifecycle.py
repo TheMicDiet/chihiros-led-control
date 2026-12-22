@@ -106,6 +106,24 @@ async def test_led_replacement_allocates_ids_in_wire_order(curve: bool) -> None:
 
 
 @pytest.mark.component
+@pytest.mark.parametrize("curve", [False, True])
+async def test_cold_replacement_schedule_ids_follow_wire_order(curve: bool) -> None:
+    """The schedule frames remain sequential after the independent connection prelude."""
+    device, transport = _device("DYRGB-test")
+    try:
+        if curve:
+            await device.set_auto_curve([(0, 480, 50), (0, 600, 60)])
+        else:
+            await device.replace_settings([_scene(), _scene()])
+        frames = [frame for frame in transport.writes if frame[5] in (5, 6, 25)]
+        assert len(frames) == 4
+        ids = [int.from_bytes(frame[3:5]) for frame in frames]
+        assert ids == list(range(ids[0], ids[0] + len(ids)))
+    finally:
+        await device.disconnect()
+
+
+@pytest.mark.component
 @pytest.mark.parametrize("firmware", [19, 20, 27])
 def test_scene_firmware_gate_does_not_convert_custom_curves(firmware: int) -> None:
     """Old firmware rejects scenes; all firmware retains valid custom points."""
@@ -233,6 +251,47 @@ async def test_lite_failed_cold_manual_command_reports_mode_uncertainty() -> Non
         await device.disconnect()
 
 
+@pytest.mark.component
+@pytest.mark.parametrize("method", ["turn_off", "set_brightness", "set_manual_mode", "failed_manual"])
+async def test_lite_manual_command_after_idle_disconnect(method: str) -> None:
+    """Idle teardown followed by manual control never replays the prior auto schedule."""
+    transport = ScriptedTransport(realtime=False, name="DYLITE-test", idle_disconnect_delay=0.01)
+    device = ChihirosDevice(
+        ScriptedBLEDevice(transport.name, transport.address),
+        DeviceModel("Test", (), LedSpec(WHITE_CHANNELS)),
+        transport=transport,
+    )
+    reported: list[bool] = []
+    device.add_mode_uncertainty_callback(lambda: reported.append(True))
+    hold = transport.pause("disconnect")
+    try:
+        await device.replace_settings([_scene()])
+        await asyncio.wait_for(hold.wait(), 5)
+        before = len(transport.writes)
+        if method == "failed_manual":
+            transport.expect(90, 5, [11], fail=True)
+        hold.release.set()
+        if method == "failed_manual":
+            with pytest.raises(BleakError):
+                await device.set_manual_mode()
+            assert reported == [True]
+        elif method == "set_brightness":
+            await device.set_brightness(50)
+            assert not reported
+        else:
+            await getattr(device, method)()
+            assert not reported
+        assert transport.connections >= 2
+        operations = _operations(transport.writes[before:])
+        assert operations[0] == (90, 5, bytes.fromhex("0b ff ff"))
+        assert all(
+            mode in (5, 7) and (mode != 5 or payload == bytes.fromhex("0b ff ff")) for _, mode, payload in operations
+        )
+    finally:
+        hold.release.set()
+        await device.disconnect()
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize(
     "prefix",
@@ -329,6 +388,23 @@ async def test_cancelled_cleanup_cannot_clear_a_newer_curve() -> None:
         "05 03 ff ff",
         "06 00 18 1e",
     ]
+
+
+@pytest.mark.component
+async def test_schedule_cleanup_preserves_original_cancellation() -> None:
+    """A cancellation during a submitted schedule survives shielded cleanup unchanged."""
+    device, transport = _device("DYRGB-test")
+    hold = transport.pause("write", mode=6)
+    task = asyncio.create_task(device.set_auto_curve([(0, 480, 90)]))
+    try:
+        await hold.wait()
+        task.cancel("original cancellation")
+        hold.release.set()
+        with pytest.raises(asyncio.CancelledError, match="original cancellation"):
+            await asyncio.wait_for(task, 5)
+    finally:
+        hold.release.set()
+        await device.disconnect()
 
 
 @pytest.mark.component

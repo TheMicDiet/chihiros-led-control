@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 pytest.importorskip("homeassistant")
 
 import voluptuous as vol  # noqa: E402
 from bleak.exc import BleakError  # noqa: E402
+from homeassistant.components.repairs import repairs_flow_manager  # noqa: E402
 from homeassistant.exceptions import HomeAssistantError  # noqa: E402
+from homeassistant.setup import async_setup_component  # noqa: E402
 from test_ha_boundary import (  # noqa: E402
     DOMAIN,
     PUMP,
     STIRRER,
     _add_device,
     _call,
+    _entity,
     _payloads,
     _pump,
 )
@@ -71,6 +76,87 @@ async def test_failed_mirror_does_not_link_stirrer(ha, proxy) -> None:
     with pytest.raises(HomeAssistantError, match="weekday"):
         await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP)
     assert "master_address" not in stirrer_entry.data
+    assert stirrer.writes == before
+
+
+@pytest.mark.integration
+async def test_ble_mirror_failure_does_not_link_stirrer(ha, proxy) -> None:
+    """A real write failure during replay must not commit master ownership."""
+    _pump(proxy)
+    stirrer = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", stirrer)
+    await _add_device(ha, PUMP, pump_count=2)
+    entry = await _add_device(ha, STIRRER, stirrer_channel_count=2)
+    stirrer.expect(165, 5, [25], fail=True)
+    with pytest.raises((HomeAssistantError, BleakError)):
+        await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP)
+    assert _payloads(stirrer, 5)
+    assert "master_address" not in entry.data
+
+
+@pytest.mark.integration
+async def test_dose_storage_failure_reports_success_and_broadcasts(ha, proxy) -> None:
+    """A completed dose remains published and broadcast when its accounting write fails."""
+    pump = _pump(proxy)
+    stirrer = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", stirrer)
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    await _add_device(ha, STIRRER, stirrer_channel_count=2)
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP, mirror=False)
+    storage = Path(ha.config.path(".storage", f"chihiros_dosing_daily_totals_{PUMP.lower().replace(':', '_')}"))
+    storage.unlink(missing_ok=True)
+    storage.mkdir()
+    try:
+        with pytest.raises(HomeAssistantError, match="Dose succeeded.*local totals"):
+            await _call(ha, DOMAIN, "dose_ml", address=PUMP, pump=1, ml=2)
+        await ha.async_block_till_done()
+        assert _payloads(pump, 27) == _payloads(stirrer, 27) == ["00 00 02 00 14"]
+        assert ha.states.is_state(_entity(ha, entry, "sensor", "dosing_pump_1_dosed_today"), "2.0")
+    finally:
+        storage.rmdir()
+
+
+@pytest.mark.integration
+async def test_calibration_dose_storage_failure_is_not_ambiguous(ha, proxy) -> None:
+    """A confirmed test dose advances without offering a potentially dangerous retry."""
+    pump = _pump(proxy)
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    assert await async_setup_component(ha, "repairs", {})
+    manager = repairs_flow_manager(ha)
+    assert manager is not None
+    await _call(ha, "button", "press", entity_id=_entity(ha, entry, "button", "dosing_pump_calibrate"))
+    result = await manager.async_init(DOMAIN, data={"issue_id": f"chihiros_calibrate_{entry.entry_id}"})
+    flow_id = result["flow_id"]
+    await manager.async_configure(flow_id, {"pump": "1"})
+    await manager.async_configure(flow_id, {})
+    await manager.async_configure(flow_id, {"volume_ml": 4})
+    storage = Path(ha.config.path(".storage", f"chihiros_dosing_daily_totals_{PUMP.lower().replace(':', '_')}"))
+    storage.unlink(missing_ok=True)
+    storage.mkdir()
+    try:
+        result = await manager.async_configure(flow_id, {})
+        assert result["step_id"] == "calibrate_accuracy"
+        assert _payloads(pump, 27) == ["00 00 00 00 28"]
+    finally:
+        storage.rmdir()
+
+
+@pytest.mark.integration
+async def test_oversized_inactive_restore_does_not_touch_stirrer(ha, proxy) -> None:
+    """An oversized inactive saved program is rejected before any slot is cleared."""
+    _pump(proxy)
+    stirrer = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", stirrer)
+    await _add_device(ha, PUMP, pump_count=2)
+    entry = await _add_device(ha, STIRRER, stirrer_channel_count=2)
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP)
+    tracker = ha.data[DOMAIN][entry.entry_id].dosing_programming
+    points = [{"start_hour": i // 60, "start_minute": i % 60, "volume_ml": 0} for i in range(49)]
+    await tracker.async_record(0, {"active": False, "mode": "timer", "frequency": 127, "points": points})
+    before = list(stirrer.writes)
+    with pytest.raises(HomeAssistantError, match="Corrupt standalone"):
+        await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER)
+    assert entry.data["master_address"] == PUMP
     assert stirrer.writes == before
 
 

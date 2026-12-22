@@ -15,9 +15,11 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
+from homeassistant.util.file import WriteError
 
 from .const import DOMAIN
 from .runtime import BaseChihirosClient
+from .storage import DeferredProgramStore
 from .vendor.chihiros_led_control.models import DeviceKind
 from .vendor.chihiros_led_control.protocol.heater import heater_alarm_names
 from .vendor.chihiros_led_control.protocol.notifications import (
@@ -85,8 +87,7 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
         self.data: dict[str, Any] = {}
         self.dosing_counter_observer: Callable[[Sequence[int] | None], None] | None = None
         self.commanded_mode: str | None = None
-        self._mode_store: Store[str | None] | None = None
-        self._mode_dirty = False
+        self._mode_state: DeferredProgramStore[str | None] | None = None
         self._command_lock = asyncio.Lock()
         self._remove_mode_callback: Callable[[], None] | None = None
         self._closed = False
@@ -105,10 +106,11 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
         """Load only a mode recorded from a successful command, without replaying it."""
         if self.api.device_kind not in (DeviceKind.LED, DeviceKind.HEATER):
             return
-        self._mode_store = commanded_mode_store(self.hass, entry_id)
+        store = commanded_mode_store(self.hass, entry_id)
+        self._mode_state = DeferredProgramStore(self.hass, store, self._mode_to_save, MODE_SAVE_DELAY)
         self._remove_mode_callback = self.api.add_mode_uncertainty_callback(self._async_invalidate_commanded_mode)
         try:
-            saved = await self._mode_store.async_load()
+            saved = await store.async_load()
         except HomeAssistantError:
             _LOGGER.warning("%s: Could not restore the last commanded mode", self.address, exc_info=True)
             return
@@ -143,14 +145,11 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
         if self.commanded_mode == mode:
             return
         self.commanded_mode = mode
-        if self._mode_store is not None:
-            self._mode_dirty = True
-            self._mode_store.async_delay_save(self._async_mode_to_save, MODE_SAVE_DELAY)
+        if self._mode_state is not None:
+            self._mode_state.async_mark_dirty()
         self.async_update_listeners()
 
-    @callback
-    def _async_mode_to_save(self) -> str:
-        self._mode_dirty = False
+    def _mode_to_save(self) -> str:
         return self.commanded_mode or "unknown"
 
     async def async_request_status(self) -> None:
@@ -194,8 +193,14 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
         async with self._command_lock:
             if self._remove_mode_callback is not None:
                 self._remove_mode_callback()
-            if self._mode_store is not None and self._mode_dirty:
-                await self._mode_store.async_save(self._async_mode_to_save())
+            if self._mode_state is not None:
+                await self._async_close_mode(self._mode_state)
+
+    async def _async_close_mode(self, state: DeferredProgramStore[str | None]) -> None:
+        try:
+            await state.async_close()
+        except WriteError:
+            _LOGGER.exception("%s: Could not save the last commanded mode", self.address)
 
     def _queue_notification(self, notification: ParsedNotification) -> None:
         """Queue notification handling on the Home Assistant event loop."""

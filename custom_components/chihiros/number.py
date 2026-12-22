@@ -8,14 +8,15 @@ from typing import cast
 
 from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberMode
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfTemperature, UnitOfVolume
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, UnitOfTemperature, UnitOfVolume
+from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.restore_state import async_get as async_get_restore_data
+from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .co2_linked_entities import co2_linked_entities
 from .const import DOMAIN
@@ -223,7 +224,7 @@ class ChihirosFanTempNumberBase(ChihirosCoordinatorEntity, NumberEntity, Restore
         last_state = await self.async_get_last_state()
         if not self._pair.initialized and self._pair.revision == 0:
             self._pair.initialized = True
-            value = self._stored_value(last_state.state) if last_state is not None else None
+            value = self._stored_value(last_state) if last_state is not None else None
             self._pair.restored = self._restored_temperature_pair(value, self._partner_restored_value())
         if (
             self._pair.restored is not None
@@ -272,12 +273,16 @@ class ChihirosFanTempNumberBase(ChihirosCoordinatorEntity, NumberEntity, Restore
         start_temp = min(self._attr_native_max_value, max(start_temp, stop_temp + FAN_TEMP_HYSTERESIS))
         return start_temp, stop_temp
 
-    def _stored_value(self, state: str) -> float | None:
-        """Parse a saved temperature only when it is inside the supported range."""
+    def _stored_value(self, state: State) -> float | None:
+        """Parse a saved temperature in its displayed unit, accepting legacy Celsius states."""
         try:
-            value = float(state)
+            value = float(state.state)
         except (TypeError, ValueError):
             return None
+        if state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTemperature.FAHRENHEIT:
+            value = round(
+                TemperatureConverter.convert(value, UnitOfTemperature.FAHRENHEIT, UnitOfTemperature.CELSIUS), 6
+            )
         if self._attr_native_min_value <= value <= self._attr_native_max_value:
             return value
         return None
@@ -296,7 +301,7 @@ class ChihirosFanTempNumberBase(ChihirosCoordinatorEntity, NumberEntity, Restore
         )
         if stored_state is None:
             return None
-        return self._stored_value(stored_state.state.state)
+        return self._stored_value(stored_state.state)
 
     def _temperature_pair(self, value: float) -> tuple[int, int]:
         """Derive this command's pair while holding the shared lock."""

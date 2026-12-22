@@ -786,6 +786,7 @@ test('temporary light distinguishes manual settings from current output', async 
 
 test('light schedule separates weekday RGBW levels, active schedule and later draft changes', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.install();
   const lamp = await card(page, 'Test fan');
   const p = devices.fan.layout.parts;
   const settings = lamp.getByRole('button', { name: 'Settings · Test fan' });
@@ -811,9 +812,15 @@ test('light schedule separates weekday RGBW levels, active schedule and later dr
   await expect(lamp.getByText('Sunrise 08:00–08:30 · Sunset 09:30–10:00')).toBeVisible();
   await lightField(lamp, 'Red (%)', 101);
   await expect(save).toBeDisabled();
-  for (const [name, level] of Object.entries({ Red: 75, Green: 40, Blue: 62, White: 30 })) {
+  for (const [name, level] of Object.entries({ Red: 75, Blue: 62, White: 30 })) {
     await lightField(lamp, `${name} (%)`, level);
   }
+  await expect(save).toBeEnabled();
+  const green = lamp.getByLabel('Period 1 · Green (%)', { exact: true });
+  await green.fill('40');
+  await page.clock.fastForward(60_000);
+  await expect(green).toHaveValue('40');
+  await green.blur();
   await lamp.getByRole('button', { name: 'Add period' }).click();
   await expect(save).toBeDisabled();
   const saturday = lamp.getByRole('button', { name: 'Period 2 · Saturday' });
@@ -1248,6 +1255,7 @@ test('standalone fan displays Recorder temperature statistics in dashboard units
   await expect(fan.getByText('No temperature history yet.')).toBeVisible();
   const hour = 3600000;
   const end = Math.floor(Date.now() / hour) * hour;
+  await page.clock.install({ time: new Date(end + hour - 1000) });
   await page.clock.setFixedTime(new Date(end + hour - 1000));
   const query = {
     type: 'recorder/statistics_during_period',
@@ -1298,6 +1306,20 @@ test('standalone fan displays Recorder temperature statistics in dashboard units
     parent.insertBefore(element, next);
   });
   await expect(axis).toHaveText(new RegExp(`^0?${(localHour + 1) % 24}:00$`));
+
+  // The first query for this window ran before Recorder published its newest hour.
+  await ws({
+    type: 'recorder/import_statistics',
+    metadata: {
+      statistic_id: id, source: 'recorder', name: null, has_sum: false, mean_type: 1,
+      unit_class: 'temperature', unit_of_measurement: '°C',
+    },
+    stats: [{ start: new Date(end).toISOString(), mean: 30, min: 29, max: 31 }],
+  });
+  await expect.poll(async () => (await ws({ ...query, end_time: new Date(end + hour).toISOString() }))[id]?.length)
+    .toBe(3);
+  await page.clock.fastForward(hour / 12);
+  await expect(history.getByText('87,8 °F')).toBeVisible();
   await ws({ type: 'frontend/set_user_data', ...preferences, value: original.value });
 
   await ws({ type: 'config/entity_registry/update', entity_id: id, disabled_by: 'user' });
@@ -1319,7 +1341,7 @@ test('standalone fan displays Recorder temperature statistics in dashboard units
   });
   await page.reload();
   await expect.poll(() => disconnected).toBe(true);
-  await expect(history.getByText('78.8 °F')).toBeVisible();
+  await expect(history.getByText('87.8 °F')).toBeVisible();
   await ws({ type: 'config/entity_registry/update', entity_id: id, disabled_by: null });
 });
 

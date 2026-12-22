@@ -11,6 +11,7 @@ from ha_peripheral import PeripheralProxy  # noqa: E402
 from homeassistant.core import HomeAssistant  # noqa: E402
 from homeassistant.exceptions import HomeAssistantError  # noqa: E402
 from homeassistant.helpers.storage import Store  # noqa: E402
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM  # noqa: E402
 from test_ha_boundary import (  # noqa: E402
     DOMAIN,
     FAN,
@@ -42,6 +43,30 @@ async def test_vivid_manual_turn_on_uses_requested_speed(ha: HomeAssistant, prox
     await _call(ha, "fan", "turn_on", entity_id=fan, preset_mode="Manual", percentage=53)
     assert ha.states.get(fan).attributes["percentage"] == 53
     assert _payloads(ble, 15)[-1] == "35"
+
+
+async def test_vivid_fahrenheit_restore_preserves_pair_after_write_failure(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Restore both displayed Fahrenheit values as Celsius even if the startup write fails."""
+    ha.config.units = US_CUSTOMARY_SYSTEM
+    ble = ScriptedResponder()
+    proxy.advertise(FAN, "DYVVD3-test", ble)
+    entry = await _add_device(ha, FAN)
+    start = _entity(ha, entry, "number", "fan_start_temp")
+    stop = _entity(ha, entry, "number", "fan_stop_temp")
+    await _call(ha, "number", "set_value", entity_id=start, value=104)
+    await _call(ha, "number", "set_value", entity_id=stop, value=95)
+    assert (float(ha.states.get(start).state), float(ha.states.get(stop).state)) == (104, 95)
+
+    ble.expect(90, 45, [40, 35], fail=True)
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert (float(ha.states.get(start).state), float(ha.states.get(stop).state)) == (104, 95)
+
+    await _call(ha, "number", "set_value", entity_id=start, value=113)
+    assert _payloads(ble, 45)[-1] == "2d 23"
+    assert (float(ha.states.get(start).state), float(ha.states.get(stop).state)) == (113, 95)
 
 
 async def test_vivid_controls_follow_bluetooth_availability(ha: HomeAssistant, proxy: PeripheralProxy) -> None:

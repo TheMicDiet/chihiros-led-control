@@ -116,6 +116,24 @@ async def test_stirrer_multiframe_schedule_uses_unique_wire_ids() -> None:
 
 
 @pytest.mark.component
+async def test_linked_stirrer_multiframe_schedule_uses_unique_wire_ids() -> None:
+    """Mirrored channel programming assigns distinct IDs to every schedule batch."""
+    transport = ScriptedTransport(realtime=False, name="DYMIXR-test")
+    device = _make_stirrer(transport)
+    points = [DosingWorkPoint(hour, 0, volume_ml=0.6) for hour in range(14)]
+    try:
+        await device.program_channel(
+            2, active=False, compensate=True, dose_per_day_ml=2.5, mode=DosingMode.TIMER, points=points
+        )
+        frames = [frame for frame in transport.writes if frame[0] == 165]
+        assert [frame[5] for frame in frames] == [32, 27, 21, 21]
+        ids = [int.from_bytes(frame[3:5]) for frame in frames]
+        assert ids == list(range(ids[0], ids[0] + len(ids)))
+    finally:
+        await device.disconnect()
+
+
+@pytest.mark.component
 def test_scripted_stirrer_inactive_channel_skips_schedule() -> None:
     """An inactive stirrer channel gets no schedule frames (§6.2: only if is_active != 0)."""
     transport = ScriptedTransport(realtime=False, name="DYMIXR-test")

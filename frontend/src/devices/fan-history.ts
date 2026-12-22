@@ -91,7 +91,8 @@ class FanTemperatureHistory extends LitElement {
   private async load(): Promise<void> {
     if (!this.hass || !this.entity) return;
     const end = new Date(Math.floor(Date.now() / HOUR) * HOUR);
-    if (this.result && this.result.end >= end.getTime()) return;
+    const points = this.result?.points;
+    if (points?.[points.length - 1]?.start === end.getTime() - HOUR) return;
     const generation = ++this.generation;
     const start = new Date(end.getTime() - DAY);
     const temperature = this.unit;

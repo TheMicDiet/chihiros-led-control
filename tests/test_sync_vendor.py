@@ -55,6 +55,23 @@ def test_check_rejects_excluded_vendor_entries(tmp_path: Path, extra: str) -> No
     assert extra in result.stdout
 
 
+@pytest.mark.parametrize("extra", ["cli.py", "testing.py", "PKG-INFO"])
+def test_check_rejects_forbidden_entries_on_both_sides_nested(tmp_path: Path, extra: str) -> None:
+    """Excluded source entries must still be diagnosed when also present in a nested vendor package."""
+    script = tmp_path / "scripts" / SYNC_SCRIPT.name
+    script.parent.mkdir()
+    shutil.copyfile(SYNC_SCRIPT, script)
+    source = tmp_path / "src" / "chihiros_led_control" / "nested"
+    vendor = tmp_path / "custom_components" / "chihiros" / "vendor" / "chihiros_led_control" / "nested"
+    source.mkdir(parents=True)
+    vendor.mkdir(parents=True)
+    (source / extra).touch()
+    (vendor / extra).touch()
+    result = subprocess.run([sys.executable, str(script), "--check"], capture_output=True, text=True, timeout=5)
+    assert result.returncode == 1
+    assert f"forbidden in vendor: nested/{extra}" in result.stdout
+
+
 def test_check_reports_file_directory_mismatch(tmp_path: Path) -> None:
     """A runtime module replaced by a directory is not a synchronized package."""
     script = tmp_path / "scripts" / SYNC_SCRIPT.name
