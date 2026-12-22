@@ -298,6 +298,7 @@ __all__ = [
     "validate_heater_scenes",
     "create_heater_reset_scenes_command",
     "create_heater_scene_command",
+    "create_heater_set_command",
     "HEATER_MAX_POWER_WATTS",
     "HEATER_MAX_TEMPERATURE_C",
     "HEATER_DEFAULT_TEMPERATURE_C",

@@ -54,9 +54,8 @@ uv --cache-dir .uv-cache run python scripts/sync_vendor.py --check
 
 Entity names are available in English, German and Hungarian. Entities declare the
 Home Assistant translation key and any placeholders directly. Edit
-`custom_components/chihiros/names.py` for entity labels and
-`custom_components/chihiros/pump_weekdays.py` for weekday choices, then run
-`scripts/sync_translations.py`.
+`scripts/translation_names.py` for entity labels or `scripts/sync_translations.py`
+for weekday choice labels, then run `scripts/sync_translations.py`.
 
 ## Dashboard card
 

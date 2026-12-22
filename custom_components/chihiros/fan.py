@@ -6,9 +6,6 @@ import asyncio
 import logging
 from typing import Any, cast
 
-from homeassistant.components.bluetooth.passive_update_coordinator import (
-    PassiveBluetoothCoordinatorEntity,
-)
 from homeassistant.components.fan import FanEntity, FanEntityFeature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, State
@@ -17,8 +14,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import DOMAIN
-from .coordinator import ATTR_FAN_RPM, ChihirosDataUpdateCoordinator
-from .entity import chihiros_device_info, chihiros_unique_id
+from .coordinator import ATTR_FAN_RPM
+from .entity import ChihirosCoordinatorEntity
 from .models import ChihirosData
 from .runtime import LedChihirosClient, has_led_feature
 from .standalone_fan import standalone_fan_entities
@@ -42,18 +39,11 @@ async def async_setup_entry(
     if not has_led_feature(chihiros_data.device, LedFeature.FAN):
         return
     device = cast(LedChihirosClient, chihiros_data.device)
-    async_add_entities(
-        [
-            ChihirosFanEntity(
-                chihiros_data.coordinator,
-                device,
-            )
-        ]
-    )
+    async_add_entities([ChihirosFanEntity(chihiros_data, device)])
 
 
 class ChihirosFanEntity(
-    PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator],
+    ChihirosCoordinatorEntity,
     FanEntity,
     RestoreEntity,
 ):
@@ -69,15 +59,12 @@ class ChihirosFanEntity(
 
     def __init__(
         self,
-        coordinator: ChihirosDataUpdateCoordinator,
+        data: ChihirosData,
         chihiros_device: LedChihirosClient,
     ) -> None:
         """Initialize the fan entity."""
-        super().__init__(coordinator)
+        super().__init__(data, "fan")
         self._device = chihiros_device
-        self._address = coordinator.address
-        self._attr_unique_id = chihiros_unique_id(self._address, "fan")
-        self._attr_device_info = chihiros_device_info(self._device, self._address)
         self._attr_percentage = 0
         self._last_manual_percentage = 0
         self._attr_preset_mode = "Manual"
@@ -85,14 +72,16 @@ class ChihirosFanEntity(
         self._command_revision = 0
         self._removed = False
         self._restore_task: asyncio.Task[None] | None = None
+        self._auto_restored = False
 
     async def async_added_to_hass(self) -> None:
         """Handle entity about to be added to hass event."""
         await super().async_added_to_hass()
         self._removed = False
-        if last_state := await self.async_get_last_state():
-            self._restore_attributes(last_state)
-        if self._attr_preset_mode == "Auto":
+        if self._command_revision == 0 and not self._auto_restored:
+            if last_state := await self.async_get_last_state():
+                self._restore_attributes(last_state)
+        if self._attr_preset_mode == "Auto" and not self._auto_restored and self._command_revision == 0:
             self._restore_task = self.hass.async_create_task(self._restore_auto_mode(self._command_revision))
 
     def _restore_attributes(self, last_state: State) -> None:
@@ -117,16 +106,11 @@ class ChihirosFanEntity(
             if self._removed or revision != self._command_revision:
                 return
             try:
-                await self._device.set_fan_auto()
+                async with self.coordinator.async_device_command():
+                    await self._device.set_fan_auto()
+                self._auto_restored = True
             except Exception:
                 _LOGGER.debug("Failed to restore fan auto mode for %s", self.name, exc_info=True)
-
-    @property
-    def available(self) -> bool:
-        """Return whether the fan is available."""
-        if self.coordinator.always_available:
-            return True
-        return super().available
 
     @property
     def is_on(self) -> bool:
@@ -156,7 +140,7 @@ class ChihirosFanEntity(
             if applied_percentage > 0:
                 self._last_manual_percentage = applied_percentage
             self._attr_preset_mode = "Manual"
-            self.schedule_update_ha_state()
+            self.async_write_ha_state()
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Switch between temperature-controlled auto mode and manual speed."""
@@ -166,18 +150,21 @@ class ChihirosFanEntity(
                 await self._set_auto_mode()
             else:
                 # The percentage attribute is stale while auto mode is active.
-                percentage = self._last_manual_percentage or self._attr_percentage or 100
+                percentage = max(
+                    self._device.model.min_fan_speed, self._last_manual_percentage or self._attr_percentage or 100
+                )
                 await self._set_fan_speed(percentage)
                 self._attr_percentage = percentage
                 self._last_manual_percentage = percentage
                 self._attr_preset_mode = "Manual"
             self._command_revision += 1
-            self.schedule_update_ha_state()
+            self.async_write_ha_state()
 
     async def _set_auto_mode(self) -> None:
         """Enable Auto and commit the preset only after a successful write."""
         try:
-            await self._device.set_fan_auto()
+            async with self.coordinator.async_device_command():
+                await self._device.set_fan_auto()
         except Exception as ex:
             raise HomeAssistantError(f"Failed to enable fan auto mode for {self.name}") from ex
         self._attr_preset_mode = "Auto"
@@ -190,7 +177,7 @@ class ChihirosFanEntity(
     ) -> None:
         """Turn on the fan."""
         del kwargs
-        if preset_mode is not None:
+        if preset_mode is not None and (preset_mode != "Manual" or percentage is None):
             await self.async_set_preset_mode(preset_mode)
             return
         if percentage is None:
@@ -205,6 +192,7 @@ class ChihirosFanEntity(
     async def _set_fan_speed(self, percentage: int) -> None:
         """Send the fan speed command and raise on BLE failure."""
         try:
-            await self._device.set_fan_speed(percentage)
+            async with self.coordinator.async_device_command():
+                await self._device.set_fan_speed(percentage)
         except Exception as ex:
             raise HomeAssistantError(f"Failed to set fan speed for {self.name}") from ex

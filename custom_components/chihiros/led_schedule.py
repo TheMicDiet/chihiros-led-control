@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from homeassistant.components.bluetooth.passive_update_coordinator import PassiveBluetoothCoordinatorEntity
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
@@ -13,8 +12,8 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
-from .coordinator import MODE_AUTO, MODE_MANUAL, ChihirosDataUpdateCoordinator
-from .entity import chihiros_device_info, chihiros_unique_id
+from .coordinator import MODE_AUTO, MODE_MANUAL
+from .entity import ChihirosCoordinatorEntity, chihiros_unique_id
 from .fake import FakeLedDevice
 from .models import LedChihirosData
 
@@ -37,7 +36,7 @@ def async_remove_obsolete_light_entities(hass: HomeAssistant, entry: ConfigEntry
             registry.async_remove(entity_id)
 
 
-class ChihirosAutoManualSwitch(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator], SwitchEntity):
+class ChihirosAutoManualSwitch(ChihirosCoordinatorEntity, SwitchEntity):
     """Select automatic or manual mode; the device does not report its mode."""
 
     _attr_has_entity_name = True
@@ -47,16 +46,9 @@ class ChihirosAutoManualSwitch(PassiveBluetoothCoordinatorEntity[ChihirosDataUpd
 
     def __init__(self, data: LedChihirosData) -> None:
         """Keep the original Auto Mode identity."""
-        super().__init__(data.coordinator)
+        super().__init__(data, "auto_mode")
         self._device = data.device
         self._data = data
-        self._attr_unique_id = chihiros_unique_id(data.coordinator.address, "auto_mode")
-        self._attr_device_info = chihiros_device_info(data.device, data.coordinator.address)
-
-    @property
-    def available(self) -> bool:
-        """Allow commands when the lamp is reachable or simulated."""
-        return self.coordinator.always_available or super().available
 
     @property
     def is_on(self) -> bool | None:

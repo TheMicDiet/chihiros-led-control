@@ -603,6 +603,27 @@ test('stirrer reports both channel commands rather than motor motion', async ({ 
   await expect(first).toHaveAttribute('aria-checked', 'false');
 });
 
+test('stirrer controls follow an entity registry rename without reloading the page', async ({ page }) => {
+  const stirrer = await card(page, 'Test stirrer');
+  const id = devices.stirrer.layout.channels[0].entities.switch;
+  const renamed = `${id}_card_rename`;
+  const control = stirrer.getByRole('switch', { name: /Channel 1/ });
+  await expect(control).toBeVisible();
+  await ws({ type: 'config/entity_registry/update', entity_id: id, new_entity_id: renamed });
+  try {
+    await expect.poll(async () => (await ws({
+      type: 'chihiros/device_entities', device_id: devices.stirrer.id,
+    })).channels[0].entities.switch).toBe(renamed);
+    await expect.poll(async () => (await request('/api/states')).some((item) => item.entity_id === renamed)).toBe(true);
+    await service('switch', 'turn_on', { entity_id: renamed });
+    await expect(control).toHaveAttribute('aria-checked', 'true');
+    await control.click();
+    await expect.poll(async () => (await state(renamed)).state).toBe('off');
+  } finally {
+    await ws({ type: 'config/entity_registry/update', entity_id: renamed, new_entity_id: id });
+  }
+});
+
 test('stirrer keeps its layout across an entry reload', async ({ page }) => {
   const stirrer = await card(page, 'Test stirrer');
   await stirrer.getByRole('button', { name: 'Settings · Test stirrer' }).click();
@@ -1456,6 +1477,19 @@ test('stirrer Channel 1 draft seeds from saved schedule and uses Monday-MSB bitm
   await expect(stirrer.getByRole('button', { name: 'Sunday', exact: true })).toHaveAttribute('aria-pressed', 'false');
   await stirrer.getByRole('button', { name: 'Save timer schedule' }).click();
   await expect.poll(async () => (await state(ch1)).attributes.saved_stir_schedule?.frequency).toBe(64);
+});
+
+test('stirrer keeps the selected channel after saving its timer', async ({ page }) => {
+  const stirrer = await card(page, 'Test stirrer');
+  const ch2 = devices.stirrer.layout.channels[1].entities.switch;
+  await stirrer.getByRole('button', { name: 'Settings · Test stirrer' }).click();
+  const channel = stirrer.getByLabel('Channel');
+  await channel.selectOption('2');
+  await stirrer.getByLabel('Start time').first().fill('10:15');
+  await stirrer.getByRole('button', { name: 'Save timer schedule' }).click();
+  await expect.poll(async () => (await state(ch2)).attributes.saved_stir_schedule?.points?.[0]?.start).toBe('10:15');
+  await expect(channel).toHaveValue('2');
+  await expect(stirrer.getByLabel('Start time').first()).toHaveValue('10:15');
 });
 
 test('stirrer pump picker follows entry disable, removal and addition while open', async ({ page }) => {

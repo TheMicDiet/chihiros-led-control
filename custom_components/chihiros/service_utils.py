@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import datetime
+import math
 from typing import Any
 
 import voluptuous as vol
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
@@ -30,6 +33,35 @@ DEVICE_SELECTOR_SCHEMA = {
     vol.Exclusive(ATTR_ENTRY_ID, "device"): vol.All(str, vol.Length(min=1)),
     vol.Exclusive(ATTR_ADDRESS, "device"): vol.All(str, vol.Length(min=1)),
 }
+
+
+def finite_float(value: Any) -> float:
+    """Convert a finite number, rejecting booleans and invalid input."""
+    if isinstance(value, bool):
+        raise vol.Invalid("Expected a finite number")
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError) as ex:
+        raise vol.Invalid("Expected a finite number") from ex
+    if not math.isfinite(result):
+        raise vol.Invalid("Expected a finite number")
+    return result
+
+
+def pump_channel(value: Any) -> int:
+    """Convert a whole one-based channel number without truncation."""
+    number = finite_float(value)
+    if not number.is_integer():
+        raise vol.Invalid("Channel must be a whole number")
+    return int(number)
+
+
+def config_entry_for_address(hass: HomeAssistant, address: str) -> ConfigEntry | None:
+    """Find a Chihiros config entry by its Bluetooth address."""
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if str(entry.data.get(CONF_ADDRESS, "")).upper() == address.upper():
+            return entry
+    return None
 
 
 def _resolve_by_address(entries: dict[str, ChihirosData], address: str) -> ChihirosData:
@@ -71,6 +103,8 @@ def _resolve_sole_device(entries: dict[str, ChihirosData]) -> ChihirosData:
     """Return the only configured device, or raise when the target is ambiguous."""
     if len(entries) == 1:
         return next(iter(entries.values()))
+    if not entries:
+        raise HomeAssistantError("No Chihiros devices are configured")
     raise HomeAssistantError("Multiple Chihiros devices are configured; provide a device, entry_id, or address")
 
 
@@ -119,7 +153,9 @@ def frequency_from_service_data(data: dict[str, Any], *, default: int = 127) -> 
     bitmask for advanced callers. Neither given means every day.
     """
     weekdays = data.get(ATTR_WEEKDAYS)
-    if weekdays:
+    if weekdays is not None:
+        if not weekdays:
+            raise vol.Invalid("At least one weekday is required")
         return encode_selected_weekdays([WeekdaySelect(day) for day in weekdays])
     frequency = data.get(ATTR_FREQUENCY)
     if frequency is None:

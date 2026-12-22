@@ -86,7 +86,7 @@ async def send_operation(transport: ScriptedTransport, *, calibration: bool, raw
         return
     pump = ChihirosDosingPump(identity, transport=transport)
     if calibration:
-        await pump.calibrate_channel(0, seconds=10)
+        await pump.calibrate_channel(0, seconds=5)
     else:
         await pump.dose_ml(0, 1.0)
 

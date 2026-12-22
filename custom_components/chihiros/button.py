@@ -12,14 +12,12 @@ from .co2_linked_entities import co2_linked_entities
 from .const import DOMAIN
 from .container import container_entities
 from .dosing_services import async_trigger_dose_ml
-from .entity import chihiros_device_info, chihiros_unique_id
-from .heater import ChihirosHeaterResetWorkTimeButton, heater_client
+from .entity import ChihirosCoordinatorEntity, chihiros_device_info, chihiros_unique_id
+from .heater import ChihirosHeaterResetWorkTimeButton
 from .heater_schedule import heater_schedule_entities
 from .led_controls import light_control_entities
 from .led_curve import light_curve_entities
-from .models import ChihirosData, DosingChihirosData
-from .runtime import DosingChihirosClient, is_device_kind
-from .vendor.chihiros_led_control.models import DeviceKind
+from .models import ChihirosData, DosingChihirosData, HeaterChihirosData
 
 
 async def async_setup_entry(
@@ -32,18 +30,12 @@ async def async_setup_entry(
     entities: list[ButtonEntity] = []
     if isinstance(chihiros_data, DosingChihirosData):
         entities.extend(
-            ChihirosDosingButton(chihiros_data.device, chihiros_data, pump_idx)
-            for pump_idx in range(chihiros_data.dosing_totals.pump_count)
+            ChihirosDosingButton(chihiros_data, pump_idx) for pump_idx in range(chihiros_data.dosing_totals.pump_count)
         )
         entities.append(ChihirosCalibrationButton(chihiros_data))
         entities.extend(container_entities(chihiros_data, "button"))
-    if is_device_kind(chihiros_data.device, DeviceKind.HEATER):
-        entities.append(
-            ChihirosHeaterResetWorkTimeButton(
-                chihiros_data.coordinator,
-                heater_client(chihiros_data.device),
-            )
-        )
+    if isinstance(chihiros_data, HeaterChihirosData):
+        entities.append(ChihirosHeaterResetWorkTimeButton(chihiros_data))
     entities.extend(heater_schedule_entities(chihiros_data, "button"))
     entities.extend(light_control_entities(chihiros_data, "button"))
     entities.extend(light_curve_entities(chihiros_data, "button"))
@@ -52,22 +44,18 @@ async def async_setup_entry(
         async_add_entities(entities)
 
 
-class ChihirosDosingButton(ButtonEntity):
+class ChihirosDosingButton(ChihirosCoordinatorEntity, ButtonEntity):
     """Button entity for a one-shot manual dose."""
 
-    _attr_should_poll = False
-    _attr_has_entity_name = True
     _attr_translation_key = "pump_dose"
 
-    def __init__(self, device: DosingChihirosClient, chihiros_data: DosingChihirosData, pump_idx: int) -> None:
+    def __init__(self, chihiros_data: DosingChihirosData, pump_idx: int) -> None:
         """Initialize the dosing button."""
-        self._device = device
+        pump_number = pump_idx + 1
+        super().__init__(chihiros_data, f"dosing_pump_{pump_number}_dose")
         self._chihiros_data = chihiros_data
         self._pump_idx = pump_idx
-        pump_number = pump_idx + 1
         self._attr_translation_placeholders = {"pump": str(pump_number)}
-        self._attr_unique_id = chihiros_unique_id(device.address, f"dosing_pump_{pump_number}_dose")
-        self._attr_device_info = chihiros_device_info(device, device.address)
 
     async def async_press(self) -> None:
         """Trigger a manual dose using this pump's configured volume."""

@@ -1,5 +1,6 @@
 """Module helping for weeday encoding."""
 
+from collections.abc import Iterable
 from enum import Enum
 
 
@@ -27,8 +28,9 @@ _WEEKDAY_BITS: dict[WeekdaySelect, int] = {
 }
 
 
-def encode_selected_weekdays(selection: list[WeekdaySelect]) -> int:
+def encode_selected_weekdays(selection: Iterable[WeekdaySelect]) -> int:
     """Encode weekday names in Monday-first wire order."""
-    if WeekdaySelect.everyday in selection:
+    selected = set(selection)
+    if WeekdaySelect.everyday in selected:
         return 127
-    return sum(bit for day, bit in _WEEKDAY_BITS.items() if day in selection)
+    return sum(bit for day, bit in _WEEKDAY_BITS.items() if day in selected)

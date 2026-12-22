@@ -20,15 +20,19 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from bleak_retry_connector import BLEAK_RETRY_EXCEPTIONS
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 
 from .const import CONF_CO2_DELAY_MINUTES, CONF_CO2_MASTER_ADDRESS, DOMAIN
 from .models import Co2ChihirosData, LedChihirosData
+from .vendor.chihiros_led_control.exceptions import CharacteristicMissingError
 from .vendor.chihiros_led_control.weekday_encoding import WeekdaySelect, encode_selected_weekdays
 
 _LOGGER = logging.getLogger(__name__)
+_LINK_ERRORS = (*BLEAK_RETRY_EXCEPTIONS, CharacteristicMissingError, ValueError, HomeAssistantError)
 
 
 @dataclass(frozen=True)
@@ -143,6 +147,62 @@ def linked_co2_entries(hass: HomeAssistant, light_address: str) -> list[tuple[Co
         if isinstance(data, Co2ChihirosData) and data.device.supports_linked_co2:
             results.append((entry, data))
     return results
+
+
+@callback
+def async_notify_light_entries_changed(hass: HomeAssistant) -> None:
+    """Refresh linked controller choices after a light loads, unloads, or changes title."""
+    for data in hass.data.get(DOMAIN, {}).values():
+        if isinstance(data, Co2ChihirosData) and data.device.supports_linked_co2:
+            data.coordinator.async_update_listeners()
+
+
+async def async_set_co2_master(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    data: Co2ChihirosData,
+    master: LedChihirosData | None,
+    *,
+    delay: int,
+    sync_now: bool = True,
+) -> None:
+    """Update the link, then cancel old scenes or synchronize the new master."""
+    new_data = dict(entry.data)
+    if master is None:
+        new_data.pop(CONF_CO2_MASTER_ADDRESS, None)
+        new_data[CONF_CO2_DELAY_MINUTES] = 0
+    else:
+        new_data[CONF_CO2_MASTER_ADDRESS] = master.device.address
+        new_data[CONF_CO2_DELAY_MINUTES] = delay
+    hass.config_entries.async_update_entry(entry, data=new_data)
+    try:
+        if master is None:
+            await async_cancel_synced_scenes(data)
+        elif sync_now:
+            await async_sync_co2_from_light(entry, data, master, force=True)
+    except _LINK_ERRORS as ex:
+        message = (
+            "Unlinked master, but failed to cancel old CO2 scenes"
+            if master is None
+            else "Linked master, but syncing CO2 scenes failed"
+        )
+        raise HomeAssistantError(f"{message}: {ex}") from ex
+    finally:
+        data.coordinator.async_update_listeners()
+
+
+async def async_sync_co2_from_master(hass: HomeAssistant, entry: ConfigEntry, data: Co2ChihirosData) -> None:
+    """Synchronize from the configured, loaded light."""
+    address = str(entry.data.get(CONF_CO2_MASTER_ADDRESS, ""))
+    if not address:
+        raise HomeAssistantError(f"{data.device.name} is not linked to a master light")
+    light = find_light_data_by_address(hass, address)
+    if light is None:
+        raise HomeAssistantError(f"Linked master light {address} is not loaded")
+    try:
+        await async_sync_co2_from_light(entry, data, light, force=True)
+    except _LINK_ERRORS as ex:
+        raise HomeAssistantError(f"Could not sync CO2 scenes from master light: {ex}") from ex
 
 
 def _scene_keys(scenes: Sequence[Co2LinkedScene]) -> set[str]:

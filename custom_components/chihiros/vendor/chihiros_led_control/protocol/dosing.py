@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import IntEnum
 
 from .frame import calculate_checksum, create_command_encoding
 from .notifications import DosingDailyNotification, DosingModesNotification, DosingTotalsNotification
 
-AUTO_SETTING_PARAMETER_COUNT = 14
-AUTO_SETTING_METADATA_PARAMETER_COUNT = 6
 DOSE_VOLUME_BUCKET_TENTHS_ML = 256
 DOSE_VOLUME_MAX_ML = 6553.5
 MANUAL_DOSE_VOLUME_MIN_ML = 0.2
@@ -128,8 +126,16 @@ def _free_mode_record(point: DosingWorkPoint) -> list[int]:
     return [point.start_hour, point.start_minute, end_hour, end_minute, point.number]
 
 
+MessageIdSource = tuple[int, int] | Callable[[], tuple[int, int]]
+
+
+def _frame_msg_id(msg_id: MessageIdSource) -> tuple[int, int]:
+    """Resolve a fixed id, or draw the next distinct id for one frame of a multi-frame command."""
+    return msg_id() if callable(msg_id) else msg_id
+
+
 def _flush_batched_frames(
-    msg_id: tuple[int, int],
+    msg_id: MessageIdSource,
     cmd_mode: int,
     header: list[int],
     records: Sequence[Sequence[int]],
@@ -147,10 +153,10 @@ def _flush_batched_frames(
     for record in records:
         accumulator.extend(record)
         if len(accumulator) > DOSING_SCHEDULE_MAX_PAYLOAD:
-            frames.append(create_command_encoding(165, cmd_mode, msg_id, accumulator))
+            frames.append(create_command_encoding(165, cmd_mode, _frame_msg_id(msg_id), accumulator))
             accumulator = list(header)
     if accumulator != header:
-        frames.append(create_command_encoding(165, cmd_mode, msg_id, accumulator))
+        frames.append(create_command_encoding(165, cmd_mode, _frame_msg_id(msg_id), accumulator))
     return frames
 
 
@@ -188,7 +194,7 @@ DOSING_SCHEDULE_MAX_POINTS = 48
 
 
 def create_dosing_schedule_command(
-    msg_id: tuple[int, int],
+    msg_id: MessageIdSource,
     channel: int,
     mode: DosingMode,
     points: Sequence[DosingWorkPoint],
@@ -198,7 +204,8 @@ def create_dosing_schedule_command(
     Single and auto modes emit one ``(0xA5, 21)`` frame per point; timer mode
     batches ``[channel, 3] + [hour, minute, vol_hi, vol_lo] * N`` and free
     mode batches ``[channel] + [sh, sm, eh, em, number] * N`` into ``(0xA5,
-    21)`` / ``(0xA5, 23)`` frames capped at 50 payload bytes.
+    21)`` / ``(0xA5, 23)`` frames capped at 50 payload bytes. ``msg_id`` may be a
+    callable (e.g. ``get_next_msg_id``) so every frame gets its own message id.
     """
     _validate_dosing_channel(channel)
     if not points:
@@ -207,7 +214,7 @@ def create_dosing_schedule_command(
         raise ValueError(f"At most {DOSING_SCHEDULE_MAX_POINTS} work points are supported per channel")
     if mode in (DosingMode.SINGLE, DosingMode.AUTO):
         return [
-            create_command_encoding(165, 21, msg_id, [channel, int(mode), *_single_volume_record(point)])
+            create_command_encoding(165, 21, _frame_msg_id(msg_id), [channel, int(mode), *_single_volume_record(point)])
             for point in points
         ]
     if mode is DosingMode.TIMER:
@@ -367,14 +374,12 @@ def parse_dydose_info(data: bytes | bytearray) -> DosingModesNotification | None
 
 def parse_notification(data: bytes | bytearray):
     """Parse dosing-pump counter notifications, or return ``None``."""
-    if len(data) < 8 or data[0] != 0x5B:
+    if len(data) < 8 or data[0] != 0x5B or data[5] not in (0x1E, 0x22):
         return None
     values = _parse_channel_values(data)
     if data[5] == 0x1E:
         return DosingTotalsNotification(values, bytes(data))
-    if data[5] == 0x22:
-        return DosingDailyNotification(values, bytes(data))
-    return None
+    return DosingDailyNotification(values, bytes(data))
 
 
 def is_dydose_daily_frame(data: bytes | bytearray) -> bool:
@@ -416,5 +421,9 @@ __all__ = [
     "create_dose_auth_1_command",
     "create_dose_auth_2_command",
     "create_manual_dose_command",
+    "create_dydose_info_query",
+    "is_dydose_daily_frame",
+    "parse_dydose_info",
     "parse_notification",
+    "validate_dydose_schedule",
 ]

@@ -79,6 +79,10 @@ class ChihirosCard extends LitElement implements View {
   private loading?: Promise<DeviceLayout>;
   private refreshTimer?: number;
   private entrySubscription?: Promise<() => void>;
+  private registrySubscription?: Promise<() => void>;
+  private registryReady = false;
+  private readonly deviceEntities = new Set<string>();
+  private readonly registryRequests = new Map<string, object>();
   private tracked: readonly string[] = [];
   private settings = false;
   private settingsTrigger = "device";
@@ -105,16 +109,20 @@ class ChihirosCard extends LitElement implements View {
   curveMinute = 480;
   curveTimeDraft?: string;
   curveTab?: boolean;
+  readonly curvePreview = new Map<number, number>();
+  stirScheduleChannel?: number;
   stirScheduleDraft?: StirScheduleDraft;
   fanScheduleDraft?: readonly FanPeriodDraft[];
   private confirmState?: { message: string; confirmLabel?: string; destructive?: boolean; resolve: (ok: boolean) => void };
   private readonly selectEdits = new Map<string, SelectEdit>();
+  private readonly actionTimers = new Set<number>();
   private serviceQueue = Promise.resolve(true);
 
   connectedCallback(): void {
     super.connectedCallback();
     this.startClock();
     this.subscribeEntries();
+    this.subscribeRegistry();
   }
 
   disconnectedCallback(): void {
@@ -126,13 +134,29 @@ class ChihirosCard extends LitElement implements View {
     this.resolveConfirm(false);
     window.clearTimeout(this.refreshTimer);
     window.clearTimeout(this.lightEdit?.ackTimer);
+    this.clearTransientTimers();
     const subscription = this.entrySubscription;
     this.entrySubscription = undefined;
     if (subscription) void subscription.then((unsubscribe) => unsubscribe(), () => {});
+    const registry = this.registrySubscription;
+    this.registrySubscription = undefined;
+    this.registryReady = false;
+    this.registryRequests.clear();
+    if (registry) void registry.then((unsubscribe) => unsubscribe(), () => {});
+  }
+
+  private clearTransientTimers(): void {
+    for (const edit of this.selectEdits.values()) window.clearTimeout(edit.ackTimer);
+    this.selectEdits.clear();
+    for (const timer of this.actionTimers) window.clearTimeout(timer);
+    this.actionTimers.clear();
   }
 
   setConfig(config: CardConfig): void {
-    if (this.config?.device !== config.device) {
+    this.clearTransientTimers();
+    const deviceChanged = this.config?.device !== config.device;
+    if (deviceChanged) {
+      this.registryRequests.clear();
       this.flushStep();
       this.deviceLayout = undefined;
       this.loading = undefined;
@@ -145,6 +169,8 @@ class ChihirosCard extends LitElement implements View {
       this.curveMinute = 480;
       this.curveTimeDraft = undefined;
       this.curveTab = undefined;
+      this.curvePreview.clear();
+      this.stirScheduleChannel = undefined;
       this.stirScheduleDraft = undefined;
       this.fanScheduleDraft = undefined;
       this.resolveConfirm(false);
@@ -160,12 +186,11 @@ class ChihirosCard extends LitElement implements View {
       window.clearTimeout(this.lightEdit?.ackTimer);
       this.lightEdit = undefined;
       this.co2 = undefined;
-      for (const edit of this.selectEdits.values()) window.clearTimeout(edit.ackTimer);
-      this.selectEdits.clear();
       window.clearTimeout(this.clock);
       this.clock = undefined;
     }
     this.config = config;
+    if (deviceChanged) this.indexDeviceEntities();
     this.loadLayout();
     this.requestUpdate();
   }
@@ -178,6 +203,8 @@ class ChihirosCard extends LitElement implements View {
     const previous = this.home;
     this.home = home;
     this.subscribeEntries();
+    this.subscribeRegistry();
+    if (previous?.connected === false && home.connected) this.indexDeviceEntities();
     const zoneChanged = previous?.config?.time_zone !== home.config?.time_zone;
     const language = home.locale?.language || home.language;
     const languageChanged = language !== (previous?.locale?.language || previous?.language);
@@ -205,14 +232,13 @@ class ChihirosCard extends LitElement implements View {
     if (previous && device && (
       previous.connected === false && home.connected ||
       previous.devices?.[device] !== home.devices?.[device] ||
-      previous.entities !== home.entities && this.registryChanged(previous, home, device) ||
+      !this.registryReady && previous.entities !== home.entities && this.registryChanged(previous, home, device) ||
       firmware && previous.states[firmware]?.state !== home.states[firmware]?.state ||
       this.deviceLayout?.kind === "stirrer" && this.deviceLayout.channels.some(({ entities }) =>
         entities.pre_run && !!previous.states[entities.pre_run] !== !!home.states[entities.pre_run])
     )) {
       // HA publishes multiple registry events when adding a period or reloading a device.
-      window.clearTimeout(this.refreshTimer);
-      this.refreshTimer = window.setTimeout(() => this.loadLayout(true), 250);
+      this.scheduleLayoutRefresh();
     }
     this.loadLayout();
     const formatChanged = languageChanged || previous?.locale?.number_format !== home.locale?.number_format;
@@ -276,16 +302,83 @@ class ChihirosCard extends LitElement implements View {
     return false;
   }
 
+  private indexDeviceEntities(): void {
+    this.deviceEntities.clear();
+    const device = this.config?.device;
+    if (!device || !this.home?.entities) return;
+    for (const [id, entity] of Object.entries(this.home.entities)) {
+      if (entity.device_id === device) this.deviceEntities.add(id);
+    }
+  }
+
+  private subscribeRegistry(): void {
+    if (!this.isConnected || !this.home || this.registrySubscription) return;
+    const connection = this.home.connection;
+    const subscription = connection.subscribeMessage<{
+      data: { action: "create" | "update" | "remove"; entity_id: string; old_entity_id?: string;
+        changes?: { device_id?: string | null } };
+    }>((event) => {
+      if (this.registrySubscription !== subscription) return;
+      const { action, entity_id: id, old_entity_id: old, changes } = event.data;
+      const device = this.config?.device;
+      if (!device) return;
+      const token = {};
+      this.registryRequests.set(id, token);
+      if (old) this.registryRequests.delete(old);
+      const belonged = this.deviceEntities.has(id) || !!old && this.deviceEntities.has(old)
+        || changes?.device_id === device || this.tracked.includes(id) || !!old && this.tracked.includes(old);
+      if (old) this.deviceEntities.delete(old);
+      if (action === "remove") {
+        this.registryRequests.delete(id);
+        this.deviceEntities.delete(id);
+        if (belonged) this.scheduleLayoutRefresh();
+        return;
+      }
+      const home = this.home;
+      if (!home) return;
+      void home.callWS<{ device_id?: string | null }>({ type: "config/entity_registry/get", entity_id: id })
+        .then((entity) => {
+          if (this.registrySubscription !== subscription || this.config?.device !== device
+              || this.registryRequests.get(id) !== token) return;
+          this.registryRequests.delete(id);
+          if (entity.device_id === device) this.deviceEntities.add(id);
+          else this.deviceEntities.delete(id);
+          if (belonged || entity.device_id === device) this.scheduleLayoutRefresh();
+        }, () => {
+          if (belonged && this.registrySubscription === subscription && this.config?.device === device
+              && this.registryRequests.get(id) === token) {
+            this.registryRequests.delete(id);
+            this.scheduleLayoutRefresh();
+          } else if (this.registryRequests.get(id) === token) {
+            this.registryRequests.delete(id);
+          }
+        });
+    }, { type: "subscribe_events", event_type: "entity_registry_updated" });
+    this.registrySubscription = subscription;
+    void subscription.then(() => {
+      if (this.registrySubscription === subscription) {
+        this.registryReady = true;
+        this.indexDeviceEntities();
+      }
+    }, () => {
+      if (this.registrySubscription === subscription) this.registrySubscription = undefined;
+    });
+  }
+
+  private scheduleLayoutRefresh(): void {
+    window.clearTimeout(this.refreshTimer);
+    this.refreshTimer = window.setTimeout(() => this.loadLayout(true), 250);
+  }
+
   private subscribeEntries(): void {
     if (!this.isConnected || !this.home || this.entrySubscription) return;
     const subscription = this.home.connection.subscribeMessage<readonly {
       type: string | null;
       entry: { domain: string };
     }[]>((events) => {
-      if ((this.deviceLayout?.kind === "stirrer" || this.deviceLayout == null) &&
+      if ((this.deviceLayout?.kind === "stirrer" || this.deviceLayout?.kind === "co2" || this.deviceLayout == null) &&
           events.some(({ entry }) => entry.domain === "chihiros")) {
-        window.clearTimeout(this.refreshTimer);
-        this.refreshTimer = window.setTimeout(() => this.loadLayout(true), 250);
+        this.scheduleLayoutRefresh();
       }
     }, { type: "config_entries/subscribe" });
     this.entrySubscription = subscription;
@@ -432,7 +525,7 @@ class ChihirosCard extends LitElement implements View {
     this.settingsTrigger = trigger;
     this.pumpChannel = channel ?? null;
     if (trigger === "schedule") this.curveTab = undefined;
-    if (this.deviceLayout?.kind === "stirrer") this.loadLayout(true);
+    if (this.deviceLayout?.kind === "stirrer" || this.deviceLayout?.kind === "co2") this.loadLayout(true);
     this.requestUpdate();
     void this.updateComplete.then(() => {
       if (this.settings) this.renderRoot.querySelector<HTMLButtonElement>("[data-settings-back]")?.focus();
@@ -687,12 +780,16 @@ class ChihirosCard extends LitElement implements View {
     }
     if (!status.message) this.actions.delete(statusKey);
     this.requestUpdate();
-    if (ok && status.message) window.setTimeout(() => {
-      if (this.actions.get(statusKey) === status) {
-        this.actions.delete(statusKey);
-        this.requestUpdate();
-      }
-    }, 6000);
+    if (ok && status.message && this.isConnected) {
+      const timer = window.setTimeout(() => {
+        this.actionTimers.delete(timer);
+        if (this.actions.get(statusKey) === status) {
+          this.actions.delete(statusKey);
+          this.requestUpdate();
+        }
+      }, 6000);
+      this.actionTimers.add(timer);
+    }
   }
 
   run(id: EntityId, service: string, data: ServiceData = {}, options: ActionOptions = {}): void {
@@ -814,6 +911,7 @@ class ChihirosCard extends LitElement implements View {
     const changed = minute !== this.curveMinute || this.curveTimeDraft !== undefined;
     if (!changed) return;
     this.curveMinute = minute;
+    this.curvePreview.clear();
     this.curveTimeDraft = undefined;
     this.requestUpdate();
   }
@@ -830,6 +928,7 @@ class ChihirosCard extends LitElement implements View {
   }
 
   setStirScheduleDraft(draft?: StirScheduleDraft): void {
+    if (draft) this.stirScheduleChannel = draft.channel;
     this.stirScheduleDraft = draft;
     this.requestUpdate();
   }

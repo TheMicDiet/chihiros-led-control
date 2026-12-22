@@ -13,11 +13,9 @@ from __future__ import annotations
 import logging
 from typing import Any, cast
 
-from homeassistant.components.bluetooth.passive_update_coordinator import (
-    PassiveBluetoothCoordinatorEntity,
-)
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.components.switch import SwitchEntity
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -25,8 +23,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import CONF_MASTER_ADDRESS, DOMAIN
-from .coordinator import ChihirosDataUpdateCoordinator
-from .entity import chihiros_device_info, chihiros_unique_id
+from .entity import ChihirosCoordinatorEntity, chihiros_unique_id
 from .models import StirrerChannelState, StirrerChihirosData
 from .runtime import StirrerChihirosClient
 from .vendor.chihiros_led_control.models import DeviceKind
@@ -37,8 +34,23 @@ _LOGGER = logging.getLogger(__name__)
 # The stirrer model exposes up to 8 channels (DOSING_CONTROL.md §2/§6.1,
 # field_f3 default 8). The config flow lets owners configure a smaller count.
 STIRRER_CHANNEL_MAX = 8
-# Backwards-compatible alias: the default/full channel count.
-STIRRER_CHANNEL_COUNT = STIRRER_CHANNEL_MAX
+CONF_STIRRER_CHANNEL_COUNT = "stirrer_channel_count"
+STIRRER_CHANNEL_COUNT_OPTIONS = (2, 4, 8)
+
+
+def normalize_stirrer_channel_count(value: object) -> int:
+    """Return a supported stirrer channel count, defaulting to all channels."""
+    try:
+        count = int(value)
+    except (TypeError, ValueError):
+        return STIRRER_CHANNEL_MAX
+    return count if count in STIRRER_CHANNEL_COUNT_OPTIONS else STIRRER_CHANNEL_MAX
+
+
+def entry_stirrer_channel_count(entry: ConfigEntry) -> int:
+    """Return the configured stirrer channel count."""
+    value = entry.options.get(CONF_STIRRER_CHANNEL_COUNT, entry.data.get(CONF_STIRRER_CHANNEL_COUNT))
+    return normalize_stirrer_channel_count(value)
 
 
 def is_stirrer_capable(device: object) -> bool:
@@ -86,7 +98,7 @@ def _channel_states(chihiros_data: StirrerChihirosData) -> list[StirrerChannelSt
 
 
 class ChihirosStirSwitch(
-    PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator],
+    ChihirosCoordinatorEntity,
     SwitchEntity,
     RestoreEntity,
 ):
@@ -99,29 +111,17 @@ class ChihirosStirSwitch(
     bluetooth reachability so automations can react to the device going away.
     """
 
-    _attr_has_entity_name = True
     _attr_translation_key = "stir_channel"
-    _attr_should_poll = False
 
     def __init__(self, device: StirrerChihirosClient, chihiros_data: StirrerChihirosData, channel: int) -> None:
         """Initialize the stir switch for one channel."""
-        super().__init__(chihiros_data.coordinator)
+        super().__init__(chihiros_data, f"stir_channel_{channel + 1}")
         self._device = device
         self._chihiros_data = chihiros_data
-        self._coordinator = chihiros_data.coordinator
         self._state = _channel_states(chihiros_data)[channel]
         self._channel = channel
         channel_number = channel + 1
         self._attr_translation_placeholders = {"channel": str(channel_number)}
-        self._attr_unique_id = chihiros_unique_id(device.address, f"stir_channel_{channel_number}")
-        self._attr_device_info = chihiros_device_info(device, device.address)
-
-    @property
-    def available(self) -> bool:
-        """Return whether the device is reachable (or faked)."""
-        if self._coordinator.always_available:
-            return True
-        return super().available
 
     async def async_added_to_hass(self) -> None:
         """Restore the last known optimistic state without re-sending it."""
@@ -140,7 +140,7 @@ class ChihirosStirSwitch(
         registry_entry = self.registry_entry
         entry = self.hass.config_entries.async_get_entry(registry_entry.config_entry_id) if registry_entry else None
         master = entry.data.get(CONF_MASTER_ADDRESS) if entry else None
-        record = self._chihiros_data.dosing_programming.channels.get(self._channel)
+        record = self._chihiros_data.dosing_programming.channel_record(self._channel)
         if not record or master:
             return {"stirrer_master": master, "saved_stir_schedule": None}
         raw_points = record.get("points") or []
@@ -182,7 +182,7 @@ class ChihirosStirSwitch(
 
 
 class ChihirosStirNumberBase(
-    PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator],
+    ChihirosCoordinatorEntity,
     NumberEntity,
     RestoreEntity,
 ):
@@ -193,8 +193,6 @@ class ChihirosStirNumberBase(
     and restored across restarts without re-sending (§6.5).
     """
 
-    _attr_has_entity_name = True
-    _attr_should_poll = False
     _attr_mode = NumberMode.BOX
     _attr_native_min_value = 0
     _attr_native_step = 1
@@ -204,17 +202,12 @@ class ChihirosStirNumberBase(
 
     def __init__(self, device: StirrerChihirosClient, chihiros_data: StirrerChihirosData, channel: int) -> None:
         """Initialize the number for one stir channel."""
-        super().__init__(chihiros_data.coordinator)
+        super().__init__(chihiros_data, f"stir_channel_{channel + 1}_{self._unique_id_suffix}")
         self._device = device
-        self._coordinator = chihiros_data.coordinator
         self._state = _channel_states(chihiros_data)[channel]
         self._channel = channel
         channel_number = channel + 1
         self._attr_translation_placeholders = {"channel": str(channel_number)}
-        self._attr_unique_id = chihiros_unique_id(
-            device.address, f"stir_channel_{channel_number}_{self._unique_id_suffix}"
-        )
-        self._attr_device_info = chihiros_device_info(device, device.address)
 
     def _read_state(self) -> int:
         """Return this number's value from the shared channel state."""
@@ -234,17 +227,10 @@ class ChihirosStirNumberBase(
         if last_state := await self.async_get_last_state():
             try:
                 value = int(float(last_state.state))
-            except ValueError:
+            except (ValueError, OverflowError):
                 return
             if self.native_min_value <= value <= self.native_max_value:
                 self._write_state(value)
-
-    @property
-    def available(self) -> bool:
-        """Return whether the device is reachable (or faked)."""
-        if self._coordinator.always_available:
-            return True
-        return super().available
 
     @property
     def native_value(self) -> float | None:

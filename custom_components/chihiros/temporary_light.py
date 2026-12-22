@@ -74,10 +74,24 @@ class TemporaryLight:
         target = snapshot.get("target")
         if deadline is None or deadline.tzinfo is None or not isinstance(target, dict):
             return
+        if not self._valid_target_shape(target):
+            return
         self._deadline = deadline
         self._target = target
         self._brightness = snapshot.get("brightness")
         self._error = snapshot.get("error")
+
+    @staticmethod
+    def _valid_target_shape(target: dict[str, Any]) -> bool:
+        if target.get("mode") == MODE_MANUAL:
+            return isinstance(target.get("levels"), dict)
+        if target.get("mode") != MODE_AUTO:
+            return False
+        try:
+            LedControllerMode(target.get("controller_mode"))
+        except (TypeError, ValueError):
+            return False
+        return True
 
     def dump(self) -> dict[str, Any]:
         """Return the JSON-serializable session snapshot."""
@@ -174,15 +188,11 @@ class TemporaryLight:
     async def _restore(self, data: LedChihirosData) -> None:
         target = cast(dict[str, Any], self._target)
         try:
-            if target.get("mode") == MODE_AUTO:
-                mode = LedControllerMode(target["controller_mode"])
-                await data.device.enable_auto_mode(dt_util.now(), controller_mode=mode)
-                commanded_mode = MODE_AUTO
-            elif target.get("mode") == MODE_MANUAL and self._valid_levels(data, target.get("levels")):
-                await data.device.set_brightness(target["levels"])
-                commanded_mode = MODE_MANUAL
-            else:
-                raise ValueError("Invalid temporary light restore target")
+            commanded_mode = await self._write_target(data, target)
+        except ValueError as ex:
+            self.cancel()
+            self._changed(data)
+            raise HomeAssistantError(f"Invalid temporary light restore target for {data.device.name}") from ex
         except asyncio.CancelledError as ex:
             self._brightness = None
             self._deadline = dt_util.utcnow() + timedelta(seconds=_RETRY_SECONDS)
@@ -195,10 +205,20 @@ class TemporaryLight:
             self._arm(data)
             self._failed(data, "restore temporary light", ex)
             raise HomeAssistantError(f"Failed to restore light for {data.device.name}") from ex
-        data.coordinator.async_record_mode(commanded_mode)
         self.cancel()
+        data.coordinator.async_record_mode(commanded_mode)
         data.light_schedule.acclimation.resume(data)
         self._changed(data)
+
+    async def _write_target(self, data: LedChihirosData, target: dict[str, Any]) -> str:
+        if target.get("mode") == MODE_AUTO:
+            mode = LedControllerMode(target["controller_mode"])
+            await data.device.enable_auto_mode(dt_util.now(), controller_mode=mode)
+            return MODE_AUTO
+        if target.get("mode") == MODE_MANUAL and self._valid_levels(data, target.get("levels")):
+            await data.device.set_brightness(target["levels"])
+            return MODE_MANUAL
+        raise ValueError("Invalid temporary light restore target")
 
     def _arm(self, data: LedChihirosData) -> None:
         self._cancel()

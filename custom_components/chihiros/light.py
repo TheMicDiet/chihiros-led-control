@@ -6,9 +6,6 @@ import logging
 import math
 from typing import Any, cast
 
-from homeassistant.components.bluetooth.passive_update_coordinator import (
-    PassiveBluetoothCoordinatorEntity,
-)
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_RGB_COLOR,
@@ -24,8 +21,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import DOMAIN
-from .coordinator import MODE_MANUAL, ChihirosDataUpdateCoordinator
-from .entity import chihiros_device_info, chihiros_unique_id
+from .coordinator import MODE_MANUAL
+from .entity import ChihirosCoordinatorEntity
 from .models import ChihirosData, LedChihirosData
 from .runtime import LedChihirosClient
 from .vendor.chihiros_led_control.models import LedSpec
@@ -55,18 +52,16 @@ async def async_setup_entry(
     # channel in one BLE transaction, so per-channel entities are not created for
     # them (per-channel writes collide on the wire). White-only and partial
     # colour models still get one brightness entity per channel.
-    if not has_rgb:
-        for color in channels:
-            _LOGGER.debug("Setup chihiros light entity: %s - %s", device.address, color)
-            async_add_entities([ChihirosLightEntity(chihiros_data, color=color)])
-
-    if has_rgb:
-        _LOGGER.debug("Setup chihiros RGB light entity: %s", device.address)
-        async_add_entities([ChihirosRGBLightEntity(chihiros_data)])
+    entities = (
+        [ChihirosRGBLightEntity(chihiros_data)]
+        if has_rgb
+        else [ChihirosLightEntity(chihiros_data, color=color) for color in channels]
+    )
+    async_add_entities(entities)
 
 
 class ChihirosLightEntity(
-    PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator],
+    ChihirosCoordinatorEntity,
     LightEntity,
     RestoreEntity,
 ):
@@ -84,17 +79,13 @@ class ChihirosLightEntity(
         color: str,
     ) -> None:
         """Initialise the entity."""
-        super().__init__(data.coordinator)
+        super().__init__(data, color)
         self._data = data
         self._device = data.device
-        self._address = data.coordinator.address
         self._color = color
 
         self._attr_translation_key = self._color
-        self._attr_unique_id = chihiros_unique_id(self._address, self._color)
-        self._attr_color = self._color
         self._attr_extra_state_attributes = {"color": self._color}
-        self._attr_device_info = chihiros_device_info(self._device, self._address)
 
     async def async_added_to_hass(self) -> None:
         """Handle entity about to be added to hass event."""
@@ -103,23 +94,6 @@ class ChihirosLightEntity(
         if (last_state := await self.async_get_last_state()) and last_state.state in (STATE_ON, STATE_OFF):
             self._attr_is_on = last_state.state == STATE_ON
             self._attr_brightness = last_state.attributes.get("brightness")
-
-    @property
-    def available(self) -> bool:
-        """Return whether the light is available."""
-        if self.coordinator.always_available:
-            return True
-        return super().available
-
-    @property
-    def brightness(self) -> int | None:
-        """Return the brightness property."""
-        return self._attr_brightness
-
-    @property
-    def color_mode(self) -> str | None:
-        """Return the color mode of the light."""
-        return self._attr_color_mode
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Instruct the light to turn on."""
@@ -138,7 +112,7 @@ class ChihirosLightEntity(
             await self._set_entity_brightness(brightness)
             self._attr_brightness = hass_brightness
         self._attr_is_on = True
-        self.schedule_update_ha_state()
+        self.async_write_ha_state()
         _LOGGER.debug("Turned on: %s", self.name)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
@@ -147,7 +121,7 @@ class ChihirosLightEntity(
         await self._set_entity_brightness(0)
         self._attr_is_on = False
         # Keep _attr_brightness at its last level so toggling back on restores it.
-        self.schedule_update_ha_state()
+        self.async_write_ha_state()
         _LOGGER.debug("Turned off: %s", self.name)
 
     async def _set_entity_brightness(self, brightness: int) -> None:
@@ -162,7 +136,7 @@ class ChihirosLightEntity(
 
 
 class ChihirosRGBLightEntity(
-    PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator],
+    ChihirosCoordinatorEntity,
     LightEntity,
     RestoreEntity,
 ):
@@ -182,18 +156,14 @@ class ChihirosRGBLightEntity(
         data: LedChihirosData,
     ) -> None:
         """Initialise the entity."""
-        super().__init__(data.coordinator)
+        self._has_white = "white" in data.device.colors
+        suffix = "rgbw" if self._has_white else "rgb"
+        super().__init__(data, suffix)
         self._data = data
         self._device = data.device
-        self._address = data.coordinator.address
-        self._has_white = "white" in self._device.colors
-        self._color_mode = ColorMode.RGBW if self._has_white else ColorMode.RGB
-        self._attr_supported_color_modes = {self._color_mode}
-        self._attr_color_mode = self._color_mode
-
-        self._attr_translation_key = "rgbw" if self._has_white else "rgb"
-        self._attr_unique_id = chihiros_unique_id(self._address, "rgbw" if self._has_white else "rgb")
-        self._attr_device_info = chihiros_device_info(self._device, self._address)
+        self._attr_color_mode = ColorMode.RGBW if self._has_white else ColorMode.RGB
+        self._attr_supported_color_modes = {self._attr_color_mode}
+        self._attr_translation_key = suffix
 
         self._attr_rgb_color: tuple[int, ...] = (255, 255, 255)
         if self._has_white:
@@ -212,33 +182,6 @@ class ChihirosRGBLightEntity(
                 self._attr_rgb_color = tuple(rgb)
             if rgbw := last_state.attributes.get("rgbw_color"):
                 self._attr_rgbw_color = tuple(rgbw)
-
-    @property
-    def available(self) -> bool:
-        """Return whether the light is available."""
-        if self.coordinator.always_available:
-            return True
-        return super().available
-
-    @property
-    def brightness(self) -> int | None:
-        """Return the brightness property."""
-        return self._attr_brightness
-
-    @property
-    def rgb_color(self) -> tuple[int, ...] | None:
-        """Return the rgb color."""
-        return self._attr_rgb_color
-
-    @property
-    def rgbw_color(self) -> tuple[int, ...] | None:
-        """Return the rgbw color."""
-        return self._attr_rgbw_color
-
-    @property
-    def color_mode(self) -> str | None:
-        """Return the color mode of the light."""
-        return self._attr_color_mode
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Instruct the light to turn on."""
@@ -266,7 +209,7 @@ class ChihirosRGBLightEntity(
         else:
             self._attr_rgb_color = color
         self._attr_is_on = True
-        self.schedule_update_ha_state()
+        self.async_write_ha_state()
         _LOGGER.debug("Turned on: %s", self.name)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
@@ -281,7 +224,7 @@ class ChihirosRGBLightEntity(
             raise HomeAssistantError(f"Failed to turn off {self.name}") from ex
         self._attr_is_on = False
         # Keep _attr_brightness at its last level so toggling back on restores it.
-        self.schedule_update_ha_state()
+        self.async_write_ha_state()
         _LOGGER.debug("Turned off: %s", self.name)
 
     def _scale_channel(self, channel: str, value: int, master_brightness: int) -> int:

@@ -44,7 +44,7 @@ from .const import (
     UART_RX_CHAR_UUID,
     UART_TX_CHAR_UUID,
 )
-from .transport import BATCH_WRITE_DELAY, BleTransport, PreludeCallback, WriteBoundary
+from .transport import BATCH_WRITE_DELAY, DISCONNECT_DELAY, BleTransport, PreludeCallback, WriteBoundary
 
 NotificationHandler = Callable[[object, bytearray], None]
 DisconnectedCallback = Callable[[object], None]
@@ -264,6 +264,7 @@ class ScriptedTransport(BleTransport):
         realtime: bool = True,
         notification_callback: NotificationHandler | None = None,
         prelude_callback: PreludeCallback | None = None,
+        idle_disconnect_delay: float = DISCONNECT_DELAY,
     ) -> None:
         """Initialize a scripted responder and BLE session factory."""
         self.address = address
@@ -280,6 +281,7 @@ class ScriptedTransport(BleTransport):
             ScriptedBLEDevice(name, address),  # type: ignore[arg-type]
             notification_callback=notification_callback,
             prelude_callback=prelude_callback,
+            idle_disconnect_delay=idle_disconnect_delay,
         )
 
     @property

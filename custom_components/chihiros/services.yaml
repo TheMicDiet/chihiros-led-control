@@ -55,14 +55,14 @@ add_schedule:
         text:
     start:
       name: Start
-      description: Schedule start time.
+      description: Schedule start time (HH:MM or HH:MM:00).
       required: true
       example: "08:00"
       selector:
         time:
     end:
       name: End
-      description: Schedule end time. Midnight (00:00) is encoded as 23:59.
+      description: Schedule end time (HH:MM or HH:MM:00). Midnight is encoded as 23:59.
       required: true
       example: "18:30"
       selector:
@@ -136,12 +136,14 @@ remove_schedule:
         text:
     start:
       name: Start
+      description: Schedule start time (HH:MM or HH:MM:00).
       required: true
       example: "08:00"
       selector:
         time:
     end:
       name: End
+      description: Schedule end time (HH:MM or HH:MM:00).
       required: true
       example: "18:30"
       selector:
@@ -460,7 +462,7 @@ set_stir_schedule:
         object:
     weekdays:
       name: Weekdays
-      description: Days when the schedule applies. Leave empty for every day.
+      description: Days when the schedule applies. Omit for every day or to provide a frequency mask instead.
       default:
         - everyday
       selector:
@@ -475,6 +477,21 @@ set_stir_schedule:
             - friday
             - saturday
             - sunday
+    frequency:
+      name: Frequency mask
+      description: Raw weekday frequency (0–255). Use instead of weekdays.
+      selector:
+        number:
+          min: 0
+          max: 255
+          step: 1
+          mode: box
+    first_setting:
+      name: First setting
+      description: Must be true for standalone stirrer schedules.
+      default: true
+      selector:
+        boolean:
     active:
       name: Active
       description: Whether the channel is active after programming.
@@ -557,7 +574,7 @@ set_dosing_schedule:
       description: >
         Days when the schedule applies. Requires a daily dose volume.
         Without a daily volume, omit this field to leave the repetition unchanged.
-        With a daily volume, omitting the field or selecting no days means every day.
+        With a daily volume, omit both weekdays and frequency to repeat every day.
       selector:
         select:
           multiple: true
@@ -570,6 +587,20 @@ set_dosing_schedule:
             - friday
             - saturday
             - sunday
+    frequency:
+      name: Frequency mask
+      description: Raw weekday frequency (0–255). Requires a daily volume. Use instead of weekdays.
+      selector:
+        number:
+          min: 0
+          max: 255
+          step: 1
+          mode: box
+    first_setting:
+      name: First setting
+      description: Override the first-setting flag without reading the pump counter. Requires a daily volume.
+      selector:
+        boolean:
     active:
       name: Active
       description: Whether the channel is active.
@@ -635,6 +666,11 @@ set_channel_active:
       name: Compensate
       description: Whether interrupt compensation is enabled for the channel.
       default: false
+      selector:
+        boolean:
+    first_setting:
+      name: First setting
+      description: Override the first-setting flag when enabling a legacy DYDOSE channel with daily settings.
       selector:
         boolean:
 

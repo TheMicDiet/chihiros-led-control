@@ -3,6 +3,7 @@ import { html, nothing, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
 import type { EntityId, FanLayout } from '../ha';
 import { icon, minutes, num, type FanPeriodDraft, type View } from '../ui';
+import { daySegments, weekdayGrid, withUnit } from './shared';
 
 const MAX_FAN_PERIODS = 5;
 
@@ -79,14 +80,7 @@ function renderScheduleSection(
             aria-invalid=${speedOk ? 'false' : 'true'}
             @input=${(ev: Event) => updatePeriod(index, { speed: (ev.currentTarget as HTMLInputElement).value })}>
         </label>
-        <div class="weekdays">${t.weekdays.map(([label, name], dayIdx) => {
-          const bit = 0x40 >> dayIdx;
-          const pressed = (period.weekdays & bit) !== 0;
-          const last = period.weekdays === bit;
-          return html`<button type="button" aria-label=${name}
-            aria-pressed=${pressed} aria-disabled=${last}
-            @click=${() => { if (!last) updatePeriod(index, { weekdays: period.weekdays ^ bit }); }}>${label}</button>`;
-        })}</div>
+        ${weekdayGrid(view, period.weekdays, (weekdays) => updatePeriod(index, { weekdays }))}
       </article>`;
     })}
     ${!allValid ? html`<p class="field-error" role="alert">${t.fixFields}</p>` : nothing}
@@ -130,10 +124,7 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
   const lowTemp = num(view.value(p.fan_low_temp));
   const highTemp = num(view.value(p.fan_high_temp));
   const hysteresisBad = lowTemp !== null && highTemp !== null && lowTemp >= highTemp;
-  const withUnit = (label: string, entity: EntityId): string => {
-    const u = view.unit(entity);
-    return u ? `${label} (${u})` : label;
-  };
+  const unitLabel = (label: string, entity: EntityId) => withUnit(view, label, entity);
   if (page === 'schedule') {
     return html`${view.settingsHead(view.heading, t.fanSchedule)}
       ${renderScheduleSection(view, id, p.fan_eco_mode, available)}`;
@@ -142,8 +133,8 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
     return html`${view.settingsHead()}
       <section class="settings-section">
         <div><h3>${t.fan}</h3><p class="hint">${t.fanTempImmediate}</p></div>
-        ${p.fan_alert_temp ? view.field(withUnit(t.fanAlertTemp, p.fan_alert_temp), p.fan_alert_temp, 'number') : nothing}
-        ${p.fan_calibrate_temp ? view.field(withUnit(t.calibration, p.fan_calibrate_temp), p.fan_calibrate_temp, 'number', {
+        ${p.fan_alert_temp ? view.field(unitLabel(t.fanAlertTemp, p.fan_alert_temp), p.fan_alert_temp, 'number') : nothing}
+        ${p.fan_calibrate_temp ? view.field(unitLabel(t.calibration, p.fan_calibrate_temp), p.fan_calibrate_temp, 'number', {
           confirm: (value) => t.fanCalibrationConfirm(`${value}${view.unit(p.fan_calibrate_temp) ? ` ${view.unit(p.fan_calibrate_temp)}` : ''}`),
         }) : nothing}
       </section>`;
@@ -153,24 +144,12 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
     !auto && !timed && percentage != null ? `${view.fmt(percentage, 0)}%` : '',
   ].filter(Boolean);
   const ecoOn = view.value(p.fan_eco_mode) === 'on';
-  const todayBit = 0x40 >> view.weekdayIndex;
-  const yesterdayBit = 0x40 >> ((view.weekdayIndex + 6) % 7);
   const nowMin = view.minuteOfDay;
   const timelineSegments = saved.flatMap((period) => {
-    const mask = period.weekdays || 127;
-    const start = minutes(period.start);
-    const end = minutes(period.end);
-    if (start === end) return [];
-    const title = `${period.start}–${period.end} · ${period.speed}%`;
-    const active = timed && (start < end
-      ? ((mask & todayBit) !== 0 && nowMin >= start && nowMin < end)
-      : (((mask & todayBit) !== 0 && nowMin >= start) || ((mask & yesterdayBit) !== 0 && nowMin < end)));
-    const opacity = active ? 1 : 0.65;
-    if (end > start) return (mask & todayBit) !== 0 ? [{ start, end, title, opacity }] : [];
-    const parts: { start: number; end: number; title: string; opacity: number }[] = [];
-    if ((mask & yesterdayBit) !== 0 && end > 0) parts.push({ start: 0, end, title, opacity });
-    if ((mask & todayBit) !== 0 && start < 1440) parts.push({ start, end: 1440, title, opacity });
-    return parts;
+    const segments = daySegments(minutes(period.start), minutes(period.end), period.weekdays || 127,
+      view.weekdayIndex, `${period.start}–${period.end} · ${period.speed}%`);
+    const active = timed && segments.some((segment) => nowMin >= segment.start && nowMin < segment.end);
+    return segments.map((segment) => ({ ...segment, opacity: active ? 1 : 0.65 }));
   });
   return html`
     ${view.head(bits.join(' · '), available)}
@@ -201,8 +180,8 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
     </chihiros-fan-temperature-history>` : nothing}
     ${auto ? html`<section class="settings-section">
       <div class="grid2">
-        ${p.fan_low_temp ? view.field(withUnit(t.fanStop, p.fan_low_temp), p.fan_low_temp, 'number') : nothing}
-        ${p.fan_high_temp ? view.field(withUnit(t.fanStart, p.fan_high_temp), p.fan_high_temp, 'number') : nothing}
+        ${p.fan_low_temp ? view.field(unitLabel(t.fanStop, p.fan_low_temp), p.fan_low_temp, 'number') : nothing}
+        ${p.fan_high_temp ? view.field(unitLabel(t.fanStart, p.fan_high_temp), p.fan_high_temp, 'number') : nothing}
       </div>
       ${hysteresisBad ? html`<p class="warn" role="alert">${t.fanHysteresisWarn}</p>` : nothing}
     </section>` : nothing}

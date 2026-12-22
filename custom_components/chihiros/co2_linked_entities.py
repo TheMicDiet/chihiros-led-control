@@ -5,9 +5,6 @@ from __future__ import annotations
 from typing import Any
 
 from bleak_retry_connector import BLEAK_RETRY_EXCEPTIONS
-from homeassistant.components.bluetooth.passive_update_coordinator import (
-    PassiveBluetoothCoordinatorEntity,
-)
 from homeassistant.components.button import ButtonEntity
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.components.select import SelectEntity
@@ -17,14 +14,14 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import EntityCategory
 
 from .co2_linking import (
-    async_cancel_synced_scenes,
+    async_set_co2_master,
     async_sync_co2_from_light,
+    async_sync_co2_from_master,
     co2_linked_card_state,
     find_light_data_by_address,
 )
 from .const import CONF_CO2_DELAY_MINUTES, CONF_CO2_MASTER_ADDRESS
-from .coordinator import ChihirosDataUpdateCoordinator
-from .entity import chihiros_device_info, chihiros_unique_id
+from .entity import ChihirosCoordinatorEntity
 from .models import ChihirosData, Co2ChihirosData
 from .vendor.chihiros_led_control.exceptions import CharacteristicMissingError
 
@@ -32,25 +29,16 @@ _UNLINKED_LABEL = "None"
 _CO2_LINKED_ERRORS = (*BLEAK_RETRY_EXCEPTIONS, CharacteristicMissingError, ValueError, HomeAssistantError)
 
 
-class _Co2LinkedConfigEntity(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator]):
+class _Co2LinkedConfigEntity(ChihirosCoordinatorEntity):
     """Shared metadata and entry access for DYNCO2 / DYNSCO2 config entities."""
 
-    _attr_should_poll = False
-    _attr_has_entity_name = True
     _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(self, data: Co2ChihirosData, entry: ConfigEntry, suffix: str) -> None:
-        super().__init__(data.coordinator)
+        super().__init__(data, suffix)
         self._data = data
         self._entry = entry
         self._attr_translation_key = suffix
-        self._attr_unique_id = chihiros_unique_id(data.coordinator.address, suffix)
-        self._attr_device_info = chihiros_device_info(data.device, data.coordinator.address)
-
-    @property
-    def available(self) -> bool:
-        """Return whether the device is reachable (or faked)."""
-        return self.coordinator.always_available or super().available
 
     def _current_entry(self) -> ConfigEntry:
         return self.hass.config_entries.async_get_entry(self._entry.entry_id) or self._entry
@@ -64,12 +52,23 @@ class ChihirosCo2MasterSelect(_Co2LinkedConfigEntity, SelectEntity):
     def __init__(self, data: Co2ChihirosData, entry: ConfigEntry) -> None:
         """Initialize the master-light selector."""
         super().__init__(data, entry, "co2_master_light")
+        self._linked_state: dict[str, Any] | None = None
+
+    def async_write_ha_state(self) -> None:
+        """Compute the shared state once for each entity state write."""
+        self._linked_state = co2_linked_card_state(self.hass, self._current_entry(), self._data)
+        super().async_write_ha_state()
+
+    def _card_state(self) -> dict[str, Any]:
+        if self._linked_state is None:
+            self._linked_state = co2_linked_card_state(self.hass, self._current_entry(), self._data)
+        return self._linked_state
 
     def _master_address(self) -> str:
         return str(self._current_entry().data.get(CONF_CO2_MASTER_ADDRESS) or "")
 
     def _light_choices(self) -> list[tuple[str, str]]:
-        state = co2_linked_card_state(self.hass, self._current_entry(), self._data)
+        state = self._card_state()
         return [(item["address"], item["name"]) for item in state["available_lights"]]
 
     @property
@@ -96,7 +95,7 @@ class ChihirosCo2MasterSelect(_Co2LinkedConfigEntity, SelectEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Expose live linked-CO2 metadata for the dashboard card and automations."""
-        return co2_linked_card_state(self.hass, self._current_entry(), self._data)
+        return self._card_state()
 
     def _resolve_selected_address(self, option: str) -> str | None:
         addr = next((a for a, name in self._light_choices() if name == option), None)
@@ -107,35 +106,20 @@ class ChihirosCo2MasterSelect(_Co2LinkedConfigEntity, SelectEntity):
             return None
         raise HomeAssistantError(f"Light {option!r} is not available")
 
-    async def _async_unlink(self, entry: ConfigEntry) -> None:
-        new_data = dict(entry.data)
-        new_data.pop(CONF_CO2_MASTER_ADDRESS, None)
-        new_data[CONF_CO2_DELAY_MINUTES] = 0
-        self.hass.config_entries.async_update_entry(entry, data=new_data)
-        try:
-            await async_cancel_synced_scenes(self._data)
-        except _CO2_LINKED_ERRORS as ex:
-            raise HomeAssistantError(f"Unlinked master, but failed to cancel old CO2 scenes: {ex}") from ex
-        finally:
-            self.coordinator.async_update_listeners()
-
     async def async_select_option(self, option: str) -> None:
         """Persist the master light choice and sync or cancel scenes."""
         entry = self._current_entry()
         if option == _UNLINKED_LABEL:
-            await self._async_unlink(entry)
+            await async_set_co2_master(self.hass, entry, self._data, None, delay=0)
             return
         if (addr := self._resolve_selected_address(option)) is None:
             return
-        new_data = {**entry.data, CONF_CO2_MASTER_ADDRESS: addr}
-        self.hass.config_entries.async_update_entry(entry, data=new_data)
-        try:
-            if (light := find_light_data_by_address(self.hass, addr)) is not None:
-                await async_sync_co2_from_light(self._current_entry(), self._data, light, force=True)
-        except _CO2_LINKED_ERRORS as ex:
-            raise HomeAssistantError(f"Linked master, but syncing CO2 scenes failed: {ex}") from ex
-        finally:
-            self.coordinator.async_update_listeners()
+        light = find_light_data_by_address(self.hass, addr)
+        if light is None:
+            raise HomeAssistantError(f"Light {option!r} is not available")
+        await async_set_co2_master(
+            self.hass, entry, self._data, light, delay=int(entry.data.get(CONF_CO2_DELAY_MINUTES, 0) or 0)
+        )
 
 
 class ChihirosCo2DelayNumber(_Co2LinkedConfigEntity, NumberEntity):
@@ -184,17 +168,7 @@ class ChihirosCo2SyncButton(_Co2LinkedConfigEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         """Sync scenes from the currently linked master light."""
-        entry = self._current_entry()
-        master_addr = str(entry.data.get(CONF_CO2_MASTER_ADDRESS, ""))
-        if not master_addr:
-            raise HomeAssistantError(f"{self._data.device.name} is not linked to a master light")
-        light = find_light_data_by_address(self.hass, master_addr)
-        if light is None:
-            raise HomeAssistantError(f"Linked master light {master_addr} is not loaded")
-        try:
-            await async_sync_co2_from_light(entry, self._data, light, force=True)
-        except _CO2_LINKED_ERRORS as ex:
-            raise HomeAssistantError(f"Could not sync CO2 scenes from master light: {ex}") from ex
+        await async_sync_co2_from_master(self.hass, self._current_entry(), self._data)
 
 
 def co2_linked_entities(data: ChihirosData, entry: ConfigEntry, platform: str) -> list[Any]:

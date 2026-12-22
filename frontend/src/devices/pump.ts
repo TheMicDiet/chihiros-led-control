@@ -2,7 +2,8 @@ import { html, nothing, svg, type TemplateResult } from 'lit';
 import { repeat } from 'lit/directives/repeat.js';
 import type { EntityId, PumpEntities, PumpLayout, SavedSchedule } from '../ha';
 import { hhmm, icon, minutes, num, type View } from '../ui';
-import { calculate, clock, preview } from './pump-plan';
+import { calculate, preview } from './pump-plan';
+import { clock, withUnit } from './shared';
 
 const COLORS = ['#0d9488', '#7c3aed', '#2563eb', '#db2777', '#ca8a04', '#ea580c', '#0891b2', '#65a30d'];
 // My Chihiros 2.8.59 _ColorSelectWidget.getColors; the zero-based index is sent unchanged.
@@ -143,11 +144,6 @@ function weekdays(view: View, id: EntityId, options: PumpLayout['day_options']):
     ${selected > 0 && (selected & (selected - 1)) === 0 ? html`<p class="hint">${t.atLeastOneDay}</p>` : nothing}
     ${view.feedback(id)}
   </fieldset>`;
-}
-
-function withUnit(view: View, label: string, id: EntityId): string {
-  const unit = view.unit(id);
-  return unit ? `${label} (${unit})` : label;
 }
 
 function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {

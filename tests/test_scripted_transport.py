@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import gc
+import time
 from collections.abc import AsyncIterator
 from datetime import datetime
 
@@ -106,6 +108,107 @@ async def test_no_control_endpoint_closes_session() -> None:
         await _light(ble).query_status()
     assert ble.writes == []
     assert [client.is_connected for client in ble.clients] == [False]
+
+
+class TeardownFailureTransport(ScriptedTransport):
+    """Simulate a peripheral that fails one teardown operation."""
+
+    def __init__(self, operation: str, error: type[Exception]) -> None:
+        """Fail the selected operation once, then allow teardown to proceed normally."""
+        super().__init__(realtime=False)
+        self.operation = operation
+        self.error = error
+
+    async def _wait_at(self, operation: str, mode: int | None = None) -> None:
+        if operation == self.operation:
+            self.operation = ""
+            raise self.error("scripted teardown failure")
+        await super()._wait_at(operation, mode)
+
+
+@pytest.mark.parametrize("operation", ["unsubscribe", "disconnect"])
+@pytest.mark.parametrize("error", [TimeoutError, EOFError])
+async def test_retry_survives_teardown_failure(operation: str, error: type[Exception]) -> None:
+    """A teardown error cannot mask the retryable write failure or block a new session."""
+    ble = TeardownFailureTransport(operation, error)
+    light = _light(ble)
+
+    def fail_once(_frame: bytes) -> list[bytes]:
+        if ble.connections == 1:
+            raise BleakError("write failed")
+        return []
+
+    ble.expect(90, 4, [1], respond=fail_once)
+    try:
+        await light.query_status()
+        assert ble.connections == 2
+        assert ble.is_connected
+    finally:
+        await light.disconnect()
+
+
+@pytest.mark.parametrize("explicit_disconnect", [False, True])
+async def test_idle_disconnect_survives_gc_and_races_explicit_disconnect(explicit_disconnect: bool) -> None:
+    """Idle cleanup finishes across GC and an optional simultaneous explicit disconnect."""
+    ble = ScriptedTransport(realtime=False, idle_disconnect_delay=0.01)
+    light = _light(ble)
+    await light.query_status()
+    hold = ble.pause("disconnect")
+    await hold.wait()
+    gc.collect()
+    explicit = asyncio.create_task(light.disconnect()) if explicit_disconnect else None
+    if explicit is not None:
+        await asyncio.sleep(0)
+        assert not explicit.done()
+    try:
+        hold.release.set()
+        if explicit is not None:
+            await asyncio.wait_for(explicit, 5)
+        await asyncio.wait_for(light.query_status(), 5)
+        assert ble.connections == 2
+        assert [client.is_connected for client in ble.clients] == [False, True]
+    finally:
+        hold.release.set()
+        await light.disconnect()
+
+
+async def test_unexpected_write_error_closes_reused_connection() -> None:
+    """An ordinary application error must not strand a reused BLE connection."""
+    ble = ScriptedTransport(realtime=False)
+    light = _light(ble)
+    await light.query_status()
+
+    def fail(_frame: bytes) -> list[bytes]:
+        raise ValueError("peripheral failure")
+
+    ble.expect(90, 7, respond=fail)
+    with pytest.raises(ValueError, match="peripheral failure"):
+        await light.set_brightness(20)
+    assert not ble.is_connected
+    assert not ble.clients[-1].is_connected
+
+
+async def test_connection_prelude_has_default_interframe_gap() -> None:
+    """The first batch frame follows the prelude by the normal BLE pacing interval."""
+    ble = ScriptedTransport(realtime=True)
+    light = _light(ble)
+    times: dict[str, float] = {}
+
+    def record_prelude(_frame: bytes) -> list[bytes]:
+        times["prelude"] = time.monotonic()
+        return []
+
+    def record_command(_frame: bytes) -> list[bytes]:
+        times["command"] = time.monotonic()
+        return []
+
+    ble.expect(90, 9, respond=record_prelude)
+    ble.expect(90, 5, respond=record_command)
+    try:
+        await light.set_brightness(20)
+        assert times["command"] - times["prelude"] >= 0.025
+    finally:
+        await light.disconnect()
 
 
 async def test_retry_reconnects_and_resends_prelude() -> None:
@@ -241,6 +344,8 @@ async def test_pump_doses_then_queries_counters_in_order() -> None:
         "5a: 04 01",
     ]
     assert pump.last_dosing_totals_notification == DosingTotalsNotification((105500, 0), totals)
+    ids = [int.from_bytes(frame[3:5]) for frame in ble.writes[2:5]]
+    assert ids == list(range(ids[0], ids[0] + 3))
 
 
 @pytest.mark.parametrize("timed_calibration", [False, True], ids=["manual-dose", "timed-calibration"])
@@ -336,6 +441,21 @@ async def test_programming_can_use_the_latest_poll_when_its_own_query_has_no_rep
     assert _trace(ble)[-3:] == ["a5: 20 00 00 01", "a5: 1b 00 7f 01 01 00 0a", "a5: 15 00 03 08 00 00 0a"]
     ids = [int.from_bytes(frame[3:5]) for frame in ble.writes[-4:]]
     assert ids == list(range(ids[0], ids[0] + 4))  # Query, then state, daily settings and slots.
+
+
+async def test_multiframe_dosing_schedule_uses_unique_wire_ids() -> None:
+    """Every transmitted schedule batch gets its own sequential message ID."""
+    ble = ScriptedTransport(name="DYTDOS-test", realtime=False)
+    pump = _pump(ble)
+    points = [DosingWorkPoint(hour, 0, volume_ml=1) for hour in range(14)]
+    try:
+        await pump.set_schedule(0, DosingMode.TIMER, points)
+        frames = [frame for frame in ble.writes if frame[0] == 165 and frame[5] == 21]
+        assert len(frames) == 2
+        ids = [int.from_bytes(frame[3:5]) for frame in frames]
+        assert ids[1] == ids[0] + 1
+    finally:
+        await pump.disconnect()
 
 
 async def test_generic_programming_refreshes_the_channel_cache_like_the_app() -> None:

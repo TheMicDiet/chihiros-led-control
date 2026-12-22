@@ -60,6 +60,16 @@ def create_new_co2_manual_command(msg_id: tuple[int, int], *, on: bool) -> bytea
     return create_command_encoding(CO2_COMMAND_ID, CO2_LINKED_MANUAL_COMMAND, msg_id, [state])
 
 
+def validate_temporary_override(duration_minutes: int, duration_seconds: int = 0) -> None:
+    """Validate an APRO override duration before constructing a frame."""
+    if not CO2_OVERRIDE_MIN_MINUTES <= duration_minutes <= CO2_OVERRIDE_MAX_MINUTES:
+        raise ValueError(
+            f"Override duration must be between {CO2_OVERRIDE_MIN_MINUTES} and {CO2_OVERRIDE_MAX_MINUTES} minutes"
+        )
+    if not 0 <= duration_seconds <= 59:
+        raise ValueError("Override seconds must be between 0 and 59")
+
+
 def create_temporary_override_command(
     msg_id: tuple[int, int],
     duration_minutes: int,
@@ -68,12 +78,7 @@ def create_temporary_override_command(
     duration_seconds: int = 0,
 ) -> bytearray:
     """Encode an APRO CO2 temporary override (``A5/14 [min, sec, 64|00, FF×7]``)."""
-    if not CO2_OVERRIDE_MIN_MINUTES <= duration_minutes <= CO2_OVERRIDE_MAX_MINUTES:
-        raise ValueError(
-            f"Override duration must be between {CO2_OVERRIDE_MIN_MINUTES} and {CO2_OVERRIDE_MAX_MINUTES} minutes"
-        )
-    if not 0 <= duration_seconds <= 59:
-        raise ValueError("Override seconds must be between 0 and 59")
+    validate_temporary_override(duration_minutes, duration_seconds)
     state = CO2_SLOT_ON if on else CO2_SLOT_OFF
     parameters = [duration_minutes, duration_seconds, state, *CO2_OVERRIDE_FILL]
     return create_command_encoding(CO2_OVERRIDE_COMMAND_ID, CO2_OVERRIDE_COMMAND, msg_id, parameters)
@@ -96,16 +101,10 @@ def shift_window_minutes(start: datetime.time, end: datetime.time, offset_minute
     )
 
 
-def create_linked_scene_command(
-    msg_id: tuple[int, int],
-    start: datetime.time,
-    end: datetime.time,
-    weekdays: int = 0x7F,
-    *,
-    cancel: bool = False,
-    offset_minutes: int = 0,
-) -> bytearray:
-    """Encode a New/Smart CO2 linked-master scene frame (``A5/26``)."""
+def validate_linked_scene(
+    start: datetime.time, end: datetime.time, weekdays: int = 0x7F, *, offset_minutes: int = 0
+) -> tuple[datetime.time, int, int]:
+    """Validate a linked scene and return its normalized wire times."""
     if not 1 <= weekdays <= 0x7F:
         raise ValueError("Weekdays mask must be between 1 and 127")
     shifted_start, shifted_end = shift_window_minutes(start, end, offset_minutes)
@@ -122,6 +121,20 @@ def create_linked_scene_command(
     )
     if (shifted_start.hour, shifted_start.minute) == (end_hour, end_minute):
         raise ValueError("Linked CO2 scene start and end times must differ")
+    return shifted_start, end_hour, end_minute
+
+
+def create_linked_scene_command(
+    msg_id: tuple[int, int],
+    start: datetime.time,
+    end: datetime.time,
+    weekdays: int = 0x7F,
+    *,
+    cancel: bool = False,
+    offset_minutes: int = 0,
+) -> bytearray:
+    """Encode a New/Smart CO2 linked-master scene frame (``A5/26``)."""
+    shifted_start, end_hour, end_minute = validate_linked_scene(start, end, weekdays, offset_minutes=offset_minutes)
     state = CO2_LINKED_STATE_CANCEL if cancel else CO2_LINKED_STATE_ON
     parameters = [shifted_start.hour, shifted_start.minute, end_hour, end_minute, weekdays, state]
     return create_command_encoding(CO2_OVERRIDE_COMMAND_ID, CO2_LINKED_SCENE_COMMAND, msg_id, parameters)
@@ -183,6 +196,8 @@ __all__ = [
     "create_schedule_window_command",
     "create_temporary_override_command",
     "shift_window_minutes",
+    "validate_linked_scene",
     "validate_schedule_window",
     "validate_schedule_windows",
+    "validate_temporary_override",
 ]

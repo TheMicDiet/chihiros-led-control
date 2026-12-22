@@ -2,16 +2,13 @@ import { html, nothing, svg } from 'lit';
 import { live } from 'lit/directives/live.js';
 import type { LightCurve, LightLayout } from '../ha';
 import type { View } from '../ui';
+import { clock } from './shared';
 
 const DAY = 1440;
 const MAX_MINUTE = DAY * 2;
 const MAX_POINTS = 1440;
 const LEFT = 40, RIGHT = 330, TOP = 12, BOTTOM = 152, WIDTH = 350, HEIGHT = 184;
 type Points = LightCurve[string];
-
-function clock(minute: number): string {
-  return `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
-}
 
 // Interpolate the draft for the editor only, not the data sent to the lamp.
 function levelAt(points: Points, minute: number): number {
@@ -154,7 +151,7 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
   const series = Object.entries(source.curve_channels).sort((a, b) => a[1] - b[1]).map(([name, id]) => {
     const points = [...(draft[id] ?? [])].sort(([a], [b]) => a - b);
     const has = points.some(([time]) => time === minute);
-    return { id, name, points, has, canAdd: points.length < MAX_POINTS, level: levelAt(points, minute) };
+    return { id, name, points, has, canAdd: points.length < MAX_POINTS, level: view.curvePreview.get(id) ?? levelAt(points, minute) };
   });
   const missing = series.filter(({ has, canAdd }) => !has && canAdd);
   const stage = (curve: LightCurve) => view.run(editor, 'chihiros.update_light_curve_draft', { curve }, {
@@ -181,11 +178,16 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
           aria-label=${view.label(editor, name)} ?disabled=${busy || (!has && !canAdd)}
           @input=${(ev: Event) => {
             const input = ev.currentTarget as HTMLInputElement;
+            view.curvePreview.set(id, input.valueAsNumber);
             input.style.setProperty('--level', `${input.value}%`);
             const output = input.nextElementSibling as HTMLOutputElement;
             output.value = `${input.value}%`;
           }}
-          @change=${(ev: Event) => stage(addLevel(draft, id, minute, (ev.currentTarget as HTMLInputElement).valueAsNumber))}>
+          @change=${(ev: Event) => {
+            const level = (ev.currentTarget as HTMLInputElement).valueAsNumber;
+            view.curvePreview.delete(id);
+            stage(addLevel(draft, id, minute, level));
+          }}>
         <output .value=${live(`${level}%`)}></output>
       </label>`)}
     </div>

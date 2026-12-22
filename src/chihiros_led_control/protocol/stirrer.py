@@ -3,15 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from itertools import pairwise
 
-from .dosing import DosingWorkPoint
+from .dosing import DOSE_VOLUME_MAX_ML, DosingWorkPoint, _validate_dosing_channel, _validate_work_point_time
 from .frame import create_command_encoding
-
-
-def _validate_work_point_time(point: DosingWorkPoint) -> None:
-    if not 0 <= point.start_hour <= 23 or not 0 <= point.start_minute <= 59:
-        raise ValueError("Work point start time must be a valid wall-clock time")
-
 
 STIRRER_MAX_SECONDS = 999
 STIRRER_MAX_SPEED = 20
@@ -29,15 +24,17 @@ def validate_stirrer_work_points(points: Sequence[DosingWorkPoint]) -> None:
     intervals: list[tuple[int, int]] = []
     for point in points:
         _validate_work_point_time(point)
+        if not 0 <= point.volume_ml <= DOSE_VOLUME_MAX_ML:
+            raise ValueError(f"Work point volume must be between 0 and {DOSE_VOLUME_MAX_ML} mL")
         start = point.start_hour * 60 + point.start_minute
         duration = round(stirrer_minutes_for_dosage(point.volume_ml))
         end = start + duration
         intervals.append((start, end))
 
-    for index, (start, end) in enumerate(intervals):
-        for other_start, other_end in intervals[index + 1 :]:
-            if start <= other_end and other_start <= end:
-                raise ValueError("Stir work points overlap")
+    # Sorted by start, any overlap shows up between neighbours (ends are inclusive).
+    for (_, end), (next_start, _) in pairwise(sorted(intervals)):
+        if next_start <= end:
+            raise ValueError("Stir work points overlap")
 
 
 def stirrer_dosage_for_minutes(minutes: float) -> float:
@@ -54,11 +51,6 @@ def stirrer_minutes_for_dosage(dosage_ml: float) -> float:
     return dosage_ml / STIRRER_ML_PER_MINUTE
 
 
-def _validate_stirrer_channel(channel: int) -> None:
-    if channel < 0 or channel > 7:
-        raise ValueError("Channel must be between 0 and 7")
-
-
 def create_stirrer_pre_second_command(
     msg_id: tuple[int, int],
     channel: int,
@@ -72,7 +64,7 @@ def create_stirrer_pre_second_command(
     not a percentage. ``seconds`` is the pre-stir time (0 to 999 s, the app's
     ``stirrer_time_max`` bound).
     """
-    _validate_stirrer_channel(channel)
+    _validate_dosing_channel(channel)
     if not 0 <= seconds <= STIRRER_MAX_SECONDS:
         raise ValueError(f"Pre-stir seconds must be between 0 and {STIRRER_MAX_SECONDS}")
     if not 0 <= speed <= STIRRER_MAX_SPEED:

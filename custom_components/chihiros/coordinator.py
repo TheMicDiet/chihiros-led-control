@@ -58,6 +58,7 @@ ATTR_HEATER_ALARMS = "heater_alarms"
 ATTR_HEATER_ALARM_BITS = "heater_alarm_bits"
 
 DOSING_STATUS_INTERVAL = timedelta(minutes=5)
+MODE_SAVE_DELAY = 1.0
 
 MODE_MANUAL = "manual"
 MODE_AUTO = "auto"
@@ -144,8 +145,13 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
         self.commanded_mode = mode
         if self._mode_store is not None:
             self._mode_dirty = True
-            self._mode_store.async_delay_save(lambda: self.commanded_mode or "unknown")
+            self._mode_store.async_delay_save(self._async_mode_to_save, MODE_SAVE_DELAY)
         self.async_update_listeners()
+
+    @callback
+    def _async_mode_to_save(self) -> str:
+        self._mode_dirty = False
+        return self.commanded_mode or "unknown"
 
     async def async_request_status(self) -> None:
         """Request the latest runtime/status notification from the device."""
@@ -189,7 +195,7 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
             if self._remove_mode_callback is not None:
                 self._remove_mode_callback()
             if self._mode_store is not None and self._mode_dirty:
-                await self._mode_store.async_save(self.commanded_mode or "unknown")
+                await self._mode_store.async_save(self._async_mode_to_save())
 
     def _queue_notification(self, notification: ParsedNotification) -> None:
         """Queue notification handling on the Home Assistant event loop."""
@@ -214,8 +220,9 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
         change: bluetooth.BluetoothChange,
     ) -> None:
         """Handle a Bluetooth event."""
-        _LOGGER.debug("%s: Bluetooth event: %s", self.address, change)
-        super()._async_handle_bluetooth_event(service_info, change)
+        if not self.always_available and not self.available:
+            _LOGGER.debug("%s: Chihiros device available: %s", self.address, change)
+            super()._async_handle_bluetooth_event(service_info, change)
 
     @callback
     def _async_handle_unavailable(self, service_info: bluetooth.BluetoothServiceInfoBleak) -> None:

@@ -19,6 +19,8 @@ from .vendor.chihiros_led_control.protocol.led import AUTO_POINT_MAX_MINUTES
 
 
 class _CurveEntity(LightSceneEntity):
+    _offline_draft = True
+
     def __init__(self, data: LedChihirosData, key: str) -> None:
         super().__init__(data, data.light_schedule, key, key)
 
@@ -54,7 +56,6 @@ class _CurveEntity(LightSceneEntity):
     def _draft_changed(self) -> None:
         self._store.curve_point = max(0, self._index)
         self._store.async_changed()
-        self.coordinator.async_update_listeners()
 
 
 class _CurveSelect(_CurveEntity, SelectEntity):
@@ -84,7 +85,7 @@ class _CurveChannel(_CurveSelect):
     async def async_select_option(self, option: str) -> None:
         self._store.curve_channel = option
         self._store.curve_point = 0
-        self.coordinator.async_update_listeners()
+        self._store.notify_draft()
 
 
 class _CurvePoint(_CurveSelect):
@@ -105,7 +106,7 @@ class _CurvePoint(_CurveSelect):
 
     async def async_select_option(self, option: str) -> None:
         self._store.curve_point = self.options.index(option)
-        self.coordinator.async_update_listeners()
+        self._store.notify_draft()
 
 
 class _CurveNumber(_CurveEntity, NumberEntity):
@@ -195,6 +196,7 @@ class _RestoreCurve(_CurveEntity, ButtonEntity):
 
 class _ApplyCurve(_CurveEntity, ButtonEntity):
     _attr_icon = "mdi:content-save"
+    _offline_draft = False
 
     @property
     def available(self) -> bool:

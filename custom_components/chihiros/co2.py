@@ -12,9 +12,6 @@ from functools import partial
 from typing import Any, TypedDict, cast
 
 from bleak_retry_connector import BLEAK_RETRY_EXCEPTIONS
-from homeassistant.components.bluetooth.passive_update_coordinator import (
-    PassiveBluetoothCoordinatorEntity,
-)
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.components.time import TimeEntity
@@ -30,7 +27,7 @@ from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
 from .coordinator import ChihirosDataUpdateCoordinator
-from .entity import chihiros_device_info, chihiros_unique_id
+from .entity import ChihirosCoordinatorEntity, chihiros_unique_id
 from .models import Co2ChihirosData
 from .runtime import Co2ChihirosClient
 from .storage import async_write_program
@@ -61,7 +58,7 @@ class Co2ScheduleRow:
 
     start: datetime.time = datetime.time(9)
     end: datetime.time = datetime.time(17)
-    enabled: bool | None = None
+    enabled: bool = False
 
     @property
     def window(self) -> Co2Window:
@@ -129,7 +126,7 @@ def _restore_row(saved: _StoredCo2Row) -> Co2ScheduleRow:
     return Co2ScheduleRow(
         datetime.time.fromisoformat(saved["start"]),
         datetime.time.fromisoformat(saved["end"]),
-        saved["enabled"],
+        bool(saved["enabled"]),
     )
 
 
@@ -149,7 +146,7 @@ class Co2Schedule:
         self._hass = coordinator.hass
         self._store = co2_schedule_store(self._hass, entry_id)
         self._lock = asyncio.Lock()
-        self._rows = {_PRIMARY_ROW: Co2ScheduleRow()}
+        self._rows = {} if client.supports_linked_co2 else {_PRIMARY_ROW: Co2ScheduleRow()}
         self._next_row = _PRIMARY_ROW + 1
         self._pending_clear: tuple[Co2Window, ...] | None = None
         self._interrupted: bool | None = None
@@ -205,6 +202,8 @@ class Co2Schedule:
             self._override_until = None
             self._override_on = None
             self._coordinator.async_update_listeners()
+        else:
+            self._schedule_override_expiry()
 
     def _restore_override(self, saved: _StoredCo2Schedule) -> None:
         raw_until = saved.get("override_until")
@@ -228,9 +227,11 @@ class Co2Schedule:
             self._check_open()
             self._override_until = deadline
             self._override_on = on
-            await self._async_save_state(self._stored_state(self._rows, self._pending_clear))
-            self._schedule_override_expiry()
-        self._coordinator.async_update_listeners()
+            try:
+                await self._async_save_state(self._stored_state(self._rows, self._pending_clear))
+            finally:
+                self._schedule_override_expiry()
+                self._coordinator.async_update_listeners()
 
     async def async_clear_override_state(self) -> None:
         """Clear and persist cancellation of the temporary override and notify listeners."""
@@ -320,6 +321,8 @@ class Co2Schedule:
 
     def _restore(self, saved: _StoredCo2Schedule | _StoredSingleSchedule) -> None:
         if "rows" not in saved:
+            if self._client.supports_linked_co2:
+                return
             row = _restore_row(saved)
             if saved["needs_clear"]:
                 self._pending_clear = (row.window,)
@@ -327,7 +330,11 @@ class Co2Schedule:
             self._rows = {_PRIMARY_ROW: row}
             return
 
-        rows = {int(row_id): _restore_row(row) for row_id, row in saved["rows"].items()}
+        rows = (
+            {}
+            if self._client.supports_linked_co2
+            else {int(row_id): _restore_row(row) for row_id, row in saved["rows"].items()}
+        )
         pending = saved["pending_clear"]
         self._pending_clear = (
             None
@@ -344,27 +351,29 @@ class Co2Schedule:
     @callback
     def async_start(self) -> None:
         """Start schedule recovery and daily clock sync after platforms are set up."""
-        self._unsubscribes.append(self._coordinator.async_add_listener(self._async_availability_changed))
-        resync_time = CO2_DAILY_RESYNC
-        self._unsubscribes.append(
-            async_track_time_change(
-                self._hass, self._async_request_resync, hour=resync_time.hour, minute=resync_time.minute, second=0
+        if not self._client.supports_linked_co2:
+            self._unsubscribes.append(self._coordinator.async_add_listener(self._async_availability_changed))
+            resync_time = CO2_DAILY_RESYNC
+            self._unsubscribes.append(
+                async_track_time_change(
+                    self._hass, self._async_request_resync, hour=resync_time.hour, minute=resync_time.minute, second=0
+                )
             )
-        )
+            self._async_availability_changed()
         self._schedule_override_expiry()
-        self._async_availability_changed()
 
     async def async_close(self) -> None:
         """Stop timers and finish in-flight work before the BLE client disconnects."""
-        self._closed = True
-        self._async_cancel_retry()
-        self._cancel_override_timer()
-        if self._resync is not None:
-            self._resync.cancel()
-            await asyncio.gather(self._resync, return_exceptions=True)
-        async with self._lock:
-            for unsubscribe in self._unsubscribes:
-                unsubscribe()
+        async with self.linking_lock:
+            self._closed = True
+            self._async_cancel_retry()
+            self._cancel_override_timer()
+            if self._resync is not None:
+                self._resync.cancel()
+                await asyncio.gather(self._resync, return_exceptions=True)
+            async with self._lock:
+                for unsubscribe in self._unsubscribes:
+                    unsubscribe()
 
     def _check_open(self) -> None:
         if self._closed:
@@ -751,19 +760,16 @@ class Co2Schedule:
         self._retry_delay = CO2_RESYNC_FIRST_RETRY
 
 
-class ChihirosCo2OverrideSensor(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator], SensorEntity):
+class ChihirosCo2OverrideSensor(ChihirosCoordinatorEntity, SensorEntity):
     """Expose the persisted APRO override independently of schedule rows."""
 
-    _attr_has_entity_name = True
-    _attr_name = "CO2 temporary override"
+    _attr_translation_key = "co2_temporary_override"
     _attr_icon = "mdi:timer-outline"
 
     def __init__(self, data: Co2ChihirosData) -> None:
         """Connect the override state to coordinator updates."""
-        super().__init__(data.coordinator)
+        super().__init__(data, "co2_override")
         self._schedule = data.co2_schedule
-        self._attr_unique_id = chihiros_unique_id(data.coordinator.address, "co2_override")
-        self._attr_device_info = chihiros_device_info(data.device, data.coordinator.address)
 
     @property
     def available(self) -> bool:
@@ -784,22 +790,18 @@ class ChihirosCo2OverrideSensor(PassiveBluetoothCoordinatorEntity[ChihirosDataUp
         return {}
 
 
-class ChihirosCo2Entity(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator]):
+class ChihirosCo2Entity(ChihirosCoordinatorEntity):
     """Shared naming, availability and schedule access."""
-
-    _attr_should_poll = False
-    _attr_has_entity_name = True
 
     def __init__(self, data: Co2ChihirosData, row_id: int, unique_id_suffix: str) -> None:
         """Initialize the CO2 entity."""
-        super().__init__(data.coordinator)
+        suffix = unique_id_suffix if row_id == _PRIMARY_ROW else f"{unique_id_suffix}_{row_id}"
+        super().__init__(data, suffix)
         self._schedule = data.co2_schedule
         self._row_id = row_id
         self._attr_translation_key = unique_id_suffix if row_id == _PRIMARY_ROW else f"{unique_id_suffix}_row"
         if row_id != _PRIMARY_ROW:
             self._attr_translation_placeholders = {"period": str(row_id)}
-        self._attr_unique_id = _row_unique_id(data.coordinator.address, unique_id_suffix, row_id)
-        self._attr_device_info = chihiros_device_info(data.device, data.coordinator.address)
 
     async def async_added_to_hass(self) -> None:
         """Remove a registry entry if its row was deleted while entity setup was queued."""
@@ -810,7 +812,7 @@ class ChihirosCo2Entity(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoor
     @property
     def available(self) -> bool:
         """Return whether the device is reachable (or faked)."""
-        return self._row_id in self._schedule.rows and (self.coordinator.always_available or super().available)
+        return self._row_id in self._schedule.rows and super().available
 
 
 class ChihirosCo2ScheduleSwitch(ChihirosCo2Entity, SwitchEntity):
@@ -882,13 +884,9 @@ def co2_times(data: Co2ChihirosData, row_id: int) -> tuple[TimeEntity, ...]:
     return ChihirosCo2Time(data, row_id, is_start=True), ChihirosCo2Time(data, row_id, is_start=False)
 
 
-class ChihirosCo2ManualSwitch(
-    PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator], SwitchEntity, RestoreEntity
-):
+class ChihirosCo2ManualSwitch(ChihirosCoordinatorEntity, SwitchEntity, RestoreEntity):
     """Manual valve toggle for New/Smart CO2 controllers (DYNCO2 / DYNSCO2)."""
 
-    _attr_should_poll = False
-    _attr_has_entity_name = True
     _attr_assumed_state = True
     _attr_icon = "mdi:molecule-co2"
     _attr_translation_key = "co2_manual"
@@ -896,11 +894,9 @@ class ChihirosCo2ManualSwitch(
 
     def __init__(self, data: Co2ChihirosData) -> None:
         """Initialize the manual CO2 switch."""
-        super().__init__(data.coordinator)
+        super().__init__(data, "co2_manual")
         self._device = data.device
         self._schedule = data.co2_schedule
-        self._attr_unique_id = chihiros_unique_id(data.coordinator.address, "co2_manual")
-        self._attr_device_info = chihiros_device_info(data.device, data.coordinator.address)
 
     @property
     def is_on(self) -> bool | None:

@@ -10,25 +10,10 @@ the same core pattern used e.g. by unifiprotect.
 
 from __future__ import annotations
 
-from typing import Any
-
 from homeassistant.components.repairs import RepairsFlow
 from homeassistant.core import HomeAssistant
 
-from .calibration_flow import DosingCalibrationFlowMixin
-
-
-class ChihirosCalibrationRepairFlow(RepairsFlow, DosingCalibrationFlowMixin):
-    """Repairs flow that runs the dosing pump calibration wizard."""
-
-    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> Any:
-        """Enter the wizard (repairs flows always start at ``init``).
-
-        The flow manager passes the issue's ``data`` dict here as
-        ``user_input``; the wizard ignores it (the entry id was already read
-        in ``async_create_fix_flow``) and always shows the pump picker.
-        """
-        return await self.async_step_calibrate_pump(None)
+from .calibration_flow import ChihirosCalibrationRepairFlow
 
 
 async def async_create_fix_flow(
@@ -38,7 +23,5 @@ async def async_create_fix_flow(
 ) -> RepairsFlow:
     """Create the calibration wizard flow for one repair issue."""
     del issue_id  # the issue id is only bookkeeping; the wizard reads its data
-    flow = ChihirosCalibrationRepairFlow()
-    if data and data.get("entry_id"):
-        flow._calibration_entry_id = str(data["entry_id"])
-    return flow
+    entry_id = str(data["entry_id"]) if data and data.get("entry_id") else None
+    return ChihirosCalibrationRepairFlow(entry_id)

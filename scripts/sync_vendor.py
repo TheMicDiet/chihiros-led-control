@@ -56,45 +56,58 @@ def _copy_runtime_tree() -> None:
             shutil.copy2(source_path, target_path)
 
 
-def _missing_or_extra(comparison: filecmp.dircmp) -> list[str]:
+def _is_cache_artifact(path: Path) -> bool:
+    """Return whether a vendor-side path is only a runtime cache artifact."""
+    if path.suffix in EXCLUDED_SUFFIXES:
+        return True
+    return any(part in EXCLUDED_DIRS for part in path.parts)
+
+
+def _missing_or_extra(prefix: Path, comparison: filecmp.dircmp) -> list[str]:
     """Return names present on only one side of the comparison."""
-    differences: list[str] = []
-    for name in comparison.left_only:
-        if not _is_excluded(Path(name)):
-            differences.append(f"missing from vendor: {name}")
-    for name in comparison.right_only:
-        if not _is_excluded(Path(name)):
-            differences.append(f"extra in vendor: {name}")
+    differences = [
+        f"missing from vendor: {prefix / name}" for name in comparison.left_only if not _is_excluded(Path(name))
+    ]
+    differences.extend(
+        f"extra in vendor: {prefix / name}" for name in comparison.right_only if not _is_cache_artifact(Path(name))
+    )
+    differences.extend(
+        f"forbidden in vendor: {prefix / name}"
+        for name in comparison.right_list
+        if name in EXCLUDED_NAMES and name not in comparison.right_only
+    )
     return differences
 
 
-def _changed_files(left: Path, right: Path, comparison: filecmp.dircmp) -> list[str]:
+def _type_mismatches(prefix: Path, comparison: filecmp.dircmp) -> list[str]:
+    """Return entries that are a file on one side and a directory on the other."""
+    names = [*comparison.common_funny, *comparison.funny_files]
+    return [f"type mismatch: {prefix / name}" for name in names if not _is_excluded(Path(name))]
+
+
+def _changed_files(left: Path, right: Path, prefix: Path, comparison: filecmp.dircmp) -> list[str]:
     """Return common files whose contents differ."""
     return [
-        f"changed: {name}"
+        f"changed: {prefix / name}"
         for name in comparison.common_files
         if not _is_excluded(Path(name)) and not filecmp.cmp(left / name, right / name, shallow=False)
     ]
 
 
-def _compare_entries(left: Path, right: Path, comparison: filecmp.dircmp) -> list[str]:
-    """Return differences for files and directories of one comparison level."""
-    return [*_missing_or_extra(comparison), *_changed_files(left, right, comparison)]
-
-
-def _compare_dirs(left: Path, right: Path) -> list[str]:
+def _compare_dirs(left: Path, right: Path, prefix: Path = Path()) -> list[str]:
     """Return a list of differences between two directories."""
     if not right.exists():
         return [f"missing directory: {right.relative_to(REPO_ROOT)}"]
 
-    differences: list[str] = []
     comparison = filecmp.dircmp(left, right, ignore=sorted(EXCLUDED_DIRS))
-    differences.extend(_compare_entries(left, right, comparison))
+    differences = [
+        *_missing_or_extra(prefix, comparison),
+        *_type_mismatches(prefix, comparison),
+        *_changed_files(left, right, prefix, comparison),
+    ]
     for name in comparison.subdirs:
-        if _is_excluded(Path(name)):
-            continue
-        sub_differences = _compare_dirs(left / name, right / name)
-        differences.extend(str(Path(name) / difference) for difference in sub_differences)
+        if not _is_excluded(Path(name)):
+            differences.extend(_compare_dirs(left / name, right / name, prefix / name))
     return differences
 
 

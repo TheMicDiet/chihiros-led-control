@@ -21,7 +21,7 @@ interface Snapshot {
 
 class FanTemperatureHistory extends LitElement {
   static properties = {
-    hass: { attribute: false }, view: { attribute: false }, entity: { type: String }, unit: { type: String }, labels: { attribute: false },
+    view: { attribute: false }, entity: { type: String }, unit: { type: String }, labels: { attribute: false },
     result: { state: true }, failed: { state: true },
   };
 
@@ -40,7 +40,24 @@ class FanTemperatureHistory extends LitElement {
     dd { margin: 0; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
   `;
 
-  declare hass?: HomeAssistant;
+  private home?: HomeAssistant;
+  get hass(): HomeAssistant | undefined { return this.home; }
+  set hass(value: HomeAssistant | undefined) {
+    const previous = this.home;
+    const reconnected = previous?.connected === false && value?.connected === true;
+    const formattingChanged = (previous?.locale?.language || previous?.language) !== (value?.locale?.language || value?.language)
+      || previous?.locale?.number_format !== value?.locale?.number_format
+      || previous?.locale?.time_format !== value?.locale?.time_format
+      || previous?.locale?.time_zone !== value?.locale?.time_zone
+      || previous?.config?.time_zone !== value?.config?.time_zone;
+    this.home = value;
+    if (formattingChanged) this.requestUpdate();
+    if (reconnected && this.isConnected) {
+      this.result = undefined;
+      this.failed = false;
+      void this.load();
+    }
+  }
   declare view: View;
   declare entity: string;
   declare unit: string;
@@ -63,8 +80,7 @@ class FanTemperatureHistory extends LitElement {
   }
 
   protected willUpdate(changed: PropertyValues<this>): void {
-    if (changed.has('entity') || changed.has('unit')
-      || (changed.has('hass') && changed.get('hass')?.connected !== true && this.hass?.connected)) {
+    if (changed.has('entity') || changed.has('unit')) {
       this.generation++;
       this.result = undefined;
       this.failed = false;
@@ -74,8 +90,9 @@ class FanTemperatureHistory extends LitElement {
 
   private async load(): Promise<void> {
     if (!this.hass || !this.entity) return;
-    const generation = ++this.generation;
     const end = new Date(Math.floor(Date.now() / HOUR) * HOUR);
+    if (this.result && this.result.end >= end.getTime()) return;
+    const generation = ++this.generation;
     const start = new Date(end.getTime() - DAY);
     const temperature = this.unit;
     const units = temperature === '°C' || temperature === '°F' || temperature === 'K'

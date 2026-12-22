@@ -46,30 +46,30 @@ class ChihirosFan(BaseChihirosDevice):
 
     async def set_speed(self, speed: int, normal_mode_temp: int | None = None) -> None:
         """Set manual fan speed (0-100%), preserving the normal-mode temperature byte."""
-        temp = self._normal_mode_temp if normal_mode_temp is None else normal_mode_temp
-        commands.create_fan_manual_speed_command((0, 0), speed, temp)
         async with self._lock:
+            temp = self._normal_mode_temp if normal_mode_temp is None else normal_mode_temp
+            commands.validate_fan_manual_speed(speed, temp)
             cmd = commands.create_fan_manual_speed_command(self.get_next_msg_id(), speed, temp)
             await self._send_command(cmd)
             self._normal_mode_temp = temp
 
     async def set_temperature_range(self, low_temp_c: int, high_temp_c: int) -> None:
         """Set auto-mode low and high temperature thresholds (°C)."""
-        commands.create_fan_temperature_command((0, 0), low_temp_c, high_temp_c)
+        commands.validate_fan_temperature_range(low_temp_c, high_temp_c)
         async with self._lock:
             cmd = commands.create_fan_temperature_command(self.get_next_msg_id(), low_temp_c, high_temp_c)
             await self._send_command(cmd)
 
     async def set_alert_temperature(self, alert_temp_c: int) -> None:
         """Set the over-temperature alert threshold (°C)."""
-        commands.create_fan_alert_command((0, 0), alert_temp_c)
+        commands.validate_fan_alert(alert_temp_c)
         async with self._lock:
             cmd = commands.create_fan_alert_command(self.get_next_msg_id(), alert_temp_c)
             await self._send_command(cmd)
 
     async def calibrate_temperature(self, measured_temp_c: float) -> None:
         """Calibrate the fan probe to a reference temperature (°C)."""
-        commands.create_fan_calibrate_command((0, 0), measured_temp_c)
+        commands.validate_fan_calibration(measured_temp_c)
         async with self._lock:
             cmd = commands.create_fan_calibrate_command(self.get_next_msg_id(), measured_temp_c)
             await self._send_command(cmd)
@@ -84,7 +84,7 @@ class ChihirosFan(BaseChihirosDevice):
         """Validate and replace timed fan speed schedules in a single locked batch."""
         validated_periods = tuple(periods)
         for period in validated_periods:
-            commands.create_fan_schedule_command((0, 0), period)
+            commands.validate_fan_schedule_period(period)
         async with self._lock:
             frames = [
                 commands.create_fan_reset_schedule_command(self.get_next_msg_id()),

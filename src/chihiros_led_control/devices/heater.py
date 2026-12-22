@@ -219,9 +219,11 @@ class ChihirosHeater(BaseChihirosDevice):
             reset = commands.create_heater_reset_scenes_command(self.get_next_msg_id())
             auto = commands.create_heater_auto_mode_command(self.get_next_msg_id())
             with self._observe_mode_write() as mark_submitted:
-                await self._send_command(reset, 3, boundary=self._mode_write_boundary(mark_submitted))
+                await self._send_command(
+                    reset, 3, notification_wait=0, boundary=self._mode_write_boundary(mark_submitted)
+                )
                 await asyncio.sleep(HEATER_SCENE_RESET_DELAY)
-                await self._send_command(auto, 3)
+                await self._send_command(auto, 3, notification_wait=0)
                 shared = commands.create_heater_set_command(
                     self.get_next_msg_id(),
                     manual=False,

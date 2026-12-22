@@ -109,9 +109,7 @@ class ChihirosMagStirrer(BaseChihirosDevice):
                 )
             )
         if mode is not None:
-            commands_to_send.extend(
-                dosing.create_dosing_schedule_command(self.get_next_msg_id(), channel, mode, points)
-            )
+            commands_to_send.extend(dosing.create_dosing_schedule_command(self.get_next_msg_id, channel, mode, points))
         await self._send_command(commands_to_send, 3)
 
     async def set_stir_schedule(
@@ -145,7 +143,7 @@ class ChihirosMagStirrer(BaseChihirosDevice):
         ]
         if active:
             commands_to_send.extend(
-                dosing.create_dosing_schedule_command(self.get_next_msg_id(), channel, dosing.DosingMode.TIMER, points)
+                dosing.create_dosing_schedule_command(self.get_next_msg_id, channel, dosing.DosingMode.TIMER, points)
             )
         await self._send_command(commands_to_send, 3)
 

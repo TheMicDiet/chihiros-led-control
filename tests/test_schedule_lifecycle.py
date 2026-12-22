@@ -83,6 +83,29 @@ def test_scene_initialization_and_unchanged_lite_reconnect() -> None:
 
 
 @pytest.mark.component
+@pytest.mark.parametrize("curve", [False, True])
+async def test_led_replacement_allocates_ids_in_wire_order(curve: bool) -> None:
+    """Replacement batch IDs stay sequential even with concurrent writers queued."""
+    device, transport = _device()
+    await device.query_status()
+    before = len(transport.writes)
+    hold = transport.pause("write", mode=5)
+    first = asyncio.create_task(device.set_auto_curve([(0, 480, 50)]) if curve else device.replace_settings([_scene()]))
+    await hold.wait()
+    second = asyncio.create_task(
+        device.set_auto_curve([(0, 600, 60)]) if curve else device.replace_settings([_scene()])
+    )
+    try:
+        await asyncio.sleep(0)
+    finally:
+        hold.release.set()
+        await asyncio.gather(first, second)
+        await device.disconnect()
+    ids = [int.from_bytes(frame[3:5]) for frame in transport.writes[before:]]
+    assert ids == list(range(ids[0], ids[0] + len(ids)))
+
+
+@pytest.mark.component
 @pytest.mark.parametrize("firmware", [19, 20, 27])
 def test_scene_firmware_gate_does_not_convert_custom_curves(firmware: int) -> None:
     """Old firmware rejects scenes; all firmware retains valid custom points."""
@@ -167,6 +190,47 @@ def test_reconnect_never_resets_without_authoritative_lite_auto_schedule(authori
         assert not _operations(transport.writes[before:])
 
     asyncio.run(run())
+
+
+@pytest.mark.component
+@pytest.mark.parametrize("method", ["turn_off", "set_brightness", "set_manual_mode"])
+async def test_lite_manual_command_after_disconnect_does_not_replay_schedule(method: str) -> None:
+    """A cold manual command suppresses stale Lite auto replay."""
+    device, transport = _device()
+    await device.replace_settings([_scene()])
+    await device.disconnect()
+    before = len(transport.writes)
+    try:
+        if method == "set_brightness":
+            await device.set_brightness(50)
+        else:
+            await getattr(device, method)()
+        operations = _operations(transport.writes[before:])
+        assert operations[0] == (90, 5, bytes.fromhex("0b ff ff"))
+        assert [operation[1] for operation in operations] == ([5] if method == "set_manual_mode" else [5, 7])
+    finally:
+        await device.disconnect()
+
+
+@pytest.mark.component
+async def test_lite_failed_cold_manual_command_reports_mode_uncertainty() -> None:
+    """An ambiguous manual-mode write reports uncertainty without replaying the old schedule."""
+    device, transport = _device()
+    await device.replace_settings([_scene()])
+    await device.disconnect()
+    reported: list[bool] = []
+    device.add_mode_uncertainty_callback(lambda: reported.append(True))
+    before = len(transport.writes)
+    transport.expect(90, 5, [11], fail=True)
+    try:
+        with pytest.raises(BleakError):
+            await device.set_manual_mode()
+        assert reported == [True]
+        assert all(
+            operation == (90, 5, bytes.fromhex("0b ff ff")) for operation in _operations(transport.writes[before:])
+        )
+    finally:
+        await device.disconnect()
 
 
 @pytest.mark.unit

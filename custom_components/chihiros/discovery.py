@@ -3,15 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.const import CONF_ADDRESS
 
 from .fake import FakeChihirosDeviceInfo
-
-if TYPE_CHECKING:
-    from .runtime import BaseChihirosClient
 
 
 @dataclass(frozen=True)
@@ -53,8 +49,3 @@ class ChihirosDiscovery:
     def display_name(self) -> str:
         """Return the option label shown in the config flow."""
         return f"{self.name} ({self.address})"
-
-
-def discovery_title(device: BaseChihirosClient, discovery: ChihirosDiscovery) -> str:
-    """Return the config entry title for a real discovery."""
-    return device.name or discovery.name

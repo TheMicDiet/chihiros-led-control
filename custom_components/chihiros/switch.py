@@ -15,17 +15,15 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from .co2 import async_setup_co2_entities, co2_manual_switch, co2_switches
 from .const import DOMAIN
 from .container import container_entities
-from .entity import chihiros_device_info, chihiros_unique_id
+from .entity import ChihirosCoordinatorEntity
 from .heater import (
     ChihirosHeaterAutomaticPowerSwitch,
     ChihirosHeaterBacklightSwitch,
-    heater_client,
-    is_heater_capable,
 )
 from .led_controls import light_control_entities
 from .led_schedule import ChihirosAutoManualSwitch
-from .models import ChihirosData, Co2ChihirosData, LedChihirosData, StirrerChihirosData
-from .runtime import LedChihirosClient, has_led_feature
+from .models import ChihirosData, Co2ChihirosData, HeaterChihirosData, LedChihirosData, StirrerChihirosData
+from .runtime import has_led_feature
 from .standalone_fan import standalone_fan_entities
 from .stirrer import ChihirosStirSwitch
 from .vendor.chihiros_led_control.models import LedFeature
@@ -59,7 +57,7 @@ async def async_setup_entry(
         entities.append(ChihirosAutoManualSwitch(chihiros_data))
         entities.extend(light_control_entities(chihiros_data, "switch"))
         if has_led_feature(chihiros_data.device, LedFeature.TEMPERATURE_PROTECTION):
-            entities.extend(_vivid3_switches(chihiros_data.device))
+            entities.extend(_vivid3_switches(chihiros_data))
     if entities:
         async_add_entities(entities)
 
@@ -72,26 +70,26 @@ def _accessory_switches(chihiros_data: ChihirosData) -> list[SwitchEntity]:
             ChihirosStirSwitch(chihiros_data.device, chihiros_data, channel)
             for channel in range(len(chihiros_data.stirrer_states))
         )
-    if is_heater_capable(chihiros_data.device):
-        device = heater_client(chihiros_data.device)
+    if isinstance(chihiros_data, HeaterChihirosData):
         entities.extend(
             (
-                ChihirosHeaterAutomaticPowerSwitch(chihiros_data.coordinator, device),
-                ChihirosHeaterBacklightSwitch(chihiros_data.coordinator, device),
+                ChihirosHeaterAutomaticPowerSwitch(chihiros_data),
+                ChihirosHeaterBacklightSwitch(chihiros_data),
             )
         )
     return entities
 
 
-def _vivid3_switches(device: LedChihirosClient) -> list[SwitchEntity]:
+def _vivid3_switches(data: LedChihirosData) -> list[SwitchEntity]:
     """Build the VIVID III temperature-protection and indicator-LED switches."""
+    device = data.device
     return [
-        ChihirosVivid3Switch(device, "temp_protect", device.set_temp_protect, "temperature_protection"),
-        ChihirosVivid3Switch(device, "bluetooth_led", device.set_bluetooth_led, "indicator_led"),
+        ChihirosVivid3Switch(data, "temp_protect", device.set_temp_protect, "temperature_protection"),
+        ChihirosVivid3Switch(data, "bluetooth_led", device.set_bluetooth_led, "indicator_led"),
     ]
 
 
-class ChihirosVivid3Switch(SwitchEntity, RestoreEntity):
+class ChihirosVivid3Switch(ChihirosCoordinatorEntity, SwitchEntity, RestoreEntity):
     """Optimistic VIVID III switch (temperature protection / indicator LED).
 
     Restore the last command or display an off toggle without writing a default.
@@ -104,16 +102,15 @@ class ChihirosVivid3Switch(SwitchEntity, RestoreEntity):
 
     def __init__(
         self,
-        device: LedChihirosClient,
+        data: LedChihirosData,
         unique_id_suffix: str,
         setter: Callable[[bool], Awaitable[None]],
         translation_key: str,
     ) -> None:
         """Initialize the switch."""
+        super().__init__(data, unique_id_suffix)
         self._setter = setter
         self._attr_translation_key = translation_key
-        self._attr_unique_id = chihiros_unique_id(device.address, unique_id_suffix)
-        self._attr_device_info = chihiros_device_info(device, device.address)
 
     async def async_added_to_hass(self) -> None:
         """Restore the last known state."""
@@ -123,12 +120,14 @@ class ChihirosVivid3Switch(SwitchEntity, RestoreEntity):
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Enable the setting on the device."""
-        await self._setter(True)
+        async with self.coordinator.async_device_command():
+            await self._setter(True)
         self._attr_is_on = True
         self.async_write_ha_state()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Disable the setting on the device."""
-        await self._setter(False)
+        async with self.coordinator.async_device_command():
+            await self._setter(False)
         self._attr_is_on = False
         self.async_write_ha_state()

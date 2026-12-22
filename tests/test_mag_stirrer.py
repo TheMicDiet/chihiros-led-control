@@ -11,9 +11,17 @@ from chihiros_led_control.devices import ChihirosDevice, ChihirosDosingPump, Chi
 from chihiros_led_control.factory import create_device, detect_model
 from chihiros_led_control.protocol import dosing as dosing_commands
 from chihiros_led_control.protocol.dosing import DosingMode, DosingWorkPoint
-from chihiros_led_control.protocol.stirrer import stirrer_dosage_for_minutes
+from chihiros_led_control.protocol.stirrer import stirrer_dosage_for_minutes, validate_stirrer_work_points
 from chihiros_led_control.registry import DOSING_PUMP, MAG_STIRRER
 from chihiros_led_control.testing import ScriptedBLEDevice, ScriptedTransport
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("volume", [-0.1, 100000.0])
+def test_stirrer_rejects_out_of_range_volume(volume: float) -> None:
+    """Schedule volumes must fit the pump-derived wire representation."""
+    with pytest.raises(ValueError, match="volume"):
+        validate_stirrer_work_points([DosingWorkPoint(8, 0, volume_ml=volume)])
 
 
 @pytest.mark.unit
@@ -81,12 +89,30 @@ def test_scripted_stirrer_schedule_sequence() -> None:
         dosing_frames = [frame for frame in transport.writes if frame[0] == 165]
         assert [frame[5] for frame in dosing_frames] == [32, 27, 21]
         active_frame, dosing_set, schedule = dosing_frames
+        ids = [int.from_bytes(frame[3:5]) for frame in dosing_frames]
+        assert ids == list(range(ids[0], ids[0] + len(ids)))
         assert active_frame[6:9] == bytes([1, 0, 1])  # channel, compensate=0, active=1
         assert dosing_set[6:12] == bytes([1, 127, 1, 0, 0, 0])  # daily volume 0, first setting
         # Timer points: 10 minutes -> 6.0 mL -> 60 tenths; 5 minutes -> 30 tenths.
         assert list(schedule[6:-1]) == [1, 3, 8, 0, 0, 60, 20, 30, 0, 30]
 
     asyncio.run(run())
+
+
+@pytest.mark.component
+async def test_stirrer_multiframe_schedule_uses_unique_wire_ids() -> None:
+    """Each schedule batch has its own sequential message ID."""
+    transport = ScriptedTransport(realtime=False, name="DYMIXR-test")
+    device = _make_stirrer(transport)
+    points = [DosingWorkPoint(hour, 0, volume_ml=0.6) for hour in range(14)]
+    try:
+        await device.set_stir_schedule(0, points)
+        frames = [frame for frame in transport.writes if frame[0] == 165]
+        assert [frame[5] for frame in frames] == [32, 27, 21, 21]
+        ids = [int.from_bytes(frame[3:5]) for frame in frames]
+        assert ids == list(range(ids[0], ids[0] + len(ids)))
+    finally:
+        await device.disconnect()
 
 
 @pytest.mark.component

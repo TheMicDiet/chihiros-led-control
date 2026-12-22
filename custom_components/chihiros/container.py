@@ -19,7 +19,6 @@ from dataclasses import dataclass, field
 from itertools import islice
 from typing import TYPE_CHECKING, Any, cast
 
-from homeassistant.components.bluetooth.passive_update_coordinator import PassiveBluetoothCoordinatorEntity
 from homeassistant.components.button import ButtonEntity
 from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberMode
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
@@ -27,12 +26,12 @@ from homeassistant.components.text import TextEntity
 from homeassistant.const import UnitOfTime, UnitOfVolume
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .coordinator import ChihirosDataUpdateCoordinator
-from .entity import chihiros_device_info, chihiros_unique_id
+from .entity import ChihirosCoordinatorEntity
 from .pump_weekdays import PUMP_DAY_OPTIONS
 
 if TYPE_CHECKING:
@@ -88,7 +87,7 @@ class PumpScheduleConfig:
         if data.get("days") in PUMP_DAY_OPTIONS:
             config.days = data["days"]
         minute = data.get("minute")
-        config.minute = minute if isinstance(minute, int) and 0 <= minute <= 59 else 0
+        config.minute = minute if type(minute) is int and 0 <= minute <= 59 else 0
         config.timer = _load_rows(data.get("timer"), config.timer, (str, float))
         config.windows = _load_rows(data.get("windows"), config.windows, (str, str, int))
         return config
@@ -121,7 +120,7 @@ class _Container:
 
     def observe(self, counter_ul: int) -> bool:
         """Add the dosed volume since the last reading; a lower reading means the counter restarted."""
-        if self.last_counter_ul == counter_ul:
+        if self.size_ml is None or self.last_counter_ul == counter_ul:
             return False
         if self.last_counter_ul is not None:
             restarted = counter_ul < self.last_counter_ul
@@ -185,8 +184,13 @@ class PumpScheduleDraft:
         """Load a persisted draft, including the former per-container format."""
         if not isinstance(data, dict):
             return cls()
+        dose_time = data.get("dose_time")
+        try:
+            datetime.time.fromisoformat(dose_time)
+        except (TypeError, ValueError):
+            dose_time = "09:00"
         return cls(
-            dose_time=data.get("dose_time", "09:00"),
+            dose_time=dose_time,
             daily_ml=_float_or_none(data.get("daily_ml")) or 1.0,
             schedule=PumpScheduleConfig.from_dict(data.get("schedule")),
             initialized=bool(data.get("initialized", False)),
@@ -370,24 +374,27 @@ class DosingContainerTracker:
         return round(remaining / per_day_ml, 1)
 
 
-class ChihirosContainerEntity(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator]):
+class ChihirosContainerEntity(ChihirosCoordinatorEntity):
     """Shared naming for one pump channel."""
 
-    _attr_should_poll = False
-    _attr_has_entity_name = True
     _key = ""
     _row_placeholders: dict[str, str] = {}
 
     def __init__(self, data: DosingChihirosData, tracker: DosingContainerTracker, pump_idx: int) -> None:
         """Initialize the pump channel entity."""
-        super().__init__(data.coordinator)
+        pump_number = pump_idx + 1
+        super().__init__(data, f"dosing_pump_{pump_number}_{self._key}")
         self._data = data
         self._tracker = tracker
         self._pump_idx = pump_idx
-        pump_number = pump_idx + 1
-        self._attr_unique_id = chihiros_unique_id(data.coordinator.address, f"dosing_pump_{pump_number}_{self._key}")
-        self._attr_device_info = chihiros_device_info(data.device, data.coordinator.address)
         self._attr_translation_placeholders = {"pump": str(pump_number), **self._row_placeholders}
+
+    async def async_added_to_hass(self) -> None:
+        """Refresh local levels when scheduled doses are counted."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(self.hass, self._data.dosing_totals.address_signal, self.async_write_ha_state)
+        )
 
     @property
     def available(self) -> bool:
@@ -492,7 +499,7 @@ class ChihirosContainerDaysLeftSensor(ChihirosContainerEntity, SensorEntity):
         """Return the estimate once a planned or observed rate is known."""
         from .dose_estimate import planned_daily_ml
 
-        record = self._data.dosing_programming.channels.get(self._pump_idx, {})
+        record = self._data.dosing_programming.channel_record(self._pump_idx)
         return self._tracker.days_left(
             self._pump_idx, planned_daily_ml(record, self._data.dosing_programming.history.legacy_pump)
         )
@@ -503,14 +510,14 @@ def container_entities(data: object, platform: str) -> list[Any]:
     tracker = getattr(data, "containers", None)
     if tracker is None:
         return []
-    from .pump_schedule import PUMP_SCHEDULE_ENTITIES  # noqa: PLC0415 - the schedule entities build on this module
+    from .pump_schedule import pump_schedule_entities  # noqa: PLC0415 - schedule entities build on this module
 
-    classes = (*PUMP_CHANNEL_ENTITIES.get(platform, ()), *PUMP_SCHEDULE_ENTITIES(platform))
+    dosing_data = cast("DosingChihirosData", data)
     return [
-        entity_class(cast("DosingChihirosData", data), tracker, pump_idx)
+        entity_class(dosing_data, tracker, pump_idx)
         for pump_idx in range(tracker.pump_count)
-        for entity_class in classes
-    ]
+        for entity_class in PUMP_CHANNEL_ENTITIES.get(platform, ())
+    ] + pump_schedule_entities(dosing_data, tracker, platform)
 
 
 class ChihirosPumpLiquidText(ChihirosContainerEntity, TextEntity):

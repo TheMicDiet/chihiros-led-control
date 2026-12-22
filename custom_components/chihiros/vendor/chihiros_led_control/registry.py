@@ -53,9 +53,12 @@ DYDOSE_PUMP = DeviceModel("Dosing Pump", ("DYDOSE", "DYDOSED"), DosingPumpSpec(c
 DOSING_PUMP = DeviceModel("Dosing Pump", ("DYTDOS", "DYNDOS"), DosingPumpSpec())
 MAG_STIRRER = DeviceModel("Mag Stirrer", ("DYMIXR",), MagStirrerSpec())
 HEATER = DeviceModel("Heater", ("DYHET", "DYH1T"), HeaterSpec())
-CO2_CONTROLLER = DeviceModel("CO2 Controller", ("DYPCO2", "DYAPRCO2"), Co2ControllerSpec(replay_on_availability=True))
+CO2_CONTROLLER = DeviceModel("CO2 Controller", ("DYPCO2",), Co2ControllerSpec(replay_on_availability=True))
+APRO_CO2_CONTROLLER = DeviceModel(
+    "CO2 Controller", ("DYAPRCO2",), Co2ControllerSpec(replay_on_availability=True, supports_temporary_override=True)
+)
 LEGACY_CO2_CONTROLLER = DeviceModel("CO2 Controller", ("DYCO2",), Co2ControllerSpec())
-NEW_CO2_CONTROLLER = DeviceModel("CO2 Controller", ("DYNCO2", "DYNSCO2"), Co2ControllerSpec())
+NEW_CO2_CONTROLLER = DeviceModel("CO2 Controller", ("DYNCO2", "DYNSCO2"), Co2ControllerSpec(supports_linked_co2=True))
 COOLING_FAN = DeviceModel("Cooling Fan", ("DYFAN", "DYNFAN"), FanSpec())
 
 SUPPORTED_MODELS: tuple[DeviceModel, ...] = (
@@ -122,6 +125,7 @@ SUPPORTED_MODELS: tuple[DeviceModel, ...] = (
     MAG_STIRRER,
     HEATER,
     CO2_CONTROLLER,
+    APRO_CO2_CONTROLLER,
     LEGACY_CO2_CONTROLLER,
     NEW_CO2_CONTROLLER,
     COOLING_FAN,
@@ -132,9 +136,14 @@ MODEL_BY_CODE = MappingProxyType({code: model for model in SUPPORTED_MODELS for 
 KNOWN_UNSUPPORTED_DEVICE_PREFIXES = ("DYCHIL",)
 
 
+_MODEL_CODES_BY_SPECIFICITY: tuple[tuple[str, DeviceModel], ...] = tuple(
+    sorted(MODEL_BY_CODE.items(), key=lambda code_model: len(code_model[0]), reverse=True)
+)
+
+
 def iter_model_codes_by_specificity() -> tuple[tuple[str, DeviceModel], ...]:
     """Return model codes sorted so longer prefixes win."""
-    return tuple(sorted(MODEL_BY_CODE.items(), key=lambda code_model: len(code_model[0]), reverse=True))
+    return _MODEL_CODES_BY_SPECIFICITY
 
 
 def is_known_unsupported_device(device_name: str | None) -> bool:

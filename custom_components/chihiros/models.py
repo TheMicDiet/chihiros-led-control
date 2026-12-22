@@ -13,6 +13,7 @@ from .runtime import (
     Co2ChihirosClient,
     DosingChihirosClient,
     FanChihirosClient,
+    HeaterChihirosClient,
     LedChihirosClient,
     StirrerChihirosClient,
 )
@@ -93,6 +94,7 @@ class Co2ChihirosData(ChihirosData):
 class HeaterChihirosData(ChihirosData):
     """Data held for a heater entry."""
 
+    device: HeaterChihirosClient
     heater_schedule: HeaterScheduleStore
 
 
@@ -110,26 +112,3 @@ class FanChihirosData(ChihirosData):
 
     device: FanChihirosClient
     fan_store: FanScheduleStore
-
-    @property
-    def fan_temp_pair(self) -> dict[str, int | None]:
-        """Return the stored or legacy-restored temperature thresholds."""
-        return self.fan_store.temp_pair
-
-    @property
-    def fan_schedule(self) -> list[dict[str, Any]]:
-        """Return the persisted timed schedule periods."""
-        return self.fan_store.periods
-
-    @fan_schedule.setter
-    def fan_schedule(self, value: list[dict[str, Any]]) -> None:
-        self.fan_store.periods = value
-
-    @property
-    def fan_mode(self) -> str:
-        """Return the persisted fan operating mode."""
-        return self.fan_store.mode
-
-    @fan_mode.setter
-    def fan_mode(self, value: str) -> None:
-        self.fan_store.mode = value

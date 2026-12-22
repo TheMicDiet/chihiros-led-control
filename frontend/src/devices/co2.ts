@@ -2,6 +2,7 @@ import { html, nothing, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
 import type { Co2Layout, Co2Period } from '../ha';
 import { icon, minutes, type View } from '../ui';
+import { clock, daySegments } from './shared';
 
 const MAX_PERIODS = 5;
 type Periods = readonly Co2Period[];
@@ -55,7 +56,7 @@ function linkedState(view: View, layout: Co2Layout) {
     : (layout.linked_master_name ?? null);
   const delay = attrs?.linked_delay_minutes ?? layout.linked_delay_minutes ?? 0;
   const syncedScenes = attrs?.synced_scenes ?? layout.synced_scenes ?? [];
-  const lights = attrs?.available_lights ?? layout.available_lights ?? [];
+  const lights = attrs?.available_lights?.length ? attrs.available_lights : layout.available_lights ?? [];
   const availabilityEntity = layout.parts.co2_master_light ?? layout.parts.co2_sync_master ?? layout.parts.co2_manual;
   const available = availabilityEntity ? view.available(availabilityEntity) : true;
   return { linkedMaster, linkedMasterName, delay, syncedScenes, lights, available };
@@ -143,7 +144,7 @@ export class Co2Editor {
     const remove = t.co2Remove(name);
     const errorId = `period-${index}-error`;
     const time = (key: 'start' | 'end', title: string) => html`<label>${title}
-      <input type="time" required .value=${p[key]}
+      <input type="time" required .value=${live(p[key])}
         aria-label=${`${name} · ${title}`} aria-invalid=${!blank && !!error && (error !== t.co2Time || !validTime(p[key]))}
         aria-describedby=${error ? errorId : nothing}
         ?disabled=${this.pending} @input=${(event: Event) => {
@@ -243,31 +244,28 @@ export class Co2Editor {
     delay: number,
   ): TemplateResult {
     const { t, minuteOfDay: now } = view;
+    const shifted = scenes.map((s) => {
+      const rawStart = minutes(s.start) + delay;
+      const dayShift = Math.floor(rawStart / 1440);
+      const start = ((rawStart % 1440) + 1440) % 1440;
+      const rawEnd = ((minutes(s.end) + delay) % 1440 + 1440) % 1440;
+      const end = rawEnd === 0 ? 1439 : rawEnd;
+      const mask = ((s.weekdays >> ((dayShift % 7 + 7) % 7)) |
+        (s.weekdays << (7 - (dayShift % 7 + 7) % 7))) & 127;
+      return { start, end, mask, startStr: clock(start), endStr: clock(end) };
+    }).sort((a, b) => a.start - b.start);
     const todayBit = 0x40 >> view.weekdayIndex;
-    const fmt = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-    const shifted = scenes
-      .filter((s) => (s.weekdays & todayBit) !== 0)
-      .map((s) => {
-        const start = (((minutes(s.start) + delay) % 1440) + 1440) % 1440;
-        const endRaw = (((minutes(s.end) + delay) % 1440) + 1440) % 1440;
-        const end = endRaw === 0 ? 1439 : endRaw;
-        return { start, end, startStr: fmt(start), endStr: fmt(end) };
-      })
-      .sort((a, b) => a.start - b.start);
-    if (!shifted.length) return html`<p class="hint">${t.co2None}</p>`;
-    const segments = shifted.flatMap((w) => w.start < w.end
-      ? [{ start: w.start, end: w.end, title: `${w.startStr}–${w.endStr}`, until: w.endStr }]
-      : [
-          { start: w.start, end: 1440, title: `${w.startStr}–${w.endStr}`, until: w.endStr },
-          { start: 0, end: w.end, title: `${w.startStr}–${w.endStr}`, until: w.endStr },
-        ]);
+    const segments = shifted.flatMap((w) => daySegments(w.start, w.end, w.mask, view.weekdayIndex,
+      `${w.startStr}–${w.endStr}`).map((segment) => ({ ...segment, until: w.endStr })));
+    const today = shifted.filter((w) => (w.mask & todayBit) !== 0);
+    if (!segments.length && !today.length) return html`<p class="hint">${t.co2None}</p>`;
     const active = segments.find((seg) => seg.start <= now && now < seg.end);
-    const next = shifted.find((w) => w.start > now);
+    const next = today.find((w) => w.start > now);
     const total = segments.reduce((sum, seg) => sum + seg.end - seg.start, 0);
     return html`<div class="co2-summary">
       <div class="row"><strong>${t.co2Now(!!active)}</strong>${active ? t.co2Until(active.until) : nothing}</div>
-      <div>${t.co2NextStart(next?.startStr ?? shifted[0].startStr, !next)}</div>
-      <div class="hint">${t.co2Total(Math.floor(total / 60), total % 60)} · ${shifted.map((w) => `${w.startStr}–${w.endStr}`).join(', ')}</div>
+      ${today.length ? html`<div>${t.co2NextStart(next?.startStr ?? today[0].startStr, !next)}</div>` : nothing}
+      <div class="hint">${t.co2Total(Math.floor(total / 60), total % 60)} · ${segments.map((w) => w.title).join(', ')}</div>
     </div>
     ${view.timeline(segments, '#16a34a')}`;
   }
@@ -314,7 +312,7 @@ export class Co2Editor {
 
   private masterLightSection(view: View, layout: Co2Layout, unavailable: boolean): TemplateResult {
     const { t } = view;
-    const { linkedMaster, delay, lights } = linkedState(view, layout);
+    const { linkedMaster, linkedMasterName, delay, lights } = linkedState(view, layout);
     const savedAddress = linkedMaster ?? '';
     const savedDelay = String(delay);
     const draft = this.masterDraft ?? { address: savedAddress, delay: savedDelay };
@@ -359,6 +357,8 @@ export class Co2Editor {
         <select aria-label=${t.co2MasterLight} .value=${live(draft.address)} ?disabled=${disabled}
           @change=${(ev: Event) => patch({ address: (ev.currentTarget as HTMLSelectElement).value })}>
           <option value="">${t.co2LinkedNone}</option>
+          ${draft.address && !lights.some((light) => light.address === draft.address)
+            ? html`<option value=${draft.address}>${linkedMasterName || draft.address}</option>` : nothing}
           ${lights.map((light) => html`<option value=${light.address}>${light.name}</option>`)}
         </select>
       </label>

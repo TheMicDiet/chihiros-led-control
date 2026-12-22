@@ -6,7 +6,7 @@ import asyncio
 import logging
 from typing import cast
 
-from homeassistant.components.number import NumberEntity, NumberMode
+from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfTemperature, UnitOfVolume
 from homeassistant.core import HomeAssistant, callback
@@ -20,19 +20,17 @@ from homeassistant.helpers.restore_state import async_get as async_get_restore_d
 from .co2_linked_entities import co2_linked_entities
 from .const import DOMAIN
 from .container import container_entities
-from .entity import chihiros_device_info, chihiros_unique_id
+from .entity import ChihirosCoordinatorEntity, chihiros_device_info, chihiros_unique_id
 from .heater import (
     ChihirosHeaterCalibrationNumber,
     ChihirosHeaterPowerNumber,
     ChihirosHeaterProtectorNumber,
     ChihirosHeaterTemperatureNumber,
-    heater_client,
-    is_heater_capable,
 )
 from .heater_schedule import heater_schedule_entities
 from .led_controls import light_control_entities
 from .led_curve import light_curve_entities
-from .models import ChihirosData, DosingChihirosData, StirrerChihirosData
+from .models import ChihirosData, DosingChihirosData, HeaterChihirosData, StirrerChihirosData
 from .runtime import DosingChihirosClient, LedChihirosClient, has_led_feature
 from .standalone_fan import standalone_fan_entities
 from .stirrer import ChihirosStirPreRunNumber, ChihirosStirSpeedNumber
@@ -69,7 +67,12 @@ async def async_setup_entry(
     if has_led_feature(chihiros_data.device, LedFeature.FAN):
         device = cast(LedChihirosClient, chihiros_data.device)
         pair = FanTemperaturePair()
-        entities.extend((ChihirosFanStartTempNumber(device, pair), ChihirosFanStopTempNumber(device, pair)))
+        entities.extend(
+            (
+                ChihirosFanStartTempNumber(chihiros_data, device, pair),
+                ChihirosFanStopTempNumber(chihiros_data, device, pair),
+            )
+        )
     entities.extend(_stirrer_numbers(chihiros_data))
     entities.extend(_heater_numbers(chihiros_data))
     entities.extend(light_control_entities(chihiros_data, "number"))
@@ -83,7 +86,7 @@ async def async_setup_entry(
 
 def _remove_obsolete_heater_numbers(hass: HomeAssistant, entry: ConfigEntry, data: ChihirosData) -> None:
     """Remove the current heater's obsolete separate auto-setpoint entities."""
-    if not is_heater_capable(data.device):
+    if not isinstance(data, HeaterChihirosData):
         return
     registry = er.async_get(hass)
     for suffix in ("heater_auto_temperature", "heater_auto_power"):
@@ -94,14 +97,13 @@ def _remove_obsolete_heater_numbers(hass: HomeAssistant, entry: ConfigEntry, dat
 
 def _heater_numbers(chihiros_data: ChihirosData) -> list[NumberEntity]:
     """Build the shared setpoints and configuration numbers for a heater."""
-    if not is_heater_capable(chihiros_data.device):
+    if not isinstance(chihiros_data, HeaterChihirosData):
         return []
-    device = heater_client(chihiros_data.device)
     return [
-        ChihirosHeaterTemperatureNumber(chihiros_data.coordinator, device),
-        ChihirosHeaterPowerNumber(chihiros_data.coordinator, device),
-        ChihirosHeaterProtectorNumber(chihiros_data.coordinator, device),
-        ChihirosHeaterCalibrationNumber(chihiros_data.coordinator, device),
+        ChihirosHeaterTemperatureNumber(chihiros_data),
+        ChihirosHeaterPowerNumber(chihiros_data),
+        ChihirosHeaterProtectorNumber(chihiros_data),
+        ChihirosHeaterCalibrationNumber(chihiros_data),
     ]
 
 
@@ -174,7 +176,9 @@ class FanTemperaturePair:
         self.restored: tuple[int, int] | None = None
         self.restore_task: asyncio.Task[None] | None = None
 
-    async def _restore_temperatures(self, hass: HomeAssistant, device: LedChihirosClient, revision: int) -> None:
+    async def _restore_temperatures(
+        self, hass: HomeAssistant, data: ChihirosData, device: LedChihirosClient, revision: int
+    ) -> None:
         """Apply the shared snapshot without depending on any one entity's lifetime."""
         async with self.lock:
             if not self.active_entities or revision != self.revision:
@@ -182,7 +186,8 @@ class FanTemperaturePair:
             if self.restored is None:
                 return
             try:
-                await device.set_fan_start_stop_temp(*self.restored)
+                async with data.coordinator.async_device_command():
+                    await device.set_fan_start_stop_temp(*self.restored)
             except Exception:
                 _LOGGER.debug("Failed to restore fan temperature for %s", device.address, exc_info=True)
                 return
@@ -190,7 +195,7 @@ class FanTemperaturePair:
             async_dispatcher_send(hass, _fan_temp_signal(device.address))
 
 
-class ChihirosFanTempNumberBase(NumberEntity, RestoreEntity):
+class ChihirosFanTempNumberBase(ChihirosCoordinatorEntity, NumberEntity, RestoreEntity):
     """Base for the VIVID3 fan start/stop temperature numbers."""
 
     _attr_should_poll = False
@@ -198,13 +203,16 @@ class ChihirosFanTempNumberBase(NumberEntity, RestoreEntity):
     _attr_native_max_value = 60
     _attr_native_step = 1
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_device_class = NumberDeviceClass.TEMPERATURE
     _attr_mode = NumberMode.BOX
 
     _partner_unique_id_suffix = ""
     _is_start = False
 
-    def __init__(self, device: LedChihirosClient, pair: FanTemperaturePair) -> None:
+    def __init__(self, data: ChihirosData, device: LedChihirosClient, pair: FanTemperaturePair, suffix: str) -> None:
         """Initialize the fan temperature number with its shared pair state."""
+        super().__init__(data, suffix)
+        self._data = data
         self._device = device
         self._pair = pair
 
@@ -223,7 +231,7 @@ class ChihirosFanTempNumberBase(NumberEntity, RestoreEntity):
             and (self._pair.restore_task is None or self._pair.restore_task.done())
         ):
             self._pair.restore_task = self.hass.async_create_task(
-                self._pair._restore_temperatures(self.hass, self._device, self._pair.revision)
+                self._pair._restore_temperatures(self.hass, self._data, self._device, self._pair.revision)
             )
         self.async_on_remove(
             async_dispatcher_connect(self.hass, _fan_temp_signal(self._device.address), self._async_temp_updated)
@@ -299,7 +307,8 @@ class ChihirosFanTempNumberBase(NumberEntity, RestoreEntity):
         async with self._pair.lock:
             start_temp, stop_temp = self._temperature_pair(value)
             try:
-                await self._device.set_fan_start_stop_temp(start_temp, stop_temp)
+                async with self.coordinator.async_device_command():
+                    await self._device.set_fan_start_stop_temp(start_temp, stop_temp)
             except Exception as ex:
                 raise HomeAssistantError(f"Failed to set fan temperature for {self.name}") from ex
             self._pair.revision += 1
@@ -314,11 +323,9 @@ class ChihirosFanStartTempNumber(ChihirosFanTempNumberBase):
     _attr_has_entity_name = True
     _attr_translation_key = "fan_start_temperature"
 
-    def __init__(self, device: LedChihirosClient, pair: FanTemperaturePair) -> None:
+    def __init__(self, data: ChihirosData, device: LedChihirosClient, pair: FanTemperaturePair) -> None:
         """Initialize the fan start temperature number."""
-        super().__init__(device, pair)
-        self._attr_unique_id = chihiros_unique_id(device.address, "fan_start_temp")
-        self._attr_device_info = chihiros_device_info(device, device.address)
+        super().__init__(data, device, pair, "fan_start_temp")
         self._partner_unique_id_suffix = "fan_stop_temp"
 
     def _current_value(self) -> float:
@@ -328,7 +335,8 @@ class ChihirosFanStartTempNumber(ChihirosFanTempNumberBase):
     def _temperature_pair(self, value: float) -> tuple[int, int]:
         """Set the start temperature, keeping the stop temperature below it."""
         start_temp = max(int(value), self._attr_native_min_value + FAN_TEMP_HYSTERESIS)
-        stop_temp = min(self._device.fan_stop_temp, start_temp - FAN_TEMP_HYSTERESIS)
+        partner = self._pair.restored[1] if self._pair.restored is not None else self._device.fan_stop_temp
+        stop_temp = min(partner, start_temp - FAN_TEMP_HYSTERESIS)
         stop_temp = max(self._attr_native_min_value, stop_temp)
         return start_temp, stop_temp
 
@@ -339,11 +347,9 @@ class ChihirosFanStopTempNumber(ChihirosFanTempNumberBase):
     _attr_has_entity_name = True
     _attr_translation_key = "fan_stop_temperature"
 
-    def __init__(self, device: LedChihirosClient, pair: FanTemperaturePair) -> None:
+    def __init__(self, data: ChihirosData, device: LedChihirosClient, pair: FanTemperaturePair) -> None:
         """Initialize the fan stop temperature number."""
-        super().__init__(device, pair)
-        self._attr_unique_id = chihiros_unique_id(device.address, "fan_stop_temp")
-        self._attr_device_info = chihiros_device_info(device, device.address)
+        super().__init__(data, device, pair, "fan_stop_temp")
         self._partner_unique_id_suffix = "fan_start_temp"
 
     def _current_value(self) -> float:
@@ -353,6 +359,7 @@ class ChihirosFanStopTempNumber(ChihirosFanTempNumberBase):
     def _temperature_pair(self, value: float) -> tuple[int, int]:
         """Set the stop temperature, keeping the start temperature above it."""
         stop_temp = min(int(value), self._attr_native_max_value - FAN_TEMP_HYSTERESIS)
-        start_temp = max(self._device.fan_start_temp, stop_temp + FAN_TEMP_HYSTERESIS)
+        partner = self._pair.restored[0] if self._pair.restored is not None else self._device.fan_start_temp
+        start_temp = max(partner, stop_temp + FAN_TEMP_HYSTERESIS)
         start_temp = min(self._attr_native_max_value, start_temp)
         return start_temp, stop_temp

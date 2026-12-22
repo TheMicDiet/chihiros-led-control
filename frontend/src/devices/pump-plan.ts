@@ -1,9 +1,7 @@
 import { html, nothing } from 'lit';
 import type { SavedSchedule } from '../ha';
 import type { View } from '../ui';
-
-export const clock = (minute: number) => [Math.floor(minute / 60), minute % 60]
-  .map((part) => String(part).padStart(2, '0')).join(':');
+import { clock } from './shared';
 
 type Dose = { at: number; ml: number };
 type Plan = { doses: Dose[]; total: number; rounded: boolean; estimated: boolean };

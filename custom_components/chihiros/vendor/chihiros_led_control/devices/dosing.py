@@ -110,14 +110,12 @@ class ChihirosDosingPump(BaseChihirosDevice):
         stirrer slave is linked (DOSING_CONTROL.md §5, 0xa62d78).
         """
         self._validate_channel(pump_idx)
+        auth_1 = commands.create_dose_auth_1_command(self.get_next_msg_id())
+        auth_2 = commands.create_dose_auth_2_command(self.get_next_msg_id())
         manual_dose_frame = commands.create_manual_dose_command(
             self.get_next_msg_id(), pump_idx, volume_ml, extra=extra and self.uses_dydose_8_protocol
         )
-        commands_to_send = [
-            commands.create_dose_auth_1_command(self.get_next_msg_id()),
-            commands.create_dose_auth_2_command(self.get_next_msg_id()),
-            manual_dose_frame,
-        ]
+        commands_to_send = [auth_1, auth_2, manual_dose_frame]
         # A disconnect after the final write is ambiguous: the pump may already
         # have accepted the dose. Never replay this non-idempotent transaction.
         await self._send_mutation(commands_to_send, retry=1)
@@ -299,11 +297,11 @@ class ChihirosDosingPump(BaseChihirosDevice):
         channel: int,
         mode: commands.DosingMode,
         points: Sequence[commands.DosingWorkPoint],
-        msg_id: tuple[int, int] | None = None,
+        msg_id: commands.MessageIdSource | None = None,
     ) -> list[bytearray]:
         if self.uses_dydose_8_protocol:
             commands.validate_dydose_schedule(mode, points)
-        return commands.create_dosing_schedule_command(msg_id or self.get_next_msg_id(), channel, mode, points)
+        return commands.create_dosing_schedule_command(msg_id or self.get_next_msg_id, channel, mode, points)
 
     async def set_schedule(
         self, channel: int, mode: commands.DosingMode, points: Sequence[commands.DosingWorkPoint]
@@ -395,8 +393,6 @@ class ChihirosDosingPump(BaseChihirosDevice):
         if self.uses_dydose_8_protocol:
             raise ValueError("Channel color is not supported on legacy DYDOSE pumps")
         self._validate_channel(channel)
-        if not 0 <= color <= 255:
-            raise ValueError("Channel color index must be between 0 and 255")
         cmd = commands.create_dosing_channel_color_command(self.get_next_msg_id(), channel, color)
         await self._send_mutation(cmd)
 

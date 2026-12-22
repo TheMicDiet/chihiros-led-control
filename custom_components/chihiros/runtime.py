@@ -8,17 +8,15 @@ from dataclasses import dataclass
 from datetime import datetime, time
 from typing import Any, Protocol
 
-from bleak.backends.device import BLEDevice
 from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.util import dt as dt_util
 
 from .dosing import entry_pump_count
-from .fake import create_fake_device, fake_devices_enabled, is_fake_address
-from .vendor.chihiros_led_control import create_device, needs_device_type
+from .fake import FAKE_DEVICES_BY_ADDRESS, create_fake_device, fake_devices_enabled, is_fake_address
+from .vendor.chihiros_led_control import create_device
 from .vendor.chihiros_led_control.devices.led import LedSchedule
 from .vendor.chihiros_led_control.exceptions import UnsupportedDeviceError
 from .vendor.chihiros_led_control.models import DeviceKind, DeviceModel, LedControllerMode, LedFeature, LedSpec
@@ -367,7 +365,12 @@ class HeaterChihirosClient(BaseChihirosClient, Protocol):
 
 
 ChihirosClient = (
-    LedChihirosClient | DosingChihirosClient | StirrerChihirosClient | HeaterChihirosClient | Co2ChihirosClient
+    LedChihirosClient
+    | DosingChihirosClient
+    | StirrerChihirosClient
+    | HeaterChihirosClient
+    | Co2ChihirosClient
+    | FanChihirosClient
 )
 
 
@@ -381,19 +384,9 @@ class ChihirosRuntime:
 
 
 def _resolve_fake_runtime(address: str, entry: ConfigEntry) -> ChihirosRuntime:
-    return ChihirosRuntime(
-        client=create_fake_device(address, entry_pump_count(entry)), address=address, always_available=True
-    )
-
-
-def _apply_entry_name(ble_device: BLEDevice, entry: ConfigEntry) -> None:
-    entry_name = entry.data.get(CONF_NAME)
-    if not entry_name:
-        return
-    try:
-        ble_device.name = entry_name
-    except Exception:
-        pass
+    info = FAKE_DEVICES_BY_ADDRESS[address]
+    client = create_fake_device(address, entry_pump_count(entry, info))
+    return ChihirosRuntime(client=client, address=address, always_available=True)
 
 
 async def resolve_chihiros_runtime(hass: HomeAssistant, entry: ConfigEntry) -> ChihirosRuntime:
@@ -413,8 +406,6 @@ async def _resolve_ble_runtime(hass: HomeAssistant, entry: ConfigEntry, address:
         raise ConfigEntryNotReady(f"Could not find Chihiros BLE device with address {address}")
     if not ble_device.name:
         raise ConfigEntryNotReady(f"Found Chihiros BLE device with address {address} but can not find its name")
-    if needs_device_type(ble_device.name):
-        _apply_entry_name(ble_device, entry)
     try:
         client = create_device(ble_device, device_type=entry.data.get("device_type"), clock=dt_util.now)
     except UnsupportedDeviceError as ex:
