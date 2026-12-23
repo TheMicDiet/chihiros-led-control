@@ -513,6 +513,18 @@ async def test_heater_restores_assumed_settings_and_commanded_mode(ha: HomeAssis
     assert ha.states.is_state(mode, "unknown")
 
 
+async def test_heater_is_asked_for_its_readings_every_quarter_hour(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """A heater reports temperature and power only when asked, so it is asked every 15 minutes."""
+    ble = ScriptedResponder()
+    proxy.advertise(HEATER, "DYHET-test", ble)
+    entry = await _add_device(ha, HEATER)
+    coordinator = ha.data[DOMAIN][entry.entry_id].coordinator
+    assert coordinator._remove_status_refresh is not None  # noqa: SLF001 - the 15-minute timer is running
+    ble.writes.clear()
+    await coordinator._async_refresh_status(datetime.now())  # noqa: SLF001, DTZ005 - one timer tick
+    assert _payloads(ble, 4) == ["01"]
+
+
 async def test_heater_schedule_writes_scenes_like_the_app(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
     """Drafts survive reload; only Save replaces scenes, even when the draft is empty."""
     ble = ScriptedResponder()

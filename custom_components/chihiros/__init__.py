@@ -15,7 +15,7 @@ from homeassistant.helpers.typing import ConfigType
 from .co2 import Co2Schedule, co2_schedule_store
 from .co2_services import async_register_co2_service, async_remove_co2_service
 from .const import CONF_MASTER_ADDRESS, DOMAIN
-from .coordinator import ChihirosDataUpdateCoordinator, commanded_mode_store
+from .coordinator import HEATER_STATUS_INTERVAL, ChihirosDataUpdateCoordinator, commanded_mode_store
 from .dose_estimate import async_start_dose_counting
 from .dose_history import DoseHistory
 from .dosing import (
@@ -109,13 +109,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
+def _async_start_status_refresh(data: ChihirosData) -> None:
+    """Poll devices whose readings change without a notification: pump counters and heater readings."""
+    if isinstance(data, DosingChihirosData):
+        data.coordinator.async_start_status_refresh()
+    elif isinstance(data, HeaterChihirosData):
+        data.coordinator.async_start_status_refresh(HEATER_STATUS_INTERVAL)
+
+
 def _async_start_family_data(hass: HomeAssistant, entry: ConfigEntry, data: ChihirosData) -> None:
     """Arm timers only after all platforms have loaded."""
+    _async_start_status_refresh(data)
     if isinstance(data, LedChihirosData):
         data.light_schedule.temporary.start(data)
         data.light_schedule.acclimation.start(data)
     elif isinstance(data, DosingChihirosData):
-        data.coordinator.async_start_dosing_refresh()
         entry.async_on_unload(async_start_dose_counting(hass, data))
     elif isinstance(data, StirrerChihirosData) and entry.data.get(CONF_MASTER_ADDRESS):
         set_stirrer_pre_run_entities_enabled(hass, data.coordinator.address, len(data.stirrer_states), enabled=True)
