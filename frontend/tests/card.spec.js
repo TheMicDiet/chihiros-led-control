@@ -567,17 +567,24 @@ test('confirmation doses the displayed amount even if another client changes the
 test('a lost dose acknowledgement tells the operator to check the pump without resending', async ({ page }) => {
   // Forward real HA traffic, but lose the first dose acknowledgment after HA executes it.
   let dropped = false;
+  let doseRequests = 0;
   await page.routeWebSocket('**/api/websocket', (client) => {
     const server = client.connectToServer();
     let doseId;
     client.onMessage((data) => {
-      const msg = JSON.parse(data.toString());
-      if (msg.type === 'call_service' && msg.domain === 'chihiros' && msg.service === 'dose_ml') doseId = msg.id;
+      for (const msg of [JSON.parse(data.toString())].flat()) {
+        if (msg.type === 'call_service' && msg.domain === 'chihiros' && msg.service === 'dose_ml') {
+          doseId = msg.id;
+          doseRequests++;
+        }
+      }
       server.send(data);
     });
     server.onMessage((data) => {
-      const msg = JSON.parse(data.toString());
-      if (!dropped && doseId !== undefined && msg.id === doseId && msg.type === 'result' && msg.success) {
+      // HA can batch result and state messages in one WebSocket frame.
+      const messages = [JSON.parse(data.toString())].flat();
+      if (!dropped && doseId !== undefined &&
+          messages.some((msg) => msg.id === doseId && msg.type === 'result' && msg.success)) {
         dropped = true;
         void client.close({ code: 1011, reason: 'Connection lost' });
         return;
@@ -596,6 +603,7 @@ test('a lost dose acknowledgement tells the operator to check the pump without r
   await expect(pump.getByRole('alert')).toHaveText('Dose not confirmed. Check the pump before dosing again.');
   await expect(pump.getByRole('button', { name: /retry/i })).toHaveCount(0);
   await expect.poll(async () => (Number((await state(channel.dosed_today)).state) - before) * 29.5735295625).toBeCloseTo(2.5, 1);
+  expect(doseRequests).toBe(1);
 });
 
 test('stirrer reports both channel commands rather than motor motion', async ({ page }) => {

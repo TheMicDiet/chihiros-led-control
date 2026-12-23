@@ -25,10 +25,11 @@ from dosing_frames import dydose_daily_frame  # noqa: E402
 from ha_peripheral import PeripheralProxy  # noqa: E402
 from homeassistant.bootstrap import async_load_base_functionality  # noqa: E402
 from homeassistant.components.bluetooth import async_ble_device_from_address, async_register_scanner  # noqa: E402
+from homeassistant.components.number import NumberExtraStoredData  # noqa: E402
 from homeassistant.components.repairs import repairs_flow_manager  # noqa: E402
 from homeassistant.config_entries import SOURCE_USER, ConfigEntries, ConfigEntry, ConfigEntryState  # noqa: E402
 from homeassistant.const import CONF_ADDRESS  # noqa: E402
-from homeassistant.core import HomeAssistant, callback  # noqa: E402
+from homeassistant.core import HomeAssistant, State, callback  # noqa: E402
 from homeassistant.core_config import async_process_ha_core_config  # noqa: E402
 from homeassistant.data_entry_flow import FlowResultType, InvalidData  # noqa: E402
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError  # noqa: E402
@@ -37,6 +38,7 @@ from homeassistant.helpers import issue_registry as ir  # noqa: E402
 from homeassistant.helpers.aiohttp_client import async_get_clientsession  # noqa: E402
 from homeassistant.helpers.entity import EntityCategory  # noqa: E402
 from homeassistant.helpers.event import async_track_state_change_event  # noqa: E402
+from homeassistant.helpers.restore_state import StoredState  # noqa: E402
 from homeassistant.helpers.restore_state import async_get as async_get_restore_state  # noqa: E402
 from homeassistant.helpers.storage import Store  # noqa: E402
 from homeassistant.helpers.translation import async_get_translations  # noqa: E402
@@ -927,7 +929,7 @@ async def test_legacy_pump_stages_and_resumes_schedule(ha: HomeAssistant, proxy:
             (32, "01 00 00")
         ]
     assert await ha.config_entries.async_reload(entry.entry_id)
-    await ha.async_block_till_done()
+    await ha.async_block_till_done(wait_background_tasks=True)
     daily.clear()
     with pytest.raises(HomeAssistantError, match="only applies when enabling a legacy pump"):
         await _call(ha, DOMAIN, "set_channel_active", **selector, enable=False, first_setting=True)
@@ -1218,6 +1220,7 @@ async def test_stirrer_unlink_serializes_inflight_pump_mirroring(ha: HomeAssista
     unlink = asyncio.create_task(
         ha.services.async_call(DOMAIN, "set_stirrer_master", {"address": STIRRER}, blocking=True)
     )
+    update = None
     try:
         await pause.wait(timeout=2)
         update = asyncio.create_task(
@@ -1230,11 +1233,19 @@ async def test_stirrer_unlink_serializes_inflight_pump_mirroring(ha: HomeAssista
                     "mode": "timer",
                     "points": [{"start": "08:30", "ml": 2.5}],
                     "daily_ml": 2.5,
+                    "first_setting": True,
                 },
                 blocking=True,
             )
         )
         await asyncio.wait_for(pump_written.wait(), timeout=2)
+    except BaseException:
+        pause.release.set()
+        unlink.cancel()
+        if update is not None:
+            update.cancel()
+        await asyncio.gather(unlink, *([update] if update is not None else []), return_exceptions=True)
+        raise
     finally:
         pause.release.set()
     await asyncio.gather(unlink, update)
@@ -1317,6 +1328,7 @@ async def test_stirrer_options_count_serializes_pump_write(
     change = asyncio.create_task(
         options.async_configure(form["flow_id"], {"stirrer_channel_count": str(new_count), "master_address": PUMP})
     )
+    update = None
     try:
         await pause.wait(timeout=2)
         update = asyncio.create_task(
@@ -1329,11 +1341,19 @@ async def test_stirrer_options_count_serializes_pump_write(
                     "mode": "timer",
                     "points": [{"start": "08:30", "ml": 2.5}],
                     "daily_ml": 2.5,
+                    "first_setting": True,
                 },
                 blocking=True,
             )
         )
         await asyncio.wait_for(pump_written.wait(), timeout=2)
+    except BaseException:
+        pause.release.set()
+        change.cancel()
+        if update is not None:
+            update.cancel()
+        await asyncio.gather(change, *([update] if update is not None else []), return_exceptions=True)
+        raise
     finally:
         pause.release.set()
     result, _ = await asyncio.gather(change, update)
@@ -4312,16 +4332,25 @@ async def test_fan_legacy_thresholds_restore_with_disabled_peer(
     low = _entity(ha, entry, "number", "fan_low_temp")
     high = _entity(ha, entry, "number", "fan_high_temp")
     fan = _entity(ha, entry, "fan", "fan")
-    await _call(ha, "number", "set_value", entity_id=high, value=restored_high or 28)
-    await _call(ha, "number", "set_value", entity_id=low, value=20)
+    # Seed the RestoreNumber records written by the old integration, before the pair had its own store.
+    now = dt_util.utcnow()
+    restored = [
+        StoredState(
+            State(entity_id, str(value)),
+            NumberExtraStoredData(maximum, minimum, 1, "°C", value),
+            now,
+        ).as_dict()
+        for entity_id, value, minimum, maximum in ((low, 20, 0, 99), (high, restored_high, 1, 100))
+        if value is not None
+    ]
+    for record in restored:
+        del record["entity_registry_id"]  # Older HA indexed the entries by entity ID.
     assert await ha.config_entries.async_unload(entry.entry_id)
-    registry = er.async_get(ha)
-    high_entry = registry.async_get(high)
-    assert high_entry is not None
-    if restored_high is None:
-        async_get_restore_state(ha).last_states_by_entity_registry_id.pop(high_entry.id, None)
-    registry.async_update_entity(high, disabled_by=er.RegistryEntryDisabler.USER)
-    await fan_schedule_store(ha, STANDALONE_FAN).async_remove()
+    er.async_get(ha).async_update_entity(high, disabled_by=er.RegistryEntryDisabler.USER)
+    await fan_schedule_store(ha, STANDALONE_FAN).async_save({"mode": "Manual", "periods": []})
+    restore = async_get_restore_state(ha)
+    await restore.store.async_save(restored)
+    await restore.async_load()
 
     assert await ha.config_entries.async_setup(entry.entry_id)
     await ha.async_block_till_done()

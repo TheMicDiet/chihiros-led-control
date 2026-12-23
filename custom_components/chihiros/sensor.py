@@ -24,7 +24,7 @@ from homeassistant.const import (
     UnitOfTime,
     UnitOfVolume,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -552,6 +552,7 @@ class ChihirosDosingDeviceSensor(ChihirosCoordinatorEntity, SensorEntity):
                 async_dispatcher_connect(self.hass, self._totals.address_signal, self._handle_totals_update)
             )
 
+    @callback
     def _handle_totals_update(self) -> None:
         """Refresh only when the device has not reported its own daily counter."""
         if self._reported() is None:
