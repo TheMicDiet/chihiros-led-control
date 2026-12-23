@@ -60,6 +60,7 @@ ATTR_HEATER_ALARMS = "heater_alarms"
 ATTR_HEATER_ALARM_BITS = "heater_alarm_bits"
 
 DOSING_STATUS_INTERVAL = timedelta(minutes=5)
+HEATER_STATUS_INTERVAL = timedelta(minutes=15)
 MODE_SAVE_DELAY = 1.0
 
 MODE_MANUAL = "manual"
@@ -94,7 +95,7 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
         self.always_available = always_available
         self._remove_notification_callback = client.add_notification_callback(self._queue_notification)
         self._remove_bluetooth_callback: CALLBACK_TYPE | None = None
-        self._remove_dosing_refresh: CALLBACK_TYPE | None = None
+        self._remove_status_refresh: CALLBACK_TYPE | None = None
         super().__init__(
             hass,
             _LOGGER,
@@ -164,28 +165,30 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
         self._remove_bluetooth_callback = self.async_start()
 
     @callback
-    def async_start_dosing_refresh(self) -> None:
-        """Refresh pump counters periodically even after doses made outside Home Assistant."""
-        if self._remove_dosing_refresh is None:
-            self._remove_dosing_refresh = async_track_time_interval(
-                self.hass, self._async_refresh_dosing_status, DOSING_STATUS_INTERVAL
-            )
+    def async_start_status_refresh(self, interval: timedelta = DOSING_STATUS_INTERVAL) -> None:
+        """Ask the device for its status periodically, so readings change without user action.
 
-    async def _async_refresh_dosing_status(self, _now: datetime) -> None:
-        """Request both device counters without disrupting other Home Assistant updates."""
+        Pumps refresh their counters after doses made outside Home Assistant; heaters
+        their water temperature and power, which they only report when asked.
+        """
+        if self._remove_status_refresh is None:
+            self._remove_status_refresh = async_track_time_interval(self.hass, self._async_refresh_status, interval)
+
+    async def _async_refresh_status(self, _now: datetime) -> None:
+        """Request device status without disrupting other Home Assistant updates."""
         if self._closed:
             return
         try:
             await self.async_request_status()
         except Exception:
-            _LOGGER.debug("%s: Failed to refresh dosing counters", self.address, exc_info=True)
+            _LOGGER.debug("%s: Failed to refresh device status", self.address, exc_info=True)
 
     async def async_close(self) -> None:
         """Remove callbacks and flush the last mode before the entry can reload."""
         self._closed = True
-        if self._remove_dosing_refresh is not None:
-            self._remove_dosing_refresh()
-            self._remove_dosing_refresh = None
+        if self._remove_status_refresh is not None:
+            self._remove_status_refresh()
+            self._remove_status_refresh = None
         if self._remove_bluetooth_callback is not None:
             self._remove_bluetooth_callback()
             self._remove_bluetooth_callback = None
