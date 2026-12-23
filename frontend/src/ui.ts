@@ -63,6 +63,8 @@ export interface View {
   readonly curveMinute: number;
   readonly curveTimeDraft?: string;
   readonly curveTab?: boolean;
+  readonly curvePreview: Map<number, number>;
+  readonly stirScheduleChannel?: number;
   readonly stirScheduleDraft?: StirScheduleDraft;
   setStirScheduleDraft(draft?: StirScheduleDraft): void;
   readonly fanScheduleDraft?: readonly FanPeriodDraft[];

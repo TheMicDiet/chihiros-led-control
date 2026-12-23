@@ -1,48 +1,32 @@
-"""Dosing weekday choices shared by the entities and translation generator."""
+"""Dosing weekday choices shared by the entities and frontend."""
 
 from itertools import combinations
 from typing import NamedTuple
 
 
 class PumpDayOption(NamedTuple):
-    """Weekdays and labels in the translation catalog's language order."""
+    """Weekdays represented by a pump schedule option."""
 
     days: tuple[str, ...]
-    labels: tuple[str, ...]
 
 
-# Full names for single days, abbreviations for combinations (Monday first).
-_WEEKDAYS = {
-    "monday": (("Monday", "Hétfő", "Montag"), ("Mon", "H", "Mo")),
-    "tuesday": (("Tuesday", "Kedd", "Dienstag"), ("Tue", "K", "Di")),
-    "wednesday": (("Wednesday", "Szerda", "Mittwoch"), ("Wed", "Sze", "Mi")),
-    "thursday": (("Thursday", "Csütörtök", "Donnerstag"), ("Thu", "Cs", "Do")),
-    "friday": (("Friday", "Péntek", "Freitag"), ("Fri", "P", "Fr")),
-    "saturday": (("Saturday", "Szombat", "Samstag"), ("Sat", "Szo", "Sa")),
-    "sunday": (("Sunday", "Vasárnap", "Sonntag"), ("Sun", "V", "So")),
-}
-
-
-def _combination(days: tuple[str, ...]) -> PumpDayOption:
-    by_language = zip(*(_WEEKDAYS[day][1] for day in days), strict=True)
-    return PumpDayOption(days, tuple(", ".join(labels) for labels in by_language))
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 
 def _day_options() -> dict[str, PumpDayOption]:
-    weekdays = tuple(_WEEKDAYS)
     options = {
-        "everyday": PumpDayOption(("everyday",), ("Every day", "Minden nap", "Täglich")),
-        "weekdays": PumpDayOption(weekdays[:5], ("Weekdays", "Hétköznap", "Montag bis Freitag")),
-        "weekend": PumpDayOption(weekdays[5:], ("Weekend", "Hétvége", "Wochenende")),
-        "mon_wed_fri": _combination(("monday", "wednesday", "friday")),
-        "tue_thu_sat": _combination(("tuesday", "thursday", "saturday")),
-        **{day: PumpDayOption((day,), labels) for day, (labels, _) in _WEEKDAYS.items()},
+        "everyday": PumpDayOption(("everyday",)),
+        "weekdays": PumpDayOption(_WEEKDAYS[:5]),
+        "weekend": PumpDayOption(_WEEKDAYS[5:]),
+        "mon_wed_fri": PumpDayOption(("monday", "wednesday", "friday")),
+        "tue_thu_sat": PumpDayOption(("tuesday", "thursday", "saturday")),
+        **{day: PumpDayOption((day,)) for day in _WEEKDAYS},
     }
     preset_days = {option.days for option in options.values()}
     options.update(
-        ("_".join(days), _combination(days))
+        ("_".join(days), PumpDayOption(days))
         for count in range(2, 7)
-        for days in combinations(weekdays, count)
+        for days in combinations(_WEEKDAYS, count)
         if days not in preset_days
     )
     return options

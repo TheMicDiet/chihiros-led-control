@@ -19,7 +19,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .dose_history import DoseHistory
-from .storage import async_write_program
+from .storage import DeferredProgramStore, async_write_program
 from .vendor.chihiros_led_control.models import DeviceKind, DosingPumpSpec
 from .vendor.chihiros_led_control.protocol.dosing import DosingWorkPoint
 
@@ -35,12 +35,6 @@ SIGNAL_DOSING_CALIBRATION_UPDATED = f"{DOMAIN}_dosing_calibration_updated"
 CONF_PUMP_COUNT = "pump_count"
 PUMP_COUNT = 4
 PUMP_COUNT_OPTIONS = (2, 4, 8)
-# The stirrer speaks the dosing-pump protocol with up to 8 channels
-# (DOSING_CONTROL.md §2/§6.1); the config flow lets owners of smaller units
-# hide the channels they do not use.
-CONF_STIRRER_CHANNEL_COUNT = "stirrer_channel_count"
-STIRRER_CHANNEL_MAX = 8
-STIRRER_CHANNEL_COUNT_OPTIONS = (2, 4, 8)
 
 
 class ScheduledDose(NamedTuple):
@@ -92,11 +86,12 @@ class DosingDailyTotals:
     hass: HomeAssistant
     address: str
     pump_count: int = PUMP_COUNT
-    _store: Store[dict[str, Any]] = field(init=False)
+    _state: DeferredProgramStore[dict[str, Any]] = field(init=False)
     _date: str = field(init=False)
     _channels: list[_ChannelTotals] = field(init=False)
     containers: DosingContainerTracker = field(init=False)
     _estimated_until: str | None = None
+    _checked_until: datetime | None = None
     _unsub_midnight_reset: Any = None
     _closed: bool = False
 
@@ -104,12 +99,13 @@ class DosingDailyTotals:
         """Initialize storage metadata."""
         from .container import DosingContainerTracker
 
-        self._store = Store(
+        store = Store[dict[str, Any]](
             self.hass,
             STORAGE_VERSION,
             f"{STORAGE_KEY}_{self.address.lower().replace(':', '_')}",
             atomic_writes=True,
         )
+        self._state = DeferredProgramStore(self.hass, store, self._data, 10)
         self.pump_count = normalize_pump_count(self.pump_count)
         self._date = self._today()
         self.containers = DosingContainerTracker(self)
@@ -122,15 +118,19 @@ class DosingDailyTotals:
     async def async_load(self) -> None:
         """Load today's totals from Home Assistant storage."""
         self._closed = False
-        stored = await self._store.async_load()
+        stored = await self._state.store.async_load()
         if not isinstance(stored, dict):
             stored = {}
         self._channels = _ChannelTotals.load(stored, self.pump_count)
         until = stored.get("estimated_until")
         self._estimated_until = until if isinstance(until, str) else None
+        self._checked_until = dt_util.parse_datetime(self._estimated_until) if self._estimated_until else None
         await self.containers.async_load(stored)
-        if stored.get("date") != self._today():
+        today = self._today()
+        if stored.get("date") != today:
             self._reset_today()
+        else:
+            self._date = today
         self._schedule_midnight_reset()
 
     def total_ml(self, pump_idx: int) -> float:
@@ -163,7 +163,7 @@ class DosingDailyTotals:
     @property
     def estimated_until(self) -> datetime | None:
         """Return the time up to which scheduled doses have been counted."""
-        return dt_util.parse_datetime(self._estimated_until) if self._estimated_until else None
+        return self._checked_until
 
     async def async_add_scheduled(self, doses: Iterable[ScheduledDose], until: datetime) -> bool:
         """Commit releases and their checkpoint together; skip idle ticks."""
@@ -176,11 +176,14 @@ class DosingDailyTotals:
             channel.scheduled_lifetime_ml += volume_ml
             self.containers.count_dose(pump_idx, at, volume_ml)
             counted = True
-        if counted or self._estimated_until is None:
-            self._estimated_until = until.isoformat()
-            await self.async_save()
-        if counted:
-            async_dispatcher_send(self.hass, self.address_signal)
+        self._checked_until = until
+        try:
+            if counted or self._estimated_until is None:
+                self._estimated_until = until.isoformat()
+                await self.async_save()
+        finally:
+            if counted:
+                async_dispatcher_send(self.hass, self.address_signal)
         return counted
 
     async def async_add_dose(self, pump_idx: int, volume_ml: float) -> bool:
@@ -214,18 +217,20 @@ class DosingDailyTotals:
     @callback
     def async_delay_save(self) -> None:
         """Coalesce draft edits and pump counter notifications."""
-        self._store.async_delay_save(self._data, 10)
+        self._state.async_mark_dirty()
 
     async def async_save(self) -> None:
         """Persist the checkpoint, totals and container levels in one atomic write."""
-        await self._store.async_save(self._data())
+        self._state.async_mark_dirty()
+        await self._state.async_flush()
 
-    def async_close(self) -> None:
-        """Cancel scheduled callbacks."""
+    async def async_close(self) -> None:
+        """Cancel scheduled callbacks and finish all pending accounting writes."""
         self._closed = True
         if self._unsub_midnight_reset:
             self._unsub_midnight_reset()
             self._unsub_midnight_reset = None
+        await self._state.async_close()
 
     def _ensure_today_sync(self) -> None:
         if self._date != self._today():
@@ -280,23 +285,24 @@ class DosingCalibrationTracker:
             self.hass,
             STORAGE_VERSION,
             f"{CALIBRATION_STORAGE_KEY}_{self.address.lower().replace(':', '_')}",
+            atomic_writes=True,
         )
 
     async def async_load(self) -> None:
         """Load recorded calibrations from Home Assistant storage."""
         stored = await self._store.async_load()
-        if isinstance(stored, dict):
-            self._channels = {int(channel): record for channel, record in stored.get("channels", {}).items()}
+        channels = stored.get("channels") if isinstance(stored, dict) else None
+        if isinstance(channels, dict):
+            self._channels = {
+                int(channel): record
+                for channel, record in channels.items()
+                if isinstance(channel, str) and channel.isdecimal() and isinstance(record, dict)
+            }
 
     @property
     def address_signal(self) -> str:
         """Return the dispatcher signal for this device's calibration records."""
         return f"{SIGNAL_DOSING_CALIBRATION_UPDATED}_{self.address.lower()}"
-
-    def record(self, channel: int) -> dict[str, Any] | None:
-        """Return one channel's calibration record, or None."""
-        stored = self._channels.get(channel)
-        return dict(stored) if stored else None
 
     def calibrated_at(self, channel: int) -> datetime | None:
         """Return one channel's last calibration timestamp, if any."""
@@ -333,7 +339,7 @@ def _load_channel_colors(raw: object) -> dict[int, int]:
     """Keep only digit-keyed, integer-valued channel colors from storage."""
     if not isinstance(raw, dict):
         return {}
-    return {int(channel): color for channel, color in raw.items() if str(channel).isdigit() and type(color) is int}
+    return {int(channel): color for channel, color in raw.items() if str(channel).isdecimal() and type(color) is int}
 
 
 @dataclass
@@ -382,7 +388,7 @@ class DosingProgrammingTracker:
         alerts = stored.get("volume_alerts")
         if isinstance(alerts, dict):
             self._volume_alerts = {
-                int(channel): bool(enabled) for channel, enabled in alerts.items() if str(channel).isdigit()
+                int(channel): bool(enabled) for channel, enabled in alerts.items() if str(channel).isdecimal()
             }
         self._channel_colors = _load_channel_colors(stored.get("channel_colors"))
         self._unacknowledged_channel_colors.clear()
@@ -398,8 +404,9 @@ class DosingProgrammingTracker:
             if "volume_alert" not in record:
                 continue
             self._volume_alerts.setdefault(channel, bool(record["volume_alert"]))
-            cleaned = {key: value for key, value in record.items() if key != "volume_alert"}
-            self.history.update(channel, cleaned or None)
+            del record["volume_alert"]
+            if not record:
+                self.history.update(channel, None)
             migrated = True
         return migrated
 
@@ -431,6 +438,10 @@ class DosingProgrammingTracker:
     def channels(self) -> dict[int, dict[str, Any]]:
         """Return a copy of the recorded per-channel programming."""
         return {channel: dict(record) for channel, record in self.history.channels.items()}
+
+    def channel_record(self, channel: int) -> dict[str, Any]:
+        """Return a copy of one channel's recorded programming."""
+        return dict(self.history.channels.get(channel, {}))
 
     @property
     def device_settings(self) -> dict[str, Any]:
@@ -530,17 +541,6 @@ def normalize_pump_count(value: object, options: tuple[int, ...] = PUMP_COUNT_OP
     return PUMP_COUNT
 
 
-def normalize_stirrer_channel_count(value: object) -> int:
-    """Return a supported stirrer channel count, defaulting to all channels."""
-    try:
-        count = int(value)
-    except (TypeError, ValueError):
-        return STIRRER_CHANNEL_MAX
-    if count in STIRRER_CHANNEL_COUNT_OPTIONS:
-        return count
-    return STIRRER_CHANNEL_MAX
-
-
 def entry_pump_count(entry: ConfigEntry, device: object = None) -> int:
     """Return a supported pump count, preferring entry options over data."""
     value = entry.options.get(CONF_PUMP_COUNT, entry.data.get(CONF_PUMP_COUNT))
@@ -567,9 +567,3 @@ def async_remove_excess_pump_entities(hass: HomeAssistant, entry: ConfigEntry, a
         pump_number, _, _ = registry_entry.unique_id.removeprefix(prefix).partition("_")
         if pump_number.isdigit() and int(pump_number) > pump_count:
             registry.async_remove(registry_entry.entity_id)
-
-
-def entry_stirrer_channel_count(entry: ConfigEntry) -> int:
-    """Return a config entry's stirrer channel count, preferring options over data."""
-    value = entry.options.get(CONF_STIRRER_CHANNEL_COUNT, entry.data.get(CONF_STIRRER_CHANNEL_COUNT))
-    return normalize_stirrer_channel_count(value)

@@ -175,6 +175,8 @@ class Acclimation:
         return self._start_percent + (100 - self._start_percent) * min(elapsed, self._days) // self._days
 
     async def _apply(self, data: LedChihirosData, *, restore: bool = False) -> None:
+        before = self.dump()
+        last_sent = data.light_schedule.last_sent
         while True:
             percent = 100 if restore else self._current_percent()
             await self._write_step(data, percent)
@@ -184,7 +186,8 @@ class Acclimation:
             if percent == self._current_percent():
                 self._arm_midnight(data)
                 break
-        self._changed(data)
+        if before != self.dump() or last_sent is not data.light_schedule.last_sent:
+            self._changed(data)
 
     async def _write_step(self, data: LedChihirosData, percent: int) -> None:
         store = data.light_schedule
@@ -193,7 +196,7 @@ class Acclimation:
             raise HomeAssistantError("Acclimation requires an accepted full light schedule")
         periods = _scale_periods(store.managed_periods, percent)
         try:
-            if self._error or periods != store.last_sent.attributes["periods"]:
+            if self._error or store.last_sent is None or periods != store.last_sent.attributes.get("periods"):
                 await schedule_services.async_write_managed_schedule(data, periods)
         except (Exception, asyncio.CancelledError) as err:
             self._failed(data, err)

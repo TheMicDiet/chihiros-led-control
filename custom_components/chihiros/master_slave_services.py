@@ -20,13 +20,11 @@ from __future__ import annotations
 import datetime
 import functools
 import logging
-import math
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.service import async_register_admin_service
@@ -43,8 +41,11 @@ from .service_utils import (
     ATTR_WEEKDAYS,
     DEVICE_SELECTOR_SCHEMA,
     WEEKDAY_VALUES,
+    config_entry_for_address,
+    finite_float,
     frequency_from_service_data,
     parse_start_minutes,
+    pump_channel,
     resolve_service_device,
 )
 from .stirrer import set_stirrer_pre_run_entities_enabled, stirrer_client
@@ -56,10 +57,13 @@ from .stirrer_services import (
 )
 from .vendor.chihiros_led_control.protocol.dosing import (
     DOSE_VOLUME_MAX_ML,
+    DOSING_SCHEDULE_MAX_POINTS,
     DosingMode,
     DosingWorkPoint,
+    create_dosing_schedule_command,
     create_reset_dosing_channel_command,
 )
+from .vendor.chihiros_led_control.protocol.stirrer import validate_stirrer_work_points
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -89,22 +93,14 @@ ATTR_DELAY = "delay"
 ATTR_DAILY_ML = "daily_ml"
 
 MINUTES_PER_DAY = 24 * 60
-DOSING_SCHEDULE_MAX_POINTS = 48
 DOSE_MODES = ("single", "auto", "free", "timer")
 MONDAY_FIRST_SETTINGS_WRITTEN = "monday_first_settings_written"
-
-
-def _finite_float(value: float) -> float:
-    """Reject NaN and infinite floats before range validation."""
-    if not math.isfinite(value):
-        raise vol.Invalid("Value must be a finite number")
-    return value
 
 
 DOSE_POINT_SCHEMA = vol.Schema(
     {
         vol.Required("start"): vol.Any(str, datetime.time),
-        vol.Optional("ml"): vol.All(vol.Coerce(float), _finite_float, vol.Range(min=0, max=DOSE_VOLUME_MAX_ML)),
+        vol.Optional("ml"): vol.All(finite_float, vol.Range(min=0, max=DOSE_VOLUME_MAX_ML)),
         vol.Optional("end"): vol.Any(str, datetime.time),
         vol.Optional("count"): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
     }
@@ -113,26 +109,24 @@ DOSE_POINT_SCHEMA = vol.Schema(
 SET_DOSING_SCHEDULE_SCHEMA = vol.Schema(
     {
         **DEVICE_SELECTOR_SCHEMA,
-        vol.Required(ATTR_CHANNEL): vol.All(vol.Coerce(int), vol.Range(min=1, max=8)),
+        vol.Required(ATTR_CHANNEL): vol.All(pump_channel, vol.Range(min=1, max=8)),
         vol.Required(ATTR_MODE): vol.All(vol.Lower, vol.In(DOSE_MODES)),
         vol.Required(ATTR_POINTS): vol.All(
             [dict], vol.Length(min=1, max=DOSING_SCHEDULE_MAX_POINTS), [DOSE_POINT_SCHEMA]
         ),
-        vol.Exclusive(ATTR_WEEKDAYS, "repeat"): vol.All(list, [vol.In(WEEKDAY_VALUES)]),
+        vol.Exclusive(ATTR_WEEKDAYS, "repeat"): vol.All(list, vol.Length(min=1), [vol.In(WEEKDAY_VALUES)]),
         vol.Exclusive(ATTR_FREQUENCY, "repeat"): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
         vol.Optional(ATTR_ACTIVE, default=True): vol.Boolean(),
         # When omitted, the pump client queries and then uses the channel's cached counter.
         vol.Optional(ATTR_FIRST_SETTING): vol.Boolean(),
-        vol.Optional(ATTR_DAILY_ML): vol.All(
-            vol.Coerce(float), _finite_float, vol.Range(min=0, max=DOSE_VOLUME_MAX_ML)
-        ),
+        vol.Optional(ATTR_DAILY_ML): vol.All(finite_float, vol.Range(min=0, max=DOSE_VOLUME_MAX_ML)),
     }
 )
 
 SET_CHANNEL_ACTIVE_SCHEMA = vol.Schema(
     {
         **DEVICE_SELECTOR_SCHEMA,
-        vol.Required(ATTR_CHANNEL): vol.All(vol.Coerce(int), vol.Range(min=1, max=8)),
+        vol.Required(ATTR_CHANNEL): vol.All(pump_channel, vol.Range(min=1, max=8)),
         vol.Optional(ATTR_ENABLE, default=True): vol.Boolean(),
         vol.Optional(ATTR_COMPENSATE, default=False): vol.Boolean(),
         vol.Optional(ATTR_FIRST_SETTING): vol.Boolean(),
@@ -149,7 +143,7 @@ SET_DOSE_DELAY_SCHEMA = vol.Schema(
 RESET_DOSING_CHANNEL_SCHEMA = vol.Schema(
     {
         **DEVICE_SELECTOR_SCHEMA,
-        vol.Required(ATTR_CHANNEL): vol.All(vol.Coerce(int), vol.Range(min=1, max=8)),
+        vol.Required(ATTR_CHANNEL): vol.All(pump_channel, vol.Range(min=1, max=8)),
     }
 )
 
@@ -215,14 +209,6 @@ def _free_point(point: dict[str, Any]) -> DosingWorkPoint:
         duration += MINUTES_PER_DAY  # windows may wrap past midnight
     count = int(point.get("count", 2))  # 2 = the app's DosingWorkPoint default
     return DosingWorkPoint(start // 60, start % 60, duration_minutes=duration, number=count)
-
-
-def _config_entry_for_address(hass: HomeAssistant, address: str) -> ConfigEntry | None:
-    """Find the config entry whose device advertises ``address``."""
-    for entry in hass.config_entries.async_entries(DOMAIN):
-        if str(entry.data.get(CONF_ADDRESS, "")).upper() == address.upper():
-            return entry
-    return None
 
 
 def _linked_stirrers(hass: HomeAssistant, master_address: str) -> list[StirrerChihirosData]:
@@ -344,8 +330,10 @@ async def _replay_master_channel(
     client: StirrerChihirosClient, channel: int, setup: dict[str, Any] | None, *, legacy_pump: bool
 ) -> None:
     """Replay a master slot or clear timers that its program will not overwrite."""
-    if setup is None or (legacy_pump and not setup.get("active")):
+    if setup is None:
         await _restore_stirrer_channel(client, channel, None)
+    elif legacy_pump and not setup.get("active"):
+        await client.send_frame(create_reset_dosing_channel_command(client.get_next_msg_id(), channel))
     if setup is not None:
         await _apply_channel_setup(client, channel, setup, legacy_pump=legacy_pump, start_as_slave=True)
 
@@ -409,7 +397,7 @@ async def async_mirror_pump_to_stirrer(
         )
 
 
-def _channel_stirrers(hass: HomeAssistant, address: str, channel: int) -> dict[str, StirrerChihirosData]:
+def _channel_stirrers(hass: HomeAssistant, address: str) -> dict[str, StirrerChihirosData]:
     """Find linked stirrers; check their channel count under their ownership lock."""
     return {slave.device.address: slave for slave in _linked_stirrers(hass, address)}
 
@@ -445,7 +433,7 @@ async def _mirror_to_linked_stirrers(
     legacy_pump = is_legacy_dosing_pump(data.device)
     if not pending:
         return
-    slaves = _channel_stirrers(hass, data.device.address, channel)
+    slaves = _channel_stirrers(hass, data.device.address)
     pending.intersection_update(slaves)
     for address in tuple(pending):
         slave = slaves[address]
@@ -456,7 +444,7 @@ async def _mirror_to_linked_stirrers(
             continue
         pending.remove(address)
     if failures:
-        raise HomeAssistantError(f"Pump was programmed, but mirroring channel {channel} failed: " + "; ".join(failures))
+        raise HomeAssistantError(f"mirroring channel {channel + 1} failed: " + "; ".join(failures))
 
 
 async def async_broadcast_frame_to_linked_stirrers(
@@ -501,10 +489,13 @@ async def _record_and_mirror(
     hass: HomeAssistant, data: DosingChihirosData, channel: int, setup: dict[str, Any]
 ) -> None:
     """Persist and mirror an accepted write, retaining unsuccessful steps."""
+    previous = data.pending_writes.get(channel)
+    if previous is not None:
+        setup = {**previous.setup, **setup}
     pending = PendingDosingWrite(
         setup=data.dosing_programming.history.accepted(setup),
         storage=True,
-        stirrers=set(_channel_stirrers(hass, data.device.address, channel)),
+        stirrers=set(_channel_stirrers(hass, data.device.address)),
     )
     data.pending_writes[channel] = pending
     await _retry_dosing_write(hass, data, channel)
@@ -778,74 +769,73 @@ def _has_current_dosing_draft(data: DosingChihirosData, record: dict[str, Any], 
     )
 
 
+async def _async_set_channel_active(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Enable or disable a pump channel and mirror it to linked stirrers."""
+    data = resolve_service_device(hass, call.data)
+    _ensure_programmable(data)
+    channel = int(call.data[ATTR_CHANNEL]) - 1
+    _validate_pump_channel(data, channel)
+    active, compensate = bool(call.data[ATTR_ENABLE]), bool(call.data[ATTR_COMPENSATE])
+    flag = call.data.get(ATTR_FIRST_SETTING)
+    async with data.dosing_programming.channel_lock(channel):
+        if active and is_legacy_dosing_pump(data.device):
+            await _resume_legacy_channel(hass, data, channel, compensate=compensate, requested_first_setting=flag)
+            return
+        if flag is not None:
+            raise HomeAssistantError("first_setting only applies when enabling a legacy pump with daily settings")
+        await data.device.set_channel_active(channel, active=active, compensate=compensate)
+        setup = {"active": active, "compensate": compensate}
+        await _record_and_mirror(hass, data, channel, setup)
+
+
 def async_register_pump_services(hass: HomeAssistant) -> None:
     """Register the dosing pump programming services."""
 
-    async def async_set_channel_active(call: ServiceCall) -> None:
-        """Enable/disable one pump channel and mirror it to linked stirrers."""
-        data = resolve_service_device(hass, call.data)
-        _ensure_programmable(data)
-        channel = int(call.data[ATTR_CHANNEL]) - 1
-        _validate_pump_channel(data, channel)
-        active, compensate = bool(call.data[ATTR_ENABLE]), bool(call.data[ATTR_COMPENSATE])
-        flag = call.data.get(ATTR_FIRST_SETTING)
-        async with data.dosing_programming.channel_lock(channel):
-            if active and is_legacy_dosing_pump(data.device):
-                await _resume_legacy_channel(hass, data, channel, compensate=compensate, requested_first_setting=flag)
-                return
-            if flag is not None:
-                raise HomeAssistantError("first_setting only applies when enabling a legacy pump with daily settings")
-            await data.device.set_channel_active(channel, active=active, compensate=compensate)
-            setup = {"active": active, "compensate": compensate}
-            await _record_and_mirror(hass, data, channel, setup)
+    def register(service: str, handler: Callable[..., Any], schema: vol.Schema) -> None:
+        if not hass.services.has_service(DOMAIN, service):
+            hass.services.async_register(DOMAIN, service, handler, schema=schema)
 
-    hass.services.async_register(
-        DOMAIN,
+    register(
         SERVICE_SET_DOSING_SCHEDULE,
         functools.partial(_async_set_dosing_schedule, hass),
         schema=SET_DOSING_SCHEDULE_SCHEMA,
     )
-    hass.services.async_register(
-        DOMAIN, SERVICE_SET_CHANNEL_ACTIVE, async_set_channel_active, schema=SET_CHANNEL_ACTIVE_SCHEMA
+    register(
+        SERVICE_SET_CHANNEL_ACTIVE, functools.partial(_async_set_channel_active, hass), schema=SET_CHANNEL_ACTIVE_SCHEMA
     )
-    hass.services.async_register(
-        DOMAIN,
+    register(
         SERVICE_SET_DOSE_DELAY,
         functools.partial(_async_set_dose_delay, hass),
         schema=SET_DOSE_DELAY_SCHEMA,
     )
-    hass.services.async_register(
-        DOMAIN,
+    register(
         SERVICE_RESET_DOSING_CHANNEL,
         functools.partial(_async_reset_dosing_channel, hass),
         schema=RESET_DOSING_CHANNEL_SCHEMA,
     )
-    hass.services.async_register(
-        DOMAIN,
+    register(
         SERVICE_RESET_TOTAL_DOSED,
         functools.partial(_async_reset_total_dosed, hass),
         schema=RESET_DOSING_CHANNEL_SCHEMA,
     )
-    hass.services.async_register(
-        DOMAIN,
+    register(
         SERVICE_SET_VOLUME_ALERT,
         functools.partial(_async_set_volume_alert, hass),
         schema=vol.Schema(
             {
                 **DEVICE_SELECTOR_SCHEMA,
-                vol.Required(ATTR_CHANNEL): vol.All(vol.Coerce(int), vol.Range(min=1, max=8)),
+                vol.Required(ATTR_CHANNEL): vol.All(pump_channel, vol.Range(min=1, max=8)),
                 vol.Required(ATTR_ENABLED): vol.Boolean(),
             }
         ),
     )
-    hass.services.async_register(
-        DOMAIN,
+    register(
         SERVICE_SET_DOSING_CHANNEL_COLOR,
         functools.partial(_async_set_dosing_channel_color, hass),
         schema=vol.Schema(
             {
                 **DEVICE_SELECTOR_SCHEMA,
-                vol.Required(ATTR_CHANNEL): vol.All(vol.Coerce(int), vol.Range(min=1, max=8)),
+                vol.Required(ATTR_CHANNEL): vol.All(pump_channel, vol.Range(min=1, max=8)),
                 vol.Required("color"): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
             }
         ),
@@ -872,7 +862,7 @@ def _resolve_config_entry(hass: HomeAssistant, device: object) -> ConfigEntry | 
     address = getattr(device, "address", None)
     if address is None:
         return None
-    return _config_entry_for_address(hass, str(address))
+    return config_entry_for_address(hass, str(address))
 
 
 def _require_config_entry(hass: HomeAssistant, data: DosingChihirosData | StirrerChihirosData) -> ConfigEntry:
@@ -891,19 +881,31 @@ def _resolve_stirrer_target(hass: HomeAssistant, call: ServiceCall) -> tuple[Sti
     return data, _require_config_entry(hass, data)
 
 
+def _validate_standalone_setup(setup: dict[str, Any]) -> tuple[list[DosingWorkPoint], int]:
+    """Validate a saved schedule before making any destructive writes."""
+    mode, points = _recorded_schedule(setup)
+    if mode != DosingMode.TIMER or not points:
+        raise ValueError("missing standalone timer schedule")
+    validate_stirrer_work_points(points)
+    # Exercise the actual timer encoder before clearing any existing slots.
+    create_dosing_schedule_command((0, 0), 0, DosingMode.TIMER, points)
+    frequency = setup.get("frequency", 127)
+    if isinstance(frequency, bool) or not isinstance(frequency, int) or not 0 <= frequency <= 255:
+        raise ValueError("invalid standalone schedule frequency")
+    return points, frequency
+
+
 async def _restore_stirrer_channel(client: StirrerChihirosClient, channel: int, setup: dict[str, Any] | None) -> None:
     """Restore a standalone timer or remove the mirrored slots."""
     active = bool(setup and setup.get("active"))
+    points, frequency = _validate_standalone_setup(setup) if setup else ([], 127)
     if not active:
         # Inactive standalone writes do not replace timer slots. Reset first
         # so a later activation cannot resurrect a mirrored pump schedule.
         await client.program_channel(channel, active=False)
         await client.send_frame(create_reset_dosing_channel_command(client.get_next_msg_id(), channel))
     if setup:
-        mode, points = _recorded_schedule(setup)
-        if mode != DosingMode.TIMER or not points:
-            raise ValueError("missing standalone timer schedule")
-        await client.set_stir_schedule(channel, points, frequency=setup.get("frequency", 127), active=active)
+        await client.set_stir_schedule(channel, points, frequency=frequency, active=active)
 
 
 async def _recover_master_channels(
@@ -925,11 +927,22 @@ async def _recover_master_channels(
     return failures
 
 
+def _validate_standalone_channels(channels: dict[int, dict[str, Any]], channel_count: int) -> None:
+    """Validate all stored schedules before restoring any channel."""
+    for channel in range(channel_count):
+        if setup := channels.get(channel):
+            try:
+                _validate_standalone_setup(setup)
+            except (KeyError, TypeError, ValueError, OverflowError) as err:
+                raise HomeAssistantError(f"Corrupt standalone programming for channel {channel + 1}: {err}") from err
+
+
 async def async_restore_standalone_stirrer(
     data: StirrerChihirosData, channel_count: int, master: DosingChihirosData | None
 ) -> None:
     """Restore standalone programs, recovering master ownership on a partial failure."""
     channels = data.dosing_programming.channels
+    _validate_standalone_channels(channels, channel_count)
     for channel in range(channel_count):
         try:
             await _restore_stirrer_channel(data.device, channel, channels.get(channel))
@@ -953,21 +966,21 @@ async def _async_set_stirrer_master(hass: HomeAssistant, call: ServiceCall) -> N
             if not entry.data.get(ATTR_MASTER_ADDRESS):
                 return
             master_address = str(entry.data[ATTR_MASTER_ADDRESS])
-            master_entry = _config_entry_for_address(hass, master_address)
+            master_entry = config_entry_for_address(hass, master_address)
             linked_master = hass.data.get(DOMAIN, {}).get(master_entry.entry_id) if master_entry else None
             await async_restore_standalone_stirrer(
                 data, len(data.stirrer_states), linked_master if isinstance(linked_master, DosingChihirosData) else None
             )
             stored = {key: value for key, value in entry.data.items() if key != ATTR_MASTER_ADDRESS}
         else:
+            if call.data[ATTR_MIRROR]:
+                await async_mirror_pump_to_stirrer(master, data, delay=call.data.get(ATTR_DELAY), allow_empty=True)
             stored = {**entry.data, ATTR_MASTER_ADDRESS: master.device.address}
         hass.config_entries.async_update_entry(entry, data=stored)
         data.coordinator.async_update_listeners()
         set_stirrer_pre_run_entities_enabled(
             hass, data.device.address, len(data.stirrer_states), enabled=master is not None
         )
-        if master is not None and call.data[ATTR_MIRROR]:
-            await async_mirror_pump_to_stirrer(master, data, delay=call.data.get(ATTR_DELAY), allow_empty=True)
 
 
 async def _async_mirror_stirrer(hass: HomeAssistant, call: ServiceCall) -> None:
@@ -985,19 +998,21 @@ async def _async_mirror_stirrer(hass: HomeAssistant, call: ServiceCall) -> None:
 
 def async_register_stirrer_link_services(hass: HomeAssistant) -> None:
     """Register the stirrer master/link services."""
-    async_register_admin_service(
-        hass,
-        DOMAIN,
-        SERVICE_SET_STIRRER_MASTER,
-        functools.partial(_async_set_stirrer_master, hass),
-        schema=SET_STIRRER_MASTER_SCHEMA,
-    )
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_MIRROR_STIRRER,
-        functools.partial(_async_mirror_stirrer, hass),
-        schema=MIRROR_STIRRER_SCHEMA,
-    )
+    if not hass.services.has_service(DOMAIN, SERVICE_SET_STIRRER_MASTER):
+        async_register_admin_service(
+            hass,
+            DOMAIN,
+            SERVICE_SET_STIRRER_MASTER,
+            functools.partial(_async_set_stirrer_master, hass),
+            schema=SET_STIRRER_MASTER_SCHEMA,
+        )
+    if not hass.services.has_service(DOMAIN, SERVICE_MIRROR_STIRRER):
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_MIRROR_STIRRER,
+            functools.partial(_async_mirror_stirrer, hass),
+            schema=MIRROR_STIRRER_SCHEMA,
+        )
 
 
 def async_remove_stirrer_link_services(hass: HomeAssistant) -> None:

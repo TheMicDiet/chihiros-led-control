@@ -4,19 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from functools import partial
 from inspect import isawaitable
-from typing import Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
+import bleak_retry_connector
 from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
 from bleak.backends.service import BleakGATTCharacteristic, BleakGATTServiceCollection
 from bleak.exc import BleakDBusError
 from bleak_retry_connector import BLEAK_RETRY_EXCEPTIONS as BLEAK_EXCEPTIONS
 from bleak_retry_connector import (
-    BleakClientWithServiceCache,
     BleakError,
     BleakNotFoundError,
     establish_connection,
@@ -24,6 +24,9 @@ from bleak_retry_connector import (
 
 from .const import HM10_RX_CHAR_UUID, UART_RX_CHAR_UUID, UART_TX_CHAR_UUID
 from .exceptions import CharacteristicMissingError
+
+if TYPE_CHECKING:
+    from bleak_retry_connector import BleakClientWithServiceCache
 
 BLEAK_BACKOFF_TIME = 0.25
 DISCONNECT_DELAY = 120
@@ -110,6 +113,18 @@ def pair_notify_characteristic(
     return None
 
 
+async def finish_shielded_cleanup[T](coro: Coroutine[Any, Any, T]) -> tuple[T, bool]:
+    """Run ``coro`` to completion even if cancelled, returning ``(result, was_cancelled)``."""
+    cleanup = asyncio.create_task(coro)
+    cancelled = False
+    while not cleanup.done():
+        try:
+            await asyncio.shield(cleanup)
+        except asyncio.CancelledError:
+            cancelled = True
+    return cleanup.result(), cancelled
+
+
 class BleTransport:
     """Production BLE transport owning connection and write lifecycle."""
 
@@ -121,6 +136,7 @@ class BleTransport:
         notification_callback: RawNotificationCallback | None = None,
         prelude_callback: PreludeCallback | None = None,
         logger: logging.Logger | None = None,
+        idle_disconnect_delay: float = DISCONNECT_DELAY,
     ) -> None:
         """Create a transport for one BLE identity."""
         self.ble_device = ble_device
@@ -136,8 +152,10 @@ class BleTransport:
         self._operation_lock = asyncio.Lock()
         self._unexpected_disconnect = asyncio.Event()
         self._expected_disconnect = False
+        self._idle_disconnect_delay = idle_disconnect_delay
         self._disconnect_timer: asyncio.TimerHandle | None = None
         self._disconnect_timer_generation = 0
+        self._disconnect_task: asyncio.Task[None] | None = None
         try:
             self._loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
         except RuntimeError:
@@ -229,21 +247,19 @@ class BleTransport:
         """Run one transaction attempt and report whether it succeeded."""
         try:
             await self._send_transaction(frames, notification_wait)
-        except (CharacteristicMissingError, asyncio.CancelledError):
-            await self._execute_disconnect()
-            raise
         except BLEAK_EXCEPTIONS as ex:
             await self._execute_disconnect()
             self._handle_send_failure(ex, attempt, attempts)
-            await self._wait_before_retry(ex, attempt, attempts)
+            await self._wait_before_retry(ex)
             return False
+        except BaseException:
+            await self._execute_disconnect()
+            raise
         self._schedule_disconnect_timer()
         return True
 
-    async def _wait_before_retry(self, ex: Exception, attempt: int, attempts: int) -> None:
+    async def _wait_before_retry(self, ex: Exception) -> None:
         """Apply the vendor backoff only for retryable DBus failures."""
-        if attempt >= attempts:
-            return
         if isinstance(ex, BleakDBusError):
             await asyncio.sleep(BLEAK_BACKOFF_TIME)
 
@@ -292,7 +308,7 @@ class BleTransport:
     async def _establish_ble_client(self) -> BleakClientWithServiceCache:
         """Open one BLE connection using the retry connector."""
         return await establish_connection(
-            BleakClientWithServiceCache,
+            bleak_retry_connector.BleakClientWithServiceCache,
             self.ble_device,
             self.name,
             self._disconnected,
@@ -330,7 +346,7 @@ class BleTransport:
         if isawaitable(prelude):
             prelude = await prelude
         await self._write_frames(prelude)
-        if prelude and self._active_boundary is not None and self._active_boundary.write_delay is not None:
+        if prelude:
             await asyncio.sleep(self._batch_delay(self._active_boundary))
 
     async def _abort_connection(self, client: BleakClientWithServiceCache) -> None:
@@ -440,7 +456,7 @@ class BleTransport:
         loop = self._loop or asyncio.get_running_loop()
         self._loop = loop
         self._disconnect_timer = loop.call_later(
-            DISCONNECT_DELAY,
+            self._idle_disconnect_delay,
             self._disconnect_after_timeout,
             generation,
             client,
@@ -451,14 +467,31 @@ class BleTransport:
         if generation != self._disconnect_timer_generation:
             return
         self._disconnect_timer = None
-        self._loop.create_task(self._execute_timed_disconnect(generation, client))
+        if self._loop is None:
+            return
+        task = self._loop.create_task(self._execute_timed_disconnect(generation, client))
+        self._disconnect_task = task
+        task.add_done_callback(self._clear_disconnect_task)
+
+    def _clear_disconnect_task(self, task: asyncio.Task[None]) -> None:
+        """Drop our reference once an idle disconnect task finishes."""
+        if self._disconnect_task is task:
+            self._disconnect_task = None
+
+    def _cancel_disconnect_task(self) -> None:
+        """Cancel a pending idle disconnect task unless called from inside it."""
+        task = self._disconnect_task
+        if task is None or task.done() or task is asyncio.current_task():
+            return
+        task.cancel()
+        self._disconnect_task = None
 
     async def _execute_timed_disconnect(self, generation: int, client: BleakClientWithServiceCache) -> None:
         """Disconnect only when no newer operation refreshed the deadline."""
         async with self._operation_lock:
             if generation != self._disconnect_timer_generation or client is not self._client:
                 return
-            self._logger.debug("%s: Disconnecting after timeout of %s seconds", self.name, DISCONNECT_DELAY)
+            self._logger.debug("%s: Disconnecting after timeout of %s seconds", self.name, self._idle_disconnect_delay)
             await self._execute_disconnect()
 
     async def disconnect(self) -> None:
@@ -473,6 +506,7 @@ class BleTransport:
             read_char = self._read_char
             client = self._client
             self._cancel_disconnect_timer()
+            self._cancel_disconnect_task()
             self._expected_disconnect = True
             self._client = None
             self._read_char = None
@@ -492,21 +526,14 @@ class BleTransport:
             if read_char is not None:
                 try:
                     await client.stop_notify(read_char)
-                except BleakError:
+                except BLEAK_EXCEPTIONS:
                     self._logger.debug("%s: Failed to stop notifications", self.name, exc_info=True)
         finally:
             await self._finish_client_disconnect(client)
 
     async def _finish_client_disconnect(self, client: BleakClientWithServiceCache) -> None:
         """Finish releasing the connection before propagating cancellation."""
-        cleanup = asyncio.create_task(self._disconnect_ble_client(client))
-        cancelled = False
-        while not cleanup.done():
-            try:
-                await asyncio.shield(cleanup)
-            except asyncio.CancelledError:
-                cancelled = True
-        cleanup.result()
+        _, cancelled = await finish_shielded_cleanup(self._disconnect_ble_client(client))
         if cancelled:
             raise asyncio.CancelledError
 
@@ -514,7 +541,7 @@ class BleTransport:
         """Release the physical client, logging ordinary BLE teardown failures."""
         try:
             await client.disconnect()
-        except BleakError:
+        except BLEAK_EXCEPTIONS:
             self._logger.debug("%s: Failed to disconnect", self.name, exc_info=True)
 
 
@@ -527,6 +554,7 @@ __all__ = [
     "WriteBoundary",
     "PreludeCallback",
     "RawNotificationCallback",
+    "finish_shielded_cleanup",
     "pair_notify_characteristic",
     "PreludeResult",
 ]

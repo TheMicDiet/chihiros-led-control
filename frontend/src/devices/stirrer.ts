@@ -3,6 +3,7 @@ import { live } from 'lit/directives/live.js';
 import { repeat } from 'lit/directives/repeat.js';
 import type { StirrerLayout } from '../ha';
 import { icon, minutes, type StirPointDraft, type View } from '../ui';
+import { clock, daySegments, weekdayGrid } from './shared';
 
 const MAX_STIR_POINTS = 16;
 
@@ -34,12 +35,12 @@ function nextFreeStart(points: readonly StirPointDraft[]): string {
   const valid = points.filter(validPoint);
   if (!valid.length) return '08:00';
   for (let candidate = 8 * 60; candidate <= 23 * 60 + 45; candidate += 15) {
-    const start = `${String(Math.floor(candidate / 60)).padStart(2, '0')}:${String(candidate % 60).padStart(2, '0')}`;
+    const start = clock(candidate);
     if (!hasOverlap([...valid, { start, minutes: '10' }])) return start;
   }
   const latestEnd = Math.max(...valid.map((p) => minutes(p.start) + Number(p.minutes)));
   const fallback = Math.min(23 * 60 + 50, latestEnd + 5);
-  return `${String(Math.floor(fallback / 60)).padStart(2, '0')}:${String(fallback % 60).padStart(2, '0')}`;
+  return clock(fallback);
 }
 
 function formatFrequency(view: View, mask: number): string {
@@ -69,7 +70,7 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
   const channels = layout.channels || [];
   const firstSwitch = channels.find((ch) => ch.entities.switch)?.entities.switch;
   if (!channels.length || !firstSwitch) return nothing;
-  const initialChannel = channels[0];
+  const initialChannel = channels.find((ch) => ch.channel === view.stirScheduleChannel) ?? channels[0];
   const initialSaved = view.state(initialChannel.entities.switch)?.attributes.saved_stir_schedule;
   const draft = view.stirScheduleDraft ?? draftFromSaved(initialChannel.channel, initialSaved);
   const selectedChannel = channels.find((ch) => ch.channel === draft.channel) ?? channels[0];
@@ -145,14 +146,7 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
     </div>
     <fieldset>
       <legend>${t.days}</legend>
-      <div class="weekdays">${t.weekdays.map(([label, name], index) => {
-        const bit = 0x40 >> index;
-        const pressed = (draft.frequency & bit) !== 0;
-        const last = draft.frequency === bit;
-        return html`<button type="button" aria-label=${name}
-          aria-pressed=${pressed} aria-disabled=${last}
-          @click=${() => { if (!last) updateDraft({ frequency: draft.frequency ^ bit }); }}>${label}</button>`;
-      })}</div>
+      ${weekdayGrid(view, draft.frequency, (frequency) => updateDraft({ frequency }))}
       ${(draft.frequency & (draft.frequency - 1)) === 0 ? html`<p class="hint">${t.atLeastOneDay}</p>` : nothing}
     </fieldset>
     ${draft.points.map((point, index) => {
@@ -279,21 +273,12 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
       const label = state === 'off' ? t.setSpeed : t.speed;
       const min = speedObj?.attributes.min ?? 0;
       const max = speedObj?.attributes.max ?? 20;
-      const todayBit = 0x40 >> view.weekdayIndex;
-      const yesterdayBit = 0x40 >> ((view.weekdayIndex + 6) % 7);
       const timelineSegments = saved?.active && saved.points.length
         ? saved.points.flatMap((point) => {
-            const mask = saved.frequency || 127;
             const start = minutes(point.start);
-            const end = (start + point.minutes) % 1440;
-            const title = `${point.start} · ${point.minutes} min`;
-            if (start + point.minutes <= 1440) {
-              return (mask & todayBit) !== 0 ? [{ start, end: start + point.minutes, title }] : [];
-            }
-            const parts: { start: number; end: number; title: string }[] = [];
-            if ((mask & yesterdayBit) !== 0 && end > 0) parts.push({ start: 0, end, title });
-            if ((mask & todayBit) !== 0 && start < 1440) parts.push({ start, end: 1440, title });
-            return parts;
+            const end = start + point.minutes;
+            return daySegments(start, end <= 1440 ? end : end % 1440, saved.frequency || 127,
+              view.weekdayIndex, `${point.start} · ${point.minutes} min`);
           })
         : [];
       return html`${view.switchControl(t.channel(ch.channel), ch.entities.switch, status)}

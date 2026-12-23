@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the ``entity`` sections of the integration's translation files from ``names.py``."""
+"""Write the ``entity`` sections of the integration's translation files from the catalog."""
 
 from __future__ import annotations
 
@@ -14,9 +14,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = REPO_ROOT / "custom_components" / "chihiros"
 
 
-def _load_data(name: str) -> ModuleType:
+def _load_data(name: str, path: Path) -> ModuleType:
     """Load a standalone data module without importing the Home Assistant integration."""
-    spec = importlib.util.spec_from_file_location(f"chihiros_{name}", COMPONENT / f"{name}.py")
+    spec = importlib.util.spec_from_file_location(f"chihiros_{name}", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -24,11 +24,40 @@ def _load_data(name: str) -> ModuleType:
     return module
 
 
+# Full names for single days, abbreviations for combinations (Monday first).
+_WEEKDAY_LABELS = {
+    "monday": (("Monday", "Hétfő", "Montag"), ("Mon", "H", "Mo")),
+    "tuesday": (("Tuesday", "Kedd", "Dienstag"), ("Tue", "K", "Di")),
+    "wednesday": (("Wednesday", "Szerda", "Mittwoch"), ("Wed", "Sze", "Mi")),
+    "thursday": (("Thursday", "Csütörtök", "Donnerstag"), ("Thu", "Cs", "Do")),
+    "friday": (("Friday", "Péntek", "Freitag"), ("Fri", "P", "Fr")),
+    "saturday": (("Saturday", "Szombat", "Samstag"), ("Sat", "Szo", "Sa")),
+    "sunday": (("Sunday", "Vasárnap", "Sonntag"), ("Sun", "V", "So")),
+}
+
+
+def _day_labels() -> dict[str, tuple[str, str, str]]:
+    options = _load_data("pump_weekdays", COMPONENT / "pump_weekdays.py").PUMP_DAY_OPTIONS
+    special = {
+        "everyday": ("Every day", "Minden nap", "Täglich"),
+        "weekdays": ("Weekdays", "Hétköznap", "Montag bis Freitag"),
+        "weekend": ("Weekend", "Hétvége", "Wochenende"),
+        **{day: values[0] for day, values in _WEEKDAY_LABELS.items()},
+    }
+    labels = {}
+    for key, option in options.items():
+        if key in special:
+            labels[key] = special[key]
+        else:
+            by_language = zip(*(_WEEKDAY_LABELS[day][1] for day in option.days), strict=True)
+            labels[key] = tuple(", ".join(parts) for parts in by_language)
+    return labels
+
+
 def expected_files() -> dict[Path, str]:
     """Return each translation file's expected content."""
-    names = _load_data("names")
-    day_options = _load_data("pump_weekdays").PUMP_DAY_OPTIONS
-    day_labels = {key: option.labels for key, option in day_options.items()}
+    names = _load_data("names", REPO_ROOT / "scripts" / "translation_names.py")
+    day_labels = _day_labels()
     files: dict[Path, str] = {}
     targets = {
         COMPONENT / "strings.json": ("en", 2),

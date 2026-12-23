@@ -18,7 +18,7 @@ from .coordinator import MODE_AUTO
 from .models import ChihirosData, LedChihirosData
 from .service_utils import DEVICE_SELECTOR_SCHEMA, resolve_service_device
 from .vendor.chihiros_led_control.devices.led import LedSchedule
-from .vendor.chihiros_led_control.models import LedControllerMode, LedSpec, supports_weekdays
+from .vendor.chihiros_led_control.models import LedControllerMode, LedSpec
 from .vendor.chihiros_led_control.protocol.led import AUTO_POINT_MAX_MINUTES
 from .vendor.chihiros_led_control.schedule_validation import (
     find_duplicate_schedule_weekdays,
@@ -133,11 +133,16 @@ async def _explicit_schedule(
         revision = data.device.schedule_revision
         previous = store.saved_kind
         completed = False
+        # The reset must not be sent unless uncertainty is durable.
+        store.saved_kind = "writing"
+        store.async_changed()
         try:
-            # Persist uncertainty before a destructive command, not after a crash.
-            store.saved_kind = "writing"
-            store.async_changed()
             await store.async_flush()
+        except BaseException:
+            store.saved_kind = previous
+            store.async_changed()
+            raise
+        try:
             yield
             completed = True
         finally:
@@ -216,18 +221,14 @@ async def _async_update_light_draft_service(call: ServiceCall) -> None:
     """Replace the local editor draft without sending any device command."""
     data = _resolve_light(call)
     periods = [_period_details(period) for period in call.data[ATTR_PERIODS]]
-    if not data.device.model.supports_weekdays or not supports_weekdays(data.device.name):
+    if not data.device.supports_weekdays:
         if len(periods) != 1 or len(_validated_weekdays(periods[0][ATTR_WEEKDAYS])) != 7:
             raise HomeAssistantError(f"{data.device.name} requires one daily period")
     for period in periods:
         validate_schedule_brightness(data, period)
-        for key in (ATTR_START, ATTR_END):
-            period[key] = parse_schedule_time(period[key]).strftime("%H:%M")
-    channels = data.device.colors
-    primary = "white" if "white" in channels else min(channels, key=channels.__getitem__)
+    primary = _primary_channel(data.device.colors)
     data.light_schedule.set_draft_periods(periods, primary)
     await data.light_schedule.async_flush()
-    data.coordinator.async_update_listeners()
 
 
 async def async_apply_schedule(data: LedChihirosData, periods: list[dict[str, Any]]) -> None:
@@ -244,10 +245,30 @@ async def async_apply_schedule(data: LedChihirosData, periods: list[dict[str, An
 async def async_write_managed_schedule(data: LedChihirosData, periods: list[dict[str, Any]]) -> None:
     """Apply one acclimatization step while holding the caller's command lock."""
     validate_schedule_periods(data, periods)
-    await _async_replace_schedule(data, periods)
-    data.light_schedule.auto_controller = LedControllerMode.SCENE
-    data.coordinator.async_record_mode(MODE_AUTO)
-    _record_write(data, SERVICE_SET_SCHEDULE, periods=periods)
+    store = data.light_schedule
+    previous = store.saved_kind
+    revision = data.device.schedule_revision
+    store.saved_kind = "writing"
+    store.async_changed()
+    try:
+        await store.async_flush()
+    except BaseException:
+        store.saved_kind = previous
+        store.async_changed()
+        raise
+    completed = False
+    try:
+        await _async_replace_schedule(data, periods)
+        store.auto_controller = LedControllerMode.SCENE
+        data.coordinator.async_record_mode(MODE_AUTO)
+        _record_write(data, SERVICE_SET_SCHEDULE, periods=periods)
+        completed = True
+    finally:
+        store.saved_kind = (
+            previous if data.device.schedule_revision == revision else ("scene" if completed else "partial")
+        )
+        store.async_changed()
+        await store.async_flush()
 
 
 async def _async_write_auto_curve(data: ChihirosData, points: list[tuple[int, int, int]]) -> None:
@@ -277,7 +298,6 @@ async def _async_update_light_curve_draft_service(call: ServiceCall) -> None:
     data.light_schedule.draft_curve = {str(channel): points for channel, points in curve.items()}
     data.light_schedule.async_changed()
     await data.light_schedule.async_flush()
-    data.coordinator.async_update_listeners()
 
 
 async def async_apply_auto_curve(data: LedChihirosData, curve: dict[int, list[list[int]]]) -> None:
@@ -332,15 +352,15 @@ def _resolve_light(call: ServiceCall) -> LedChihirosData:
 
 def _record_write(data: LedChihirosData, operation: str, **details: Any) -> None:
     data.light_schedule.async_record_write(operation, **details)
-    data.coordinator.async_update_listeners()
 
 
 def _period_details(period: dict[str, Any], *, include_brightness: bool = True) -> dict[str, Any]:
+    weekdays = period.get(ATTR_WEEKDAYS)
     details = {
-        ATTR_START: period[ATTR_START],
-        ATTR_END: period[ATTR_END],
+        ATTR_START: parse_schedule_time(period[ATTR_START]).strftime("%H:%M"),
+        ATTR_END: parse_schedule_time(period[ATTR_END]).strftime("%H:%M"),
         ATTR_RAMP_UP_MINUTES: period[ATTR_RAMP_UP_MINUTES],
-        ATTR_WEEKDAYS: period.get(ATTR_WEEKDAYS, [WeekdaySelect.everyday.value]),
+        ATTR_WEEKDAYS: [WeekdaySelect.everyday.value] if weekdays is None else weekdays,
     }
     if include_brightness:
         details[ATTR_BRIGHTNESS] = brightness_from_service_data(period)
@@ -368,7 +388,7 @@ def validate_schedule_period(chihiros_data: ChihirosData, data: dict[str, Any]) 
     validate_schedule_brightness(chihiros_data, data)
     weekdays = _validated_weekdays(data.get(ATTR_WEEKDAYS))
     device = chihiros_data.device
-    if (not device.model.supports_weekdays or not supports_weekdays(device.name)) and len(weekdays) != 7:
+    if not device.supports_weekdays and len(weekdays) != 7:
         raise HomeAssistantError(f"{device.name} does not support weekday selection")
     return {"weekdays": weekdays}
 
@@ -444,19 +464,17 @@ async def _async_replace_schedule(chihiros_data: LedChihirosData, periods: list[
         ) from ex
 
 
-def _validate_curve_channels(chihiros_data: ChihirosData, curve: dict[int, list[list[int]]]) -> int:
-    """Validate that every curve channel is controllable; return the channel count."""
+def _validate_curve_channels(chihiros_data: ChihirosData, curve: dict[int, list[list[int]]]) -> None:
+    """Validate that every curve channel is controllable."""
     channels = chihiros_data.device.colors
     if not channels:
         raise HomeAssistantError(f"{chihiros_data.device.name} does not expose any controllable channels")
-    channel_count = max(channels.values()) + 1
     if unsupported := sorted(set(curve) - set(channels.values())):
         raise HomeAssistantError(
             f"Channel {', '.join(str(channel) for channel in unsupported)} is not supported by "
             f"{chihiros_data.device.name}; supported channel ids: "
             f"{', '.join(str(i) for i in sorted(channels.values()))}"
         )
-    return channel_count
 
 
 def _validate_curve_point_count(chihiros_data: ChihirosData, channel: int, points: list[list[int]]) -> None:
@@ -497,12 +515,14 @@ def validate_auto_curve(chihiros_data: ChihirosData, curve: dict[int, list[list[
 
 
 def parse_schedule_time(value: str) -> datetime:
-    """Parse an HH:MM schedule value."""
+    """Parse a minute-aligned time using a stable date."""
     try:
-        parsed_time = datetime.strptime(value, "%H:%M").time()
+        parsed_time = datetime.strptime(value, "%H:%M:%S" if value.count(":") == 2 else "%H:%M").time()
+        if parsed_time.second:
+            raise ValueError("Seconds must be zero")
     except ValueError as ex:
-        raise HomeAssistantError(f"Invalid schedule time {value!r}; expected HH:MM") from ex
-    return datetime.combine(date.today(), parsed_time)
+        raise HomeAssistantError(f"Invalid schedule time {value!r}; expected HH:MM or HH:MM:00") from ex
+    return datetime.combine(date(2000, 1, 1), parsed_time)
 
 
 def brightness_from_service_data(data: dict[str, Any]) -> int | dict[str, int]:
@@ -513,13 +533,17 @@ def brightness_from_service_data(data: dict[str, Any]) -> int | dict[str, int]:
     return dict(brightness) if isinstance(brightness, dict) else brightness
 
 
+def _primary_channel(channels: dict[str, int]) -> str:
+    return "white" if "white" in channels else min(channels, key=channels.__getitem__)
+
+
 def model_brightness_from_service_data(chihiros_data: ChihirosData, data: dict[str, Any]) -> int | dict[str, int]:
     """Convert service percentages channel-wise to the public driver's raw units."""
     brightness = brightness_from_service_data(data)
     channels = chihiros_data.device.colors
     spec = cast(LedSpec, chihiros_data.device.model.spec)
     if isinstance(brightness, int):
-        primary = "white" if "white" in channels else min(channels, key=channels.__getitem__)
+        primary = _primary_channel(channels)
         return spec.percent_to_level(channels[primary], brightness)
     return {color: spec.percent_to_level(channels[color], level) for color, level in brightness.items()}
 

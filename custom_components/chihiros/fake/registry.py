@@ -17,6 +17,7 @@ from ..vendor.chihiros_led_control.models import (
     LedSpec,
 )
 from ..vendor.chihiros_led_control.registry import (
+    APRO_CO2_CONTROLLER,
     CO2_CONTROLLER,
     COOLING_FAN,
     DOSING_PUMP,
@@ -180,7 +181,7 @@ FAKE_DEVICES = (
     FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:0F", "DYMIXR-fake", MAG_STIRRER),
     FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:10", "DYHET-fake", HEATER),
     FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:11", "DYPCO2-fake", CO2_CONTROLLER),
-    FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:12", "DYAPRCO2-fake", CO2_CONTROLLER),
+    FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:12", "DYAPRCO2-fake", APRO_CO2_CONTROLLER),
     FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:13", "DYCO2-fake", LEGACY_CO2_CONTROLLER),
     FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:14", "DYTDOS-fake", DOSING_PUMP),
     FakeChihirosDeviceInfo(f"{FAKE_ADDRESS_PREFIX}:00:00:15", "DYFAN-fake", COOLING_FAN),

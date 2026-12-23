@@ -10,7 +10,7 @@ from bleak_retry_connector import BleakError
 
 from chihiros_led_control.devices import ChihirosCo2Controller
 from chihiros_led_control.factory import create_device
-from chihiros_led_control.models import DeviceKind
+from chihiros_led_control.models import DeviceKind, DeviceModel
 from chihiros_led_control.protocol.co2 import (
     CO2_MAX_WINDOWS,
     CO2_SLOT_ON,
@@ -19,7 +19,7 @@ from chihiros_led_control.protocol.co2 import (
     create_schedule_window_command,
     validate_schedule_windows,
 )
-from chihiros_led_control.registry import CO2_CONTROLLER
+from chihiros_led_control.registry import APRO_CO2_CONTROLLER, CO2_CONTROLLER, NEW_CO2_CONTROLLER
 from chihiros_led_control.testing import ScriptedBLEDevice, ScriptedTransport
 
 TEST_ADDRESS = "AA:BB:CC:DD:EE:FF"
@@ -41,6 +41,20 @@ def test_co2_advertisement_selects_schedule_controller(prefix: str) -> None:
     device = create_device(ScriptedBLEDevice(f"{prefix}E4C6EFB0E11B", TEST_ADDRESS))  # type: ignore[arg-type]
     assert isinstance(device, ChihirosCo2Controller)
     assert device.device_kind is DeviceKind.CO2_CONTROLLER
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("model", "override", "linked"),
+    [(APRO_CO2_CONTROLLER, True, False), (NEW_CO2_CONTROLLER, False, True), (CO2_CONTROLLER, False, False)],
+)
+def test_co2_explicit_model_capabilities_without_advertisement(
+    model: DeviceModel, override: bool, linked: bool
+) -> None:
+    """An explicitly selected model retains its variant capabilities without an advertised name."""
+    device = ChihirosCo2Controller(ScriptedBLEDevice("", TEST_ADDRESS), model)
+    assert device.supports_temporary_override is override
+    assert device.supports_linked_co2 is linked
 
 
 @pytest.mark.unit
@@ -493,6 +507,30 @@ async def test_co2_replace_schedule_validates_disabled_windows() -> None:
         await controller.replace_schedule((), disabled=[(datetime.time(21, 0), datetime.time(6, 0))])
     assert transport.connections == 0
     assert transport.writes == []
+
+
+@pytest.mark.component
+async def test_co2_invalid_override_and_linked_scene_fail_before_io() -> None:
+    """CO2 duration and scene edge cases are rejected without touching BLE."""
+    apro_transport = ScriptedTransport(name="DYAPRCO2-test", realtime=False)
+    apro = ChihirosCo2Controller(
+        ScriptedBLEDevice(apro_transport.name, apro_transport.address), transport=apro_transport
+    )
+    for minutes, seconds in [(0, 0), (181, 0), (1, 60)]:
+        with pytest.raises(ValueError):
+            await apro.set_temporary_override(minutes, on=True, duration_seconds=seconds)
+    linked_transport = ScriptedTransport(name="DYNCO2-test", realtime=False)
+    linked = ChihirosCo2Controller(
+        ScriptedBLEDevice(linked_transport.name, linked_transport.address), transport=linked_transport
+    )
+    for start, end, weekdays in [
+        (datetime.time(8), datetime.time(9), 0),
+        (datetime.time(8), datetime.time(8), 127),
+        (datetime.time(23, 59), datetime.time(0), 127),
+    ]:
+        with pytest.raises(ValueError):
+            await linked.set_linked_scene(start, end, weekdays)
+    assert apro_transport.connections == linked_transport.connections == 0
 
 
 @pytest.mark.component

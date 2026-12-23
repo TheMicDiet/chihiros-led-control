@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 import logging
-import math
 
 import voluptuous as vol
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util.file import WriteError
 
 from .const import DOMAIN
 from .container import CONTAINER_MAX_ML
 from .models import DosingChihirosData
-from .service_utils import DEVICE_SELECTOR_SCHEMA, resolve_service_device
+from .service_utils import DEVICE_SELECTOR_SCHEMA, finite_float, pump_channel, resolve_service_device
 from .vendor.chihiros_led_control.protocol.dosing import MANUAL_DOSE_VOLUME_MAX_ML, MANUAL_DOSE_VOLUME_MIN_ML
 
 _LOGGER = logging.getLogger(__name__)
@@ -23,36 +23,26 @@ ATTR_ML = "ml"
 ATTR_PUMP = "pump"
 
 
-def _finite_float(value: float) -> float:
-    """Reject NaN and infinite floats before range validation or storage."""
-    if not math.isfinite(value):
-        raise vol.Invalid("Value must be a finite number")
-    return value
+class DosePersistenceError(HomeAssistantError):
+    """The physical dose succeeded but its local accounting could not be saved."""
 
 
 DOSE_ML_SCHEMA = vol.Schema(
     {
         **DEVICE_SELECTOR_SCHEMA,
-        vol.Required(ATTR_PUMP): vol.All(vol.Coerce(int), vol.Range(min=1, max=8)),
+        vol.Required(ATTR_PUMP): vol.All(pump_channel, vol.Range(min=1, max=8)),
         vol.Required(ATTR_ML): vol.All(
-            vol.Coerce(float), _finite_float, vol.Range(min=MANUAL_DOSE_VOLUME_MIN_ML, max=MANUAL_DOSE_VOLUME_MAX_ML)
+            finite_float, vol.Range(min=MANUAL_DOSE_VOLUME_MIN_ML, max=MANUAL_DOSE_VOLUME_MAX_ML)
         ),
     }
 )
 
 
-def _whole_pump_number(value: float) -> int:
-    """Reject fractional pump identifiers rather than truncating them."""
-    if not value.is_integer():
-        raise vol.Invalid("Pump number must be a whole number")
-    return int(value)
-
-
 SET_CONTAINER_REMAINING_SCHEMA = vol.Schema(
     {
         **DEVICE_SELECTOR_SCHEMA,
-        vol.Required(ATTR_PUMP): vol.All(vol.Coerce(float), vol.Range(min=1, max=8), _whole_pump_number),
-        vol.Required(ATTR_ML): vol.All(vol.Coerce(float), _finite_float, vol.Range(min=0, max=CONTAINER_MAX_ML)),
+        vol.Required(ATTR_PUMP): vol.All(pump_channel, vol.Range(min=1, max=8)),
+        vol.Required(ATTR_ML): vol.All(finite_float, vol.Range(min=0, max=CONTAINER_MAX_ML)),
     }
 )
 
@@ -108,16 +98,20 @@ async def async_trigger_dose_ml(
 ) -> None:
     """Trigger a manual dose, then update local totals and broadcast to slaves."""
     manual_dose_frame = await chihiros_data.device.dose_ml(pump_idx, volume_ml, extra=extra)
+    storage_error: WriteError | None = None
     try:
-        if await chihiros_data.dosing_totals.async_add_dose(pump_idx, volume_ml):
-            chihiros_data.coordinator.async_update_listeners()
+        await chihiros_data.dosing_totals.async_add_dose(pump_idx, volume_ml)
     except Exception as ex:  # noqa: BLE001 — the physical dose already succeeded
+        if isinstance(ex, WriteError):
+            storage_error = ex
         _LOGGER.error(
             "Dose of %.1f mL on %s succeeded, but recording its local totals failed: %s",
             volume_ml,
             chihiros_data.device.name,
             ex,
         )
+    finally:
+        chihiros_data.coordinator.async_update_listeners()
 
     from .master_slave_services import async_broadcast_frame_to_linked_stirrers
 
@@ -132,3 +126,7 @@ async def async_trigger_dose_ml(
             chihiros_data.device.name,
             ex,
         )
+    if storage_error is not None:
+        raise DosePersistenceError(
+            f"Dose succeeded, but recording local totals failed: {storage_error}"
+        ) from storage_error

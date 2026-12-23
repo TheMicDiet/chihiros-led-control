@@ -10,6 +10,7 @@ import voluptuous as vol
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util.file import WriteError
 
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .dosing import serialize_points
@@ -20,6 +21,7 @@ from .service_utils import (
     WEEKDAY_VALUES,
     frequency_from_service_data,
     parse_start_minutes,
+    pump_channel,
     resolve_service_device,
 )
 from .stirrer import STIRRER_CHANNEL_MAX, stirrer_client
@@ -47,7 +49,7 @@ STIR_POINT_SCHEMA = vol.Schema(
     }
 )
 
-_CHANNEL_VALIDATOR = vol.All(vol.Coerce(int), vol.Range(min=1, max=STIRRER_CHANNEL_MAX))
+_CHANNEL_VALIDATOR = vol.All(pump_channel, vol.Range(min=1, max=STIRRER_CHANNEL_MAX))
 
 STIRRER_MAX_POINTS = DOSING_SCHEDULE_MAX_POINTS
 STIR_SCHEDULE_SCHEMA = vol.Schema(
@@ -55,18 +57,13 @@ STIR_SCHEDULE_SCHEMA = vol.Schema(
         **DEVICE_SELECTOR_SCHEMA,
         vol.Required(ATTR_CHANNEL): _CHANNEL_VALIDATOR,
         vol.Required(ATTR_STIR_POINTS): vol.All([dict], vol.Length(min=1, max=STIRRER_MAX_POINTS), [STIR_POINT_SCHEMA]),
-        vol.Exclusive(ATTR_WEEKDAYS, "repeat"): vol.All(list, [vol.In(WEEKDAY_VALUES)]),
+        vol.Exclusive(ATTR_WEEKDAYS, "repeat"): vol.All(list, vol.Length(min=1), [vol.In(WEEKDAY_VALUES)]),
         vol.Exclusive(ATTR_FREQUENCY, "repeat"): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
         vol.Optional(ATTR_ACTIVE, default=True): vol.Boolean(),
         # Standalone stirrer programming in the vendor app always uses true.
         vol.Optional(ATTR_FIRST_SETTING, default=True): vol.Boolean(),
     }
 )
-
-
-def _parse_start_minutes(value: str | datetime.time) -> int:
-    """Parse a start time into minutes since midnight (see :func:`parse_start_minutes`)."""
-    return parse_start_minutes(value)
 
 
 def _validate_channel(data: StirrerChihirosData, channel: int) -> None:
@@ -81,7 +78,7 @@ def validate_stir_points(points: list[dict[str, Any]]) -> list[DosingWorkPoint]:
     parsed: list[DosingWorkPoint] = []
     for point in points:
         try:
-            start = _parse_start_minutes(point["start"])
+            start = parse_start_minutes(point["start"])
         except vol.Invalid as ex:
             raise HomeAssistantError(str(ex)) from ex
         minutes = int(point["minutes"])
@@ -131,19 +128,23 @@ async def _async_set_stir_schedule(hass: HomeAssistant, call: ServiceCall) -> No
                 await stirrer_client(data.device).set_stir_schedule(channel, points, frequency=frequency, active=active)
             except ValueError as ex:
                 raise HomeAssistantError(str(ex)) from ex
-            await data.dosing_programming.async_record(
-                channel,
-                {
-                    "active": active,
-                    "compensate": False,
-                    "dose_per_day_ml": 0.0,
-                    "frequency": frequency,
-                    "mode": "timer",
-                    "points": serialize_points(points),
-                    "first_setting": True,
-                },
-            )
-            data.coordinator.async_update_listeners()
+            try:
+                await data.dosing_programming.async_record(
+                    channel,
+                    {
+                        "active": active,
+                        "compensate": False,
+                        "dose_per_day_ml": 0.0,
+                        "frequency": frequency,
+                        "mode": "timer",
+                        "points": serialize_points(points),
+                        "first_setting": True,
+                    },
+                )
+            except WriteError as ex:
+                raise HomeAssistantError(f"Stirrer was programmed, but recording the schedule failed: {ex}") from ex
+            finally:
+                data.coordinator.async_update_listeners()
 
 
 def async_register_stirrer_service(hass: HomeAssistant) -> None:

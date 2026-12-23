@@ -100,11 +100,13 @@ def async_register_card(hass: HomeAssistant) -> None:
 
 
 def _device_data(hass: HomeAssistant, device_id: str) -> tuple[str, dr.DeviceEntry, Any] | None:
-    registry = dr.async_get(hass)
-    for entry_id, data in hass.data.get(DOMAIN, {}).items():
-        for device in dr.async_entries_for_config_entry(registry, entry_id):
-            if device.id == device_id:
-                return entry_id, device, data
+    device = dr.async_get(hass).async_get(device_id)
+    if device is None:
+        return None
+    data_by_entry = hass.data.get(DOMAIN, {})
+    for entry_id in device.config_entries:
+        if entry_id in data_by_entry:
+            return entry_id, device, data_by_entry[entry_id]
     return None
 
 
@@ -159,12 +161,11 @@ def _co2_options(hass: HomeAssistant, entry_id: str, data: Co2ChihirosData) -> d
     return options
 
 
-def _device_options(hass: HomeAssistant, entry_id: str, data: Any, device: dr.DeviceEntry) -> dict[str, Any]:
+def _device_options(hass: HomeAssistant, entry_id: str, data: Any) -> dict[str, Any]:
     """Return family-specific metadata included in the card layout response."""
-    kind = _kind(data)
-    if kind == "light":
+    if isinstance(data, LedChihirosData):
         return _light_options(data)
-    if kind == "co2":
+    if isinstance(data, Co2ChihirosData):
         return _co2_options(hass, entry_id, data)
     return {}
 
@@ -192,7 +193,7 @@ def device_entities(hass: HomeAssistant, device_id: str) -> dict[str, Any] | Non
         if entry.platform == DOMAIN and entry.domain == "light" and entry.disabled_by is None
     )
     result = {"kind": _kind(data), "name": device.name_by_user or device.name, "parts": parts, "lights": lights}
-    result.update(_device_options(hass, entry_id, data, device))
+    result.update(_device_options(hass, entry_id, data))
     if result["kind"] == "pump":
         result["legacy_pump"] = is_legacy_dosing_pump(data.device)
         result["day_options"] = _PUMP_DAY_OPTIONS_BY_MASK

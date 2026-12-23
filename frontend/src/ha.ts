@@ -113,7 +113,8 @@ export interface HomeAssistant {
   readonly devices?: Readonly<Record<string, { name_by_user?: string | null }>>;
   readonly connected?: boolean;
   readonly connection: {
-    subscribeMessage<T>(callback: (event: T) => void, message: { type: "config_entries/subscribe" }): Promise<() => void>;
+    subscribeMessage<T>(callback: (event: T) => void, message:
+      { type: "config_entries/subscribe" } | { type: "subscribe_events"; event_type: "entity_registry_updated" }): Promise<() => void>;
   };
   readonly language?: string;
   readonly locale?: {
@@ -127,6 +128,7 @@ export interface HomeAssistant {
     readonly unit_system?: { readonly temperature?: string };
   };
   callWS<T>(message: { type: "chihiros/device_entities"; device_id: string }): Promise<T>;
+  callWS<T>(message: { type: "config/entity_registry/get"; entity_id: string }): Promise<T>;
   callWS<T>(message: {
     type: "recorder/statistics_during_period";
     start_time: string;

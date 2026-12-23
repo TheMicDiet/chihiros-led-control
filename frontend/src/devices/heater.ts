@@ -1,6 +1,7 @@
 import { html, nothing, type TemplateResult } from 'lit';
 import type { EntityId, HeaterLayout } from '../ha';
 import { hhmm, icon, minutes, num, type View } from '../ui';
+import { withUnit } from './shared';
 
 function savedSchedule(view: View, p: HeaterLayout['parts'], showTimeline = true) {
   const { t } = view;
@@ -40,10 +41,7 @@ export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' 
   });
   const draftNotice = draftChanged && (savedScenes != null || hasDraft)
     ? html`<p class="warn">${t.heaterDraftChanged}</p>` : nothing;
-  const withUnit = (label: string, id: EntityId): string => {
-    const unit = view.unit(id);
-    return unit ? `${label} (${unit})` : label;
-  };
+  const unitLabel = (label: string, id: EntityId) => withUnit(view, label, id);
   if (page === 'schedule') {
     const slots = [1, 2, 3, 4, 5].map((n) => {
       const key = `heater_${n}`;
@@ -77,7 +75,7 @@ export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' 
               @click=${() => view.clearHeaterRow(key, start, end, temperature)}>${icon('minus')}</button></div>
           ${view.field(t.start, start, 'time', { context })}
           ${view.field(t.end, end, 'time', { context })}
-          ${view.field(withUnit(t.temp, temperature), temperature, 'number', { context })}</div>`;
+          ${view.field(unitLabel(t.temp, temperature), temperature, 'number', { context })}</div>`;
       }) : html`<p class="hint">${t.noPeriods}</p>`}
       ${next ? html`<div class="actions"><button class=${active.length ? nothing : 'primary'} ?disabled=${!next.available}
         @click=${() => {
@@ -120,8 +118,8 @@ export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' 
       <div class="settings-section">
         <p class="hint">${t.immediateHint} ${t.heaterManualWarning}</p>
         <div class="grid2">
-          ${view.field(withUnit(t.heaterConfiguredPower, p.heater_power), p.heater_power, 'number')}
-          ${view.field(withUnit(t.protection, p.heater_protector_temperature), p.heater_protector_temperature, 'number')}
+          ${view.field(unitLabel(t.heaterConfiguredPower, p.heater_power), p.heater_power, 'number')}
+          ${view.field(unitLabel(t.protection, p.heater_protector_temperature), p.heater_protector_temperature, 'number')}
         </div>
         ${p.heater_power ? html`<div class="power-presets" role="group" aria-label=${t.heaterConfiguredPower}>
           ${[200, 400, 800, 1200, 1600, 2000].map((watts) => {
@@ -136,7 +134,7 @@ export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' 
         ${view.switchControl(t.autoPower, p.heater_auto_heating, t.heaterPowerHint)}
       </div>
       <div class="settings-section">
-        ${view.field(withUnit(t.calibration, p.heater_calibration_temperature), p.heater_calibration_temperature, 'number', {
+        ${view.field(unitLabel(t.calibration, p.heater_calibration_temperature), p.heater_calibration_temperature, 'number', {
           confirm: (value) => t.heaterCalibrationConfirm(`${value}${view.unit(p.heater_calibration_temperature) ? ` ${view.unit(p.heater_calibration_temperature)}` : ''}`),
         })}
         <p class="hint">${t.heaterCalibrationHint}</p>

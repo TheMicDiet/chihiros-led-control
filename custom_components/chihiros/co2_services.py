@@ -13,12 +13,11 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .co2 import Co2ScheduleRow
 from .co2_linking import (
-    async_cancel_synced_scenes,
-    async_sync_co2_from_light,
+    async_set_co2_master,
+    async_sync_co2_from_master,
     entry_for_address,
-    find_light_data_by_address,
 )
-from .const import CONF_CO2_DELAY_MINUTES, CONF_CO2_MASTER_ADDRESS, DOMAIN
+from .const import DOMAIN
 from .models import Co2ChihirosData, LedChihirosData
 from .service_utils import (
     ATTR_ADDRESS,
@@ -204,56 +203,23 @@ def _resolve_master_light(hass: HomeAssistant, call_data: dict[str, Any]) -> Led
     return None
 
 
-async def _async_unlink_co2_master(hass: HomeAssistant, entry: Any, data: Co2ChihirosData) -> None:
-    new_data = dict(entry.data)
-    new_data.pop(CONF_CO2_MASTER_ADDRESS, None)
-    new_data[CONF_CO2_DELAY_MINUTES] = 0
-    hass.config_entries.async_update_entry(entry, data=new_data)
-    try:
-        await async_cancel_synced_scenes(data)
-    except _OVERRIDE_ERRORS as ex:
-        raise HomeAssistantError(f"Unlinked master, but failed to cancel old CO2 scenes: {ex}") from ex
-    finally:
-        data.coordinator.async_update_listeners()
-
-
 async def _async_set_co2_master(call: ServiceCall) -> None:
     data = _require_linked_co2(resolve_service_device(call.hass, call.data))
     entry = entry_for_address(call.hass, data.device.address)
     if entry is None:
         raise HomeAssistantError(f"Could not find config entry for {data.device.name}")
     master = _resolve_master_light(call.hass, dict(call.data))
-    if master is None:
-        await _async_unlink_co2_master(call.hass, entry, data)
-        return
-    new_data = {
-        **entry.data,
-        CONF_CO2_MASTER_ADDRESS: master.device.address,
-        CONF_CO2_DELAY_MINUTES: int(call.data["delay_minutes"]),
-    }
-    call.hass.config_entries.async_update_entry(entry, data=new_data)
-    try:
-        if call.data["sync_now"]:
-            await async_sync_co2_from_light(entry, data, master, force=True)
-    except _OVERRIDE_ERRORS as ex:
-        raise HomeAssistantError(f"Linked master, but syncing CO2 scenes failed: {ex}") from ex
-    finally:
-        data.coordinator.async_update_listeners()
+    await async_set_co2_master(
+        call.hass, entry, data, master, delay=int(call.data["delay_minutes"]), sync_now=call.data["sync_now"]
+    )
 
 
 async def _async_sync_co2_from_master(call: ServiceCall) -> None:
     data = _require_linked_co2(resolve_service_device(call.hass, call.data))
     entry = entry_for_address(call.hass, data.device.address)
-    master_addr = str(entry.data.get(CONF_CO2_MASTER_ADDRESS, "")) if entry is not None else ""
-    if entry is None or not master_addr:
+    if entry is None:
         raise HomeAssistantError(f"{data.device.name} is not linked to a master light")
-    master = find_light_data_by_address(call.hass, master_addr)
-    if master is None:
-        raise HomeAssistantError(f"Linked master light {master_addr} is not loaded")
-    try:
-        await async_sync_co2_from_light(entry, data, master, force=True)
-    except _OVERRIDE_ERRORS as ex:
-        raise HomeAssistantError(f"Could not sync CO2 scenes from master light: {ex}") from ex
+    await async_sync_co2_from_master(call.hass, entry, data)
 
 
 _CO2_SERVICES = (

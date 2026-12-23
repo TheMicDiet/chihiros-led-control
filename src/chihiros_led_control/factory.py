@@ -37,9 +37,7 @@ def needs_device_type(device_name: str | None) -> bool:
 
 def model_for_device_type(device_type: str | None) -> DeviceModel:
     """Return a generic model for a stored device type."""
-    if not device_type:
-        return GENERIC_MODELS_BY_DEVICE_TYPE["white"]
-    return GENERIC_MODELS_BY_DEVICE_TYPE.get(device_type, GENERIC_MODELS_BY_DEVICE_TYPE["white"])
+    return GENERIC_MODELS_BY_DEVICE_TYPE.get(device_type or "", GENERIC_MODELS_BY_DEVICE_TYPE["white"])
 
 
 def resolve_model(

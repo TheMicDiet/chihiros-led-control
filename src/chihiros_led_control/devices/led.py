@@ -28,7 +28,7 @@ from ..protocol.notifications import (
 )
 from ..registry import FALLBACK
 from ..schedule_validation import normalize_schedule_weekdays
-from ..transport import ChihirosTransport, WriteBoundary
+from ..transport import ChihirosTransport, WriteBoundary, finish_shielded_cleanup
 from ..weekday_encoding import WeekdaySelect, encode_selected_weekdays
 from .base import STATUS_NOTIFICATION_WAIT, BaseChihirosDevice, DeviceClock
 
@@ -158,14 +158,9 @@ class ChihirosDevice(BaseChihirosDevice):
 
     async def _finish_schedule_cleanup(self, failure: BaseException) -> None:
         """Complete failed-replacement cleanup before propagating cancellation."""
-        cleanup = asyncio.create_task(self._clear_failed_schedule())
-        cancelled = isinstance(failure, asyncio.CancelledError)
-        while not cleanup.done():
-            try:
-                await asyncio.shield(cleanup)
-            except asyncio.CancelledError:
-                cancelled = True
-        cleanup.result()
+        _, cancelled = await finish_shielded_cleanup(self._clear_failed_schedule())
+        if isinstance(failure, asyncio.CancelledError):
+            raise failure
         if cancelled:
             raise asyncio.CancelledError from failure
 
@@ -257,7 +252,7 @@ class ChihirosDevice(BaseChihirosDevice):
         """Return protocol channel id for a color name or id."""
         color_id: int | None = None
         colors = self.model.color_channels
-        if isinstance(color, int) and color in colors.values():
+        if isinstance(color, int) and not isinstance(color, bool) and color in colors.values():
             color_id = color
         elif isinstance(color, str) and color in colors:
             color_id = colors[color]
@@ -328,8 +323,13 @@ class ChihirosDevice(BaseChihirosDevice):
         ]
         async with self._schedule_lock:
             with self._observe_mode_write() as mark_submitted:
-                await self._send_command(commands_to_send, 3, boundary=self._mode_write_boundary(mark_submitted))
+                await self._send_command(commands_to_send, 3, boundary=self._manual_write_boundary(mark_submitted))
             self._auto_mode = False
+
+    def _manual_write_boundary(self, before_write: Callable[[], None]) -> WriteBoundary | None:
+        """Observe a manual-mode write; Lite reconnects must not replay the auto schedule first."""
+        replay = self._auto_mode and self._should_replay_owned_schedule()
+        return self._mode_write_boundary(before_write, prelude=super()._connection_prelude if replay else None)
 
     def _primary_schedule_color(self) -> str:
         """Return the single channel used by plain auto schedules."""
@@ -473,23 +473,23 @@ class ChihirosDevice(BaseChihirosDevice):
     async def replace_settings(self, settings: Sequence[LedSchedule]) -> None:
         """Replace all scenes in one paced transaction and retain replay authority."""
         self._validate_scene_support()
-        entries = [
-            commands.create_add_auto_setting_command(
-                self.get_next_msg_id(),
-                setting.sunrise.time(),
-                setting.sunset.time(),
-                self._brightness_parameter_values(setting.max_brightness),
-                setting.ramp_up_in_minutes,
-                self._scene_weekdays(setting.weekdays),
-            )
-            for setting in settings
-        ]
         async with self._schedule_lock:
-            batch = [
+            head = [
                 commands.create_set_time_command(self.get_next_msg_id(), self._device_time()),
                 *self._schedule_setup(LedControllerMode.SCENE),
-                *entries,
             ]
+            entries = [
+                commands.create_add_auto_setting_command(
+                    self.get_next_msg_id(),
+                    setting.sunrise.time(),
+                    setting.sunset.time(),
+                    self._brightness_parameter_values(setting.max_brightness),
+                    setting.ramp_up_in_minutes,
+                    self._scene_weekdays(setting.weekdays),
+                )
+                for setting in settings
+            ]
+            batch = [*head, *entries]
             await self._send_schedule_replacement(batch, LedControllerMode.SCENE, reset_index=1)
             self._owned_schedule = tuple(bytes(entry[6:-1]) for entry in entries)
             self._auto_mode = True
@@ -549,20 +549,22 @@ class ChihirosDevice(BaseChihirosDevice):
             channel_counts[channel] = channel_counts.get(channel, 0) + 1
             if channel_counts[channel] > 1440:
                 raise ValueError(f"Auto curve channel {channel} supports at most 1440 points")
-        commands_to_send = [
-            bytes(
-                commands.create_auto_point_command(
-                    self.get_next_msg_id(),
-                    channel,
-                    minutes,
-                    self.model.spec.to_wire_level(channel, level),
-                    protocol=self.model.spec.protocol,
-                )
-            )
-            for channel, minutes, level in points
-        ]
         async with self._schedule_lock:
-            commands_to_send = [*self._schedule_setup(LedControllerMode.CUSTOM_CURVE), *commands_to_send]
+            commands_to_send = [
+                *self._schedule_setup(LedControllerMode.CUSTOM_CURVE),
+                *(
+                    bytes(
+                        commands.create_auto_point_command(
+                            self.get_next_msg_id(),
+                            channel,
+                            minutes,
+                            self.model.spec.to_wire_level(channel, level),
+                            protocol=self.model.spec.protocol,
+                        )
+                    )
+                    for channel, minutes, level in points
+                ),
+            ]
             await self._send_schedule_replacement(commands_to_send, LedControllerMode.CUSTOM_CURVE, reset_index=0)
             self._owned_schedule = tuple(bytes(frame[6:-1]) for frame in commands_to_send[2:])
             self._auto_mode = True
@@ -612,9 +614,9 @@ class ChihirosDevice(BaseChihirosDevice):
             frames = [time_cmd, *self._schedule_setup(), *self._replay_schedule()]
             await self._send_command(frames, 3, boundary=self._schedule_boundary(1, mark_submitted))
         else:
-            await self._send_command(time_cmd, 3)
             mode_cmd = switch(self.get_next_msg_id())
-            await self._send_command(mode_cmd, 3, boundary=self._mode_write_boundary(mark_submitted))
+            boundary = self._mode_write_boundary(mark_submitted, index=1)
+            await self._send_command([time_cmd, mode_cmd], 3, boundary=boundary)
 
     def _should_replay_owned_schedule(self) -> bool:
         """Return whether Lite initialization can replay an authoritative schedule."""
@@ -627,7 +629,7 @@ class ChihirosDevice(BaseChihirosDevice):
         async with self._schedule_lock:
             cmd = commands.create_switch_to_manual_mode_command(self.get_next_msg_id())
             with self._observe_mode_write() as mark_submitted:
-                await self._send_command(cmd, 3, boundary=self._mode_write_boundary(mark_submitted))
+                await self._send_command(cmd, 3, boundary=self._manual_write_boundary(mark_submitted))
             self._auto_mode = False
 
 

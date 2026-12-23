@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from contextlib import AsyncExitStack
 from typing import cast
 
@@ -11,8 +12,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util.file import WriteError
 
 from .co2 import Co2Schedule, co2_schedule_store
+from .co2_linking import async_notify_light_entries_changed
 from .co2_services import async_register_co2_service, async_remove_co2_service
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .coordinator import HEATER_STATUS_INTERVAL, ChihirosDataUpdateCoordinator, commanded_mode_store
@@ -24,13 +27,12 @@ from .dosing import (
     DosingProgrammingTracker,
     async_remove_excess_pump_entities,
     entry_pump_count,
-    entry_stirrer_channel_count,
     is_legacy_dosing_pump,
 )
 from .dosing_services import async_register_dosing_service, async_remove_dosing_service
 from .fake import FakeHeaterDevice, FakeLedDevice
 from .frontend import async_register_card
-from .heater_schedule import async_create_heater_schedule, heater_schedule_store
+from .heater_schedule import HeaterScheduleStore, heater_schedule_store
 from .led_controls import LightScheduleStore, light_schedule_store
 from .led_schedule import async_remove_obsolete_light_entities
 from .master_slave_services import (
@@ -49,12 +51,20 @@ from .models import (
     StirrerChannelState,
     StirrerChihirosData,
 )
-from .runtime import Co2ChihirosClient, LedChihirosClient, is_device_kind, resolve_chihiros_runtime
+from .runtime import (
+    Co2ChihirosClient,
+    FanChihirosClient,
+    HeaterChihirosClient,
+    LedChihirosClient,
+    resolve_chihiros_runtime,
+)
 from .schedule_services import async_register_schedule_services, async_remove_schedule_services
 from .standalone_fan import FanScheduleStore, async_register_fan_service, async_remove_fan_service, fan_schedule_store
-from .stirrer import set_stirrer_pre_run_entities_enabled
+from .stirrer import entry_stirrer_channel_count, set_stirrer_pre_run_entities_enabled
 from .stirrer_services import async_register_stirrer_service, async_remove_stirrer_service
 from .vendor.chihiros_led_control.models import DeviceKind
+
+_LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [
     Platform.LIGHT,
@@ -123,12 +133,21 @@ def _async_start_family_data(hass: HomeAssistant, entry: ConfigEntry, data: Chih
     if isinstance(data, LedChihirosData):
         data.light_schedule.temporary.start(data)
         data.light_schedule.acclimation.start(data)
+        entry.async_on_unload(entry.add_update_listener(_async_light_entry_updated))
+        async_notify_light_entries_changed(hass)
     elif isinstance(data, DosingChihirosData):
         entry.async_on_unload(async_start_dose_counting(hass, data))
     elif isinstance(data, StirrerChihirosData) and entry.data.get(CONF_MASTER_ADDRESS):
         set_stirrer_pre_run_entities_enabled(hass, data.coordinator.address, len(data.stirrer_states), enabled=True)
     elif isinstance(data, Co2ChihirosData):
         data.co2_schedule.async_start()
+
+
+async def _async_light_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    data = hass.data[DOMAIN].get(entry.entry_id)
+    if isinstance(data, LedChihirosData) and data.title != entry.title:
+        data.title = entry.title
+        async_notify_light_entries_changed(hass)
 
 
 async def _async_create_entry_data(
@@ -140,15 +159,15 @@ async def _async_create_entry_data(
     """Load family records while registering cleanup before their first await."""
     client = coordinator.api
     address = coordinator.address
-    if is_device_kind(client, DeviceKind.MAG_STIRRER):
+    if client.device_kind is DeviceKind.MAG_STIRRER:
         states = [StirrerChannelState() for _ in range(entry_stirrer_channel_count(entry))]
         programming = DosingProgrammingTracker(hass, address)
         await programming.async_load()
         return StirrerChihirosData(entry.title, client, coordinator, states, programming)
-    if is_device_kind(client, DeviceKind.DOSING_PUMP):
+    if client.device_kind is DeviceKind.DOSING_PUMP:
         totals = DosingDailyTotals(hass, address, entry_pump_count(entry, client))
         async_remove_excess_pump_entities(hass, entry, address, totals.pump_count)
-        cleanup.callback(totals.async_close)
+        cleanup.push_async_callback(totals.async_close)
         await totals.async_load()
         programming = DosingProgrammingTracker(hass, address, DoseHistory(legacy_pump=is_legacy_dosing_pump(client)))
         await programming.async_load()
@@ -169,20 +188,21 @@ async def _async_create_other_data(
 ) -> ChihirosData:
     """Create the data of CO2 controllers, heaters and lamps."""
     client = coordinator.api
-    if is_device_kind(client, DeviceKind.CO2_CONTROLLER):
+    if client.device_kind is DeviceKind.CO2_CONTROLLER:
         schedule = Co2Schedule(cast(Co2ChihirosClient, client), coordinator, entry.entry_id)
         cleanup.push_async_callback(schedule.async_close)
         await schedule.async_load()
         return Co2ChihirosData(entry.title, client, coordinator, schedule)
-    if is_device_kind(client, DeviceKind.HEATER):
-        store = await async_create_heater_schedule(hass, coordinator.address)
-        return HeaterChihirosData(entry.title, client, coordinator, heater_schedule=store)
-    if is_device_kind(client, DeviceKind.FAN):
+    if client.device_kind is DeviceKind.HEATER:
+        store = HeaterScheduleStore(hass, coordinator.address)
+        await store.async_load()
+        return HeaterChihirosData(entry.title, cast(HeaterChihirosClient, client), coordinator, store)
+    if client.device_kind is DeviceKind.FAN:
         fan_store = FanScheduleStore(hass, coordinator.address)
         await fan_store.async_load()
         await fan_store.async_migrate_temp_pair(hass, coordinator.address)
-        return FanChihirosData(entry.title, client, coordinator, fan_store=fan_store)
-    if is_device_kind(client, DeviceKind.LED):
+        return FanChihirosData(entry.title, cast(FanChihirosClient, client), coordinator, fan_store)
+    if client.device_kind is DeviceKind.LED:
         return await _async_create_led_data(hass, entry, coordinator)
     return ChihirosData(entry.title, client, coordinator)
 
@@ -199,7 +219,8 @@ async def _async_create_led_data(
 
 def _async_remove_entry_data(hass: HomeAssistant, entry_id: str) -> None:
     """Withdraw failed setup state and its capability-dependent services."""
-    hass.data.get(DOMAIN, {}).pop(entry_id, None)
+    if isinstance(hass.data.get(DOMAIN, {}).pop(entry_id, None), LedChihirosData):
+        async_notify_light_entries_changed(hass)
     _async_update_services(hass)
 
 
@@ -207,12 +228,18 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         chihiros_data: ChihirosData = hass.data[DOMAIN].pop(entry.entry_id)
+        if isinstance(chihiros_data, LedChihirosData):
+            async_notify_light_entries_changed(hass)
         if isinstance(chihiros_data, Co2ChihirosData):
             await chihiros_data.co2_schedule.async_close()
         await chihiros_data.coordinator.async_close()
-        await _async_close_family_data(chihiros_data)
-        _async_update_services(hass)
-        await chihiros_data.device.disconnect()
+        try:
+            await _async_close_family_data(chihiros_data)
+        except WriteError:
+            _LOGGER.exception("Could not save device state while unloading %s", entry.title)
+        finally:
+            _async_update_services(hass)
+            await chihiros_data.device.disconnect()
     return unload_ok
 
 
@@ -221,12 +248,11 @@ async def _async_close_family_data(chihiros_data: ChihirosData) -> None:
     if isinstance(chihiros_data, LedChihirosData):
         chihiros_data.light_schedule.temporary.close()
         chihiros_data.light_schedule.acclimation.close()
-        await chihiros_data.light_schedule.async_flush()
+        await chihiros_data.light_schedule.async_close()
     elif isinstance(chihiros_data, HeaterChihirosData):
-        await chihiros_data.heater_schedule.async_flush()
+        await chihiros_data.heater_schedule.async_close()
     elif isinstance(chihiros_data, DosingChihirosData):
-        chihiros_data.dosing_totals.async_close()
-        await chihiros_data.dosing_totals.async_save()
+        await chihiros_data.dosing_totals.async_close()
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -239,49 +265,19 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         await fan_schedule_store(hass, entry.unique_id).async_remove()
 
 
+_FAMILY_SERVICES = (
+    (DeviceKind.CO2_CONTROLLER, async_register_co2_service, async_remove_co2_service),
+    (DeviceKind.LED, async_register_schedule_services, async_remove_schedule_services),
+    (DeviceKind.DOSING_PUMP, async_register_dosing_service, async_remove_dosing_service),
+    (DeviceKind.DOSING_PUMP, async_register_pump_services, async_remove_pump_services),
+    (DeviceKind.MAG_STIRRER, async_register_stirrer_service, async_remove_stirrer_service),
+    (DeviceKind.MAG_STIRRER, async_register_stirrer_link_services, async_remove_stirrer_link_services),
+    (DeviceKind.FAN, async_register_fan_service, async_remove_fan_service),
+)
+
+
 def _async_update_services(hass: HomeAssistant) -> None:
     """Register services for the capabilities of configured devices."""
-    if any(isinstance(data, Co2ChihirosData) for data in hass.data.get(DOMAIN, {}).values()):
-        async_register_co2_service(hass)
-    else:
-        async_remove_co2_service(hass)
-    if _has_light_devices(hass):
-        async_register_schedule_services(hass)
-    else:
-        async_remove_schedule_services(hass)
-    if _has_dosing_devices(hass):
-        async_register_dosing_service(hass)
-        async_register_pump_services(hass)
-    else:
-        async_remove_dosing_service(hass)
-        async_remove_pump_services(hass)
-    if _has_stirrer_devices(hass):
-        async_register_stirrer_service(hass)
-        async_register_stirrer_link_services(hass)
-    else:
-        async_remove_stirrer_service(hass)
-        async_remove_stirrer_link_services(hass)
-    _sync_fan_service(hass)
-
-
-def _sync_fan_service(hass: HomeAssistant) -> None:
-    if _has_fan_devices(hass):
-        async_register_fan_service(hass)
-    else:
-        async_remove_fan_service(hass)
-
-
-def _has_light_devices(hass: HomeAssistant) -> bool:
-    return any(is_device_kind(data.device, DeviceKind.LED) for data in hass.data.get(DOMAIN, {}).values())
-
-
-def _has_dosing_devices(hass: HomeAssistant) -> bool:
-    return any(is_device_kind(data.device, DeviceKind.DOSING_PUMP) for data in hass.data.get(DOMAIN, {}).values())
-
-
-def _has_stirrer_devices(hass: HomeAssistant) -> bool:
-    return any(is_device_kind(data.device, DeviceKind.MAG_STIRRER) for data in hass.data.get(DOMAIN, {}).values())
-
-
-def _has_fan_devices(hass: HomeAssistant) -> bool:
-    return any(is_device_kind(data.device, DeviceKind.FAN) for data in hass.data.get(DOMAIN, {}).values())
+    kinds = {data.device.device_kind for data in hass.data.get(DOMAIN, {}).values()}
+    for kind, register, remove in _FAMILY_SERVICES:
+        (register if kind in kinds else remove)(hass)

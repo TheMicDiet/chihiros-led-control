@@ -1142,6 +1142,9 @@
             "last_notification": {
                 "name": "Letzte Meldung"
             },
+            "co2_temporary_override": {
+                "name": "Temporäre CO2-Übersteuerung"
+            },
             "fan_speed": {
                 "name": "Lüfterdrehzahl"
             },

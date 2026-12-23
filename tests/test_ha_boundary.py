@@ -24,11 +24,12 @@ from bleak.exc import BleakError  # noqa: E402
 from dosing_frames import dydose_daily_frame  # noqa: E402
 from ha_peripheral import PeripheralProxy  # noqa: E402
 from homeassistant.bootstrap import async_load_base_functionality  # noqa: E402
-from homeassistant.components.bluetooth import async_register_scanner  # noqa: E402
+from homeassistant.components.bluetooth import async_ble_device_from_address, async_register_scanner  # noqa: E402
+from homeassistant.components.number import NumberExtraStoredData  # noqa: E402
 from homeassistant.components.repairs import repairs_flow_manager  # noqa: E402
 from homeassistant.config_entries import SOURCE_USER, ConfigEntries, ConfigEntry, ConfigEntryState  # noqa: E402
 from homeassistant.const import CONF_ADDRESS  # noqa: E402
-from homeassistant.core import HomeAssistant, callback  # noqa: E402
+from homeassistant.core import HomeAssistant, State, callback  # noqa: E402
 from homeassistant.core_config import async_process_ha_core_config  # noqa: E402
 from homeassistant.data_entry_flow import FlowResultType, InvalidData  # noqa: E402
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError  # noqa: E402
@@ -37,6 +38,7 @@ from homeassistant.helpers import issue_registry as ir  # noqa: E402
 from homeassistant.helpers.aiohttp_client import async_get_clientsession  # noqa: E402
 from homeassistant.helpers.entity import EntityCategory  # noqa: E402
 from homeassistant.helpers.event import async_track_state_change_event  # noqa: E402
+from homeassistant.helpers.restore_state import StoredState  # noqa: E402
 from homeassistant.helpers.restore_state import async_get as async_get_restore_state  # noqa: E402
 from homeassistant.helpers.storage import Store  # noqa: E402
 from homeassistant.helpers.translation import async_get_translations  # noqa: E402
@@ -183,6 +185,7 @@ async def test_auto_mode_restores_command_but_not_schedule_inference(ha: HomeAss
     ble.expect(90, 4, [1], respond=[snapshot])
     proxy.advertise(LIGHT, "DYNW60-test", ble)
     entry = await _add_device(ha, LIGHT)
+    await ha.async_block_till_done(wait_background_tasks=True)
     auto = _entity(ha, entry, "switch", "auto_mode")
     schedule = _entity(ha, entry, "sensor", "schedule_points")
     assert ha.states.get(schedule).attributes["points"][0]["time"] == "09:00"
@@ -195,7 +198,7 @@ async def test_auto_mode_restores_command_but_not_schedule_inference(ha: HomeAss
 
     ble.writes.clear()
     assert await ha.config_entries.async_reload(entry.entry_id)
-    await ha.async_block_till_done()
+    await ha.async_block_till_done(wait_background_tasks=True)
     assert ha.states.get(schedule).attributes["points"][0]["time"] == "09:00"
     assert ha.states.is_state(auto, "on")
     assert "assumed_state" not in ha.states.get(auto).attributes
@@ -229,6 +232,7 @@ async def test_auto_mode_restores_after_home_assistant_restart(tmp_path: Path) -
 
     ble.writes.clear()
     async with _running_ha(tmp_path, peripheral) as ha:
+        await ha.async_block_till_done(wait_background_tasks=True)
         assert ha.config_entries.async_get_entry(entry_id).state is ConfigEntryState.LOADED
         assert ha.states.is_state(auto, "on")
         assert "assumed_state" not in ha.states.get(auto).attributes
@@ -400,7 +404,7 @@ async def test_dosing_distinguishes_reported_volume_from_persisted_local_total(
     assert (ha.states.get(local).state, ha.states.get(reported).state) == ("2.5", "2.7")
 
     assert await ha.config_entries.async_reload(entry.entry_id)
-    await ha.async_block_till_done()
+    await ha.async_block_till_done(wait_background_tasks=True)
     assert (ha.states.get(local).state, ha.states.get(reported).state) == ("2.5", "2.7")
     assert _payloads(ble, 27) == ["01 00 02 00 19"]
 
@@ -413,6 +417,7 @@ async def test_dydose_schedule_modes_come_from_device_info(ha: HomeAssistant, pr
     info[9:37:9] = bytes([4, 2, 3, 255])
     ble.expect(90, 4, [1], respond=[bytes(info), bytes(info[:20])])
     entry = await _add_device(ha, PUMP, pump_count=4)
+    await ha.async_block_till_done(wait_background_tasks=True)
     modes = [_entity(ha, entry, "sensor", f"dosing_pump_{i}_schedule_mode") for i in range(1, 5)]
     assert [ha.states.get(entity).state for entity in modes] == ["inactive", "timer", "free", "unknown"]
     assert ha.states.get(modes[0]).attributes["options"] == ["single", "auto", "timer", "free", "inactive"]
@@ -498,7 +503,7 @@ async def test_heater_restores_assumed_settings_and_commanded_mode(ha: HomeAssis
 
     ble.writes.clear()
     assert await ha.config_entries.async_reload(entry.entry_id)
-    await ha.async_block_till_done()
+    await ha.async_block_till_done(wait_background_tasks=True)
     assert [ha.states.get(entity).state for entity in entities] == ["auto", "°F", "off", "on"]
     assert ha.states.get(unit).attributes["assumed_state"] is True
     switches = (automatic_power, backlight)
@@ -518,6 +523,7 @@ async def test_heater_is_asked_for_its_readings_every_quarter_hour(ha: HomeAssis
     ble = ScriptedResponder()
     proxy.advertise(HEATER, "DYHET-test", ble)
     entry = await _add_device(ha, HEATER)
+    await ha.async_block_till_done(wait_background_tasks=True)
     coordinator = ha.data[DOMAIN][entry.entry_id].coordinator
     assert coordinator._remove_status_refresh is not None  # noqa: SLF001 - the 15-minute timer is running
     ble.writes.clear()
@@ -936,7 +942,7 @@ async def test_legacy_pump_stages_and_resumes_schedule(ha: HomeAssistant, proxy:
             (32, "01 00 00")
         ]
     assert await ha.config_entries.async_reload(entry.entry_id)
-    await ha.async_block_till_done()
+    await ha.async_block_till_done(wait_background_tasks=True)
     daily.clear()
     with pytest.raises(HomeAssistantError, match="only applies when enabling a legacy pump"):
         await _call(ha, DOMAIN, "set_channel_active", **selector, enable=False, first_setting=True)
@@ -1227,6 +1233,7 @@ async def test_stirrer_unlink_serializes_inflight_pump_mirroring(ha: HomeAssista
     unlink = asyncio.create_task(
         ha.services.async_call(DOMAIN, "set_stirrer_master", {"address": STIRRER}, blocking=True)
     )
+    update = None
     try:
         await pause.wait(timeout=2)
         update = asyncio.create_task(
@@ -1239,11 +1246,19 @@ async def test_stirrer_unlink_serializes_inflight_pump_mirroring(ha: HomeAssista
                     "mode": "timer",
                     "points": [{"start": "08:30", "ml": 2.5}],
                     "daily_ml": 2.5,
+                    "first_setting": True,
                 },
                 blocking=True,
             )
         )
         await asyncio.wait_for(pump_written.wait(), timeout=2)
+    except BaseException:
+        pause.release.set()
+        unlink.cancel()
+        if update is not None:
+            update.cancel()
+        await asyncio.gather(unlink, *([update] if update is not None else []), return_exceptions=True)
+        raise
     finally:
         pause.release.set()
     await asyncio.gather(unlink, update)
@@ -1326,6 +1341,7 @@ async def test_stirrer_options_count_serializes_pump_write(
     change = asyncio.create_task(
         options.async_configure(form["flow_id"], {"stirrer_channel_count": str(new_count), "master_address": PUMP})
     )
+    update = None
     try:
         await pause.wait(timeout=2)
         update = asyncio.create_task(
@@ -1338,11 +1354,19 @@ async def test_stirrer_options_count_serializes_pump_write(
                     "mode": "timer",
                     "points": [{"start": "08:30", "ml": 2.5}],
                     "daily_ml": 2.5,
+                    "first_setting": True,
                 },
                 blocking=True,
             )
         )
         await asyncio.wait_for(pump_written.wait(), timeout=2)
+    except BaseException:
+        pause.release.set()
+        change.cancel()
+        if update is not None:
+            update.cancel()
+        await asyncio.gather(change, *([update] if update is not None else []), return_exceptions=True)
+        raise
     finally:
         pause.release.set()
     result, _ = await asyncio.gather(change, update)
@@ -1583,6 +1607,86 @@ async def test_heater_has_no_led_schedule_sensor(ha: HomeAssistant, proxy: Perip
     proxy.advertise(HEATER, "DYHET-test", ScriptedResponder())
     entry = await _add_device(ha, HEATER)
     assert er.async_get(ha).async_get_entity_id("sensor", DOMAIN, f"{entry.unique_id}_schedule_points") is None
+
+
+async def test_custom_commander_name_preserves_advertised_identity(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """A user-chosen name cannot change the hardware family or Lite schedule capability."""
+    advertised = "DYCOM-test"
+    proxy.advertise(LIGHT, advertised, ScriptedResponder())
+    cached = async_ble_device_from_address(ha, LIGHT, True)
+    flow = ha.config_entries.flow
+    result = await flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await flow.async_configure(result["flow_id"], {CONF_ADDRESS: LIGHT})
+    assert result["step_id"] == "fallback_config"
+    result = await flow.async_configure(result["flow_id"], {"name": "DYDOSE-custom", "device_type": "rgb"})
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    await ha.async_block_till_done()
+
+    entry = result["result"]
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.title == "DYDOSE-custom"
+    assert cached is not None and cached.name == advertised
+    assert async_ble_device_from_address(ha, LIGHT, True).name == advertised
+    device = ha.data[DOMAIN][entry.entry_id].device
+    assert set(device.colors) == {"red", "green", "blue"}
+    assert not device.supports_weekdays
+
+
+async def test_coordinator_refreshes_only_on_availability_changes(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Repeated advertisements don't refresh listeners until reachability changes."""
+    name = "DYWPRO60-test"
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, name, ble)
+    entry = await _add_device(ha, LIGHT)
+    coordinator = ha.data[DOMAIN][entry.entry_id].coordinator
+    availability: list[bool] = []
+
+    @callback
+    def track_availability() -> None:
+        availability.append(coordinator.available)
+
+    unsubscribe = coordinator.async_add_listener(track_availability)
+    try:
+        proxy.advertise(LIGHT, f"{name}-2", ble)
+        proxy.advertise(LIGHT, f"{name}-3", ble)
+        assert availability == []
+        proxy.expire(LIGHT, name)
+        proxy.advertise(LIGHT, name, ble)
+        proxy.advertise(LIGHT, f"{name}-2", ble)
+        assert availability == [False, True]
+    finally:
+        unsubscribe()
+
+
+async def test_fake_legacy_pump_offers_only_supported_channel_counts(tmp_path: Path) -> None:
+    """The fake DYDOSE picker rejects eight channels and loads four."""
+    old_value = os.environ.get("CHIHIROS_FAKE_DEVICES")
+    os.environ["CHIHIROS_FAKE_DEVICES"] = "1"
+    try:
+        async with _running_ha(tmp_path) as hass:
+            from custom_components.chihiros.fake import FAKE_DEVICES
+
+            address = next(info.address for info in FAKE_DEVICES if info.name == "DYDOSE-fake")
+            flow = hass.config_entries.flow
+            result = await flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+            result = await flow.async_configure(result["flow_id"], {CONF_ADDRESS: address})
+            assert result["step_id"] == "dosing_config"
+            with pytest.raises(InvalidData):
+                await flow.async_configure(result["flow_id"], {"pump_count": 8})
+            result = await flow.async_configure(result["flow_id"], {"pump_count": 4})
+            assert result["type"] == FlowResultType.CREATE_ENTRY
+            await hass.async_block_till_done()
+            entry = result["result"]
+            assert entry.state is ConfigEntryState.LOADED
+            hass.config_entries.async_update_entry(entry, options={"pump_count": 8})
+            assert await hass.config_entries.async_reload(entry.entry_id)
+            runtime = hass.data[DOMAIN][entry.entry_id]
+            assert runtime.device.pump_count == runtime.dosing_totals.pump_count == 4
+    finally:
+        if old_value is None:
+            os.environ.pop("CHIHIROS_FAKE_DEVICES", None)
+        else:
+            os.environ["CHIHIROS_FAKE_DEVICES"] = old_value
 
 
 @pytest.mark.parametrize(
@@ -4241,16 +4345,25 @@ async def test_fan_legacy_thresholds_restore_with_disabled_peer(
     low = _entity(ha, entry, "number", "fan_low_temp")
     high = _entity(ha, entry, "number", "fan_high_temp")
     fan = _entity(ha, entry, "fan", "fan")
-    await _call(ha, "number", "set_value", entity_id=high, value=restored_high or 28)
-    await _call(ha, "number", "set_value", entity_id=low, value=20)
+    # Seed the RestoreNumber records written by the old integration, before the pair had its own store.
+    now = dt_util.utcnow()
+    restored = [
+        StoredState(
+            State(entity_id, str(value)),
+            NumberExtraStoredData(maximum, minimum, 1, "°C", value),
+            now,
+        ).as_dict()
+        for entity_id, value, minimum, maximum in ((low, 20, 0, 99), (high, restored_high, 1, 100))
+        if value is not None
+    ]
+    for record in restored:
+        del record["entity_registry_id"]  # Older HA indexed the entries by entity ID.
     assert await ha.config_entries.async_unload(entry.entry_id)
-    registry = er.async_get(ha)
-    high_entry = registry.async_get(high)
-    assert high_entry is not None
-    if restored_high is None:
-        async_get_restore_state(ha).last_states_by_entity_registry_id.pop(high_entry.id, None)
-    registry.async_update_entity(high, disabled_by=er.RegistryEntryDisabler.USER)
-    await fan_schedule_store(ha, STANDALONE_FAN).async_remove()
+    er.async_get(ha).async_update_entity(high, disabled_by=er.RegistryEntryDisabler.USER)
+    await fan_schedule_store(ha, STANDALONE_FAN).async_save({"mode": "Manual", "periods": []})
+    restore = async_get_restore_state(ha)
+    await restore.store.async_save(restored)
+    await restore.async_load()
 
     assert await ha.config_entries.async_setup(entry.entry_id)
     await ha.async_block_till_done()

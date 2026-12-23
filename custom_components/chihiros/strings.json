@@ -594,6 +594,9 @@
       "last_notification": {
         "name": "Last notification"
       },
+      "co2_temporary_override": {
+        "name": "CO2 temporary override"
+      },
       "fan_speed": {
         "name": "Fan speed"
       },

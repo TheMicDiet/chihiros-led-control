@@ -76,6 +76,8 @@ def _program_key(record: dict[str, Any]) -> tuple[Any, ...]:
     return (
         record["mode"],
         record["frequency"],
+        record.get("frequency_sunday_first"),
+        record.get("monday_first_settings_written"),
         record.get("points"),
         record.get("dose_per_day_ml"),
         record.get(_INHIBITED_THROUGH),
@@ -114,7 +116,16 @@ class DoseHistory:
         )
         self._started = _load_started(stored.get("schedule_started", {}))
         migrate = self.legacy_pump and "schedule_started" not in stored
-        return self._load_channels(stored.get("channels", {}), migrate=migrate, now=now)
+        self.channels.clear()
+        changed = self._load_channels(stored.get("channels", {}), migrate=migrate, now=now)
+        for channel in self._started.keys() - self.channels.keys():
+            del self._started[channel]
+            changed = True
+        for channel, record in self.channels.items():
+            if channel in self._started and not _program_key(record):
+                del self._started[channel]
+                changed = True
+        return changed
 
     def _load_channel(self, channel: int, record: dict[str, Any], *, migrate: bool, now: float) -> bool:
         # Without a write date the latch may still cover the next midnight slot.

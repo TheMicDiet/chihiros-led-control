@@ -21,22 +21,22 @@ step is local-only (no wire frame) and has no HA equivalent.
 from __future__ import annotations
 
 import logging
-import math
 from typing import Any
 
 import voluptuous as vol
+from homeassistant.components.repairs import RepairsFlow
 from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 
 from .const import DOMAIN
+from .dosing_services import DosePersistenceError
 from .models import DosingChihirosData
-from .runtime import DosingChihirosClient
+from .service_utils import finite_float
 
 _LOGGER = logging.getLogger(__name__)
 
-SOURCE_CALIBRATE_PUMP = "calibrate_pump"  # kept for context tagging; the wizard now runs as a repairs flow
 STEP_CALIBRATE_PUMP = "calibrate_pump"
 STEP_CALIBRATE_RUN = "calibrate_run"
 STEP_CALIBRATE_MEASURE = "calibrate_measure"
@@ -110,22 +110,12 @@ def _pump_schema(pump_count: int) -> vol.Schema:
     return vol.Schema({vol.Required(ATTR_PUMP): vol.In(options)})
 
 
-def _finite_float(value: Any) -> float:
-    """Reject NaN and infinite values before range validation."""
-    if isinstance(value, bool):
-        raise vol.Invalid("Expected a number")
-    result = float(value)
-    if not math.isfinite(result):
-        raise vol.Invalid("Expected a finite number")
-    return result
-
-
 def _measure_schema() -> vol.Schema:
     """Return the measured-volume schema (the app asks for the nearest 0.05 mL)."""
     return vol.Schema(
         {
             vol.Required(ATTR_VOLUME_ML): vol.All(
-                _finite_float, vol.Range(min=MIN_MEASURED_VOLUME, max=MAX_MEASURED_VOLUME)
+                finite_float, vol.Range(min=MIN_MEASURED_VOLUME, max=MAX_MEASURED_VOLUME)
             )
         }
     )
@@ -153,11 +143,6 @@ def _dose_unclear_schema() -> vol.Schema:
     )
 
 
-def _dosing_device(chihiros_data: DosingChihirosData) -> DosingChihirosClient:
-    """Return the runtime client on the dosing-pump data surface."""
-    return chihiros_data.device
-
-
 async def _async_broadcast_calibration_frame(
     hass: HomeAssistant, chihiros_data: DosingChihirosData, frame: bytes, action: str
 ) -> None:
@@ -182,7 +167,7 @@ async def _async_broadcast_calibration_frame(
 
 async def _async_send_calibration_run(hass: HomeAssistant, chihiros_data: DosingChihirosData, pump_idx: int) -> None:
     """Start the fixed 5 s timed calibration run (app's ``calibration(time: 5)``)."""
-    frame = await _dosing_device(chihiros_data).calibrate_channel(pump_idx, seconds=CALIBRATION_RUN_SECONDS)
+    frame = await chihiros_data.device.calibrate_channel(pump_idx, seconds=CALIBRATION_RUN_SECONDS)
     await _async_broadcast_calibration_frame(hass, chihiros_data, frame, "calibration test dose")
 
 
@@ -190,7 +175,7 @@ async def _async_submit_measured_volume(
     hass: HomeAssistant, chihiros_data: DosingChihirosData, pump_idx: int, volume_ml: float
 ) -> None:
     """Record the measured volume on the device and in the local tracker (app step 2)."""
-    frame = await _dosing_device(chihiros_data).calibrate_channel(pump_idx, volume_ml=volume_ml)
+    frame = await chihiros_data.device.calibrate_channel(pump_idx, volume_ml=volume_ml)
     await _async_broadcast_calibration_frame(hass, chihiros_data, frame, "calibration")
     await chihiros_data.dosing_calibration.async_record(pump_idx, seconds=CALIBRATION_RUN_SECONDS, volume_ml=volume_ml)
 
@@ -207,19 +192,21 @@ async def _async_run_test_dose(hass: HomeAssistant, chihiros_data: DosingChihiro
     await async_trigger_dose_ml(hass, chihiros_data, pump_idx, TEST_DOSE_ML, extra=False)
 
 
-class DosingCalibrationFlowMixin:
-    """Config flow mixin implementing the dosing pump calibration wizard.
+class ChihirosCalibrationRepairFlow(RepairsFlow):
+    """Repairs flow implementing the dosing pump calibration wizard."""
 
-    Mixed into :class:`ChihirosConfigFlow`; relies on the config-flow base for
-    ``hass``, ``context``, and the ``async_show_form``/``async_abort`` helpers.
-    """
-
-    _calibration_entry_id: str
     _calibration_data: DosingChihirosData
     _calibration_pump: int
-    # Step to jump to when the user chooses "continue" after an ambiguous
-    # dose frame (measure after a failed run, accuracy after a failed test dose).
     _calibration_after_unclear: str
+
+    def __init__(self, entry_id: str | None) -> None:
+        """Identify the pump entry for this wizard."""
+        super().__init__()
+        self._entry_id = entry_id
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Enter the pump picker."""
+        return await self.async_step_calibrate_pump(None)
 
     def _async_dismiss_issue(self) -> None:
         """Delete the repairs issue backing this wizard (no-op outside repairs).
@@ -234,12 +221,11 @@ class DosingCalibrationFlowMixin:
 
     async def async_step_calibrate_pump(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Pick the pump channel to calibrate."""
-        entry_id = self.context.get("entry_id") or getattr(self, "_calibration_entry_id", None)
+        entry_id = self._entry_id
         data = self.hass.data.get(DOMAIN, {}).get(entry_id) if entry_id else None
         if not isinstance(data, DosingChihirosData):
             self._async_dismiss_issue()
             return self.async_abort(reason="not_dosing_pump")
-        self._calibration_entry_id = entry_id
         self._calibration_data = data
         if user_input is not None:
             self._calibration_pump = int(user_input[ATTR_PUMP]) - 1
@@ -298,6 +284,9 @@ class DosingCalibrationFlowMixin:
         if user_input is not None:
             try:
                 await _async_run_test_dose(self.hass, self._calibration_data, self._calibration_pump)
+            except DosePersistenceError as ex:
+                _LOGGER.warning("Test dose succeeded but its local accounting could not be saved: %s", ex)
+                return await self.async_step_calibrate_accuracy()
             except Exception as ex:  # noqa: BLE001 — wizard steps must not crash on failure
                 _LOGGER.warning(
                     "Test dose for pump %d on %r failed: %s",

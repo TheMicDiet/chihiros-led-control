@@ -102,6 +102,16 @@ def test_explicit_scaled_model_manual_points_and_snapshot(scale: LedLevelScale) 
 
 
 @pytest.mark.unit
+def test_led_spec_rejects_boolean_levels_and_maxima() -> None:
+    """Booleans are not valid numeric LED limits or levels."""
+    with pytest.raises(ValueError):
+        LedSpec(WHITE_CHANNELS, channel_maxima={0: True})
+    spec = LedSpec(WHITE_CHANNELS)
+    with pytest.raises(ValueError):
+        spec.validate_level(0, True)
+
+
+@pytest.mark.unit
 def test_default_models_do_not_gain_unverified_extended_ranges() -> None:
     """Other prefixes keep max100; decoding must use actual metadata rather than a global allowance."""
     for name in ("DYNVVD-test", "DYNV-test", "DYDD-test", "DYCOM-test", "DYA-test"):

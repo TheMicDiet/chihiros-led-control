@@ -10,9 +10,9 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .co2_linked_entities import co2_linked_entities
 from .const import DOMAIN
 from .container import container_entities
-from .heater import ChihirosHeaterModeSelect, ChihirosHeaterTemperatureUnitSelect, heater_client, is_heater_capable
+from .heater import ChihirosHeaterModeSelect, ChihirosHeaterTemperatureUnitSelect
 from .led_curve import light_curve_entities
-from .models import ChihirosData
+from .models import ChihirosData, HeaterChihirosData
 
 
 async def async_setup_entry(
@@ -23,12 +23,11 @@ async def async_setup_entry(
     """Set up the select platform for Chihiros devices."""
     chihiros_data: ChihirosData = hass.data[DOMAIN][entry.entry_id]
     entities: list[SelectEntity] = []
-    if is_heater_capable(chihiros_data.device):
-        device = heater_client(chihiros_data.device)
+    if isinstance(chihiros_data, HeaterChihirosData):
         entities.extend(
             (
-                ChihirosHeaterModeSelect(chihiros_data.coordinator, device),
-                ChihirosHeaterTemperatureUnitSelect(chihiros_data.coordinator, device),
+                ChihirosHeaterModeSelect(chihiros_data),
+                ChihirosHeaterTemperatureUnitSelect(chihiros_data),
             )
         )
     entities.extend(container_entities(chihiros_data, "select"))

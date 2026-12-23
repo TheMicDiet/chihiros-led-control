@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 
 import pytest
@@ -61,6 +62,17 @@ def test_fan_validation_errors() -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [(datetime.time(8, 0, 1), datetime.time(8, 0, 59)), (datetime.time(23, 59), datetime.time(0, 0))],
+)
+def test_fan_schedule_rejects_equal_wire_endpoints(start: datetime.time, end: datetime.time) -> None:
+    """Distinct wall times cannot collapse to the same encoded minute."""
+    with pytest.raises(ValueError, match="differ"):
+        fan_proto.create_fan_schedule_command((0, 1), fan_proto.FanSchedulePeriod(start, end, 50, 127))
+
+
+@pytest.mark.unit
 def test_fan_schedule_and_reset_frames() -> None:
     """Timed fan schedule reuses 0xA5/25 with speed in channel 1 and clears via 0x5A/5[0x28]."""
     period = fan_proto.FanSchedulePeriod(datetime.time(8, 0), datetime.time(20, 30), speed=65, weekdays=0x7F)
@@ -80,6 +92,24 @@ def test_fan_temperature_notification_parser() -> None:
     assert parsed.humidity_percent == pytest.approx(25.5)
     assert parsed.ambient_temperature_celsius == pytest.approx(26.0)
     assert parsed.water_temperature_celsius == pytest.approx(28.0)
+
+
+@pytest.mark.component
+async def test_concurrent_fan_speed_preserves_latest_temperature() -> None:
+    """A queued speed change uses the temperature committed by the preceding write."""
+    transport = ScriptedTransport(name="DYFAN-test", realtime=False)
+    fan = ChihirosFan(ScriptedBLEDevice(transport.name, transport.address), COOLING_FAN, transport=transport)
+    hold = transport.pause("write", mode=7)
+    first = asyncio.create_task(fan.set_speed(30, normal_mode_temp=27))
+    await hold.wait()
+    second = asyncio.create_task(fan.set_speed(40))
+    try:
+        await asyncio.sleep(0)
+    finally:
+        hold.release.set()
+        await asyncio.gather(first, second)
+        await fan.disconnect()
+    assert [list(frame[6:8]) for frame in transport.writes if frame[5] == 7] == [[27, 30], [27, 40]]
 
 
 @pytest.mark.component

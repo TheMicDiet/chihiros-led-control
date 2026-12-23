@@ -20,3 +20,11 @@ def test_encode_everyday() -> None:
 def test_encode_selected_weekdays() -> None:
     """Selected weekdays encode the expected bitmask."""
     assert encode_selected_weekdays([WeekdaySelect.monday, WeekdaySelect.wednesday, WeekdaySelect.sunday]) == 81
+
+
+def test_encode_single_pass_iterables() -> None:
+    """Generators, including everyday and repeated days, are consumed correctly."""
+    days = (WeekdaySelect.monday, WeekdaySelect.monday, WeekdaySelect.sunday)
+    assert encode_selected_weekdays(day for day in days) == 65
+    assert encode_selected_weekdays(day for day in (WeekdaySelect.monday, WeekdaySelect.everyday)) == 127
+    assert encode_selected_weekdays(iter(())) == 0

@@ -9,11 +9,11 @@ from collections.abc import Callable, Iterator, Sequence
 from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
 
-from ..models import DeviceModel
+from ..models import Co2ControllerSpec, DeviceModel
 from ..protocol import co2 as commands
 from ..protocol.frame import create_command_encoding
 from ..registry import CO2_CONTROLLER
-from ..transport import ChihirosTransport, WriteBoundary
+from ..transport import ChihirosTransport, WriteBoundary, finish_shielded_cleanup
 from .base import BaseChihirosDevice, DeviceClock
 
 # The reference implementation paces CO2 frames 200 ms apart.
@@ -93,7 +93,9 @@ class ChihirosCo2Controller(BaseChihirosDevice):
     @property
     def supports_temporary_override(self) -> bool:
         """Return whether this controller supports APRO temporary override frames."""
-        return (self.name or "").upper().startswith("DYAPRCO2")
+        return (isinstance(self.model.spec, Co2ControllerSpec) and self.model.spec.supports_temporary_override) or (
+            self.name or ""
+        ).upper().startswith("DYAPRCO2")
 
     def _require_temporary_override(self) -> None:
         if not self.supports_temporary_override:
@@ -102,7 +104,7 @@ class ChihirosCo2Controller(BaseChihirosDevice):
     async def set_temporary_override(self, duration_minutes: int, *, on: bool, duration_seconds: int = 0) -> None:
         """Start an APRO CO2 temporary override (1-180 min)."""
         self._require_temporary_override()
-        commands.create_temporary_override_command((0, 0), duration_minutes, on=on, duration_seconds=duration_seconds)
+        commands.validate_temporary_override(duration_minutes, duration_seconds)
         async with self._lock:
             frame = commands.create_temporary_override_command(
                 self.get_next_msg_id(), duration_minutes, on=on, duration_seconds=duration_seconds
@@ -119,7 +121,9 @@ class ChihirosCo2Controller(BaseChihirosDevice):
     @property
     def supports_linked_co2(self) -> bool:
         """Return whether this controller supports New/Smart CO2 linked commands."""
-        return (self.name or "").upper().startswith(("DYNCO2", "DYNSCO2"))
+        return (isinstance(self.model.spec, Co2ControllerSpec) and self.model.spec.supports_linked_co2) or (
+            self.name or ""
+        ).upper().startswith(("DYNCO2", "DYNSCO2"))
 
     def _require_linked_co2(self) -> None:
         if not self.supports_linked_co2:
@@ -143,7 +147,7 @@ class ChihirosCo2Controller(BaseChihirosDevice):
     ) -> None:
         """Send a New/Smart CO2 linked-master scene frame (``0xA5, 0x26``)."""
         self._require_linked_co2()
-        commands.create_linked_scene_command((0, 0), start, end, weekdays, cancel=cancel, offset_minutes=offset_minutes)
+        commands.validate_linked_scene(start, end, weekdays, offset_minutes=offset_minutes)
         async with self._lock:
             frame = commands.create_linked_scene_command(
                 self.get_next_msg_id(), start, end, weekdays, cancel=cancel, offset_minutes=offset_minutes
@@ -177,14 +181,8 @@ class ChihirosCo2Controller(BaseChihirosDevice):
 
     async def _finish_schedule_cleanup(self, windows: Sequence[commands.Co2Window], failure: BaseException) -> None:
         """Finish cleanup and notify subscribers even if cancellation recurs."""
-        cleanup = asyncio.create_task(self._clear_partial_schedule(windows))
-        cancelled = False
-        while not cleanup.done():
-            try:
-                await asyncio.shield(cleanup)
-            except asyncio.CancelledError:
-                cancelled = True
-        self._notify_schedule_interruption(cleanup.result())
+        cleared, cancelled = await finish_shielded_cleanup(self._clear_partial_schedule(windows))
+        self._notify_schedule_interruption(cleared)
         if cancelled:
             raise asyncio.CancelledError from failure
 

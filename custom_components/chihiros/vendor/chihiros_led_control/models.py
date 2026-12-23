@@ -96,7 +96,10 @@ class LedSpec:
         maxima = dict(self.channel_maxima)
         if any(channel not in self.channels.values() for channel in maxima):
             raise ValueError("Level maxima must refer to supported channel ids")
-        if any(not isinstance(maximum, int) or not 1 <= maximum <= 254 for maximum in maxima.values()):
+        if any(
+            isinstance(maximum, bool) or not isinstance(maximum, int) or not 1 <= maximum <= 254
+            for maximum in maxima.values()
+        ):
             raise ValueError("Channel maxima must be between 1 and 254 (255 means inactive)")
         object.__setattr__(self, "channel_maxima", MappingProxyType(maxima))
 
@@ -107,7 +110,7 @@ class LedSpec:
     def validate_level(self, channel: int, level: int) -> None:
         """Reject raw inputs outside the selected channel's model range."""
         maximum = self.max_level(channel)
-        if not isinstance(level, int) or not 0 <= level <= maximum:
+        if isinstance(level, bool) or not isinstance(level, int) or not 0 <= level <= maximum:
             raise ValueError(f"Brightness level for channel {channel} must be between 0 and {maximum}")
 
     def to_wire_level(self, channel: int, level: int) -> int:
@@ -158,6 +161,8 @@ class Co2ControllerSpec:
     """CO2 controller family metadata."""
 
     replay_on_availability: bool = False  # Enable only when firmware is known to lose its slots on boot.
+    supports_temporary_override: bool = False
+    supports_linked_co2: bool = False
 
 
 @dataclass(frozen=True)

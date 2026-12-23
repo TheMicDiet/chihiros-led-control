@@ -16,7 +16,14 @@ from ..models import DeviceKind, DeviceModel
 from ..protocol.frame import create_command_encoding, encode_timestamp, next_message_id
 from ..protocol.notifications import ParsedNotification
 from ..registry import FALLBACK
-from ..transport import BleTransport, ChihirosTransport, ScheduleTransport, UnsupportedWriteBoundary, WriteBoundary
+from ..transport import (
+    BleTransport,
+    ChihirosTransport,
+    PreludeCallback,
+    ScheduleTransport,
+    UnsupportedWriteBoundary,
+    WriteBoundary,
+)
 
 DEFAULT_ATTEMPTS = 3
 COMMAND_NOTIFICATION_WAIT = 0.5
@@ -63,7 +70,7 @@ class BaseChihirosDevice:
     def set_log_level(self, level: int | str) -> None:
         """Set log level."""
         if isinstance(level, str):
-            level = logging._nameToLevel.get(level, logging.INFO)
+            level = logging.getLevelNamesMapping().get(level.upper(), logging.INFO)
         self._logger.setLevel(level)
 
     def set_ble_device_and_advertisement_data(
@@ -160,11 +167,22 @@ class BaseChihirosDevice:
             except Exception:
                 self._logger.exception("Mode uncertainty callback failed for %s", self.name)
 
-    def _mode_write_boundary(self, before_write: Callable[[], None]) -> WriteBoundary | None:
+    def _mode_write_boundary(
+        self,
+        before_write: Callable[[], None],
+        *,
+        index: int = 0,
+        prelude: PreludeCallback | None = None,
+    ) -> WriteBoundary | None:
         """Observe an ordinary mode frame without requiring the extension for legacy clients."""
-        if self._mode_uncertainty_callbacks:
-            return WriteBoundary(0, before_write, self._connection_prelude)
+        if self._mode_uncertainty_callbacks or prelude is not None:
+            return WriteBoundary(index, before_write, self._connection_prelude if prelude is None else prelude)
         return None
+
+    def _log_frames(self, label: str, frames: Sequence[bytes]) -> None:
+        """Hex-format frames only when debug logging is enabled."""
+        if self._logger.isEnabledFor(logging.DEBUG):
+            self._logger.debug("%s: %s %s", self.name, label, [frame.hex() for frame in frames])
 
     async def _send_command(
         self,
@@ -181,7 +199,7 @@ class BaseChihirosDevice:
             raise ValueError("retry must be at least 1")
         if notification_wait is None:
             notification_wait = COMMAND_NOTIFICATION_WAIT
-        self._logger.debug("%s: Sending commands %s", self.name, [item.hex() for item in commands_to_send])
+        self._log_frames("Sending commands", commands_to_send)
         if boundary is None:
             await self.transport.send(commands_to_send, attempts=attempts, notification_wait=notification_wait)
             return
@@ -204,7 +222,8 @@ class BaseChihirosDevice:
         """Dispatch a parsed family notification to subscribers."""
         parsed = self._parse_notification(data)
         if parsed is None:
-            self._logger.debug("%s: Notification received: %s", self.name, data.hex())
+            if self._logger.isEnabledFor(logging.DEBUG):
+                self._logger.debug("%s: Notification received: %s", self.name, data.hex())
             return
         self._record_notification(parsed)
         self._notify_callbacks(parsed)
@@ -223,11 +242,12 @@ class BaseChihirosDevice:
             create_command_encoding(90, 4, self.get_next_msg_id(), [1]),
             create_command_encoding(90, 9, self.get_next_msg_id(), self._encode_device_timestamp()),
         ]
-        self._logger.debug(
-            "%s: Sending connection prelude %s",
-            self.name,
-            [command.hex() for command in prelude],
-        )
+        if self._logger.isEnabledFor(logging.DEBUG):
+            self._logger.debug(
+                "%s: Sending connection prelude %s",
+                self.name,
+                [command.hex() for command in prelude],
+            )
         return prelude
 
     def _record_notification(self, parsed: ParsedNotification) -> None:

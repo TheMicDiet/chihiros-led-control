@@ -132,6 +132,13 @@ ENTITY_NAMES: tuple[EntityName, ...] = (
     _n("sensor", "schedule", "Reported schedule", "Jelentett ütemezés", "Gemeldeter Beleuchtungsplan"),
     _n("sensor", "last_schedule_sent", "Last sent by HA", "A HA utolsó ütemezési írása", "Zuletzt von HA gesendet"),
     _n("sensor", "last_notification", "Last notification", "Utolsó üzenet", "Letzte Meldung"),
+    _n(
+        "sensor",
+        "co2_temporary_override",
+        "CO2 temporary override",
+        "CO2 ideiglenes felülbírálás",
+        "Temporäre CO2-Übersteuerung",
+    ),
     # Fan.
     _n("fan", "fan", "Fan", "Ventilátor", "Lüfter"),
     _n("sensor", "fan_speed", "Fan speed", "Ventilátor fordulatszám", "Lüfterdrehzahl"),

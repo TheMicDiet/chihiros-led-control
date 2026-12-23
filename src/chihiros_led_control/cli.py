@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, time
-from typing import Annotated
+from typing import Annotated, cast
 
 import typer
 from bleak import BleakScanner
@@ -93,103 +93,54 @@ def _safe_error_name(name: str | None) -> str:
     return "".join(char if char.isprintable() else "?" for char in (name or ""))
 
 
-def _run_device_func(device_address: str, command: DeviceCommand) -> None:
-    """Run an LED-only command, rejecting every other device family."""
+def _run_typed_func[D](
+    device_address: str, command: Callable[[D], Awaitable[None]], kind: DeviceKind, noun: str
+) -> None:
+    """Run a command on one device family, rejecting other devices and mapping driver errors."""
 
     async def _async_func() -> None:
         dev = await _bluetooth_access().connect(device_address)
         try:
-            if getattr(dev, "device_kind", None) is not DeviceKind.LED:
-                raise typer.BadParameter(f"{_safe_error_name(dev.name)} is not a light")
-            await command(dev)
+            if getattr(dev, "device_kind", None) is not kind:
+                raise typer.BadParameter(f"{_safe_error_name(dev.name)} is not {noun}")
+            try:
+                await command(cast(D, dev))
+            except ValueError as ex:
+                raise typer.BadParameter(str(ex)) from ex
         finally:
             await dev.disconnect()
 
     asyncio.run(_async_func())
+
+
+def _run_device_func(device_address: str, command: DeviceCommand) -> None:
+    """Run an LED-only command."""
+    _run_typed_func(device_address, command, DeviceKind.LED, "a light")
 
 
 def _run_dosing_func(device_address: str, command: DosingDeviceCommand) -> None:
-    """Run a pump-only command, rejecting non-dosing devices and stirrers."""
-
-    async def _async_func() -> None:
-        dev = await _bluetooth_access().connect(device_address)
-        try:
-            if getattr(dev, "device_kind", None) is not DeviceKind.DOSING_PUMP:
-                raise typer.BadParameter(f"{_safe_error_name(dev.name)} is not a dosing pump")
-            try:
-                await command(dev)
-            except ValueError as ex:
-                raise typer.BadParameter(str(ex)) from ex
-        finally:
-            await dev.disconnect()
-
-    asyncio.run(_async_func())
+    """Run a pump-only command."""
+    _run_typed_func(device_address, command, DeviceKind.DOSING_PUMP, "a dosing pump")
 
 
 def _run_stirrer_func(device_address: str, command: StirrerDeviceCommand) -> None:
-    """Run a stirrer-only command, rejecting every other device."""
-
-    async def _async_func() -> None:
-        dev = await _bluetooth_access().connect(device_address)
-        try:
-            if getattr(dev, "device_kind", None) is not DeviceKind.MAG_STIRRER:
-                raise typer.BadParameter(f"{_safe_error_name(dev.name)} is not a magnetic stirrer")
-            await command(dev)
-        finally:
-            await dev.disconnect()
-
-    asyncio.run(_async_func())
+    """Run a stirrer-only command."""
+    _run_typed_func(device_address, command, DeviceKind.MAG_STIRRER, "a magnetic stirrer")
 
 
 def _run_heater_func(device_address: str, command: HeaterDeviceCommand) -> None:
-    """Run a heater-only command, rejecting every other device."""
-
-    async def _async_func() -> None:
-        dev = await _bluetooth_access().connect(device_address)
-        try:
-            if getattr(dev, "device_kind", None) is not DeviceKind.HEATER:
-                raise typer.BadParameter(f"{_safe_error_name(dev.name)} is not a heater")
-            await command(dev)
-        finally:
-            await dev.disconnect()
-
-    asyncio.run(_async_func())
+    """Run a heater-only command."""
+    _run_typed_func(device_address, command, DeviceKind.HEATER, "a heater")
 
 
 def _run_fan_func(device_address: str, command: Callable[[ChihirosFan], Awaitable[None]]) -> None:
-    """Run a standalone cooling fan command, rejecting every other device."""
-
-    async def _async_func() -> None:
-        dev = await _bluetooth_access().connect(device_address)
-        try:
-            if getattr(dev, "device_kind", None) is not DeviceKind.FAN:
-                raise typer.BadParameter(f"{_safe_error_name(dev.name)} is not a cooling fan")
-            try:
-                await command(dev)
-            except ValueError as ex:
-                raise typer.BadParameter(str(ex)) from ex
-        finally:
-            await dev.disconnect()
-
-    asyncio.run(_async_func())
+    """Run a standalone cooling fan command."""
+    _run_typed_func(device_address, command, DeviceKind.FAN, "a cooling fan")
 
 
 def _run_co2_func(device_address: str, command: Co2DeviceCommand) -> None:
-    """Run a CO2 controller command, rejecting every other device."""
-
-    async def _async_func() -> None:
-        dev = await _bluetooth_access().connect(device_address)
-        try:
-            if getattr(dev, "device_kind", None) is not DeviceKind.CO2_CONTROLLER:
-                raise typer.BadParameter(f"{_safe_error_name(dev.name)} is not a CO2 controller")
-            try:
-                await command(dev)
-            except ValueError as ex:
-                raise typer.BadParameter(str(ex)) from ex
-        finally:
-            await dev.disconnect()
-
-    asyncio.run(_async_func())
+    """Run a CO2 controller command."""
+    _run_typed_func(device_address, command, DeviceKind.CO2_CONTROLLER, "a CO2 controller")
 
 
 def _parse_clock(value: str) -> tuple[int, int]:
@@ -229,16 +180,11 @@ def _parse_free_point(value: str) -> DosingWorkPoint:
         if end_minutes <= start_minutes:
             end_minutes += 24 * 60  # windows may wrap past midnight
         count = int(count_text)
-        if not 0 <= count <= 255:
-            raise typer.BadParameter(f"Dose count must be between 0 and 255, got {count}")
-        return DosingWorkPoint(
-            start_hour,
-            start_minute,
-            duration_minutes=end_minutes - start_minutes,
-            number=count,
-        )
     except (ValueError, typer.BadParameter) as ex:
         raise typer.BadParameter(f"Invalid free-mode point {value!r}, expected HH:MM-HH:MM:COUNT") from ex
+    if not 0 <= count <= 255:
+        raise typer.BadParameter(f"Dose count must be between 0 and 255, got {count}")
+    return DosingWorkPoint(start_hour, start_minute, duration_minutes=end_minutes - start_minutes, number=count)
 
 
 def _parse_stir_point(value: str) -> DosingWorkPoint:

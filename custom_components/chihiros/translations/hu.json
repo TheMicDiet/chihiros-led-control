@@ -468,6 +468,9 @@
             "last_notification": {
                 "name": "Utolsó üzenet"
             },
+            "co2_temporary_override": {
+                "name": "CO2 ideiglenes felülbírálás"
+            },
             "fan_speed": {
                 "name": "Ventilátor fordulatszám"
             },

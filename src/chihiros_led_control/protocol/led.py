@@ -265,10 +265,10 @@ def _parse_schedule_notification(
         if len(point) < SCHEDULE_POINT_SIZE:
             break
         hour, minute, level = point
-        levels = _decode_schedule_levels(spec, level)
-        if hour > 23 or minute > 59 or not levels:
+        if hour > 23 or minute > 59 or (hour == 0 and minute == 0 and level == 0):
             continue
-        if hour == 0 and minute == 0 and not any(value != 0 for value in levels.values()):
+        levels = _decode_schedule_levels(spec, level)
+        if not levels:
             continue
         points.append(SchedulePoint(hour, minute, levels))
     return ScheduleSnapshotNotification(firmware_version, tuple(points), bytes(data))

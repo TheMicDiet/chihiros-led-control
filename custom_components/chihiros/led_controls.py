@@ -6,22 +6,24 @@ import datetime
 from dataclasses import asdict, dataclass, fields
 from typing import Any
 
-from homeassistant.components.bluetooth.passive_update_coordinator import PassiveBluetoothCoordinatorEntity
 from homeassistant.components.button import ButtonEntity
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.components.time import TimeEntity
 from homeassistant.const import PERCENTAGE, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.entity import EntityCategory
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
+from homeassistant.helpers.entity import Entity, EntityCategory
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
+from homeassistant.util.file import WriteError
 
 from .acclimation import Acclimation
-from .coordinator import ChihirosDataUpdateCoordinator
 from .entity import chihiros_device_info, chihiros_unique_id
 from .models import LedChihirosData
-from .schedule_services import async_apply_schedule
+from .schedule_services import _primary_channel, async_apply_schedule
+from .storage import DeferredProgramStore
 from .temporary_light import TemporaryLight
 from .vendor.chihiros_led_control.models import LedControllerMode, LedSpec
 
@@ -51,7 +53,7 @@ class LightScheduleWrite:
 def light_schedule_store(hass: HomeAssistant, address: str) -> Store[dict[str, Any]]:
     """Return the lamp's address-scoped control and restore state."""
     key = f"chihiros_light_controls_{address.lower().replace(':', '_')}"
-    return Store(hass, 1, key)
+    return Store(hass, 1, key, atomic_writes=True)
 
 
 def _is_blank_scene(periods: list[dict[str, Any]] | None) -> bool:
@@ -87,30 +89,28 @@ class LightScheduleStore:
         self.curve_channel: str | None = None
         self.curve_point = 0
         self.saved_kind = "unknown"
-        self._dirty = False
-        self._store = light_schedule_store(hass, address)
+        self._hass = hass
+        self._signal = f"chihiros_light_draft_{address}"
+        self._state = DeferredProgramStore(hass, light_schedule_store(hass, address), self._storage_data, 5)
 
     async def async_load(self) -> None:
         """Load the local record without sending any commands."""
-        saved = await self._store.async_load() or {}
+        saved = await self._state.store.async_load() or {}
         values = {field.name: saved[field.name] for field in fields(self.draft) if field.name in saved}
         self.draft = LightSceneDraft(**values)
         self.manual_levels = saved.get("manual_levels", {})
         if controller := saved.get("auto_controller"):
             self.auto_controller = LedControllerMode(controller)
         self.managed_periods = saved.get("managed_periods")
-        self.draft_periods = saved.get(
-            "draft_periods",
-            [
-                {
-                    "start": self.draft.on_time,
-                    "end": self.draft.off_time,
-                    "ramp_up_minutes": self.draft.ramp_minutes,
-                    "weekdays": ["everyday"],
-                    "brightness": self.draft.brightness,
-                }
-            ],
-        )
+        self.draft_periods = saved.get("draft_periods") or [
+            {
+                "start": self.draft.on_time,
+                "end": self.draft.off_time,
+                "ramp_up_minutes": self.draft.ramp_minutes,
+                "weekdays": ["everyday"],
+                "brightness": self.draft.brightness,
+            }
+        ]
         self.saved_kind = saved.get("saved_kind", "unknown")
         self.temporary.load(saved)
         self.acclimation.load(saved)
@@ -160,18 +160,23 @@ class LightScheduleStore:
             self.manual_levels.clear()
         self.temporary.cancel()
         if self.acclimation.active:
-            # Manual control cancels future steps without restoring the original
-            # program. Auto will use the last step actually sent to the lamp.
-            if self.acclimation.attributes["error"]:
-                self.saved_kind = "partial"
-                self.managed_periods = None
-            else:
-                self.managed_periods = self.last_sent.attributes["periods"]
-            self.acclimation.cancel()
+            self._supersede_acclimation()
         if levels is not None:
             self.manual_levels.update(levels)
         self.async_changed()
         data.coordinator.async_update_listeners()
+
+    def _supersede_acclimation(self) -> None:
+        """Retain the last accepted step, or mark its outcome uncertain."""
+        if not self.acclimation.attributes["error"] and self.last_sent is not None:
+            periods = self.last_sent.attributes.get("periods")
+            if periods is not None:
+                self.managed_periods = periods
+                self.acclimation.cancel()
+                return
+        self.saved_kind = "partial"
+        self.managed_periods = None
+        self.acclimation.cancel()
 
     @callback
     def async_record_write(self, operation: str, **details: Any) -> None:
@@ -184,7 +189,7 @@ class LightScheduleStore:
         data.update(
             temporary=self.temporary.dump(),
             acclimation=self.acclimation.dump(),
-            manual_levels=self.manual_levels,
+            manual_levels=self.manual_levels.copy(),
             auto_controller=self.auto_controller,
             managed_periods=self.managed_periods,
             draft_periods=self.draft_periods,
@@ -212,14 +217,24 @@ class LightScheduleStore:
     @callback
     def async_changed(self) -> None:
         """Persist local changes shortly."""
-        self._dirty = True
-        self._store.async_delay_save(self._storage_data, 5)
+        self._state.async_mark_dirty()
+        self.notify_draft()
+
+    @callback
+    def notify_draft(self) -> None:
+        """Refresh only this lamp's editor controls."""
+        async_dispatcher_send(self._hass, self._signal)
 
     async def async_flush(self) -> None:
-        """Persist pending edits before unload."""
-        if self._dirty:
-            self._dirty = False
-            await self._store.async_save(self._storage_data())
+        """Persist pending edits and report errors before destructive device commands."""
+        try:
+            await self._state.async_flush()
+        except WriteError as ex:
+            raise HomeAssistantError("Failed to save light schedule state") from ex
+
+    async def async_close(self) -> None:
+        """Finish persistence before the config entry can reload or remove the store."""
+        await self._state.async_close()
 
 
 def supports_light_schedule(data: LedChihirosData) -> bool:
@@ -228,25 +243,41 @@ def supports_light_schedule(data: LedChihirosData) -> bool:
     return isinstance(spec, LedSpec) and spec.scene_min_firmware is not None and bool(data.device.colors)
 
 
-class LightSceneEntity(PassiveBluetoothCoordinatorEntity[ChihirosDataUpdateCoordinator]):
+class LightSceneEntity(Entity):
     """Shared setup for the native scene editor controls."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False
     _attr_entity_category = EntityCategory.CONFIG
+    _offline_draft = False
 
     def __init__(self, data: LedChihirosData, store: LightScheduleStore, key: str, translation_key: str) -> None:
         """Initialize a control with a stable unique ID."""
-        super().__init__(data.coordinator)
+        super().__init__()
+        self.coordinator = data.coordinator
         self._data = data
         self._store = store
         self._attr_unique_id = chihiros_unique_id(data.coordinator.address, f"light_{key}")
         self._attr_device_info = chihiros_device_info(data.device, data.coordinator.address)
         self._attr_translation_key = translation_key
 
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to draft changes and, for online controls, availability."""
+        await super().async_added_to_hass()
+        self.async_on_remove(async_dispatcher_connect(self.hass, self._store._signal, self.async_write_ha_state))
+        if not self._offline_draft:
+            self.async_on_remove(self.coordinator.async_add_listener(self.async_write_ha_state))
+
+    @property
+    def available(self) -> bool:
+        """Return whether the device can be reached."""
+        return self.coordinator.always_available or self.coordinator.available
+
 
 class LightSceneSetting(LightSceneEntity):
     """An offline-editable field of the scene draft."""
+
+    _offline_draft = True
 
     @property
     def available(self) -> bool:
@@ -263,11 +294,10 @@ class LightSceneSetting(LightSceneEntity):
             updated = {**first, field: value}
             if key == "brightness" and isinstance(first[field], dict):
                 channels = self._data.device.colors
-                primary = "white" if "white" in channels else min(channels, key=channels.__getitem__)
+                primary = _primary_channel(channels)
                 updated[field] = {**first[field], primary: value}
             self._store.draft_periods = [updated, *rest]
         self._store.async_changed()
-        self._data.coordinator.async_update_listeners()
 
 
 class LightSceneTime(LightSceneSetting, TimeEntity):

@@ -186,7 +186,7 @@ class _PumpScheduleEntity(ChihirosContainerEntity):
         return draft
 
     def _record(self) -> dict[str, Any]:
-        return self._data.dosing_programming.channels.get(self._pump_idx, {})
+        return self._data.dosing_programming.channel_record(self._pump_idx)
 
     async def _async_write(self) -> None:
         channel = self._draft
@@ -287,7 +287,7 @@ class ChihirosPumpScheduleSwitch(_PumpScheduleEntity, SwitchEntity):
         programming = self._data.dosing_programming
         return {
             **self._schedule_attributes,
-            "compensate": bool(self._record().get("compensate", False)),
+            "compensate": bool(record.get("compensate", False)),
             "dose_delay": bool(programming.device_settings.get("dose_delay", False)) if programming else False,
             "volume_alert": programming.volume_alert(self._pump_idx) if programming else True,
             "last_sent_color": programming.channel_color(self._pump_idx) if programming else None,
@@ -429,111 +429,134 @@ class ChihirosPumpHourlyMinute(_PumpScheduleEntity, NumberEntity):
         await self._async_changed_setting()
 
 
-def _slot_time(index: int) -> type[_PumpScheduleEntity]:
-    class _SlotTime(_PumpScheduleEntity, TimeEntity):
-        _attr_icon = "mdi:clock-outline"
-        _key = f"timer_{index + 1}_time"
-        _attr_translation_key = "pump_timer_time"
-        _row_placeholders = {"slot": str(index + 1)}
+class ChihirosPumpTimerTime(_PumpScheduleEntity, TimeEntity):
+    """Time of one timer slot."""
 
-        @property
-        def native_value(self) -> datetime.time:
-            return datetime.time.fromisoformat(self._config.timer[index][0])
+    _attr_icon = "mdi:clock-outline"
+    _attr_translation_key = "pump_timer_time"
 
-        async def async_set_value(self, value: datetime.time) -> None:
-            self._config.timer[index][0] = value.strftime("%H:%M")
-            await self._async_changed_setting()
+    def __init__(self, data: Any, tracker: Any, pump_idx: int, index: int) -> None:
+        """Initialize the indexed schedule control."""
+        self._index = index
+        self._key = f"timer_{index + 1}_time"
+        self._row_placeholders = {"slot": str(index + 1)}
+        super().__init__(data, tracker, pump_idx)
 
-    _SlotTime.__name__ = f"ChihirosPumpTimer{index + 1}Time"
-    return _SlotTime
+    @property
+    def native_value(self) -> datetime.time:
+        """Return the timer slot time."""
+        return datetime.time.fromisoformat(self._config.timer[self._index][0])
 
-
-def _slot_volume(index: int) -> type[_PumpScheduleEntity]:
-    class _SlotVolume(_PumpScheduleEntity, NumberEntity):
-        _attr_mode = NumberMode.BOX
-        _attr_native_min_value = 0
-        _attr_native_max_value = MANUAL_DOSE_VOLUME_MAX_ML
-        _attr_native_step = 0.1
-        _attr_native_unit_of_measurement = UnitOfVolume.MILLILITERS
-        _attr_icon = "mdi:water-plus-outline"
-        _key = f"timer_{index + 1}_ml"
-        _attr_translation_key = "pump_timer_volume"
-        _row_placeholders = {"slot": str(index + 1)}
-
-        @property
-        def native_value(self) -> float:
-            return float(self._config.timer[index][1])
-
-        async def async_set_native_value(self, value: float) -> None:
-            self._config.timer[index][1] = round(float(value), 1)
-            await self._async_changed_setting()
-
-    _SlotVolume.__name__ = f"ChihirosPumpTimer{index + 1}Volume"
-    return _SlotVolume
+    async def async_set_value(self, value: datetime.time) -> None:
+        """Update the timer slot time."""
+        self._config.timer[self._index][0] = value.strftime("%H:%M")
+        await self._async_changed_setting()
 
 
-def _window_time(index: int, position: int) -> type[_PumpScheduleEntity]:
-    which = ("start", "end")[position]
+class ChihirosPumpTimerVolume(_PumpScheduleEntity, NumberEntity):
+    """Volume of one timer slot."""
 
-    class _WindowTime(_PumpScheduleEntity, TimeEntity):
-        _attr_icon = "mdi:clock-start" if position == 0 else "mdi:clock-end"
-        _key = f"window_{index + 1}_{which}"
-        _attr_translation_key = "pump_window_start" if position == 0 else "pump_window_end"
-        _row_placeholders = {"window": str(index + 1)}
+    _attr_mode = NumberMode.BOX
+    _attr_native_min_value = 0
+    _attr_native_max_value = MANUAL_DOSE_VOLUME_MAX_ML
+    _attr_native_step = 0.1
+    _attr_native_unit_of_measurement = UnitOfVolume.MILLILITERS
+    _attr_icon = "mdi:water-plus-outline"
+    _attr_translation_key = "pump_timer_volume"
 
-        @property
-        def native_value(self) -> datetime.time:
-            return datetime.time.fromisoformat(self._config.windows[index][position])
+    def __init__(self, data: Any, tracker: Any, pump_idx: int, index: int) -> None:
+        """Initialize the indexed schedule control."""
+        self._index = index
+        self._key = f"timer_{index + 1}_ml"
+        self._row_placeholders = {"slot": str(index + 1)}
+        super().__init__(data, tracker, pump_idx)
 
-        async def async_set_value(self, value: datetime.time) -> None:
-            self._config.windows[index][position] = value.strftime("%H:%M")
-            await self._async_changed_setting()
+    @property
+    def native_value(self) -> float:
+        """Return the timer slot volume."""
+        return float(self._config.timer[self._index][1])
 
-    _WindowTime.__name__ = f"ChihirosPumpWindow{index + 1}{which.title()}"
-    return _WindowTime
+    async def async_set_native_value(self, value: float) -> None:
+        """Update the timer slot volume."""
+        self._config.timer[self._index][1] = round(float(value), 1)
+        await self._async_changed_setting()
 
 
-def _window_count(index: int) -> type[_PumpScheduleEntity]:
-    class _WindowCount(_PumpScheduleEntity, NumberEntity):
-        _attr_mode = NumberMode.BOX
-        _attr_native_min_value = 0
-        _attr_native_max_value = MAX_DOSES_PER_DAY
-        _attr_native_step = 1
-        _attr_icon = "mdi:counter"
-        _key = f"window_{index + 1}_count"
-        _attr_translation_key = "pump_window_count"
-        _row_placeholders = {"window": str(index + 1)}
+class ChihirosPumpWindowTime(_PumpScheduleEntity, TimeEntity):
+    """Start or end of one free-mode window."""
 
-        @property
-        def native_value(self) -> int:
-            return int(self._config.windows[index][2])
+    def __init__(self, data: Any, tracker: Any, pump_idx: int, index: int, position: int) -> None:
+        """Initialize the indexed window boundary."""
+        self._index = index
+        self._position = position
+        which = ("start", "end")[position]
+        self._key = f"window_{index + 1}_{which}"
+        self._attr_icon = "mdi:clock-start" if position == 0 else "mdi:clock-end"
+        self._attr_translation_key = f"pump_window_{which}"
+        self._row_placeholders = {"window": str(index + 1)}
+        super().__init__(data, tracker, pump_idx)
 
-        async def async_set_native_value(self, value: float) -> None:
-            self._config.windows[index][2] = int(value)
-            await self._async_changed_setting()
+    @property
+    def native_value(self) -> datetime.time:
+        """Return the window boundary."""
+        return datetime.time.fromisoformat(self._config.windows[self._index][self._position])
 
-    _WindowCount.__name__ = f"ChihirosPumpWindow{index + 1}Count"
-    return _WindowCount
+    async def async_set_value(self, value: datetime.time) -> None:
+        """Update the window boundary."""
+        self._config.windows[self._index][self._position] = value.strftime("%H:%M")
+        await self._async_changed_setting()
+
+
+class ChihirosPumpWindowCount(_PumpScheduleEntity, NumberEntity):
+    """Dose count of one free-mode window."""
+
+    _attr_mode = NumberMode.BOX
+    _attr_native_min_value = 0
+    _attr_native_max_value = MAX_DOSES_PER_DAY
+    _attr_native_step = 1
+    _attr_icon = "mdi:counter"
+    _attr_translation_key = "pump_window_count"
+
+    def __init__(self, data: Any, tracker: Any, pump_idx: int, index: int) -> None:
+        """Initialize the indexed schedule control."""
+        self._index = index
+        self._key = f"window_{index + 1}_count"
+        self._row_placeholders = {"window": str(index + 1)}
+        super().__init__(data, tracker, pump_idx)
+
+    @property
+    def native_value(self) -> int:
+        """Return the window dose count."""
+        return int(self._config.windows[self._index][2])
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Update the window dose count."""
+        self._config.windows[self._index][2] = int(value)
+        await self._async_changed_setting()
 
 
 _ENTITIES: dict[str, tuple[type[_PumpScheduleEntity], ...]] = {
     "switch": (ChihirosPumpScheduleSwitch,),
     "button": (ChihirosPumpScheduleSave,),
     "select": (ChihirosPumpScheduleType, ChihirosPumpScheduleDays),
-    "time": (
-        ChihirosPumpDoseTime,
-        *(_slot_time(index) for index in range(PUMP_TIMER_SLOTS)),
-        *(_window_time(index, position) for index in range(PUMP_FREE_WINDOWS) for position in (0, 1)),
-    ),
-    "number": (
-        ChihirosPumpDailyDose,
-        ChihirosPumpHourlyMinute,
-        *(_slot_volume(index) for index in range(PUMP_TIMER_SLOTS)),
-        *(_window_count(index) for index in range(PUMP_FREE_WINDOWS)),
-    ),
+    "time": (ChihirosPumpDoseTime,),
+    "number": (ChihirosPumpDailyDose, ChihirosPumpHourlyMinute),
 }
 
 
-def PUMP_SCHEDULE_ENTITIES(platform: str) -> tuple[type[_PumpScheduleEntity], ...]:  # noqa: N802
-    """Return a platform's schedule entity classes per channel."""
-    return _ENTITIES.get(platform, ())
+def pump_schedule_entities(data: Any, tracker: Any, platform: str) -> list[_PumpScheduleEntity]:
+    """Build the schedule entities for each configured pump channel."""
+    entities: list[_PumpScheduleEntity] = []
+    for pump_idx in range(tracker.pump_count):
+        entities.extend(cls(data, tracker, pump_idx) for cls in _ENTITIES.get(platform, ()))
+        if platform == "time":
+            entities.extend(ChihirosPumpTimerTime(data, tracker, pump_idx, i) for i in range(PUMP_TIMER_SLOTS))
+            entities.extend(
+                ChihirosPumpWindowTime(data, tracker, pump_idx, i, position)
+                for i in range(PUMP_FREE_WINDOWS)
+                for position in (0, 1)
+            )
+        elif platform == "number":
+            entities.extend(ChihirosPumpTimerVolume(data, tracker, pump_idx, i) for i in range(PUMP_TIMER_SLOTS))
+            entities.extend(ChihirosPumpWindowCount(data, tracker, pump_idx, i) for i in range(PUMP_FREE_WINDOWS))
+    return entities

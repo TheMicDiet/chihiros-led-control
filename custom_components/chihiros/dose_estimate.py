@@ -125,25 +125,42 @@ async def _async_count(data: DosingChihirosData) -> None:
     stored = data.dosing_totals.estimated_until
     start = stored if stored is not None else end
     doses = scheduled_doses(data, max(start, end - MAX_DOSE_CATCH_UP), end)
-    if await data.dosing_totals.async_add_scheduled(doses, end):
-        data.coordinator.async_update_listeners()
+    if not data.dosing_totals._closed:
+        await data.dosing_totals.async_add_scheduled(doses, end)
+
+
+class _DoseCounter:
+    def __init__(self, hass: HomeAssistant, data: DosingChihirosData) -> None:
+        self._data = data
+        self._lock = asyncio.Lock()
+        self._tasks: set[asyncio.Task[Any]] = set()
+        self._stopped = False
+        self._unsub = async_track_time_change(hass, self._async_tick, second=0)
+        self._initial = hass.async_create_background_task(self._async_tick(), "chihiros dose counting")
+
+    async def _async_tick(self, _now: Any = None) -> None:
+        task = asyncio.current_task()
+        if self._stopped or task is None:
+            return
+        self._tasks.add(task)
+        try:
+            async with self._lock:
+                if not self._stopped:
+                    await _async_count(self._data)
+        finally:
+            self._tasks.discard(task)
+
+    @callback
+    def stop(self) -> None:
+        """Cancel the subscription and any in-flight ticks."""
+        self._stopped = True
+        self._unsub()
+        self._initial.cancel()
+        for task in self._tasks:
+            task.cancel()
 
 
 @callback
 def async_start_dose_counting(hass: HomeAssistant, data: DosingChihirosData) -> CALLBACK_TYPE:
     """Count due doses every minute; return the callback that stops it."""
-    lock = asyncio.Lock()
-
-    async def _async_tick(_now: Any = None) -> None:
-        async with lock:
-            await _async_count(data)
-
-    unsub = async_track_time_change(hass, _async_tick, second=0)
-    task = hass.async_create_background_task(_async_tick(), "chihiros dose counting")
-
-    @callback
-    def _async_stop() -> None:
-        unsub()
-        task.cancel()
-
-    return _async_stop
+    return _DoseCounter(hass, data).stop

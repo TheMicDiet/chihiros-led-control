@@ -1,12 +1,14 @@
 import { html, nothing, type TemplateResult } from 'lit';
+import { guard } from 'lit/directives/guard.js';
 import type { LightLayout, LightLevels, LightPeriod } from '../ha';
 import { savedCurveGraph } from './light-curve';
 import { icon, minutes, type View } from '../ui';
+import { live } from 'lit/directives/live.js';
+import { clock } from './shared';
 
 const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 const daysOf = (p: LightPeriod) => p.weekdays.includes('everyday') ? DAYS : p.weekdays;
 const endOf = (p: LightPeriod) => p.end === '00:00' ? '23:59' : p.end;
-const clock = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 
 function channelName(view: View, key: string): string {
   const { colors, warmWhite } = view.t;
@@ -129,12 +131,15 @@ function periodEditor(view: View, layout: LightLayout, periods: readonly LightPe
   const levels = levelsFor(layout, p);
   const error = problem(view, p);
   const change = (patch: Partial<LightPeriod>) => stage(view, periods.map((item, i) => i === index ? { ...p, ...patch } : item));
+  // Repair reused DOM after a row removal without overwriting an edit on unrelated renders.
   const timeField = (key: 'start' | 'end', label: string) => html`<label>${label}
-    <input type="time" required aria-label=${`${title} · ${label}`} .value=${p[key]}
+    <input type="time" required aria-label=${`${title} · ${label}`}
+      .value=${guard([periods.length, p[key]], () => live(p[key]))}
       @change=${(event: Event) => change({ [key]: (event.currentTarget as HTMLInputElement).value })}></label>`;
   const numberField = (label: string, value: number, max: number, update: (value: number) => void) => html`<label>${label}
     <input type="number" min="0" max=${max} step="1" required aria-label=${`${title} · ${label}`}
-      aria-invalid=${!integer(value, max)} .value=${Number.isNaN(value) ? '' : String(value)}
+      aria-invalid=${!integer(value, max)}
+      .value=${guard([periods.length, value], () => live(Number.isNaN(value) ? '' : String(value)))}
       @change=${(event: Event) => update((event.currentTarget as HTMLInputElement).valueAsNumber)}></label>`;
   const start = minutes(p.start);
   const end = minutes(endOf(p));

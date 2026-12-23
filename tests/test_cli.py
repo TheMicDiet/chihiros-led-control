@@ -64,6 +64,39 @@ class BluetoothPeripheral:
         return [self.device]
 
 
+def test_free_schedule_reports_count_range() -> None:
+    """A numeric count outside the wire range gets the specific range error."""
+    result = RUNNER.invoke(app, ["dosing", "schedule", ADDRESS, "1", "08:00-09:00:256", "--mode", "free"])
+    assert result.exit_code != 0
+    assert "Dose count must be between 0 and 255" in unstyle(result.output)
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [
+        ("DYNA2-test", ["turn-on", ADDRESS]),
+        ("DYTDOS-test", ["dosing", "dose", ADDRESS, "1", "2"]),
+        ("DYMIXR-test", ["stirrer", "on", ADDRESS, "1"]),
+        ("DYHET-test", ["heater", "mode", ADDRESS, "manual"]),
+        ("DYFAN-test", ["fan", "set-speed", ADDRESS, "40"]),
+        ("DYPCO2-test", ["co2", "sync-clock", ADDRESS]),
+    ],
+)
+def test_driver_value_error_becomes_cli_parameter_error(name: str, arguments: list[str]) -> None:
+    """Each family reports a driver ValueError as an ordinary CLI argument error."""
+    peripheral = BluetoothPeripheral(name)
+
+    def fail(_frame: bytes) -> list[bytes]:
+        raise ValueError("peripheral rejected command")
+
+    peripheral.ble.expect(90, 4, respond=fail)
+    peripheral.ble.expect(165, 4, respond=fail)
+    result = RUNNER.invoke(app, arguments, obj=peripheral.access)
+    assert result.exit_code == 2
+    assert "peripheral rejected command" in unstyle(result.output)
+    assert not peripheral.ble.is_connected
+
+
 def test_list_devices_prints_model_and_address() -> None:
     """Discovery presents the advertised name, address and detected model."""
     peripheral = BluetoothPeripheral("DYMIXR-test")

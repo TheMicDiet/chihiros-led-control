@@ -55,14 +55,19 @@ test('cards in a Sections dashboard survive state updates during layout discover
   } });
 
   // Hold real discovery responses while HA forwards its grid layout and publishes a state update.
+  await page.clock.install();
   const held = [];
+  const requested = [];
   let release = false;
   await page.routeWebSocket('**/api/websocket', (client) => {
     const server = client.connectToServer();
     const discoveryIds = new Set();
     client.onMessage((data) => {
       for (const msg of [JSON.parse(data.toString())].flat()) {
-        if (msg.type === 'chihiros/device_entities') discoveryIds.add(msg.id);
+        if (msg.type === 'chihiros/device_entities') {
+          discoveryIds.add(msg.id);
+          requested.push(msg.device_id);
+        }
       }
       server.send(data);
     });
@@ -91,12 +96,14 @@ test('cards in a Sections dashboard survive state updates during layout discover
     await expect(probeCard.getByText('before', { exact: true })).toBeVisible();
     await request(`/api/states/${probe}`, { state: 'after' });
     await expect(probeCard.getByText('after', { exact: true })).toBeVisible();
+    await page.clock.fastForward(250);
   } finally {
     release = true;
     held.forEach((send) => send());
   }
   await expect(section.locator('chihiros-card h2')).toHaveText(['Sections pump', 'Sections lamp']);
   await expect(section.locator('hui-error-card')).toHaveCount(0);
+  expect(requested.sort()).toEqual([devices.pump.id, devices.wrgb.id].sort());
 });
 
 test('Chihiros appears once in the card picker with or without a legacy resource', async ({ page }) => {
@@ -560,17 +567,24 @@ test('confirmation doses the displayed amount even if another client changes the
 test('a lost dose acknowledgement tells the operator to check the pump without resending', async ({ page }) => {
   // Forward real HA traffic, but lose the first dose acknowledgment after HA executes it.
   let dropped = false;
+  let doseRequests = 0;
   await page.routeWebSocket('**/api/websocket', (client) => {
     const server = client.connectToServer();
     let doseId;
     client.onMessage((data) => {
-      const msg = JSON.parse(data.toString());
-      if (msg.type === 'call_service' && msg.domain === 'chihiros' && msg.service === 'dose_ml') doseId = msg.id;
+      for (const msg of [JSON.parse(data.toString())].flat()) {
+        if (msg.type === 'call_service' && msg.domain === 'chihiros' && msg.service === 'dose_ml') {
+          doseId = msg.id;
+          doseRequests++;
+        }
+      }
       server.send(data);
     });
     server.onMessage((data) => {
-      const msg = JSON.parse(data.toString());
-      if (!dropped && doseId !== undefined && msg.id === doseId && msg.type === 'result' && msg.success) {
+      // HA can batch result and state messages in one WebSocket frame.
+      const messages = [JSON.parse(data.toString())].flat();
+      if (!dropped && doseId !== undefined &&
+          messages.some((msg) => msg.id === doseId && msg.type === 'result' && msg.success)) {
         dropped = true;
         void client.close({ code: 1011, reason: 'Connection lost' });
         return;
@@ -589,6 +603,7 @@ test('a lost dose acknowledgement tells the operator to check the pump without r
   await expect(pump.getByRole('alert')).toHaveText('Dose not confirmed. Check the pump before dosing again.');
   await expect(pump.getByRole('button', { name: /retry/i })).toHaveCount(0);
   await expect.poll(async () => (Number((await state(channel.dosed_today)).state) - before) * 29.5735295625).toBeCloseTo(2.5, 1);
+  expect(doseRequests).toBe(1);
 });
 
 test('stirrer reports both channel commands rather than motor motion', async ({ page }) => {
@@ -601,6 +616,27 @@ test('stirrer reports both channel commands rather than motor motion', async ({ 
   await expect(stirrer.getByText('Last command: Off', { exact: true })).toBeVisible();
   await first.click();
   await expect(first).toHaveAttribute('aria-checked', 'false');
+});
+
+test('stirrer controls follow an entity registry rename without reloading the page', async ({ page }) => {
+  const stirrer = await card(page, 'Test stirrer');
+  const id = devices.stirrer.layout.channels[0].entities.switch;
+  const renamed = `${id}_card_rename`;
+  const control = stirrer.getByRole('switch', { name: /Channel 1/ });
+  await expect(control).toBeVisible();
+  await ws({ type: 'config/entity_registry/update', entity_id: id, new_entity_id: renamed });
+  try {
+    await expect.poll(async () => (await ws({
+      type: 'chihiros/device_entities', device_id: devices.stirrer.id,
+    })).channels[0].entities.switch).toBe(renamed);
+    await expect.poll(async () => (await request('/api/states')).some((item) => item.entity_id === renamed)).toBe(true);
+    await service('switch', 'turn_on', { entity_id: renamed });
+    await expect(control).toHaveAttribute('aria-checked', 'true');
+    await control.click();
+    await expect.poll(async () => (await state(renamed)).state).toBe('off');
+  } finally {
+    await ws({ type: 'config/entity_registry/update', entity_id: renamed, new_entity_id: id });
+  }
 });
 
 test('stirrer keeps its layout across an entry reload', async ({ page }) => {
@@ -765,6 +801,7 @@ test('temporary light distinguishes manual settings from current output', async 
 
 test('light schedule separates weekday RGBW levels, active schedule and later draft changes', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.install();
   const lamp = await card(page, 'Test fan');
   const p = devices.fan.layout.parts;
   const settings = lamp.getByRole('button', { name: 'Settings · Test fan' });
@@ -790,9 +827,15 @@ test('light schedule separates weekday RGBW levels, active schedule and later dr
   await expect(lamp.getByText('Sunrise 08:00–08:30 · Sunset 09:30–10:00')).toBeVisible();
   await lightField(lamp, 'Red (%)', 101);
   await expect(save).toBeDisabled();
-  for (const [name, level] of Object.entries({ Red: 75, Green: 40, Blue: 62, White: 30 })) {
+  for (const [name, level] of Object.entries({ Red: 75, Blue: 62, White: 30 })) {
     await lightField(lamp, `${name} (%)`, level);
   }
+  await expect(save).toBeEnabled();
+  const green = lamp.getByLabel('Period 1 · Green (%)', { exact: true });
+  await green.fill('40');
+  await page.clock.fastForward(60_000);
+  await expect(green).toHaveValue('40');
+  await green.blur();
   await lamp.getByRole('button', { name: 'Add period' }).click();
   await expect(save).toBeDisabled();
   const saturday = lamp.getByRole('button', { name: 'Period 2 · Saturday' });
@@ -1227,6 +1270,7 @@ test('standalone fan displays Recorder temperature statistics in dashboard units
   await expect(fan.getByText('No temperature history yet.')).toBeVisible();
   const hour = 3600000;
   const end = Math.floor(Date.now() / hour) * hour;
+  await page.clock.install({ time: new Date(end + hour - 1000) });
   await page.clock.setFixedTime(new Date(end + hour - 1000));
   const query = {
     type: 'recorder/statistics_during_period',
@@ -1277,6 +1321,20 @@ test('standalone fan displays Recorder temperature statistics in dashboard units
     parent.insertBefore(element, next);
   });
   await expect(axis).toHaveText(new RegExp(`^0?${(localHour + 1) % 24}:00$`));
+
+  // The first query for this window ran before Recorder published its newest hour.
+  await ws({
+    type: 'recorder/import_statistics',
+    metadata: {
+      statistic_id: id, source: 'recorder', name: null, has_sum: false, mean_type: 1,
+      unit_class: 'temperature', unit_of_measurement: '°C',
+    },
+    stats: [{ start: new Date(end).toISOString(), mean: 30, min: 29, max: 31 }],
+  });
+  await expect.poll(async () => (await ws({ ...query, end_time: new Date(end + hour).toISOString() }))[id]?.length)
+    .toBe(3);
+  await page.clock.fastForward(hour / 12);
+  await expect(history.getByText('87,8 °F')).toBeVisible();
   await ws({ type: 'frontend/set_user_data', ...preferences, value: original.value });
 
   await ws({ type: 'config/entity_registry/update', entity_id: id, disabled_by: 'user' });
@@ -1298,7 +1356,7 @@ test('standalone fan displays Recorder temperature statistics in dashboard units
   });
   await page.reload();
   await expect.poll(() => disconnected).toBe(true);
-  await expect(history.getByText('78.8 °F')).toBeVisible();
+  await expect(history.getByText('87.8 °F')).toBeVisible();
   await ws({ type: 'config/entity_registry/update', entity_id: id, disabled_by: null });
 });
 
@@ -1456,6 +1514,19 @@ test('stirrer Channel 1 draft seeds from saved schedule and uses Monday-MSB bitm
   await expect(stirrer.getByRole('button', { name: 'Sunday', exact: true })).toHaveAttribute('aria-pressed', 'false');
   await stirrer.getByRole('button', { name: 'Save timer schedule' }).click();
   await expect.poll(async () => (await state(ch1)).attributes.saved_stir_schedule?.frequency).toBe(64);
+});
+
+test('stirrer keeps the selected channel after saving its timer', async ({ page }) => {
+  const stirrer = await card(page, 'Test stirrer');
+  const ch2 = devices.stirrer.layout.channels[1].entities.switch;
+  await stirrer.getByRole('button', { name: 'Settings · Test stirrer' }).click();
+  const channel = stirrer.getByLabel('Channel');
+  await channel.selectOption('2');
+  await stirrer.getByLabel('Start time').first().fill('10:15');
+  await stirrer.getByRole('button', { name: 'Save timer schedule' }).click();
+  await expect.poll(async () => (await state(ch2)).attributes.saved_stir_schedule?.points?.[0]?.start).toBe('10:15');
+  await expect(channel).toHaveValue('2');
+  await expect(stirrer.getByLabel('Start time').first()).toHaveValue('10:15');
 });
 
 test('stirrer pump picker follows entry disable, removal and addition while open', async ({ page }) => {

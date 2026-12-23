@@ -13,12 +13,15 @@ from homeassistant.components.time import TimeEntity
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.entity import EntityCategory
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
+from homeassistant.helpers.entity import Entity, EntityCategory
 from homeassistant.helpers.storage import Store
 
 from .coordinator import MODE_AUTO, ChihirosDataUpdateCoordinator
-from .heater import ChihirosHeaterEntity, heater_client, is_heater_capable
+from .entity import chihiros_device_info, chihiros_unique_id
+from .models import ChihirosData, HeaterChihirosData
 from .runtime import HeaterChihirosClient
+from .storage import DeferredProgramStore
 from .vendor.chihiros_led_control.protocol.heater import HEATER_MAX_SCENES, HeaterScene, validate_heater_scenes
 
 STORAGE_VERSION = 1
@@ -61,7 +64,7 @@ class HeaterSchedule:
 
 def heater_schedule_store(hass: HomeAssistant, address: str) -> Store[dict[str, Any]]:
     """Return the draft and command history store for one heater."""
-    return Store(hass, STORAGE_VERSION, f"{STORAGE_KEY}_{address.lower().replace(':', '_')}")
+    return Store(hass, STORAGE_VERSION, f"{STORAGE_KEY}_{address.lower().replace(':', '_')}", atomic_writes=True)
 
 
 def _load_scene_draft(item: object) -> _Scene | None:
@@ -108,13 +111,14 @@ class HeaterScheduleStore:
 
     def __init__(self, hass: HomeAssistant, address: str) -> None:
         """Create the store; call ``async_load`` before use."""
-        self._store = heater_schedule_store(hass, address)
         self.schedule = HeaterSchedule()
         self.saved_scenes: tuple[HeaterScene, ...] | None = None
+        self._state = DeferredProgramStore(hass, heater_schedule_store(hass, address), self._data, 1)
+        self.signal = f"{STORAGE_KEY}_{address.lower()}"
 
     async def async_load(self) -> None:
         """Load known scenes, ignoring anything else."""
-        data = await self._store.async_load()
+        data = await self._state.store.async_load()
         if not isinstance(data, dict):
             return
         raw_scenes = data.get("scenes", [])
@@ -146,11 +150,45 @@ class HeaterScheduleStore:
     @callback
     def async_save(self) -> None:
         """Save the draft shortly."""
-        self._store.async_delay_save(self._data, 1)
+        self._state.async_mark_dirty()
 
     async def async_flush(self) -> None:
-        """Persist pending draft edits before unloading."""
-        await self._store.async_save(self._data())
+        """Persist the current scene state before sending a device write."""
+        await self._state.async_flush()
+
+    async def async_close(self) -> None:
+        """Finish all draft writes before unloading."""
+        await self._state.async_close()
+
+
+async def _replace_heater_scenes(
+    client: HeaterChihirosClient, store: HeaterScheduleStore, scenes: tuple[HeaterScene, ...]
+) -> None:
+    previous = store.saved_scenes
+    uncertain = False
+
+    def mark_uncertain() -> None:
+        nonlocal uncertain
+        uncertain = True
+
+    remove_callback = client.add_mode_uncertainty_callback(mark_uncertain)
+    try:
+        try:
+            store.saved_scenes = None
+            store.async_save()
+            await store.async_flush()
+            await client.replace_scenes(scenes)
+        except BaseException:
+            if not uncertain:
+                store.saved_scenes = previous
+                store.async_save()
+                await store.async_flush()
+            raise
+        store.saved_scenes = scenes
+        store.async_save()
+        await store.async_flush()
+    finally:
+        remove_callback()
 
 
 async def async_write_heater_schedule(
@@ -164,20 +202,17 @@ async def async_write_heater_schedule(
         raise HomeAssistantError(str(ex)) from ex
     try:
         async with coordinator.async_mode_command(MODE_AUTO):
-            # Persist uncertainty before the first potentially destructive command.
-            store.saved_scenes = None
-            coordinator.async_update_listeners()
-            await store.async_flush()
-            await client.replace_scenes(scenes)
-            store.saved_scenes = scenes
-            await store.async_flush()
+            await _replace_heater_scenes(client, store, scenes)
     except Exception as ex:
         raise HomeAssistantError(f"Could not write the heater schedule of {client.name}: {ex}") from ex
     finally:
-        coordinator.async_update_listeners()
+        async_dispatcher_send(coordinator.hass, store.signal)
 
 
-class _HeaterScheduleEntity(ChihirosHeaterEntity):
+class _HeaterScheduleEntity(Entity):
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+
     def __init__(
         self,
         coordinator: ChihirosDataUpdateCoordinator,
@@ -186,14 +221,23 @@ class _HeaterScheduleEntity(ChihirosHeaterEntity):
         unique_id_suffix: str,
         translation_key: str,
     ) -> None:
-        super().__init__(coordinator, device, unique_id_suffix, translation_key)
+        self.coordinator = coordinator
+        self._client = device
+        self._attr_unique_id = chihiros_unique_id(coordinator.address, unique_id_suffix)
+        self._attr_device_info = chihiros_device_info(device, coordinator.address)
+        self._attr_translation_key = translation_key
         self._store = store
+
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to changes to this heater's local draft."""
+        await super().async_added_to_hass()
+        self.async_on_remove(async_dispatcher_connect(self.hass, self._store.signal, self.async_write_ha_state))
 
     @callback
     def _async_changed(self) -> None:
         """Persist draft edits without changing the heater."""
         self._store.async_save()
-        self.coordinator.async_update_listeners()
+        async_dispatcher_send(self.hass, self._store.signal)
 
 
 class ChihirosHeaterScheduleSaveButton(_HeaterScheduleEntity, ButtonEntity):
@@ -207,6 +251,16 @@ class ChihirosHeaterScheduleSaveButton(_HeaterScheduleEntity, ButtonEntity):
     ) -> None:
         """Initialize the save button."""
         super().__init__(coordinator, device, store, "heater_schedule_save", "heater_schedule_save")
+
+    async def async_added_to_hass(self) -> None:
+        """Track device availability for the save action."""
+        await super().async_added_to_hass()
+        self.async_on_remove(self.coordinator.async_add_listener(self.async_write_ha_state))
+
+    @property
+    def available(self) -> bool:
+        """Allow saving only when the heater is available."""
+        return self.coordinator.always_available or self.coordinator.available
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -307,13 +361,13 @@ class ChihirosHeaterSceneTemperature(_HeaterScheduleEntity, NumberEntity):
         self._async_changed()
 
 
-def heater_schedule_entities(data: object, platform: str) -> list[Any]:
+def heater_schedule_entities(data: ChihirosData, platform: str) -> list[Any]:
     """Build one platform's heater schedule entities."""
-    store = getattr(data, "heater_schedule", None)
-    if store is None or not is_heater_capable(getattr(data, "device", None)):
+    if not isinstance(data, HeaterChihirosData):
         return []
-    coordinator = data.coordinator  # type: ignore[attr-defined]
-    device = heater_client(data.device)  # type: ignore[attr-defined]
+    store = data.heater_schedule
+    coordinator = data.coordinator
+    device = data.device
     if platform == "button":
         return [ChihirosHeaterScheduleSaveButton(coordinator, device, store)]
     if platform == "time":
@@ -325,10 +379,3 @@ def heater_schedule_entities(data: object, platform: str) -> list[Any]:
     if platform == "number":
         return [ChihirosHeaterSceneTemperature(coordinator, device, store, index) for index in range(HEATER_MAX_SCENES)]
     return []
-
-
-async def async_create_heater_schedule(hass: HomeAssistant, address: str) -> HeaterScheduleStore:
-    """Load the local schedule draft."""
-    store = HeaterScheduleStore(hass, address)
-    await store.async_load()
-    return store
