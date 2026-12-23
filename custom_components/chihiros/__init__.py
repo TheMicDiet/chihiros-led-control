@@ -112,9 +112,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 def _async_start_status_refresh(data: ChihirosData) -> None:
     """Poll devices whose readings change without a notification: pump counters and heater readings."""
     if isinstance(data, DosingChihirosData):
-        data.coordinator.async_start_dosing_refresh()
+        data.coordinator.async_start_status_refresh()
     elif isinstance(data, HeaterChihirosData):
-        data.coordinator.async_start_dosing_refresh(HEATER_STATUS_INTERVAL)
+        data.coordinator.async_start_status_refresh(HEATER_STATUS_INTERVAL)
 
 
 def _async_start_family_data(hass: HomeAssistant, entry: ConfigEntry, data: ChihirosData) -> None:

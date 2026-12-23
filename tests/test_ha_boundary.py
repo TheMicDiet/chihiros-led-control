@@ -519,9 +519,9 @@ async def test_heater_is_asked_for_its_readings_every_quarter_hour(ha: HomeAssis
     proxy.advertise(HEATER, "DYHET-test", ble)
     entry = await _add_device(ha, HEATER)
     coordinator = ha.data[DOMAIN][entry.entry_id].coordinator
-    assert coordinator._remove_dosing_refresh is not None  # noqa: SLF001 - the 15-minute timer is running
+    assert coordinator._remove_status_refresh is not None  # noqa: SLF001 - the 15-minute timer is running
     ble.writes.clear()
-    await coordinator._async_refresh_dosing_status(datetime.now())  # noqa: SLF001, DTZ005 - one timer tick
+    await coordinator._async_refresh_status(datetime.now())  # noqa: SLF001, DTZ005 - one timer tick
     assert _payloads(ble, 4) == ["01"]
 
 
