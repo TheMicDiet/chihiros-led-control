@@ -152,11 +152,15 @@ async function selectScheduleMode(pump, label) {
   await expect(pump.getByRole('button', { name: label, exact: true })).toHaveAttribute('aria-pressed', 'true');
 }
 
-async function savePausedSchedule(pump, e, mode) {
+async function savePausedSchedule(pump, e, mode, expectedPoints) {
   const save = pump.getByRole('button', { name: 'Save schedule' });
   await expect(save).toBeEnabled();
   await save.click();
-  await expect.poll(async () => (await state(e.schedule)).attributes.saved_schedule?.type).toBe(mode);
+  await expect(pump.getByText('Schedule saved · still paused.')).toBeVisible();
+  await expect.poll(async () => {
+    const savedSchedule = (await state(e.schedule)).attributes.saved_schedule;
+    return savedSchedule?.type === mode && (expectedPoints === undefined || savedSchedule.points?.length === expectedPoints);
+  }).toBe(true);
   const saved = await state(e.schedule);
   expect(saved.state).toBe('off');
   return saved.attributes.saved_schedule;
@@ -226,7 +230,7 @@ test('pump 2 fixed times adds blank rows, rejects duplicates, and removes doses'
   await setScheduleField(pump, 'Dose 2 · Dose (mL)', '0.8');
   await expect(save).toBeDisabled();
   await setScheduleField(pump, 'Dose 2 · Time', '18:45');
-  const saved = await savePausedSchedule(pump, e, 'timer');
+  const saved = await savePausedSchedule(pump, e, 'timer', 2);
   expect(saved.frequency).toBe(0x40);
   expect(saved.daily_ml).toBe(2);
   expect(saved.points).toHaveLength(2);
@@ -234,7 +238,7 @@ test('pump 2 fixed times adds blank rows, rejects duplicates, and removes doses'
   expect(saved.points[1]).toMatchObject({ start_hour: 18, start_minute: 45, volume_ml: 0.8 });
   await pump.getByRole('button', { name: 'Remove dose 2' }).click();
   await expect(pump.getByLabel('Dose 2 · Dose (mL)', { exact: true })).toHaveCount(0);
-  const afterRemoval = await savePausedSchedule(pump, e, 'timer');
+  const afterRemoval = await savePausedSchedule(pump, e, 'timer', 1);
   expect(afterRemoval.points).toHaveLength(1);
   expect(afterRemoval.points[0]).toMatchObject({ start_hour: 8, start_minute: 15, volume_ml: 1.2 });
 });
@@ -272,7 +276,7 @@ test('pump 2 windows validate dose times and limits, and remove windows', async 
   await expect(save).toBeDisabled();
   await setScheduleField(pump, 'Window 1 · Doses', '3');
   await setScheduleField(pump, 'Daily dose (mL)', '5');
-  const saved = await savePausedSchedule(pump, e, 'free');
+  const saved = await savePausedSchedule(pump, e, 'free', 2);
   expect(saved.frequency).toBe(0x40);
   expect(saved.daily_ml).toBe(5);
   expect(saved.points).toHaveLength(2);
@@ -280,7 +284,7 @@ test('pump 2 windows validate dose times and limits, and remove windows', async 
   expect(saved.points[1]).toMatchObject({ start_hour: 21, start_minute: 0, duration_minutes: 60, number: 2 });
   await pump.getByRole('button', { name: 'Remove window 2' }).click();
   await expect(pump.getByLabel('Window 2 · Doses', { exact: true })).toHaveCount(0);
-  const afterRemoval = await savePausedSchedule(pump, e, 'free');
+  const afterRemoval = await savePausedSchedule(pump, e, 'free', 1);
   expect(afterRemoval.points).toHaveLength(1);
   expect(afterRemoval.points[0]).toMatchObject({ start_hour: 8, start_minute: 0, duration_minutes: 720, number: 3 });
 });

@@ -109,7 +109,9 @@ async def test_coordinator_refreshes_only_on_availability_changes(ha: HomeAssist
         unsubscribe()
 
 
-async def test_card_is_served_and_finds_each_devices_entities(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+async def test_card_is_served_and_finds_each_devices_entities(
+    ha: HomeAssistant, proxy: PeripheralProxy, caplog: pytest.LogCaptureFixture
+) -> None:
     """The integration serves the card and tells it the kind of device and which entity plays which part."""
     proxy.advertise(PUMP, "DYTDOS-test", ScriptedResponder())
     proxy.advertise(HEATER, "DYHET-test", ScriptedResponder())
@@ -183,6 +185,7 @@ async def test_card_is_served_and_finds_each_devices_entities(ha: HomeAssistant,
     assert "co2_schedule_2" not in layout["parts"]
     assert "co2_start" not in layout["parts"]
     assert "co2_end" not in layout["parts"]
+    assert "DeviceEntry.config_entries" not in caplog.text
 
     url = f"http://127.0.0.1:{ha.http.server_port}/{DOMAIN}_static/chihiros-card.js"
     async with aiohttp.ClientSession() as session:

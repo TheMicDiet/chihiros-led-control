@@ -76,7 +76,7 @@ def config_entry_for_address(hass: HomeAssistant, address: str) -> ConfigEntry |
     return None
 
 
-def _device_config_entry_ids(device: dr.DeviceEntry) -> tuple[str, ...]:
+def device_config_entry_ids(device: dr.DeviceEntry) -> tuple[str, ...]:
     """Return a device's config entry IDs across HA 2025.11–2026.12+ without deprecation warnings."""
     if hasattr(device, "config_entry_id"):
         return (device.config_entry_id,) if device.config_entry_id is not None else ()
@@ -88,7 +88,7 @@ def _resolve_by_device_id(hass: HomeAssistant, entries: dict[str, ChihirosData],
     device = dr.async_get(hass).async_get(device_id)
     if device is None:
         raise HomeAssistantError(f"Chihiros device not found: {device_id}")
-    for entry_id in _device_config_entry_ids(device):
+    for entry_id in device_config_entry_ids(device):
         if entry_id in entries:
             return entries[entry_id]
     raise HomeAssistantError(f"Chihiros config entry not found for device {device.name}")

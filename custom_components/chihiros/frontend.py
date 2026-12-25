@@ -31,6 +31,7 @@ from .models import (
     LedChihirosData,
     StirrerChihirosData,
 )
+from .service_utils import device_config_entry_ids
 
 CARD_URL = f"/{DOMAIN}_static"
 CARD_FILE = "chihiros-card.js"
@@ -79,7 +80,7 @@ def _device_data(hass: HomeAssistant, device_id: str) -> tuple[str, dr.DeviceEnt
     if device is None:
         return None
     data_by_entry = hass.data.get(DOMAIN, {})
-    for entry_id in device.config_entries:
+    for entry_id in device_config_entry_ids(device):
         if entry_id in data_by_entry:
             return entry_id, device, data_by_entry[entry_id]
     return None
