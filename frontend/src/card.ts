@@ -892,9 +892,12 @@ class ChihirosCard extends LitElement implements View {
   }
 
   setPumpScheduleDraft(channel: number, draft?: PumpScheduleDraft): void {
-    this.clearSaved();
-    if (draft) this.pumpScheduleDrafts.set(channel, draft);
-    else this.pumpScheduleDrafts.delete(channel);
+    if (draft) {
+      this.clearSaved();
+      this.pumpScheduleDrafts.set(channel, draft);
+    } else {
+      this.pumpScheduleDrafts.delete(channel);
+    }
     this.requestUpdate();
   }
 

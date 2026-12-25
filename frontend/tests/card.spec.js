@@ -945,6 +945,8 @@ test('lamp schedule tabs separate modes and edit the curve locally', async ({ pa
   await expect(curveTab).toHaveAttribute('aria-selected', 'true');
   await curveTab.press('Home');
   await expect(periods).toBeFocused();
+  await lightField(lamp, 'Start', '08:00');
+  await lightField(lamp, 'End', '17:00');
   await lamp.getByRole('button', { name: 'Save and enable schedule' }).click();
   await confirmDialog(lamp, true);
   await expect(lamp.locator('.light-plan')).toBeVisible();
