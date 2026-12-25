@@ -137,10 +137,12 @@ class BleTransport:
         prelude_callback: PreludeCallback | None = None,
         logger: logging.Logger | None = None,
         idle_disconnect_delay: float = DISCONNECT_DELAY,
+        realtime: bool = True,
     ) -> None:
         """Create a transport for one BLE identity."""
         self.ble_device = ble_device
         self.advertisement_data = advertisement_data
+        self.realtime = realtime
         self._logger = logger or logging.getLogger(self._log_name())
         self._notification_callback = notification_callback
         self._prelude_callback = prelude_callback
@@ -185,13 +187,26 @@ class BleTransport:
     @property
     def batch_write_delay(self) -> float:
         """Return the pacing interval between frames in one batch."""
-        return BATCH_WRITE_DELAY
+        return BATCH_WRITE_DELAY if self.realtime else 0
 
     def _batch_delay(self, boundary: WriteBoundary | None) -> float:
         """Return the pacing interval for this batch."""
+        if not self.realtime:
+            return 0
         if boundary is not None and boundary.write_delay is not None:
             return boundary.write_delay
         return self.batch_write_delay
+
+    async def wait(self, delay: float) -> None:
+        """Wait for hardware pacing or notifications, yielding once when non-realtime."""
+        if delay <= 0:
+            return
+        await asyncio.sleep(delay if self.realtime else 0)
+
+    async def _sleep_batch_delay(self, boundary: WriteBoundary | None) -> None:
+        """Sleep between frames when hardware pacing is enabled."""
+        if delay := self._batch_delay(boundary):
+            await asyncio.sleep(delay)
 
     def set_callbacks(
         self,
@@ -261,14 +276,14 @@ class BleTransport:
     async def _wait_before_retry(self, ex: Exception) -> None:
         """Apply the vendor backoff only for retryable DBus failures."""
         if isinstance(ex, BleakDBusError):
-            await asyncio.sleep(BLEAK_BACKOFF_TIME)
+            await self.wait(BLEAK_BACKOFF_TIME)
 
     async def _send_transaction(self, frames: Sequence[bytes], notification_wait: float) -> None:
         """Write one complete frame batch over the current connection."""
         await self._ensure_connected()
         await self._write_frames(frames, self._active_boundary)
         if notification_wait:
-            await asyncio.sleep(notification_wait)
+            await self.wait(notification_wait)
 
     def _handle_send_failure(self, ex: Exception, attempt: int, attempts: int) -> None:
         """Log one failed communication attempt and re-raise on exhaustion."""
@@ -347,7 +362,7 @@ class BleTransport:
             prelude = await prelude
         await self._write_frames(prelude)
         if prelude:
-            await asyncio.sleep(self._batch_delay(self._active_boundary))
+            await self._sleep_batch_delay(self._active_boundary)
 
     async def _abort_connection(self, client: BleakClientWithServiceCache) -> None:
         """Tear down partial connection state after failed setup."""
@@ -403,7 +418,7 @@ class BleTransport:
             self._prepare_write(index, boundary)
             await self._write_frame(client, write_char, frame)
             if index < len(frames) - 1:
-                await asyncio.sleep(self._batch_delay(boundary))
+                await self._sleep_batch_delay(boundary)
 
     async def _write_attempt_prefix(
         self,
@@ -419,7 +434,7 @@ class BleTransport:
         self._prepare_write(0, None)
         await self._write_frame(client, write_char, boundary.attempt_prefix())
         if followed_by_frames:
-            await asyncio.sleep(self._batch_delay(boundary))
+            await self._sleep_batch_delay(boundary)
 
     def _prepare_write(self, index: int, boundary: WriteBoundary | None) -> None:
         """After local checks, mark the frame as possibly accepted before awaiting GATT."""

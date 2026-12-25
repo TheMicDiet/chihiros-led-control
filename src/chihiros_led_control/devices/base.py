@@ -262,6 +262,14 @@ class BaseChihirosDevice:
             except Exception:
                 self._logger.exception("Notification callback failed for %s", self.name)
 
+    async def _wait(self, delay: float) -> None:
+        """Wait for hardware pacing, delegating to the transport when supported."""
+        wait = getattr(self.transport, "wait", None)
+        if wait is not None:
+            await wait(delay)
+        elif delay > 0:
+            await asyncio.sleep(delay)
+
     async def disconnect(self) -> None:
         """Disconnect from the device through its transport."""
         await self.transport.disconnect()

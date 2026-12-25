@@ -24,23 +24,18 @@ def _light(name: str) -> tuple[ChihirosDevice, ScriptedTransport]:
     return ChihirosDevice(ScriptedBLEDevice(name, ble.address), detect_model(name), transport=ble), ble
 
 
-@pytest.mark.parametrize(
-    ("name", "brightness", "levels"),
-    [
+async def test_scene_levels_follow_model_channel_layout() -> None:
+    """Scalar and multichannel schedules retain the layout of the advertised light."""
+    cases: tuple[tuple[str, int | tuple[int, ...], str], ...] = (
         ("DYWPRO60-test", (10, 20, 30, 40), "0a 14 1e 28"),
         ("DYWPRO60-test", 40, "ff ff ff 28"),
         ("DYNW60-test", 40, "28 ff ff ff"),
-    ],
-    ids=["rgbw-tuple", "scalar-maps-to-white", "scalar-maps-to-first-channel"],
-)
-async def test_scene_levels_follow_model_channel_layout(
-    name: str, brightness: int | tuple[int, ...], levels: str
-) -> None:
-    """Scalar and multichannel schedules retain the layout of the advertised light."""
-    light, ble = _light(name)
-    await light.add_setting(datetime(2026, 6, 14, 8), datetime(2026, 6, 14, 18, 30), brightness)
-    await light.disconnect()
-    assert ble.writes[-1][5:-1].hex(" ") == f"19 08 00 12 1e 00 7f {levels} ff ff ff ff"
+    )
+    for name, brightness, levels in cases:
+        light, ble = _light(name)
+        await light.add_setting(datetime(2026, 6, 14, 8), datetime(2026, 6, 14, 18, 30), brightness)
+        await light.disconnect()
+        assert ble.writes[-1][5:-1].hex(" ") == f"19 08 00 12 1e 00 7f {levels} ff ff ff ff"
 
 
 async def test_sea_led_curve_uses_wall_clock_and_validates_before_writes() -> None:
@@ -74,52 +69,42 @@ async def test_fan_thresholds_commit_only_after_success() -> None:
     assert (light.fan_start_temp, light.fan_stop_temp) == (40, 35)
 
 
-@pytest.mark.parametrize("name", ["DYVVD3-test", "DYNA2-test"], ids=["fan", "no-fan"])
-async def test_fan_notification_requires_fan_support(name: str) -> None:
-    """The same BLE notification is published only for a compatible model."""
-    light, ble = _light(name)
-    frame = bytes.fromhex("5b 1b 10 00 01 0b 02 58 19 00 01 00 00 00 00 00 48 22")
-    seen = []
-    ble.expect(90, 4, [1], respond=lambda _frame: [] if seen else [frame])
-    light.add_notification_callback(seen.append)
-    await light.query_status()
-    await light.disconnect()
-    expected = FanStatusNotification(27, 600, 25, frame) if name.startswith("DYVVD3") else None
-    assert light.last_fan_status_notification == expected
-    assert seen == ([expected] if expected else [])
+async def test_notifications_gate_by_capability_isolate_subscribers_and_publish_pump_daily() -> None:
+    """Fan telemetry gates by model, broken subscribers stay isolated, and pumps publish daily reports."""
+    fan_frame = bytes.fromhex("5b 1b 10 00 01 0b 02 58 19 00 01 00 00 00 00 00 48 22")
+    for name, expected in (("DYVVD3-test", FanStatusNotification(27, 600, 25, fan_frame)), ("DYNA2-test", None)):
+        light, ble = _light(name)
+        seen: list[object] = []
+        ble.expect(90, 4, [1], respond=lambda _frame, s=seen: [] if s else [fan_frame])
+        light.add_notification_callback(seen.append)
+        await light.query_status()
+        await light.disconnect()
+        assert light.last_fan_status_notification == expected
+        assert seen == ([expected] if expected else [])
 
-
-async def test_notification_subscribers_are_isolated() -> None:
-    """A failing consumer cannot hide a notification from a different consumer."""
     light, ble = _light("DYNA2-test")
-    frame = bytes.fromhex("5b 1b 0a 00 01 0a 01 ff")
-    seen = []
-
-    def fail(_notification: RuntimeNotification) -> None:
-        raise RuntimeError("subscriber failed")
-
-    light.add_notification_callback(fail)
-    light.add_notification_callback(seen.append)
-    ble.expect(90, 4, [1], respond=lambda _frame: [] if seen else [frame])
+    runtime_frame = bytes.fromhex("5b 1b 0a 00 01 0a 01 ff")
+    seen_runtime: list[object] = []
+    light.add_notification_callback(lambda _n: (_ for _ in ()).throw(RuntimeError("subscriber failed")))
+    light.add_notification_callback(seen_runtime.append)
+    ble.expect(90, 4, [1], respond=lambda _frame: [] if seen_runtime else [runtime_frame])
     await light.query_status()
     await light.disconnect()
-    assert seen == [RuntimeNotification(27, 511, frame)]
+    assert seen_runtime == [RuntimeNotification(27, 511, runtime_frame)]
 
-
-async def test_pump_publishes_daily_report() -> None:
-    """The daily report is both published and exposed on the public client."""
-    name = "DYDOSE-test"
-    ble = ScriptedTransport(name=name, realtime=False)
-    pump = ChihirosDosingPump(ScriptedBLEDevice(name, ble.address), detect_model(name), transport=ble)
-    frame = bytes.fromhex("5b 10 0e 00 01 22 00 64 01 90")
-    ble.expect(165, 4, [5], respond=lambda _frame: [frame])
-    seen = []
-    pump.add_notification_callback(seen.append)
+    pump_ble = ScriptedTransport(name="DYDOSE-test", realtime=False)
+    pump = ChihirosDosingPump(
+        ScriptedBLEDevice(pump_ble.name, pump_ble.address), detect_model(pump_ble.name), transport=pump_ble
+    )
+    daily_frame = bytes.fromhex("5b 10 0e 00 01 22 00 64 01 90")
+    pump_ble.expect(165, 4, [5], respond=lambda _frame: [daily_frame])
+    seen_daily: list[object] = []
+    pump.add_notification_callback(seen_daily.append)
     await pump.query_status()
     await pump.disconnect()
-    expected = DosingDailyNotification((10000, 40000), frame)
-    assert pump.last_dosing_daily_notification == expected
-    assert seen and all(notification == expected for notification in seen)
+    expected_daily = DosingDailyNotification((10000, 40000), daily_frame)
+    assert pump.last_dosing_daily_notification == expected_daily
+    assert seen_daily and all(notification == expected_daily for notification in seen_daily)
 
 
 async def test_legacy_transport_rejects_authoritative_edit_before_writing() -> None:

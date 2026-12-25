@@ -126,7 +126,7 @@ class PeripheralProxy(BaseHaRemoteScanner):
     def advertise(self, address: str, name: str, peripheral: ScriptedResponder) -> None:
         """Send a peripheral advertisement to Home Assistant's normal scanner callback."""
         self.peripherals[address] = peripheral
-        self._async_on_advertisement(address, -50, name, [], {}, {}, None, {}, monotonic())
+        self._async_on_advertisement(address, -50, name, [], {}, {}, None, {"realtime": False}, monotonic())
 
     def expire(self, address: str, name: str) -> None:
         """Age out a peripheral and run Bluetooth's normal availability check."""
