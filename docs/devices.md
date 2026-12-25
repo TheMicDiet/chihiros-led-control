@@ -1,0 +1,238 @@
+# Devices in Home Assistant
+
+[Install](../README.md#home-assistant) · [Dashboard card](dashboard-card.md) · [CLI](cli.md) · [Migrating to v2.0](migrating-to-v2.md)
+
+[Lights](#lights) · [Dosing pumps](#dosing-pumps) · [Magnetic stirrers](#magnetic-stirrers) · [Heaters](#heaters) · [CO₂ controllers](#co2-controllers) · [Cooling fans](#cooling-fans)
+
+All `chihiros.*` services accept a `device_id` selector inside `data` (plus `entry_id`, `address`, or a single-device `target`). When only one Chihiros device is configured, the selector can be omitted.
+
+## Lights
+
+- **Schedule switch (`switch.*_auto_mode`):** Runs the program stored on the lamp; off selects manual mode. Exposes `saved_kind`, `saved_periods`, `saved_curve`, and `saved_point_count` for the last program HA successfully sent.
+- **Sensors:** **Reported schedule** shows lamp readback. **Last sent by HA** records the last completed write and stays readable offline. Neither shows drafts, live mode, or vendor-app changes.
+- **Edit schedules:** Use the [lamp card](dashboard-card.md#lamp) or `chihiros.set_schedule` / `chihiros.set_auto_curve`. Models with weekday support allow at most one period per day; both sunrise and sunset ramps must fit inside the period.
+- **Custom curves:** Draft points (0–2880 min) stay local to the card until saved and are discarded on reload. SeaLed controllers use exact minutes; BleLed and NewBleLed round to the nearest 30 minutes.
+- **Temporary light:** Sets all channels to a fixed brightness for 1–120 min. Turn on **Schedule** or set all manual channels from HA first so it knows what to restore. Deadlines survive restarts; a failed restore sets `error` and retries after 1 min (or switch off to retry).
+- **Acclimatization:** Ramps a HA-saved scene schedule from a starting percentage over 1–12 weeks (checked at local midnight and restart). Temporary light pauses it. Manual commands, mode changes, or full schedule replacements cancel both Temporary light and Acclimatization. Switching to Manual leaves the reduced program on the lamp. On error, check `error` and call `switch.turn_on` to retry.
+
+### Light actions
+
+- `chihiros.set_schedule`: Replaces the entire schedule (at most one period per weekday) and turns **Schedule** on. Pass `periods: []` to clear (`saved_kind: "cleared"`).
+- `chihiros.set_auto_curve`: Replaces the stored auto curve (`0x5A/0x06` format: channel ID → `[minutes, level]` percentage pairs; requires ≥1 point) and selects custom-curve mode.
+
+```yaml
+action: chihiros.set_schedule
+data:
+  device_id: YOUR_LIGHT_DEVICE_ID
+  periods:
+    - start: "08:00"
+      end: "12:00"
+      levels: {red: 40, green: 35, blue: 50, white: 60}
+      ramp_up_minutes: 30
+      weekdays: [monday, tuesday]
+    - start: "09:00"
+      end: "17:00"
+      brightness: 55
+      weekdays: [wednesday, thursday]
+```
+
+### Limits & state notes
+
+- **Units:** HA uses percentages (`0..255` brightness, `0..100` schedule/curve levels) and converts to each channel's raw max (e.g. `DYRGBV`: `[115, 130, 200]`). The library and CLI take raw model units.
+- **Scene encoding:** End time `00:00` encodes as `23:59`. Known firmware below 20 rejects scene replacement; custom curves remain separate.
+- **Lite controllers:** Everyday schedules only. A successful full replacement enables authoritative reconnect replay in memory.
+- **Restart state:** `switch.*_auto_mode` restores the last successful HA mode command without sending it, or shows `unknown` if none exists or a failed write may have changed mode. VIVID III **Temperature Protection** and **Indicator LED** restore last known values as assumptions.
+
+## Dosing pumps
+
+> [!WARNING]
+> **Upgrading a DYDOSE-8 previously programmed by HA or the CLI?** Disable its channels before connecting. See [Legacy DYDOSE / DYDOSED notes](#legacy-dydose--dydosed-notes).
+
+- **Channels & manual dosing:** Legacy `DYDOSE` / `DYDOSED` expose 2 or 4 channels; generic `DYTDOS` / `DYNDOS` expose 2, 4, or 8 (configurable under **Configure**). Each channel has a manual dose button and dose-volume setting that run even when the schedule is paused.
+- **Calibration:** Press **Calibrate pump** and open the repair under **Settings → System → Repairs**: 5 s timed run → enter measured mL (nearest 0.05 mL) → 4 mL verification dose (on legacy pumps this increments lifetime total only, not `dosed today`) → confirm (*No* restarts). Frames mirror verbatim to linked stirrers.
+
+```yaml
+action: chihiros.dose_ml
+data:
+  device_id: YOUR_PUMP_DEVICE_ID
+  pump: 1
+  ml: 2.5
+```
+
+### Schedules
+
+Edit schedules in the [dashboard card](dashboard-card.md#dosing-pump) or call `chihiros.set_dosing_schedule`. Saving sends the program to the pump and any linked stirrers without enabling a paused channel.
+
+| Type | Settings |
+| --- | --- |
+| Single | One dose time and daily volume |
+| 24 hours | Daily volume divided into 24 hourly doses at a chosen minute |
+| Timer | Up to 4 fixed time/volume slots in the card (more via service) |
+| Custom | Up to 2 same-day windows (≥30 min each) splitting daily volume equally |
+
+- **Validation:** ≥0.2 mL per dose, ≤24 doses/day, windows ≥30 min.
+- **Saved attribute:** `saved_schedule` on `switch.*_dosing_pump_N_schedule` uses a Monday-first 7-bit `frequency` mask (`0x40` Mon … `0x01` Sun, `0x7F` everyday).
+- **First-of-day latch:** With `daily_ml`, `set_dosing_schedule` queries today's counter, waits 700 ms, and sends `first_setting: true` if cached today is zero (slot-only edits skip this). On DYDOSE-8, `false` inhibits scheduled doses through the next midnight slot. Pass `first_setting` in YAML (or `--first-setting` / `--not-first-setting` in CLI) to bypass the query.
+
+### Counters & containers
+
+HA polls the pump at setup and every 5 minutes.
+
+- **Dosed today:** Pump counter when available, else HA estimate (`source`: `pump` or `home_assistant`).
+- **Dosed in total:** Pump lifetime `total_increasing` sensor (stays `unknown` until first read; cached across outages).
+- **Estimated dose total:** HA's separate estimate (catches up to 2 days after restart).
+- **Diagnostics:** `HA manual doses today`, `HA manual dose total`, `HA manual dose cycles` (local only, available offline), `last calibration` (`unknown` if never calibrated), and legacy `Pump N schedule mode` (`single`, `auto`, `timer`, `free`, or `inactive`).
+- **Containers:** Set **Container size** (first value marks full), press **Container refilled**, or set **Container remaining** (`percent`, `refilled` attributes). **Container lasts** uses the schedule's average daily volume, or usage since refill (≥1 day). Consumption uses the pump lifetime counter (resetting baseline on drop/refill) or HA estimates when unavailable.
+
+```yaml
+action: number.set_value
+target:
+  entity_id: number.chihiros_dosing_pump_1_container_remaining
+data:
+  value: 320
+```
+
+### Legacy DYDOSE / DYDOSED notes
+
+- **Monday-first weekday migration:** The library uses Monday-first clock sync and masks matching My Chihiros 2.8.59 (`0x40` Mon, `0x01` Sun, `0x7F` everyday). Even a status check syncs the clock without rewriting old Sunday-first masks, which can run on the wrong day. There is no automatic migration: disable channels first, reprogram with `daily_ml` and named `weekdays`, and verify with water.
+- **Disabling & resuming:** `chihiros.set_channel_active` disables a channel by clearing its time slots (leaving mask and daily volume intact). A full HA save in Monday-first order is required before HA can enable, edit active slots, or mirror an active legacy channel.
+- **24-slot & rounding limits:** Auto divides daily volume by 24; free mode divides by total dose count, spacing doses by `floor((end − start) / (count − 1))`. Both truncate each dose down to 0.1 mL (e.g. 5 mL ÷ 24 = 24 × 0.2 mL = 4.8 mL). See [legacy firmware limits](protocol.md#legacy-dydose--dydosed-firmware).
+
+## Magnetic stirrers
+
+- **Controls (`DYMIXR`):** 2, 4, or 8 channels (set under **Configure**), each with a stir switch, unitless speed (0–20, default 20), and pre-run (0–999 s, disabled until linked to a pump). No status readback exists, so switch state is optimistic (last command sent, not actual motion).
+
+### Timer schedules
+
+On an unlinked stirrer, use **Settings → Timer schedule** or `chihiros.set_stir_schedule`. Run times are in minutes, ≥2 min apart, and always use `first_setting: true` (rejects `false`).
+
+```yaml
+action: chihiros.set_stir_schedule
+data:
+  device_id: YOUR_STIRRER_DEVICE_ID
+  channel: 1
+  weekdays: [everyday]
+  points:
+    - {start: "08:00", minutes: 30}
+    - {start: "20:00", minutes: 15}
+```
+
+### Link a stirrer to a pump
+
+Linking is persisted HA bookkeeping (no BLE pairing frame exists). Set it via **Configure → Master pump**, the card, or `chihiros.set_stirrer_master`. Allow ~30 s after linking for pre-run fields to appear.
+
+- `chihiros.set_stirrer_master`: Link a pump (replays its saved schedule) or omit master fields to unlink (restores saved standalone timers and clears other channels).
+- `chihiros.mirror_stirrer`: Replay the pump's full recorded program on demand (including dose delay).
+- **Automatic mirroring:** `set_dosing_schedule` (supply `daily_ml` with `weekdays`/`frequency`), `set_channel_active`, `dose_ml` (acts as immediate stir), and `reset_dosing_channel` replay to linked stirrers.
+- **Stir-before-dose timing:** Devices share clocks without coordination. Use **Pre-run** (seconds before each point) and/or `chihiros.set_dose_delay` (pump wait before dosing); at defaults both act together.
+
+```yaml
+action: chihiros.set_stirrer_master
+data:
+  device_id: YOUR_STIRRER_DEVICE_ID
+  master_address: "11:22:33:44:55:66"
+  mirror: false
+```
+
+```yaml
+action: chihiros.set_dosing_schedule
+data:
+  device_id: YOUR_PUMP_DEVICE_ID
+  channel: 1
+  mode: timer
+  daily_ml: 3.5
+  weekdays: [everyday]
+  points:
+    - {start: "08:00", ml: 2.5}
+    - {start: "20:00", ml: 1.0}
+```
+
+## Heaters
+
+### Controls & sensors
+
+| Entity (`DYHET` / `DYH1T`) | Behavior |
+| --- | --- |
+| **Temperature** (number, °C) | Shared target (optimistic, restored). Writing switches to Manual. |
+| **Power** (number, W, 10 W steps) | Configured power; readback overrides written/restored values. Writing switches to Manual. |
+| **Configured power** (sensor, W) | Last device-reported configured power (`unknown` until reported). |
+| **Mode** (select) | `manual` (fixed target) or `auto` (stored schedule). Exposes `saved_heater_schedule` (`start`, `end`, `temperature_c`). |
+| **Automatic power increase** (switch) | Lets firmware raise configured wattage in either mode (not an on/off switch). |
+| **Protection temperature** (number, °C) | Overheat protection limit. |
+| **Calibration temperature** (number, °C) | Reference thermometer reading for sensor calibration. |
+| **Backlight** (switch) | Always on/off (`unknown` while scheduled via library/CLI `backlight-schedule`). |
+| **Temperature unit** (select) | Device display only; HA uses your instance unit system. |
+| **Current temperature / Measured power / Heating runtime / Alarms** (sensors) | Device-pushed readings. Measured power is actual draw, distinct from configured power. |
+| **Reset runtime** (button) | Zeroes cleaning-runtime counter (app warns past ~1944 h). |
+
+### Schedules & state
+
+- **Edit schedule:** Use the [heater card](dashboard-card.md#heater) or `chihiros.set_heater_schedule` (up to 5 non-overlapping scenes; `periods: []` clears and selects Auto).
+- **Restart state:** Mode restores the last successful HA command as assumed (`unknown` until commanded or after an ambiguous failure). `saved_heater_schedule` is `[]` when cleared, or unknown if missing/interrupted. Write-only settings (**Automatic power increase**, **Backlight**, **Temperature unit**) restore as assumed (switches default off, unit `unknown`).
+- **Alarms:** `ok` when clear; otherwise lists `insufficient_water`, `power_too_low`, `water_overheat`, `needs_cleaning`, `exceeds_protection_temperature`, `heating_failure`, `sensor_failure`.
+
+```yaml
+action: chihiros.set_heater_schedule
+data:
+  device_id: YOUR_HEATER_DEVICE_ID
+  periods:
+    - start: "08:00"
+      end: "20:00"
+      temperature_c: 26.0
+```
+
+## CO2 controllers
+
+### Classic daily schedules (`DYCO2`, `DYPCO2`, `DYAPRCO2`)
+
+- **Single switch:** `switch.*_co2_schedule` is always present and exposes `periods` (sorted `{row_id, start, end, enabled}`), `needs_recovery`, and APRO `override_until` / `override_on`.
+- **Toggling:** Turns all saved windows on or off together without forgetting their times; turning on resends enabled windows.
+- **Limits:** Up to 5 same-day everyday windows (including disabled ones). Enabled windows cannot overlap or share an endpoint. Existing schedules above 5 keep their times (if >5 enabled, HA clears the controller and disables all).
+- **Replacing via service:** `chihiros.set_co2_schedule` checks `expected` against all saved periods (including disabled ones) to reject stale edits. Keep `row_id` to update, omit `row_id` to add, drop an existing `row_id` to remove (`periods: []` clears all). Editing only disabled periods is local.
+
+```yaml
+action: chihiros.set_co2_schedule
+data:
+  device_id: YOUR_CO2_DEVICE_ID
+  expected:
+    - {row_id: 1, start: "09:00", end: "17:00", enabled: true}
+  periods:
+    - {row_id: 1, start: "08:00", end: "12:00", enabled: true}
+    - {start: "15:00", end: "20:00", enabled: true}
+```
+
+- **APRO temporary override (`DYAPRCO2`):** 1–180 min via `chihiros.co2_override`. Quote `"on"` and `"off"` in YAML so they stay strings.
+
+```yaml
+action: chihiros.co2_override
+data:
+  device_id: YOUR_CO2_DEVICE_ID
+  mode: "on" # or "off" / cancel
+  minutes: 30
+```
+
+### Linked CO2 controllers (`DYNCO2`, `DYNSCO2`)
+
+Follow a linked master Chihiros light instead of classic daily windows:
+
+- `switch.*_co2_manual`: Manual CO₂ output (`switch.turn_on` / `switch.turn_off`).
+- Link/unlink via **Configure**, the dashboard card, or `chihiros.set_co2_master`.
+- `chihiros.sync_co2_from_master`: Replay the linked light's saved schedule (shifted by delay offset).
+- `chihiros.co2_set_linked_scene`: Write or cancel a linked scene directly.
+
+### Schedule recovery
+
+- Controllers do not report valve position or stored schedules; HA remembers windows while offline.
+- Version-3 firmware (`DYPCO2`, `DYAPRCO2`) clears RAM schedules on reboot, so HA replays enabled windows on startup and after observed BLE outages. `DYCO2` and the daily 03:17 sync are clock-only. Failed recovery/sync retries after 1 min, then every 15 min.
+- If an update is interrupted mid-write, `switch.*_co2_schedule` shows `unknown` with `needs_recovery: true` until cleared. Re-enable windows after clearing finishes.
+- HA cannot see vendor-app schedules and overwrites them when writing. Close the vendor app if it holds the BLE connection; call `switch.turn_on` on `switch.*_co2_schedule` to resend enabled windows.
+
+## Cooling fans
+
+Standalone Chihiros cooling fans (`DYFAN`, `DYNFAN`) support three modes:
+
+- **Manual:** On/off switch and speed slider (0–100%).
+- **Auto:** Temperature hysteresis using **Fan stop temperature** and **Fan start temperature**.
+- **Timed:** Saved daily or overnight speed periods with **Eco mode**.
+
+Also exposes **Alert temperature**, **Calibration temperature**, and live water temperature, ambient temperature, and humidity sensors (when reported).

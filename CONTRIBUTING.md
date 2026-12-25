@@ -34,12 +34,8 @@ uv --cache-dir .uv-cache run --group ha-test pytest -m homeassistant
 
 Test observable behavior at a boundary: BLE frames, CLI arguments and output,
 or Home Assistant services and state. Use literal inline expectations and
-simulate hardware without mocking the code under test. See
-[Testing Without Chihiros Hardware](docs/testing-without-hardware.md#test-boundaries)
-for examples and test placement.
-
-For local Home Assistant testing with Docker Compose, see [the Docker guide](docs/home-assistant-docker.md).
-For testing without any Chihiros hardware (fake devices and a scripted BLE transport), see [the hardware-free testing guide](docs/testing-without-hardware.md).
+simulate hardware without mocking the code under test. See [Testing Without Chihiros Hardware](docs/testing-without-hardware.md) for
+boundary rules, fake devices, the scripted BLE transport, and [Docker Compose setup](docs/testing-without-hardware.md#docker-test-environment).
 
 ## Home Assistant translations
 
