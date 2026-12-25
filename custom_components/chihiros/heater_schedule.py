@@ -11,7 +11,6 @@ from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
@@ -34,7 +33,6 @@ STORAGE_KEY = "chihiros_heater_schedule"
 # Scene targets stay within a range that is safe for an aquarium.
 SCENE_MIN_TEMPERATURE_C = 10.0
 SCENE_MAX_TEMPERATURE_C = 35.0
-SCENE_DEFAULT_TEMPERATURE_C = 25.0
 
 
 def _validate_heater_time(value: Any) -> datetime.time:
@@ -45,16 +43,25 @@ def _validate_heater_time(value: Any) -> datetime.time:
     return datetime.time(total // 60, total % 60)
 
 
-_HEATER_PERIOD_SCHEMA = vol.Schema(
-    {
-        vol.Required("start"): _validate_heater_time,
-        vol.Required("end"): _validate_heater_time,
-        vol.Required("temperature_c"): vol.All(
-            finite_float,
-            vol.Range(min=SCENE_MIN_TEMPERATURE_C, max=SCENE_MAX_TEMPERATURE_C),
-            lambda value: round(value, 1),
-        ),
-    }
+def _validate_heater_period(period: dict[str, Any]) -> dict[str, Any]:
+    if period["start"] == period["end"]:
+        raise vol.Invalid("Heater scene start and end time must differ")
+    return period
+
+
+_HEATER_PERIOD_SCHEMA = vol.All(
+    vol.Schema(
+        {
+            vol.Required("start"): _validate_heater_time,
+            vol.Required("end"): _validate_heater_time,
+            vol.Required("temperature_c"): vol.All(
+                finite_float,
+                vol.Range(min=SCENE_MIN_TEMPERATURE_C, max=SCENE_MAX_TEMPERATURE_C),
+                lambda value: round(value, 1),
+            ),
+        }
+    ),
+    _validate_heater_period,
 )
 HEATER_SCHEDULE_SCHEMA = vol.Schema(
     {
@@ -205,7 +212,7 @@ async def async_write_heater_schedule(
 
 
 def async_register_heater_service(hass: HomeAssistant) -> None:
-    """Register the ``chihiros.set_heater_schedule`` admin service."""
+    """Register the ``chihiros.set_heater_schedule`` service."""
     if hass.services.has_service(DOMAIN, SERVICE_SET_HEATER_SCHEDULE):
         return
 
@@ -213,13 +220,16 @@ def async_register_heater_service(hass: HomeAssistant) -> None:
         data = resolve_service_device(hass, call.data)
         if not isinstance(data, HeaterChihirosData):
             raise HomeAssistantError(f"{data.device.name} is not a heater")
-        scenes = tuple(
-            HeaterScene(period["start"], period["end"], period["temperature_c"]) for period in call.data["periods"]
-        )
+        try:
+            scenes = tuple(
+                HeaterScene(period["start"], period["end"], period["temperature_c"]) for period in call.data["periods"]
+            )
+        except ValueError as ex:
+            raise HomeAssistantError(str(ex)) from ex
         await async_write_heater_schedule(data.coordinator, data.device, data.heater_schedule, scenes)
 
-    async_register_admin_service(
-        hass, DOMAIN, SERVICE_SET_HEATER_SCHEDULE, _handle_set_heater_schedule, schema=HEATER_SCHEDULE_SCHEMA
+    hass.services.async_register(
+        DOMAIN, SERVICE_SET_HEATER_SCHEDULE, _handle_set_heater_schedule, schema=HEATER_SCHEDULE_SCHEMA
     )
 
 

@@ -1,4 +1,4 @@
-"""Home Assistant integration journeys for LED lights, schedules, drafts, and curves."""
+"""Home Assistant integration journeys for LED lights, schedules, and curves."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ import pytest
 pytest.importorskip("homeassistant")
 
 from bleak.exc import BleakError  # noqa: E402
-from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 from ha_harness import (  # noqa: E402
     DOMAIN,
     LIGHT,
@@ -31,6 +30,8 @@ from homeassistant.core import HomeAssistant  # noqa: E402
 from homeassistant.exceptions import HomeAssistantError  # noqa: E402
 from homeassistant.helpers import entity_registry as er  # noqa: E402
 from homeassistant.util import dt as dt_util  # noqa: E402
+
+from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 
 pytestmark = [pytest.mark.homeassistant, pytest.mark.integration]
 
@@ -683,3 +684,69 @@ async def test_obsolete_led_draft_entities_removed_and_auto_mode_tracks_saved_st
     attrs = ha.states.get(auto).attributes
     assert attrs["saved_kind"] == "cleared"
     assert attrs["saved_periods"] == []
+
+
+async def test_clear_schedule_after_curve_and_reload_resets_curve_controller(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Clearing via ``set_schedule(periods=[])`` resets the persisted custom-curve controller."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYWPRO60-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    await _call(ha, DOMAIN, "set_auto_curve", entry_id=entry.entry_id, curve={"0": [[480, 50]]})
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    ble.writes.clear()
+    await _call(ha, DOMAIN, "set_schedule", entry_id=entry.entry_id, periods=[])
+    # 0x5A/5/5 resets custom curve; 0x5A/5/0x28 resets scenes.
+    assert any(frame[0] == 0x5A and frame[5] == 5 and frame[6] == 5 for frame in ble.writes)
+    assert not any(frame[0] == 0x5A and frame[5] == 5 and frame[6] == 0x28 for frame in ble.writes)
+
+
+async def test_lite_lamp_rejects_weekdays_and_replays_curve_only_on_auto_switch(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Lite lamp rejects weekday selection before writes and replays accepted curves on auto switch."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYNC2N-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    light = _entity(ha, entry, "light", "white")
+    mode = _entity(ha, entry, "switch", "auto_mode")
+    await _call(ha, DOMAIN, "set_auto_curve", entry_id=entry.entry_id, curve={"0": [[480, 50]]})
+    ble.writes.clear()
+    await _call(ha, "light", "turn_on", entity_id=light, brightness=128)
+    assert ha.states.is_state(mode, "off")
+    await _call(ha, "switch", "turn_on", entity_id=mode)
+    assert ha.states.is_state(mode, "on")
+    assert _payloads(ble, 6) == ["00 08 00 32"]
+
+    ble.writes.clear()
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert _payloads(ble, 6) == []
+    before = list(ble.writes)
+    with pytest.raises(HomeAssistantError, match="does not support weekday selection"):
+        await _call(
+            ha,
+            DOMAIN,
+            "set_schedule",
+            entry_id=entry.entry_id,
+            periods=[{"start": "08:00", "end": "17:00", "weekdays": ["sunday"]}],
+        )
+    assert ble.writes == before
+
+
+async def test_fake_vivid_snapshot_scales_levels_by_channel_maximum() -> None:
+    """FakeLedSimulator scales high-maxima channels (e.g. DYRGBV) to percentages in snapshots."""
+    from custom_components.chihiros.fake import create_fake_device, fake_simulator
+    from custom_components.chihiros.lib.chihiros_led_control.devices.led import LedSchedule
+
+    lamp = create_fake_device("FA:CE:C0:00:00:0A")
+    sim = fake_simulator(lamp)
+    assert sim is not None
+    start = datetime(2026, 1, 5, 8)
+    end = start.replace(hour=18)
+    await lamp.replace_settings([LedSchedule(start, end, {"red": 58, "green": 65, "blue": 100}, 0)])
+    # 58/115 = 50%, 65/130 = 50%, 100/200 = 50% (not clamped raw 100).
+    levels = [max(point.levels.values()) for point in lamp.last_schedule_snapshot_notification.points]
+    assert levels and max(levels) == 50

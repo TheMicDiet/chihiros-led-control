@@ -10,7 +10,6 @@ pytest.importorskip("homeassistant")
 
 import voluptuous as vol  # noqa: E402
 from bleak.exc import BleakError  # noqa: E402
-from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 from ha_harness import (  # noqa: E402
     DOMAIN,
     PUMP,
@@ -27,6 +26,7 @@ from homeassistant.components.repairs import repairs_flow_manager  # noqa: E402
 from homeassistant.exceptions import HomeAssistantError  # noqa: E402
 from homeassistant.setup import async_setup_component  # noqa: E402
 
+from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 from custom_components.chihiros.calibration_flow import _measure_schema  # noqa: E402
 from custom_components.chihiros.dosing_services import DOSE_ML_SCHEMA  # noqa: E402
 from custom_components.chihiros.master_slave_services import SET_DOSING_SCHEDULE_SCHEMA  # noqa: E402

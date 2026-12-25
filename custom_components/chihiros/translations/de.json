@@ -200,7 +200,15 @@
                 },
                 "weekdays": {
                     "name": "Wochentage",
-                    "description": "Leer lassen für alle Tage."
+                    "description": "Leer lassen für alle Tage oder um stattdessen eine Frequenzmaske anzugeben."
+                },
+                "frequency": {
+                    "name": "Frequenzmaske",
+                    "description": "Wochentags-Bitmaske (0–255). Anstelle von Wochentagen verwenden."
+                },
+                "first_setting": {
+                    "name": "Erste Einstellung",
+                    "description": "Überschreibt das First-Setting-Flag für ältere DYDOSE-Pumpen."
                 },
                 "active": {
                     "name": "Kanal nach dem Speichern aktivieren"
@@ -236,6 +244,14 @@
                 "daily_ml": {
                     "name": "Tagesdosis",
                     "description": "Tägliche Dosiermenge in ml. Erforderlich für die Auswahl der Wochentage."
+                },
+                "frequency": {
+                    "name": "Frequenzmaske",
+                    "description": "Wochentags-Bitmaske (0–255). Anstelle von Wochentagen verwenden."
+                },
+                "first_setting": {
+                    "name": "Erste Einstellung",
+                    "description": "Überschreibt das First-Setting-Flag beim Speichern täglicher Einstellungen für ältere DYDOSE-Pumpen."
                 }
             }
         },
@@ -257,6 +273,10 @@
                 "compensate": {
                     "name": "Unterbrechungen ausgleichen",
                     "description": "Ausgefallene Dosierungen nachholen."
+                },
+                "first_setting": {
+                    "name": "Erste Einstellung",
+                    "description": "Überschreibt das First-Setting-Flag beim Aktivieren eines älteren DYDOSE-Kanals mit täglichen Einstellungen."
                 }
             }
         },

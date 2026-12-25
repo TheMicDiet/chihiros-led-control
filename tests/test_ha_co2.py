@@ -15,7 +15,6 @@ pytest.importorskip("homeassistant")
 
 import voluptuous as vol  # noqa: E402
 from bleak.exc import BleakError  # noqa: E402
-from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 from ha_harness import (  # noqa: E402
     APRO_CO2,
     CO2,
@@ -39,6 +38,8 @@ from homeassistant.helpers import entity_registry as er  # noqa: E402
 from homeassistant.helpers.event import async_track_state_change_event  # noqa: E402
 from homeassistant.helpers.storage import Store  # noqa: E402
 from homeassistant.setup import async_setup_component  # noqa: E402
+
+from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 
 pytestmark = [pytest.mark.homeassistant, pytest.mark.integration]
 

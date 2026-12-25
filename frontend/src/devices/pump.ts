@@ -71,6 +71,7 @@ function parseNumber(value: string): number | null {
 }
 
 const isTime = (value: string): boolean => /^\d{2}:\d{2}$/.test(value);
+const isTenth = (value: number): boolean => Math.abs(value * 10 - Math.round(value * 10)) < 1e-6;
 
 function pointAt(time: string) {
   const value = minutes(time);
@@ -161,21 +162,23 @@ function evaluateDraft(draft: PumpScheduleDraft) {
       payloadPoints.push({ start: `00:${String(minute).padStart(2, '0')}`, ml: Number((dailyMl / 24).toFixed(2)) });
     }
   } else if (draft.type === 'timer') {
-    let sum = 0;
+    let sumTenths = 0;
     for (const row of draft.timer) {
       const ml = parseNumber(row.ml);
-      if (!isTime(row.time) || ml === null || ml < 0 || ml > MAX_DOSE_ML) {
+      if (!isTime(row.time) || ml === null || ml < 0 || ml > MAX_DOSE_ML || !isTenth(ml)) {
         validFields = false;
         continue;
       }
-      if (ml === 0) incomplete = true;
-      points.push({ ...pointAt(row.time), volume_ml: ml });
-      if (ml > 0) {
-        sum += ml;
-        payloadPoints.push({ start: row.time, ml });
+      const tenths = Math.round(ml * 10);
+      const rounded = tenths / 10;
+      if (tenths === 0) incomplete = true;
+      points.push({ ...pointAt(row.time), volume_ml: rounded });
+      if (tenths > 0) {
+        sumTenths += tenths;
+        payloadPoints.push({ start: row.time, ml: rounded });
       }
     }
-    dailyMl = Math.round(sum * 10) / 10;
+    dailyMl = sumTenths / 10;
     payloadPoints.sort((a, b) => minutes(a.start) - minutes(b.start));
   } else {
     for (const row of draft.windows) {
@@ -207,7 +210,7 @@ function renderTimerRows(
   return html`${draft.timer.map((row, index) => {
     const context = t.doseRow(index + 1);
     const ml = parseNumber(row.ml);
-    const mlBad = ml === null || ml < 0 || ml > MAX_DOSE_ML;
+    const mlBad = ml === null || ml < 0 || ml > MAX_DOSE_ML || !isTenth(ml);
     return html`<div class="slot">
       <label>${t.time}<input type="time" aria-label=${`${context} · ${t.time}`} .value=${live(row.time)}
         ?disabled=${disabled} aria-invalid=${isTime(row.time) ? 'false' : 'true'}
@@ -462,7 +465,8 @@ function channelView(view: View, ch: Channel, index: number): TemplateResult {
         </span>
         <span class="channel-settings-icon">${icon('tune')}</span>
       </button>
-      ${view.switchButton(t.switchLabel(ch.channel), on, schedule === null || (!written && !on),
+      ${view.switchButton(t.switchLabel(ch.channel), on,
+        schedule === null || (!written && !on) || view.actionState(e.schedule) === 'pending',
         () => view.toggle(e.schedule, on ? { confirm: t.deactivateClearConfirm } : undefined))}</div>
     ${view.feedback(e.schedule)}
     ${schedule === 'off' && !written ? html`<p class="hint">${t.saveFirst}</p>` : nothing}

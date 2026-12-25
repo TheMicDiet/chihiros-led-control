@@ -115,6 +115,7 @@ skip_covered = true
 line-length = 120
 target-version = "py313"
 force-exclude = true
+src = [".", "custom_components/chihiros/lib"]
 
 [tool.ruff.lint]
 select = [

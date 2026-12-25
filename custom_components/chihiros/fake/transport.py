@@ -140,7 +140,7 @@ class DosingFakeResponder:
             return (self._counter_frame(0x1E, self.lifetime_tenths),)
         if cmd == 0xA5 and mode == 4 and payload == b"\x05":
             return (self._counter_frame(0x22, self.dosed_tenths),)
-        if cmd == 0xA5 and mode == 27 and len(payload) >= 5:
+        if cmd == 0xA5 and mode == 27 and len(payload) == 5 and payload[2] in (0, 2):
             channel = payload[0]
             tenths = (payload[3] << 8) | payload[4]
             if 0 <= channel < len(self.dosed_tenths):

@@ -185,6 +185,7 @@ async def _async_create_entry_data(
     if kind is DeviceKind.HEATER:
         async_remove_obsolete_heater_entities(hass, entry, address)
         heater_store = HeaterScheduleStore(hass, address)
+        cleanup.push_async_callback(heater_store.async_close)
         await heater_store.async_load()
         return HeaterChihirosData(entry.title, cast(HeaterChihirosClient, client), coordinator, heater_store)
     if kind is DeviceKind.FAN:
@@ -195,6 +196,7 @@ async def _async_create_entry_data(
     if kind is DeviceKind.LED:
         async_remove_obsolete_light_entities(hass, entry, address)
         led_store = LightScheduleStore(hass, address)
+        cleanup.push_async_callback(led_store.async_close)
         await led_store.async_load()
         return LedChihirosData(entry.title, cast(LedChihirosClient, client), coordinator, led_store)
     return ChihirosData(entry.title, client, coordinator)

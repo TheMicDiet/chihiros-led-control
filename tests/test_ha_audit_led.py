@@ -8,7 +8,6 @@ import pytest
 
 pytest.importorskip("homeassistant")
 
-from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 from ha_harness import DOMAIN, LIGHT, _add_device, _call, _entity  # noqa: E402
 from ha_harness import ha as ha  # noqa: E402
 from ha_harness import proxy as proxy  # noqa: E402
@@ -16,6 +15,8 @@ from ha_peripheral import PeripheralProxy  # noqa: E402
 from homeassistant.const import EVENT_HOMEASSISTANT_FINAL_WRITE  # noqa: E402
 from homeassistant.core import HomeAssistant  # noqa: E402
 from homeassistant.exceptions import HomeAssistantError  # noqa: E402
+
+from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 
 pytestmark = pytest.mark.homeassistant
 

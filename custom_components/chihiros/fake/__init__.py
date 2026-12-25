@@ -153,7 +153,12 @@ def async_start_fake_simulation(hass: HomeAssistant, data: ChihirosData) -> Call
         return None
     sim = transport.simulator
     if isinstance(data, HeaterChihirosData) and isinstance(sim, FakeHeaterSimulator):
-        sim.async_start_simulation(data.coordinator.commanded_mode, data.heater_schedule.saved_scenes)
+        sim.async_start_simulation(
+            data.coordinator.commanded_mode,
+            data.heater_schedule.saved_scenes,
+            setting_c=data.device.setting_temperature_celsius,
+            power_watts=data.device.power_watts,
+        )
         return async_track_time_change(hass, sim.async_advance_minute, second=0)
     if isinstance(data, LedChihirosData) and isinstance(sim, FakeLedSimulator):
         sim.async_start_simulation(data.coordinator.commanded_mode, data.light_schedule)

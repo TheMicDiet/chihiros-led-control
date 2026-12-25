@@ -7,7 +7,6 @@ import pytest
 pytest.importorskip("homeassistant")
 
 import voluptuous as vol  # noqa: E402
-from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 from ha_harness import (  # noqa: E402
     DOMAIN,
     FAN,
@@ -25,6 +24,8 @@ from homeassistant.core import HomeAssistant  # noqa: E402
 from homeassistant.exceptions import HomeAssistantError  # noqa: E402
 from homeassistant.helpers.storage import Store  # noqa: E402
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM  # noqa: E402
+
+from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 
 pytestmark = [pytest.mark.homeassistant, pytest.mark.integration]
 

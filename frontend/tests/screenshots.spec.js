@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { test, expect } from '@playwright/test';
-import { addDevice, login, onboard, service, state, ws } from './home-assistant.js';
+import { addDevice, login, onboard, service, ws } from './home-assistant.js';
 
 const output = process.env.CHIHIROS_SCREENSHOT_DIR;
 const dashboard = 'chihiros-cards';
@@ -98,7 +98,7 @@ test('capture dashboard documentation', async ({ page }) => {
   await login(page, `/${dashboard}/overview`, Object.keys(devices).length);
   const allCards = page.locator('chihiros-card');
   const card = (key) => allCards.filter({ has: page.getByRole('heading', { name: devices[key].title, exact: true }) });
-  await configureHeater(card('heater'), devices.heater);
+  await configureHeater(card('heater'));
   await configureCo2(card('co2'));
   await page.reload(); // Return to the overview with no focused controls or transient success messages.
 

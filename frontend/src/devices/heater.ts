@@ -18,6 +18,23 @@ function toCelsius(value: number, fahrenheit: boolean): number {
   return Math.round(celsius * 10) / 10;
 }
 
+function sameHeaterSchedule(
+  draft: readonly HeaterPeriodDraft[],
+  saved: readonly { start: string; end: string; temperature_c: number }[],
+  fahrenheit: boolean,
+): boolean {
+  if (draft.length !== saved.length) return false;
+  return draft.every((period, index) => {
+    const target = saved[index];
+    const temp = Number(period.temperature);
+    return period.start === target.start
+      && period.end === target.end
+      && period.temperature.trim() !== ''
+      && Number.isFinite(temp)
+      && toCelsius(temp, fahrenheit) === Math.round(target.temperature_c * 10) / 10;
+  });
+}
+
 function validHeaterPeriod(period: HeaterPeriodDraft, fahrenheit: boolean): boolean {
   const min = fahrenheit ? toDisplayTemp(MIN_TEMP_C, true) : String(MIN_TEMP_C);
   const max = fahrenheit ? toDisplayTemp(MAX_TEMP_C, true) : String(MAX_TEMP_C);
@@ -71,7 +88,7 @@ function renderSchedulePage(view: View, p: HeaterLayout['parts']): TemplateResul
       end: s.end,
       temperature: toDisplayTemp(s.temperature_c, fahrenheit),
     }));
-  const draftChanged = view.heaterScheduleDraft !== undefined;
+  const draftChanged = view.heaterScheduleDraft !== undefined && !sameHeaterSchedule(draft, saved, fahrenheit);
   const allValid = draft.length > 0 && draft.every((period) => validHeaterPeriod(period, fahrenheit));
   const update = (index: number, patch: Partial<HeaterPeriodDraft>) => {
     view.setHeaterScheduleDraft(draft.map((period, i) => (i === index ? { ...period, ...patch } : period)));
@@ -135,8 +152,9 @@ function renderSchedulePage(view: View, p: HeaterLayout['parts']): TemplateResul
         <button class=${draft.length ? nothing : 'primary'}
           @click=${() => view.setHeaterScheduleDraft([...draft, { start: '08:00', end: '22:00', temperature: fahrenheit ? '77' : '25' }])}>${t.addPeriod}</button>
       </div>` : nothing}
-      ${draft.length ? html`<div class="actions">
-        <button class="primary" ?disabled=${!available || !allValid} @click=${save}>${pending ? t.saving : t.heaterSaveReplace}</button>
+      ${draft.length || draftChanged ? html`<div class="actions">
+        ${draft.length ? html`<button class="primary" ?disabled=${!available || !allValid} @click=${save}>${pending ? t.saving : t.heaterSaveReplace}</button>` : nothing}
+        ${draftChanged ? html`<button type="button" ?disabled=${pending} @click=${() => view.setHeaterScheduleDraft(undefined)}>${t.discardDraft}</button>` : nothing}
       </div>` : nothing}
     </fieldset>
     ${!draft.length ? html`<details class="heater-more-actions">
@@ -153,7 +171,10 @@ export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' 
   const p = layout.parts;
   const mode = view.value(p.heater_mode);
   const runtimeHours = num(view.value(p.heater_work_time_hours));
+  const fahrenheit = view.unit(p.heater_temperature) === '°F';
+  const saved = view.state(p.heater_mode)?.attributes.saved_heater_schedule ?? [];
   const draftNotice = view.heaterScheduleDraft !== undefined
+    && !sameHeaterSchedule(view.heaterScheduleDraft, saved, fahrenheit)
     ? html`<p class="warn">${t.heaterDraftChanged}</p>` : nothing;
   const unitLabel = (label: string, id: EntityId) => withUnit(view, label, id);
   if (page === 'schedule') return renderSchedulePage(view, p);

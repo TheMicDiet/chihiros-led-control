@@ -10,7 +10,6 @@ pytest.importorskip("homeassistant")
 
 import voluptuous as vol  # noqa: E402
 from bleak.exc import BleakError  # noqa: E402
-from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 from dosing_frames import dydose_daily_frame  # noqa: E402
 from ha_harness import (  # noqa: E402
     DOMAIN,
@@ -28,6 +27,8 @@ from ha_peripheral import PeripheralProxy  # noqa: E402
 from homeassistant.core import HomeAssistant  # noqa: E402
 from homeassistant.data_entry_flow import FlowResultType  # noqa: E402
 from homeassistant.exceptions import HomeAssistantError  # noqa: E402
+
+from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 
 pytestmark = [pytest.mark.homeassistant, pytest.mark.integration]
 
@@ -370,7 +371,7 @@ async def test_stirrer_service_channels_cap_and_empty_master_delay(ha: HomeAssis
     assert _payloads(ble, 31) == ["01"]
 
 
-async def test_stirrer_saved_schedule_and_curve_button_guards(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+async def test_stirrer_saved_schedule(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
     """Stirrer exposes saved_stir_schedule."""
     proxy.advertise(STIRRER, "DYMIXR-test", ScriptedResponder())
     stir_entry = await _add_device(ha, STIRRER, stirrer_channel_count=2)

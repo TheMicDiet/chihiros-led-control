@@ -127,10 +127,21 @@ class FakeHeaterSimulator:
         return ()
 
     @callback
-    def async_start_simulation(self, mode: str | None, saved_scenes: Sequence[HeaterScene] | None) -> None:
+    def async_start_simulation(
+        self,
+        mode: str | None,
+        saved_scenes: Sequence[HeaterScene] | None,
+        *,
+        setting_c: float | None = None,
+        power_watts: int | None = None,
+    ) -> None:
         """Restore simulation state, not hardware state, and push initial telemetry."""
         self._mode = mode
         self._scenes = list(saved_scenes or ())
+        if setting_c is not None:
+            self._setting_c = setting_c
+        if power_watts is not None:
+            self._power_watts = power_watts
         self._recompute_power(dt_util.now())
         self._transport.push(self._temp_frame())
         self._transport.push(self._status_frame())
@@ -206,6 +217,7 @@ class FakeLedSimulator:
         self._dirty = True
 
     def _handle_scene(self, payload: bytes) -> None:
+        self._controller_mode = LedControllerMode.SCENE
         sh, sm, eh, em, ramp, weekdays = payload[:6]
         start = sh * 60 + sm
         end = (eh * 60 + em) or 1439
@@ -233,6 +245,7 @@ class FakeLedSimulator:
         self._dirty = True
 
     def _handle_auto_point(self, payload: bytes) -> None:
+        self._controller_mode = LedControllerMode.CUSTOM_CURVE
         if self._spec.protocol is LedProtocol.SEA_LED and len(payload) >= 4:
             channel, hour, minute, wire = payload[:4]
             minutes = hour * 60 + minute
@@ -383,7 +396,13 @@ class FakeLedSimulator:
         header = [0x5B, 23, 0, 0, 0, 0xFE, *([0] * 19)]
         for minute in self._snapshot_minutes(now):
             levels = self._levels_at(now.replace(hour=minute // 60, minute=minute % 60))
-            level = min(100, max(levels.values(), default=0))
+            level = min(
+                100,
+                max(
+                    (round(levels[color] * 100 / self._spec.max_level(ch)) for color, ch in self._ordered),
+                    default=0,
+                ),
+            )
             header.extend((minute // 60, minute % 60, level))
         return bytes(header)
 

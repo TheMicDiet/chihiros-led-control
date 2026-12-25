@@ -225,6 +225,9 @@ test('pump 2 fixed times adds blank rows, rejects duplicates, and removes doses'
   await setScheduleField(pump, 'Dose 1 · Time', '08:15');
   await setScheduleField(pump, 'Dose 1 · Dose (mL)', '0.1');
   await expect(save).toBeDisabled();
+  await setScheduleField(pump, 'Dose 1 · Dose (mL)', '0.25');
+  await expect(pump.getByLabel('Dose 1 · Dose (mL)', { exact: true })).toHaveAttribute('aria-invalid', 'true');
+  await expect(save).toBeDisabled();
   await setScheduleField(pump, 'Dose 1 · Dose (mL)', '1.2');
   await setScheduleField(pump, 'Dose 2 · Time', '08:15');
   await setScheduleField(pump, 'Dose 2 · Dose (mL)', '0.8');
@@ -491,6 +494,12 @@ test('heater Auto uses the last saved program, not the draft or automatic power 
   await save.click();
   await expect(saved).toBeVisible();
   await expect(dirty).toHaveCount(0);
+  await heater.getByLabel('Period 1 · Temp').fill(low);
+  await heater.getByLabel('Period 2 · Temp').fill(low);
+  await expect(dirty).toBeVisible();
+  await heater.getByRole('button', { name: 'Discard draft' }).click();
+  await expect(dirty).toHaveCount(0);
+  await expect(heater.getByLabel('Period 1 · Temp')).toHaveValue(high);
   await heater.getByLabel('Period 1 · Temp').fill(low);
   await heater.getByLabel('Period 2 · Temp').fill(low);
   await expect(dirty).toBeVisible();
@@ -831,6 +840,7 @@ test('light schedule separates weekday RGBW levels, active schedule and later dr
   await lightField(lamp, 'Blue (%)', 90, 2);
   await expect(save).toBeEnabled();
   await save.click();
+  await expect(lamp.getByRole('status').filter({ hasText: 'Schedule saved.' })).toHaveCount(1);
   const savedLevels = lamp.getByText('Red 75% · Green 40% · Blue 90% · White 30%', { exact: true });
   await expect(savedLevels).toBeVisible();
   const saved = (await state(p.auto_mode)).attributes.saved_periods;
@@ -932,6 +942,7 @@ test('lamp schedule tabs separate modes and edit the curve locally', async ({ pa
   expect((await state(p.last_schedule_sent)).state).toBe(last.state);
   await save.click();
   await confirmDialog(lamp, true);
+  await expect(lamp.getByRole('status').filter({ hasText: 'Schedule saved.' })).toHaveCount(1);
   await expect(lamp.getByText('Home Assistant last sent a custom curve. 1 point.')).toBeVisible();
   expect((await state(p.last_schedule_sent)).attributes.curve).toEqual({ 0: [[540, 100]] });
   await time.fill('09:00');

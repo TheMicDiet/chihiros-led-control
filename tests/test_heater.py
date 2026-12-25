@@ -7,6 +7,7 @@ import datetime
 
 import pytest
 from bleak.exc import BleakError
+
 from chihiros_led_control.devices import ChihirosHeater
 from chihiros_led_control.factory import create_device, detect_model
 from chihiros_led_control.protocol.heater import (

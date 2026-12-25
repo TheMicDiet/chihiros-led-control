@@ -9,7 +9,6 @@ import pytest
 pytest.importorskip("homeassistant")
 
 import voluptuous as vol  # noqa: E402
-from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 from ha_harness import (  # noqa: E402
     DOMAIN,
     FAN,
@@ -30,6 +29,8 @@ from homeassistant.helpers import entity_registry as er  # noqa: E402
 from homeassistant.helpers.restore_state import StoredState  # noqa: E402
 from homeassistant.helpers.restore_state import async_get as async_get_restore_state  # noqa: E402
 from homeassistant.util import dt as dt_util  # noqa: E402
+
+from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 
 pytestmark = [pytest.mark.homeassistant, pytest.mark.integration]
 
@@ -456,7 +457,6 @@ async def test_fake_heater_recomputes_power_on_scene_write_and_clear() -> None:
     from datetime import time
 
     from chihiros_led_control.protocol.heater import HeaterScene
-
     from custom_components.chihiros.fake import create_fake_device
 
     heater = create_fake_device("FA:CE:C0:00:00:10")
@@ -471,3 +471,62 @@ async def test_fake_heater_recomputes_power_on_scene_write_and_clear() -> None:
 
     await heater.replace_scenes(())
     assert heater.last_heater_temperature_notification.measured_power_watts == 0
+
+
+async def test_set_heater_schedule_allows_non_admin_and_rejects_equal_times(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Non-admin users can save heater schedules and equal start/end times fail validation."""
+    from homeassistant.auth.const import GROUP_ID_USER
+    from homeassistant.core import Context
+
+    ble = ScriptedResponder()
+    proxy.advertise(HEATER, "DYHET-test", ble)
+    entry = await _add_device(ha, HEATER)
+    user = await ha.auth.async_create_user("aquarist", group_ids=[GROUP_ID_USER])
+    ctx = Context(user_id=user.id)
+
+    with pytest.raises(vol.Invalid, match="must differ"):
+        await ha.services.async_call(
+            DOMAIN,
+            "set_heater_schedule",
+            {"entry_id": entry.entry_id, "periods": [{"start": "08:00", "end": "08:00", "temperature_c": 26.0}]},
+            blocking=True,
+            context=ctx,
+        )
+
+    await ha.services.async_call(
+        DOMAIN,
+        "set_heater_schedule",
+        {"entry_id": entry.entry_id, "periods": [{"start": "08:00", "end": "20:00", "temperature_c": 26.0}]},
+        blocking=True,
+        context=ctx,
+    )
+    mode = _entity(ha, entry, "select", "heater_mode")
+    assert ha.states.get(mode).attributes["saved_heater_schedule"] == [
+        {"start": "08:00", "end": "20:00", "temperature_c": 26.0}
+    ]
+
+
+async def test_fake_heater_simulation_preserves_restored_target_and_power(ha: HomeAssistant) -> None:
+    """Starting the fake heater simulator preserves restored target temperature and wattage."""
+    from custom_components.chihiros.coordinator import ChihirosDataUpdateCoordinator
+    from custom_components.chihiros.fake import async_start_fake_simulation, create_fake_device
+    from custom_components.chihiros.heater_schedule import HeaterScheduleStore
+    from custom_components.chihiros.models import HeaterChihirosData
+
+    heater = create_fake_device("FA:CE:C0:00:00:10")
+    heater.restore_setting_temperature(28.0)
+    heater.restore_power(400)
+    coordinator = ChihirosDataUpdateCoordinator(ha, heater, "FA:CE:C0:00:00:10", always_available=True)
+    store = HeaterScheduleStore(ha, "FA:CE:C0:00:00:10")
+    data = HeaterChihirosData("Test heater", heater, coordinator, store)
+    unsub = async_start_fake_simulation(ha, data)
+    try:
+        assert heater.setting_temperature_celsius == 28.0
+        assert heater.power_watts == 400
+    finally:
+        if unsub is not None:
+            unsub()
+        await store.async_close()
+        await coordinator.async_close()

@@ -16,7 +16,6 @@ pytest.importorskip("homeassistant")
 
 import voluptuous as vol  # noqa: E402
 from bleak.exc import BleakError  # noqa: E402
-from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 from dosing_frames import dydose_daily_frame  # noqa: E402
 from ha_harness import (  # noqa: E402
     DOMAIN,
@@ -44,6 +43,8 @@ from homeassistant.helpers import issue_registry as ir  # noqa: E402
 from homeassistant.helpers.storage import Store  # noqa: E402
 from homeassistant.setup import async_setup_component  # noqa: E402
 from homeassistant.util import dt as dt_util  # noqa: E402
+
+from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 
 pytestmark = [pytest.mark.homeassistant, pytest.mark.integration]
 
@@ -1445,3 +1446,21 @@ async def test_malformed_dosing_channel_colors_ignored_on_load(ha: HomeAssistant
         await ha.async_block_till_done()
         assert ha.states.get(schedule_1).attributes["last_sent_color"] == expected_ch1
         assert ha.states.get(schedule_2).attributes["last_sent_color"] == expected_ch2
+
+
+async def test_fake_dosing_responder_ignores_dosing_set_frames_for_counters() -> None:
+    """DosingFakeResponder counts 5-byte manual doses, not 6-byte dosingSet frames."""
+    from custom_components.chihiros.fake import create_fake_device
+
+    pump = create_fake_device("FA:CE:C0:00:00:04", pump_count=2)
+    await pump.apply_dosing_settings(0, 5.0, 127, is_first_setting=False)
+    await pump.query_dosed_totals()
+    await pump.query_dosed_today()
+    assert pump.last_dosing_totals_notification.total_dosed_ul[0] == 0
+    assert pump.last_dosing_daily_notification.dose_use_in_day_ul[0] == 0
+
+    await pump.dose_ml(0, 1.5, extra=True)
+    await pump.query_dosed_totals()
+    await pump.query_dosed_today()
+    assert pump.last_dosing_totals_notification.total_dosed_ul[0] == 1500
+    assert pump.last_dosing_daily_notification.dose_use_in_day_ul[0] == 1500

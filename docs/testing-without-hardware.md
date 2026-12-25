@@ -43,7 +43,7 @@ Open <http://localhost:8123>, complete onboarding, and add **Chihiros** under **
 - **Dosing pumps:** `DYDOSE` (2/4 ch), `DYTDOS` (2/4/8 ch) with manual doses and counters
 - **Stirrers:** `DYMIXR` (switches, speed/pre-run, timer schedules)
 - **Heaters:** `DYHET` (shared target/power, mode, units, alarms, runtime)
-- **CO₂ controllers:** `DYCO2`, `DYPCO2`, `DYAPRCO2` (multi-window daily schedules)
+- **CO₂ controllers:** `DYCO2`, `DYPCO2`, `DYAPRCO2` (multi-window daily schedules), `DYNCO2`, `DYNSCO2` (linked)
 - **Cooling fans:** `DYFAN` (manual, auto thresholds, timed schedules, eco, temps)
 
 Simulated lamps recompute channel levels each minute in HA's time zone; simulated heaters update measured power immediately and water temperature each minute (drawing no power outside saved Auto periods).

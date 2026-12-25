@@ -107,7 +107,7 @@ async def _explicit_schedule(
     store = data.light_schedule
     async with data.coordinator.async_device_command():
         if not replacement and store.temporary.active:
-            raise HomeAssistantError("End Temporary light before editing individual scenes or resetting the schedule")
+            raise HomeAssistantError("End Temporary light before clearing the schedule")
         revision = data.device.schedule_revision
         previous = store.saved_kind
         completed = False
@@ -150,8 +150,17 @@ async def _async_set_schedule_service(call: ServiceCall) -> None:
 async def async_apply_schedule(data: LedChihirosData, periods: list[dict[str, Any]]) -> None:
     """Validate and replace the schedule from an action or card save; ``[]`` clears it."""
     if not periods:
+        spec = data.device.model.spec
+        controller_mode = data.light_schedule.auto_controller or (
+            LedControllerMode.SCENE
+            if isinstance(spec, LedSpec) and spec.scene_min_firmware is not None
+            else LedControllerMode.CUSTOM_CURVE
+        )
         async with _explicit_schedule(data, saved_kind="cleared"):
-            await data.device.reset_settings()
+            try:
+                await data.device.reset_settings(controller_mode=controller_mode)
+            except ValueError as ex:
+                raise HomeAssistantError(str(ex)) from ex
             _record_write(data, SERVICE_SET_SCHEDULE, periods=[])
         await async_refresh_status(data)
         return

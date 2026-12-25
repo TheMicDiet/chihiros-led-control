@@ -160,8 +160,6 @@ set_stir_schedule:
     weekdays:
       name: Weekdays
       description: Days when the schedule applies. Omit for every day or to provide a frequency mask instead.
-      default:
-        - everyday
       selector:
         select:
           multiple: true
@@ -376,7 +374,7 @@ set_stirrer_master:
             - integration: chihiros
     master_address:
       name: Master address
-      description: Bluetooth address of the master dosing pump. Omit (together with master_entry_id) to unlink.
+      description: Bluetooth address of the master dosing pump. Omit all master fields (master_device_id / master_address / master_entry_id) to unlink.
       example: AA:BB:CC:DD:EE:FF
       selector:
         text:
@@ -562,6 +560,7 @@ co2_override:
           mode: box
     seconds:
       name: Extra seconds
+      default: 0
       example: 0
       selector:
         number:
@@ -735,7 +734,7 @@ set_fan_schedule:
 
 set_heater_schedule:
   name: Set heater schedule
-  description: Replace or clear timed heater target temperature scenes (DYHET) and select automatic mode. An empty periods list clears all scenes.
+  description: Replace or clear timed heater target temperature scenes (DYHET / DYH1T) and select automatic mode. An empty periods list clears all scenes.
   fields:
     device_id:
       name: Device

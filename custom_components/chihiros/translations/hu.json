@@ -9,6 +9,10 @@
             "name": "CO₂-ütemezés beállítása",
             "description": "A napi CO₂-időszakok cseréje csak akkor, ha a mentett ütemezés még megfelel a vártnak.",
             "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                },
                 "expected": {
                     "name": "Várt ütemezés",
                     "description": "A jelenlegi időszakok azonosítóval, időpontokkal és engedélyezési állapottal."

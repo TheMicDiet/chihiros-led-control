@@ -6,6 +6,7 @@ from datetime import datetime
 
 import pytest
 from bleak_retry_connector import BleakError
+
 from chihiros_led_control.devices import ChihirosDevice, ChihirosDosingPump
 from chihiros_led_control.protocol.notifications import (
     DosingDailyNotification,

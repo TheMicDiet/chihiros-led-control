@@ -7,6 +7,7 @@ import datetime
 
 import pytest
 from bleak_retry_connector import BleakError
+
 from chihiros_led_control import ChihirosCo2Controller as ExportedCo2Controller
 from chihiros_led_control.devices import ChihirosCo2Controller
 from chihiros_led_control.factory import create_device

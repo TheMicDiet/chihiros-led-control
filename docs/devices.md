@@ -8,7 +8,7 @@ All `chihiros.*` services accept a `device_id` selector inside `data` (plus `ent
 
 ## Lights
 
-- **Schedule switch (`switch.*_auto_mode`):** Runs the program stored on the lamp; off selects manual mode. Exposes `saved_kind`, `saved_periods`, `saved_curve`, and `saved_point_count` for the last program HA successfully sent.
+- **Schedule switch (`switch.*_schedule`, or `switch.*_auto_mode` on older installs):** Runs the program stored on the lamp; off selects manual mode. Exposes `saved_kind`, `saved_periods`, `saved_curve`, and `saved_point_count` for the last program HA successfully sent.
 - **Sensors:** **Reported schedule** shows lamp readback. **Last sent by HA** records the last completed write and stays readable offline. Neither shows drafts, live mode, or vendor-app changes.
 - **Edit schedules:** Use the [lamp card](dashboard-card.md#lamp) or `chihiros.set_schedule` / `chihiros.set_auto_curve`. Models with weekday support allow at most one period per day; both sunrise and sunset ramps must fit inside the period.
 - **Custom curves:** Draft points (0–2880 min) stay local to the card until saved and are discarded on reload. SeaLed controllers use exact minutes; BleLed and NewBleLed round to the nearest 30 minutes.
@@ -17,7 +17,7 @@ All `chihiros.*` services accept a `device_id` selector inside `data` (plus `ent
 
 ### Light actions
 
-- `chihiros.set_schedule`: Replaces the entire schedule (at most one period per weekday) and turns **Schedule** on. Pass `periods: []` to clear (`saved_kind: "cleared"`).
+- `chihiros.set_schedule`: Replaces the entire schedule (at most one period per weekday) and turns **Schedule** on. Pass `periods: []` to clear (`saved_kind: "cleared"`) without switching **Schedule** on (requires Temporary light to be off).
 - `chihiros.set_auto_curve`: Replaces the stored auto curve (`0x5A/0x06` format: channel ID → `[minutes, level]` percentage pairs; requires ≥1 point) and selects custom-curve mode.
 
 ```yaml
@@ -41,7 +41,7 @@ data:
 - **Units:** HA uses percentages (`0..255` brightness, `0..100` schedule/curve levels) and converts to each channel's raw max (e.g. `DYRGBV`: `[115, 130, 200]`). The library and CLI take raw model units.
 - **Scene encoding:** End time `00:00` encodes as `23:59`. Known firmware below 20 rejects scene replacement; custom curves remain separate.
 - **Lite controllers:** Everyday schedules only. A successful full replacement enables authoritative reconnect replay in memory.
-- **Restart state:** `switch.*_auto_mode` restores the last successful HA mode command without sending it, or shows `unknown` if none exists or a failed write may have changed mode. VIVID III **Temperature Protection** and **Indicator LED** restore last known values as assumptions.
+- **Restart state:** `switch.*_schedule` (or `switch.*_auto_mode` on older installs) restores the last successful HA mode command without sending it, or shows `unknown` if none exists or a failed write may have changed mode. VIVID III **Temperature Protection** and **Indicator LED** restore last known values as assumptions.
 
 ## Dosing pumps
 
@@ -71,7 +71,8 @@ Edit schedules in the [dashboard card](dashboard-card.md#dosing-pump) or call `c
 | Custom | Up to 2 same-day windows (≥30 min each) splitting daily volume equally |
 
 - **Validation:** ≥0.2 mL per dose, ≤24 doses/day, windows ≥30 min.
-- **Saved attribute:** `saved_schedule` on `switch.*_dosing_pump_N_schedule` uses a Monday-first 7-bit `frequency` mask (`0x40` Mon … `0x01` Sun, `0x7F` everyday).
+- **Saved attribute:** `saved_schedule` on `switch.*_pump_N_schedule` uses a Monday-first 7-bit `frequency` mask (`0x40` Mon … `0x01` Sun, `0x7F` everyday).
+- **Channel actions:** Also supports `chihiros.reset_dosing_channel`, `chihiros.reset_total_dosed` (zeroes lifetime counter), `chihiros.set_dosing_channel_color` (`DYTDOSE` color index), and `chihiros.set_volume_alert` (low-container alert).
 - **First-of-day latch:** With `daily_ml`, `set_dosing_schedule` queries today's counter, waits 700 ms, and sends `first_setting: true` if cached today is zero (slot-only edits skip this). On DYDOSE-8, `false` inhibits scheduled doses through the next midnight slot. Pass `first_setting` in YAML (or `--first-setting` / `--not-first-setting` in CLI) to bypass the query.
 
 ### Counters & containers
@@ -87,7 +88,7 @@ HA polls the pump at setup and every 5 minutes.
 ```yaml
 action: number.set_value
 target:
-  entity_id: number.chihiros_dosing_pump_1_container_remaining
+  entity_id: number.chihiros_pump_1_container_remaining
 data:
   value: 320
 ```
@@ -153,7 +154,7 @@ data:
 
 | Entity (`DYHET` / `DYH1T`) | Behavior |
 | --- | --- |
-| **Temperature** (number, °C) | Shared target (optimistic, restored). Writing switches to Manual. |
+| **Target temperature** (number, °C) | Shared target (optimistic, restored). Writing switches to Manual. |
 | **Power** (number, W, 10 W steps) | Configured power; readback overrides written/restored values. Writing switches to Manual. |
 | **Configured power** (sensor, W) | Last device-reported configured power (`unknown` until reported). |
 | **Mode** (select) | `manual` (fixed target) or `auto` (stored schedule). Exposes `saved_heater_schedule` (`start`, `end`, `temperature_c`). |
@@ -162,7 +163,7 @@ data:
 | **Calibration temperature** (number, °C) | Reference thermometer reading for sensor calibration. |
 | **Backlight** (switch) | Always on/off (`unknown` while scheduled via library/CLI `backlight-schedule`). |
 | **Temperature unit** (select) | Device display only; HA uses your instance unit system. |
-| **Current temperature / Measured power / Heating runtime / Alarms** (sensors) | Device-pushed readings. Measured power is actual draw, distinct from configured power. |
+| **Water temperature / Measured power / Heating runtime / Alarms** (sensors) | Device-pushed readings. Measured power is actual draw, distinct from configured power. |
 | **Reset runtime** (button) | Zeroes cleaning-runtime counter (app warns past ~1944 h). |
 
 ### Schedules & state
@@ -233,6 +234,6 @@ Standalone Chihiros cooling fans (`DYFAN`, `DYNFAN`) support three modes:
 
 - **Manual:** On/off switch and speed slider (0–100%).
 - **Auto:** Temperature hysteresis using **Fan stop temperature** and **Fan start temperature**.
-- **Timed:** Saved daily or overnight speed periods with **Eco mode**.
+- **Timed:** Saved daily or overnight speed periods with **Eco mode** (edit in the card or via `chihiros.set_fan_schedule`).
 
 Also exposes **Alert temperature**, **Calibration temperature**, and live water temperature, ambient temperature, and humidity sensors (when reported).

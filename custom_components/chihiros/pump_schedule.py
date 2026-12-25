@@ -36,14 +36,22 @@ def _editable_auto(points: list[dict[str, Any]], daily_ml: float) -> bool:
     return len(points) == 1 and round(daily_ml * 10) >= 2 * 24 and points[0].get("start_hour") == 0
 
 
+def _is_number(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _editable_timer(points: list[dict[str, Any]], daily_ml: float) -> bool:
     if len(points) > PUMP_TIMER_SLOTS:
         return False
     volumes = [point.get("volume_ml") for point in points]
-    if any(not isinstance(volume, int | float) or volume < MIN_DOSE_ML for volume in volumes):
+    if any(not _is_number(volume) or volume < MIN_DOSE_ML for volume in volumes):
         return False
     times = {(point.get("start_hour"), point.get("start_minute")) for point in points}
-    return len(times) == len(points) and round(sum(volumes), 1) == daily_ml
+    return len(times) == len(points) and round(sum(volumes), 1) == round(daily_ml, 1)
 
 
 def _editable_free(points: list[dict[str, Any]], daily_ml: float) -> bool:
@@ -56,12 +64,12 @@ def _editable_free(points: list[dict[str, Any]], daily_ml: float) -> bool:
         start_hour = point.get("start_hour")
         start_minute = point.get("start_minute")
         if (
-            not isinstance(count, int)
+            not _is_int(count)
             or count < 1
-            or not isinstance(duration, int)
+            or not _is_int(duration)
             or duration < MIN_WINDOW_MINUTES
-            or not isinstance(start_hour, int)
-            or not isinstance(start_minute, int)
+            or not _is_int(start_hour)
+            or not _is_int(start_minute)
             or start_hour * 60 + start_minute + duration >= 24 * 60
         ):
             return False
@@ -87,7 +95,7 @@ def _is_schedule_editable(record: dict[str, Any], frequency: int | None) -> bool
         or not points
         or frequency is None
         or not (1 <= frequency <= 127)
-        or not isinstance(daily_ml, int | float)
+        or not _is_number(daily_ml)
     ):
         return False
     return _EDITABLE_CHECKERS[mode](points, float(daily_ml))

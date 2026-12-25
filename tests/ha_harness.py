@@ -11,7 +11,6 @@ import pytest
 
 pytest.importorskip("homeassistant")
 
-from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 from dosing_frames import dydose_daily_frame  # noqa: E402
 from ha_peripheral import PeripheralProxy  # noqa: E402
 from homeassistant.bootstrap import async_load_base_functionality  # noqa: E402
@@ -25,6 +24,8 @@ from homeassistant.helpers import entity_registry as er  # noqa: E402
 from homeassistant.helpers.storage import Store  # noqa: E402
 from homeassistant.loader import async_setup as setup_loader  # noqa: E402
 from homeassistant.setup import async_setup_component  # noqa: E402
+
+from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 
 DOMAIN = "chihiros"
 LIGHT = "AA:BB:CC:00:00:02"

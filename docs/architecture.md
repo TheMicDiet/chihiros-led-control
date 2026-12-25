@@ -52,7 +52,7 @@ Legacy exceptions to keep in mind: **Lights** restore previous on/off, brightnes
 ## State ownership and recovery
 
 - **LEDs:** Mode changes and full replacements share a device lock. Only full replacements retain in-memory reconnect replay authority.
-- **CO₂:** Periods live per config entry on `switch.co2_schedule`, locked with recovery. HA records pending clears before writing; volatile profiles replay enabled windows on renewed availability (pending clears win; routine clock sync never touches slots).
+- **CO₂:** Periods live per config entry on `switch.*_co2_schedule`, locked with recovery. HA records pending clears before writing; volatile profiles replay enabled windows on renewed availability (pending clears win; routine clock sync never touches slots).
 - **Heaters & stirrers:** Commit local setpoints after successful writes; start/stop and paired settings share a channel lock.
 - **Fans:** Start/stop temperature controls share one locked pair. Startup restoration snapshots the saved pair once; only successful user commands supersede queued restores, and unloading cancels pending restores. Last nonzero manual speed persists while off.
 - **Dosing & midnight rollover:** Channel lock wraps programming, recording, and mirroring. Persistence failures after a pump write still attempt slave updates. Midnight callbacks keep doses recorded after lazy rollover.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+
 from chihiros_led_control import ChihirosDosingPump, ChihirosFan, ChihirosMagStirrer
 from chihiros_led_control.exceptions import UnsupportedDeviceError
 from chihiros_led_control.factory import create_device, detect_model, needs_device_type, resolve_model

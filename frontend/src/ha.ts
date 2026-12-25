@@ -51,17 +51,10 @@ export interface EntityState {
       readonly weekdays: number;
     }[];
     readonly saved_heater_schedule?: readonly { start: string; end: string; temperature_c: number }[] | null;
-    readonly curve_dirty?: boolean;
-    readonly draft_point_count?: number;
     readonly saved_point_count?: number | null;
     readonly saved_curve?: LightCurve | null;
-    readonly curve_time_step?: number;
-    readonly curve_channels?: Readonly<Record<string, number>>;
-    readonly draft_curve?: LightCurve;
-    readonly draft_periods?: readonly LightPeriod[];
-    readonly draft_baseline_periods?: readonly LightPeriod[] | null;
     readonly saved_periods?: readonly LightPeriod[] | null;
-    readonly saved_kind?: "scene" | "curve" | "cleared" | "partial" | "unknown";
+    readonly saved_kind?: "scene" | "curve" | "cleared" | "partial" | "unknown" | "writing";
     readonly operation?: string;
     readonly can_start?: boolean;
     readonly restore_target?: { mode: string } | null;

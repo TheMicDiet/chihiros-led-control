@@ -9,7 +9,6 @@ import pytest
 pytest.importorskip("homeassistant")
 
 import aiohttp  # noqa: E402
-from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 from ha_harness import (  # noqa: E402
     CO2,
     DOMAIN,
@@ -33,6 +32,8 @@ from homeassistant.data_entry_flow import FlowResultType  # noqa: E402
 from homeassistant.helpers import entity_registry as er  # noqa: E402
 from homeassistant.helpers.storage import Store  # noqa: E402
 from homeassistant.helpers.translation import async_get_translations  # noqa: E402
+
+from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 
 pytestmark = [pytest.mark.homeassistant, pytest.mark.integration]
 
@@ -198,10 +199,8 @@ async def test_card_is_served_and_finds_each_devices_entities(
             assert response.status == 304
 
 
-async def test_corrupt_stores_load_without_crashing_and_heater_drafts_stay_available(
-    ha: HomeAssistant, proxy: PeripheralProxy
-) -> None:
-    """Corrupt persisted snapshots degrade cleanly and heater drafts stay editable offline."""
+async def test_corrupt_stores_load_without_crashing(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Corrupt persisted snapshots degrade cleanly on startup."""
     proxy.advertise(PUMP, "DYTDOS-test", ScriptedResponder())
     await _pump_store(ha, "daily_totals").async_save(
         {

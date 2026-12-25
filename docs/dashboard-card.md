@@ -59,7 +59,7 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 
 - **Overview:** Live **Water temperature** and **Current power**; highlighted mode is the last one HA selected. **Manual** shows **−**/**+** target buttons (leaves the stored schedule intact).
 - **Edit schedule:** Compare saved vs draft periods (up to 5 non-overlapping; overnight allowed, midnight end encodes as `23:59`). **Save and enable Auto** replaces the program. To clear, remove all periods and choose **More actions → Clear schedule and select Auto**.
-- **Settings:** **Configured power** (switches to Manual), **Automatic power increase**, display unit, and thermometer calibration. See [heaters](devices.md#heaters).
+- **Settings:** **Configured power** (switches to Manual), **Protection temperature**, **Automatic power increase**, **Backlight**, display unit, thermometer calibration, and **More actions → Reset runtime counter**. See [heaters](devices.md#heaters).
 
 ## CO2 controller
 

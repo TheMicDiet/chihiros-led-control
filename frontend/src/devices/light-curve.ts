@@ -212,6 +212,5 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
       feedbackKey: 'light_curve',
       onSuccess: () => view.setLightCurveDraft(undefined),
     })}
-    ${view.feedback('light_curve')}
   </section>`;
 }

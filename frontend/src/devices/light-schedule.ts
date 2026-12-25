@@ -93,7 +93,7 @@ function integer(value: number, max: number): boolean {
   return Number.isInteger(value) && value >= 0 && value <= max;
 }
 
-// Keep invalid numeric input local. HA can persist intermediate times and day assignments.
+// Keep invalid numeric input local until valid.
 function complete(p: LightPeriod): boolean {
   return !!p.start && !!p.end && integer(p.ramp_up_minutes, 255) && (typeof p.brightness === 'number'
     ? integer(p.brightness, 100) : Object.values(p.brightness).every((level) => integer(level, 100)));
@@ -134,12 +134,12 @@ function periodEditor(view: View, layout: LightLayout, periods: readonly LightPe
   const timeField = (key: 'start' | 'end', label: string) => html`<label>${label}
     <input type="time" required aria-label=${`${title} · ${label}`}
       .value=${guard([periods.length, p[key]], () => live(p[key]))}
-      @change=${(event: Event) => change({ [key]: (event.currentTarget as HTMLInputElement).value })}></label>`;
+      @input=${(event: Event) => change({ [key]: (event.currentTarget as HTMLInputElement).value })}></label>`;
   const numberField = (label: string, value: number, max: number, update: (value: number) => void) => html`<label>${label}
     <input type="number" min="0" max=${max} step="1" required aria-label=${`${title} · ${label}`}
       aria-invalid=${!integer(value, max)}
       .value=${guard([periods.length, value], () => live(Number.isNaN(value) ? '' : String(value)))}
-      @change=${(event: Event) => update((event.currentTarget as HTMLInputElement).valueAsNumber)}></label>`;
+      @input=${(event: Event) => update((event.currentTarget as HTMLInputElement).valueAsNumber)}></label>`;
   const start = minutes(p.start);
   const end = minutes(endOf(p));
   const ramp = p.ramp_up_minutes;
@@ -221,6 +221,5 @@ export function lightEditor(view: View, layout: LightLayout) {
       feedbackKey: 'light_schedule',
       onSuccess: () => view.setLightSceneDraft(undefined),
     })}
-    ${view.feedback('light_schedule')}
   </section>`;
 }

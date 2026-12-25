@@ -10,6 +10,8 @@ from datetime import datetime
 
 import pytest
 from bleak_retry_connector import BleakError
+from dosing_frames import DYDOSE_CAPTURED_DAILY, dydose_daily_frame
+
 from chihiros_led_control.const import DFU_CHAR_UUID, HM10_RX_CHAR_UUID, UART_RX_CHAR_UUID, UART_TX_CHAR_UUID
 from chihiros_led_control.devices import ChihirosDevice, ChihirosDosingPump, ChihirosMagStirrer
 from chihiros_led_control.exceptions import CharacteristicMissingError
@@ -18,7 +20,6 @@ from chihiros_led_control.protocol.notifications import DosingTotalsNotification
 from chihiros_led_control.registry import DOSING_PUMP, MAG_STIRRER, detect_model
 from chihiros_led_control.testing import ScriptedBLEDevice, ScriptedTransport
 from chihiros_led_control.weekday_encoding import WeekdaySelect
-from dosing_frames import DYDOSE_CAPTURED_DAILY, dydose_daily_frame
 
 pytestmark = pytest.mark.component
 RUNTIME_FRAME = bytes.fromhex("5b 1b 0a 00 01 0a 01 ff")

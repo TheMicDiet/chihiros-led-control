@@ -25,7 +25,7 @@ from .lib.chihiros_led_control.devices import (
 )
 from .lib.chihiros_led_control.devices.base import BaseChihirosDevice
 from .lib.chihiros_led_control.exceptions import UnsupportedDeviceError
-from .lib.chihiros_led_control.models import DeviceKind, LedFeature, LedSpec
+from .lib.chihiros_led_control.models import LedFeature, LedSpec
 from .lib.chihiros_led_control.protocol.notifications import ParsedNotification
 from .lib.chihiros_led_control.transport import BleTransport
 
@@ -47,12 +47,6 @@ ChihirosClient = (
     | Co2ChihirosClient
     | FanChihirosClient
 )
-
-
-def is_device_kind(device: object, kind: DeviceKind) -> bool:
-    """Return whether a runtime device belongs to a family."""
-    candidate = getattr(device, "device_kind", None)
-    return candidate is kind or candidate == kind or candidate == kind.value
 
 
 def has_led_feature(device: object, feature: LedFeature) -> bool:
