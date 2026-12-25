@@ -38,9 +38,8 @@ be at least 2 minutes apart (repetition is picked with a `weekdays` selector):
 
 ```yaml
 service: chihiros.set_stir_schedule
-target:
-  device_id: <device id>
 data:
+  device_id: <device id>
   channel: 1
   weekdays:
     - everyday
@@ -51,8 +50,8 @@ data:
       minutes: 15
 ```
 
-All services accept a native Home Assistant `target` (`device_id`) in
-addition to `device_id`/`entry_id`/`address` inside `data`, so they can be
+All services expose a `device_id` device selector inside `data` (and still
+accept `entry_id`, `address`, or a single-device `target`), so they can be
 picked from the UI device selector. Standalone stirrer schedules and full
 replays when linking a master pump always use `first_setting: true`, like
 the vendor app. Standalone schedules reject `first_setting: false`. Live
@@ -105,9 +104,8 @@ is enabled — at the defaults, both devices act at the same instant.
 ```yaml
 # Link the stirrer to the pump before programming the schedule:
 service: chihiros.set_stirrer_master
-target:
-  device_id: <stirrer device id>
 data:
+  device_id: <stirrer device id>
   master_address: "11:22:33:44:55:66"
   mirror: false                 # no saved schedule to replay yet
 ```
@@ -115,9 +113,8 @@ data:
 ```yaml
 # Program the master — the stirrer follows automatically:
 service: chihiros.set_dosing_schedule
-target:
-  device_id: <pump device id>
 data:
+  device_id: <pump device id>
   channel: 1
   mode: timer
   daily_ml: 3.5

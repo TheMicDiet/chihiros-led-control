@@ -17,9 +17,8 @@ dialog. Use `chihiros.dose_ml` to trigger a manual dose from an automation:
 
 ```yaml
 service: chihiros.dose_ml
-target:
-  device_id: YOUR_PUMP_DEVICE_ID
 data:
+  device_id: YOUR_PUMP_DEVICE_ID
   pump: 1
   ml: 2.5
 ```

@@ -3,7 +3,7 @@ import { addDevice, login, onboard, origin, request, service, state, ws } from '
 
 let devices;
 
-async def card(page, title) {
+async function card(page, title) {
   // Pump settings replace the device heading with the channel name.
   const cards = page.locator('chihiros-card');
   const index = (await cards.locator('h2').allTextContents()).indexOf(title);

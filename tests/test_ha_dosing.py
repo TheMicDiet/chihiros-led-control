@@ -1159,7 +1159,13 @@ async def test_hidden_pump_container_survives_count_changes(ha: HomeAssistant, p
     ha.config_entries.async_update_entry(entry, options={"pump_count": 2})
     assert await ha.config_entries.async_reload(entry.entry_id)
     await ha.async_block_till_done()
-    await _call(ha, "number", "set_value", entity_id=_entity(ha, entry, "number", "dosing_pump_1_container_remaining"), value=20)
+    await _call(
+        ha,
+        "number",
+        "set_value",
+        entity_id=_entity(ha, entry, "number", "dosing_pump_1_container_remaining"),
+        value=20,
+    )
     assert await ha.config_entries.async_reload(entry.entry_id)
     await ha.async_block_till_done()
 

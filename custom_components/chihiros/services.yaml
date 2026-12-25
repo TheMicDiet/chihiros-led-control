@@ -1,10 +1,14 @@
 set_co2_schedule:
   name: Set CO2 schedule
   description: Replace daily CO2 periods only if the saved schedule still matches the expected periods.
-  target:
-    device:
-      integration: chihiros
   fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
     expected:
       name: Expected schedule
       description: Current rows, including their IDs, times and enabled states.
@@ -21,10 +25,14 @@ set_co2_schedule:
 dose_ml:
   name: Manual dose
   description: Trigger a one-shot manual dose on a Chihiros dosing pump and add it to today's local total.
-  target:
-    device:
-      integration: chihiros
   fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
     pump:
       name: Pump
       required: true
@@ -48,10 +56,14 @@ dose_ml:
 set_schedule:
   name: Set schedule
   description: Replace schedule periods on a Chihiros light (one period per weekday). Pass [] to clear the schedule.
-  target:
-    device:
-      integration: chihiros
   fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
     periods:
       name: Periods
       description: Schedule periods to write (pass [] to clear). Brightness and channel levels are percentages (0-100). Use YAML mode.
@@ -83,10 +95,14 @@ set_auto_curve:
     The stored curve is cleared and custom-curve mode selected before writing.
     Custom curves remain distinct from sunrise/sunset scenes, including on
     firmware 20 and later. Use YAML mode.
-  target:
-    device:
-      integration: chihiros
   fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
     curve:
       name: Curve
       description: Per-channel point lists, channel id to [[minutes, percentage], ...].
@@ -109,10 +125,14 @@ set_stir_schedule:
     minutes with the vendor app's 0.6 mL/min dose-rate equivalence. Overlapping
     or duplicate dose-derived work intervals are rejected before writing.
     Standalone schedules always use first_setting true. Use YAML mode.
-  target:
-    device:
-      integration: chihiros
   fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
     channel:
       name: Channel
       description: Stirrer channel number (1-8).
@@ -191,10 +211,14 @@ set_dosing_schedule:
     (initially zero), like the app. An explicit first_setting in YAML bypasses
     the query and requires daily_ml.
     Use YAML mode.
-  target:
-    device:
-      integration: chihiros
   fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
     channel:
       name: Channel
       description: Pump channel number (1-8).
@@ -290,10 +314,14 @@ set_channel_active:
     daily settings, read the pump's dosed-today counter unless first_setting
     is supplied in YAML. The flag only applies to this
     legacy enable operation with daily settings.
-  target:
-    device:
-      integration: chihiros
   fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
     channel:
       name: Channel
       description: Pump channel number (1-8).
@@ -331,10 +359,14 @@ set_stirrer_master:
     replayed onto the stirrer when linking (mirroring can be disabled), and
     every later pump programming write is mirrored automatically. Call
     without master fields to unlink.
-  target:
-    device:
-      integration: chihiros
   fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
     master_device_id:
       name: Master dosing pump
       description: The master dosing pump. Omit all master fields (master_device_id / master_address / master_entry_id) to unlink.
@@ -371,10 +403,14 @@ mirror_stirrer:
     Replay the linked master pump's recorded channel programming onto the
     stirrer (the vendor app's "start as slave" sequence, including the dose
     delay frame).
-  target:
-    device:
-      integration: chihiros
   fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
     delay:
       name: Dose delay
       description: Value sent for the pump's dose-delay flag in the closing (0xA5, 31) frame. Leave unset to replay the pump's recorded flag.
@@ -389,10 +425,14 @@ set_dose_delay:
     flag is mirrored to the stirrer too, so stirring can start before the
     delayed dose. The flag is recorded and replayed by
     chihiros.mirror_stirrer.
-  target:
-    device:
-      integration: chihiros
   fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
     enabled:
       name: Enabled
       description: Whether the pump waits before dosing each supplement.
@@ -406,10 +446,14 @@ reset_dosing_channel:
     Reset one dosing pump channel's programming (the vendor app's
     resetDosingChannel frame). Any Home Assistant record of the channel's
     schedule is dropped, and the reset is broadcast to linked stirrers.
-  target:
-    device:
-      integration: chihiros
   fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
     channel:
       name: Channel
       description: Pump channel number (1-8).
@@ -427,10 +471,14 @@ reset_total_dosed:
   description: >
     Zero one dosing pump channel's lifetime dosed counter (the vendor app's
     resetTotalDosing frame).
-  target:
-    device:
-      integration: chihiros
   fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
     channel:
       name: Channel
       description: Pump channel number (1-8).
@@ -447,10 +495,14 @@ set_dosing_channel_color:
   name: Set dosing channel color
   description: >
     Set one DYTDOSE pump channel's indicator color index (0-255, frame 0xA5, 59).
-  target:
-    device:
-      integration: chihiros
   fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
     channel:
       name: Channel
       description: Pump channel number (1-8).
@@ -479,10 +531,14 @@ co2_override:
   description: >
     Start or cancel a temporary on/off override (1-180 minutes) on APRO CO2
     controllers (frame 0xA5, 0x14).
-  target:
-    device:
-      integration: chihiros
   fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
     mode:
       name: Mode
       description: Force output on, force output off, or cancel the active override.
@@ -519,10 +575,14 @@ co2_set_linked_scene:
   description: >
     Write or cancel a linked-master scene on a New/Smart CO2 controller
     (DYNCO2 / DYNSCO2) using frame 0xA5, 0x26.
-  target:
-    device:
-      integration: chihiros
   fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
     start:
       name: Start time
       description: Scene start time in HH:MM format.
@@ -570,10 +630,14 @@ set_co2_master:
     Link a New/Smart CO2 controller (DYNCO2 / DYNSCO2) to a Chihiros light and
     set the delay offset in minutes (added to both start and end times). Omit
     all master fields to unlink and cancel previously synced scenes.
-  target:
-    device:
-      integration: chihiros
   fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
     master_device_id:
       name: Master light device ID
       selector:
@@ -611,19 +675,28 @@ sync_co2_from_master:
   description: >
     Replay the linked master light's saved schedule onto a New/Smart CO2
     controller (DYNCO2 / DYNSCO2), cancelling old windows first.
-  target:
-    device:
-      integration: chihiros
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
 
 set_volume_alert:
   name: Set volume alert
   description: >
     Enable or disable the low-container alert for one dosing pump channel in
     Home Assistant without modifying device programming.
-  target:
-    device:
-      integration: chihiros
   fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
     channel:
       name: Channel
       description: Pump channel number (1-8).
@@ -645,10 +718,14 @@ set_volume_alert:
 set_fan_schedule:
   name: Set fan schedule
   description: Replace or clear timed fan speed periods on a standalone cooling fan (DYFAN / DYNFAN). An empty periods list clears the schedule.
-  target:
-    device:
-      integration: chihiros
   fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
     periods:
       name: Periods
       description: List of {start, end, speed, weekdays} dicts. Pass [] to clear all schedules.
@@ -659,10 +736,14 @@ set_fan_schedule:
 set_heater_schedule:
   name: Set heater schedule
   description: Replace or clear timed heater target temperature scenes (DYHET) and select automatic mode. An empty periods list clears all scenes.
-  target:
-    device:
-      integration: chihiros
   fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
     periods:
       name: Periods
       description: Up to five {start, end, temperature_c} dicts (10-35 °C). Pass [] to clear all scenes.

@@ -124,6 +124,10 @@
             "name": "CO₂-Zeitplan festlegen",
             "description": "Tägliche CO₂-Zeiträume nur ersetzen, wenn der gespeicherte Zeitplan noch den erwarteten Zeiträumen entspricht.",
             "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
                 "expected": {
                     "name": "Erwarteter Zeitplan",
                     "description": "Aktuelle Zeiträume mit IDs, Uhrzeiten und Aktivierungsstatus."
@@ -138,6 +142,10 @@
             "name": "Manuell dosieren",
             "description": "Löst eine einzelne Dosierung aus und addiert sie zur heutigen Menge in Home Assistant.",
             "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
                 "pump": {
                     "name": "Pumpe"
                 },
@@ -150,6 +158,10 @@
             "name": "Beleuchtungsplan ersetzen",
             "description": "Ersetzt den gespeicherten Beleuchtungsplan (pro Wochentag ein Zeitraum). Eine leere Liste löscht den Zeitplan.",
             "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
                 "periods": {
                     "name": "Zeiträume",
                     "description": "Gib Helligkeit und Kanalwerte in Prozent (0–100) im YAML-Modus ein. Eine leere Liste löscht den Zeitplan."
@@ -160,6 +172,10 @@
             "name": "Lichtkurve ersetzen",
             "description": "Löscht die bisherige Kurve und aktiviert den Kurvenmodus vor dem Schreiben. Lichtkurven sind auch ab Firmware 20 von Sonnenaufgangs- und Sonnenuntergangsszenen getrennt. Verwende den YAML-Modus.",
             "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
                 "curve": {
                     "name": "Lichtkurve",
                     "description": "Liste je Kanal-ID: [[Minuten seit Mitternacht, Prozentwert], …]. Minuten: 0–1439, bei tagesübergreifenden Kurven bis 2880. Helligkeit: 0–100 %."
@@ -170,6 +186,10 @@
             "name": "Rührzeitplan ersetzen",
             "description": "Ersetzt den Zeitplan eines Rührkanals (DYMIXR). Doppelte oder überlappende Intervalle sind nicht zulässig. Verwende den YAML-Modus.",
             "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
                 "channel": {
                     "name": "Rührkanal",
                     "description": "Nummer des Rührkanals (1–8)."
@@ -191,6 +211,10 @@
             "name": "Dosierzeitplan ersetzen",
             "description": "Ersetzt den Zeitplan eines Pumpenkanals und überträgt ihn auf einen verknüpften Magnetrührer. Bei älteren DYDOSE-Pumpen speichert Home Assistant inaktive Zeitpläne nur lokal. Speichere vor dem Aktivieren die Tagesdosis und die Wochentage. Verwende den YAML-Modus.",
             "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
                 "channel": {
                     "name": "Pumpenkanal",
                     "description": "Nummer des Pumpenkanals (1–8)."
@@ -219,6 +243,10 @@
             "name": "Pumpenkanal schalten",
             "description": "Schaltet den Pumpenkanal und den verknüpften Rührkanal. Ältere DYDOSE-Pumpen benötigen zum Aktivieren einen mit chihiros.set_dosing_schedule gespeicherten Zeitplan mit Tagesdosis und Wochentagen ab Montag.",
             "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
                 "channel": {
                     "name": "Pumpenkanal",
                     "description": "Nummer des Pumpenkanals (1–8)."
@@ -236,6 +264,10 @@
             "name": "Magnetrührer verknüpfen",
             "description": "Verknüpft den Magnetrührer mit einer Dosierpumpe. Spätere Änderungen werden automatisch übertragen. Lasse alle Angaben zur Hauptpumpe weg, um die Verknüpfung aufzuheben.",
             "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
                 "master_device_id": {
                     "name": "Hauptpumpe"
                 },
@@ -258,6 +290,10 @@
             "name": "Einstellungen auf Magnetrührer übertragen",
             "description": "Überträgt die gespeicherten Kanaleinstellungen der verknüpften Hauptpumpe einschließlich der Dosierverzögerung erneut auf den Magnetrührer.",
             "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
                 "delay": {
                     "name": "Dosierverzögerung",
                     "description": "Leer lassen, um die gespeicherte Einstellung der Pumpe zu übernehmen."
@@ -268,6 +304,10 @@
             "name": "Dosierverzögerung einstellen",
             "description": "Die Pumpe wartet vor jeder Dosierung 30 Sekunden, damit der verknüpfte Magnetrührer zuerst starten kann. Die Einstellung wird auch auf den Magnetrührer übertragen.",
             "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
                 "enabled": {
                     "name": "Verzögerung aktivieren"
                 }
@@ -277,6 +317,10 @@
             "name": "Pumpenkanal zurücksetzen",
             "description": "Löscht die Programmierung des Pumpenkanals und den in Home Assistant gespeicherten Zeitplan. Verknüpfte Rührkanäle werden ebenfalls zurückgesetzt.",
             "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
                 "channel": {
                     "name": "Pumpenkanal",
                     "description": "Nummer des Pumpenkanals (1–8)."
@@ -287,6 +331,10 @@
             "name": "Gesamtdosiermenge zurücksetzen",
             "description": "Setzt den Lebenszeit-Dosierzähler eines Pumpenkanals auf null zurück.",
             "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
                 "channel": {
                     "name": "Pumpenkanal",
                     "description": "Nummer des Pumpenkanals (1–8)."
@@ -297,6 +345,10 @@
             "name": "Farbe des Pumpenkanals einstellen",
             "description": "Legt den Farbindex (0–255) eines DYTDOSE-Pumpenkanals fest.",
             "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
                 "channel": {
                     "name": "Pumpenkanal",
                     "description": "Nummer des Pumpenkanals (1–8)."
@@ -311,6 +363,10 @@
             "name": "Füllstandswarnung einstellen",
             "description": "Aktiviert oder deaktiviert die Warnung bei niedrigem Behälterstand für einen Pumpenkanal in Home Assistant.",
             "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
                 "channel": {
                     "name": "Pumpenkanal",
                     "description": "Nummer des Pumpenkanals (1–8)."
@@ -325,6 +381,10 @@
             "name": "Vorübergehende CO₂-Übersteuerung (APRO)",
             "description": "Startet oder beendet eine vorübergehende Ein- oder Ausschaltung (1–180 Minuten) an APRO-CO₂-Steuerungen.",
             "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
                 "mode": {
                     "name": "Modus",
                     "description": "Ein, Aus oder Abbrechen der aktiven Übersteuerung."
@@ -342,6 +402,10 @@
             "name": "Verknüpfte CO₂-Szene festlegen (New/Smart CO₂)",
             "description": "Speichert oder löscht eine verknüpfte Master-Szene auf einer New/Smart-CO₂-Steuerung (DYNCO2 / DYNSCO2).",
             "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
                 "start": {
                     "name": "Startzeit",
                     "description": "Startzeit der Szene im Format HH:MM."
@@ -368,6 +432,10 @@
             "name": "CO₂-Master-Licht festlegen (New/Smart CO₂)",
             "description": "Verknüpft eine New/Smart-CO₂-Steuerung (DYNCO2 / DYNSCO2) mit einem Chihiros-Licht und legt den Minutenversatz fest. Ohne Master-Angabe wird die Verknüpfung aufgehoben.",
             "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
                 "master_device_id": {
                     "name": "Geräte-ID des Master-Lichts"
                 },
@@ -389,12 +457,22 @@
         },
         "sync_co2_from_master": {
             "name": "CO₂ vom Master-Licht synchronisieren",
-            "description": "Überträgt den gespeicherten Zeitplan des verknüpften Master-Lichts auf eine New/Smart-CO₂-Steuerung (DYNCO2 / DYNSCO2)."
+            "description": "Überträgt den gespeicherten Zeitplan des verknüpften Master-Lichts auf eine New/Smart-CO₂-Steuerung (DYNCO2 / DYNSCO2).",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                }
+            }
         },
         "set_fan_schedule": {
             "name": "Lüfterzeitplan einstellen",
             "description": "Ersetzt oder löscht zeitgesteuerte Lüftergeschwindigkeiten eines eigenständigen Kühlungslüfters (DYFAN / DYNFAN).",
             "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
                 "periods": {
                     "name": "Zeiträume",
                     "description": "Liste von {start, end, speed, weekdays}-Einträgen. Eine leere Liste löscht den Zeitplan."
@@ -405,6 +483,10 @@
             "name": "Heizzeitplan einstellen",
             "description": "Ersetzt oder löscht zeitgesteuerte Zieltemperaturen eines Heizers (DYHET) und aktiviert den Automatikmodus. Eine leere Liste löscht alle Zeiträume.",
             "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
                 "periods": {
                     "name": "Zeiträume",
                     "description": "Bis zu fünf {start, end, temperature_c}-Einträge (10–35 °C). Eine leere Liste löscht alle Zeiträume."

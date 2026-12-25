@@ -99,9 +99,8 @@ data:
 ```yaml
 # replace the heater schedule and select Auto (pass periods: [] to clear)
 service: chihiros.set_heater_schedule
-target:
-  device_id: YOUR_HEATER_DEVICE_ID
 data:
+  device_id: YOUR_HEATER_DEVICE_ID
   periods:
     - start: "08:00"
       end: "20:00"

@@ -1,6 +1,6 @@
 # Migrating to v2.0
 
-Version 2.0 removes Home Assistant entity-based schedule/curve draft editors across all device families, removes the `time` platform, consolidates overlapping services, and adopts native Home Assistant `target` selectors on all 20 remaining services.
+Version 2.0 removes Home Assistant entity-based schedule/curve draft editors across all device families, removes the `time` platform, and consolidates overlapping services around the existing `device_id` device selector.
 
 ## Upgrade summary
 
@@ -45,9 +45,9 @@ The Home Assistant `time` platform has been removed. All schedule and custom-cur
 - Turning `switch.*_co2_schedule` on or off enables or disables all saved windows together (and turning it on resends enabled windows). Edit individual periods via the dashboard card or `chihiros.set_co2_schedule`.
 - Linked CO₂ controllers (`DYNCO2`, `DYNSCO2`) continue to use `switch.*_co2_manual`, the Configure master-light flow, and the linked CO₂ services.
 
-## Service changes & native `target`
+## Service changes & device selector
 
-All 20 v2.0 services now declare a native Home Assistant `target` selector for `chihiros` devices (`target: { device_id: ... }`). Existing YAML calls that pass `device_id`, `entry_id`, or `address` inside `data:` still work, and they can still be omitted when only one Chihiros device is configured. Targeting more than one device in a single call is rejected.
+All 20 v2.0 services expose a `device_id` device selector for `chihiros` devices inside `data:` (Hassfest does not permit device-filtered `target` blocks). Programmatic callers can also pass `entry_id` or `address` inside `data:`, or pass a single-device `target: { device_id: ... }`, and all three can be omitted when only one Chihiros device is configured. Targeting more than one device in a single call is rejected.
 
 | Removed / merged service | v2.0 replacement |
 | --- | --- |
@@ -77,9 +77,8 @@ After:
 
 ```yaml
 action: chihiros.set_schedule
-target:
-  device_id: YOUR_LIGHT_DEVICE_ID
 data:
+  device_id: YOUR_LIGHT_DEVICE_ID
   periods: []
 ```
 
@@ -93,9 +92,8 @@ After:
 
 ```yaml
 action: chihiros.set_heater_schedule
-target:
-  device_id: YOUR_HEATER_DEVICE_ID
 data:
+  device_id: YOUR_HEATER_DEVICE_ID
   periods:
     - start: "08:00"
       end: "20:00"
@@ -112,9 +110,8 @@ After:
 
 ```yaml
 action: chihiros.set_co2_schedule
-target:
-  device_id: YOUR_CO2_DEVICE_ID
 data:
+  device_id: YOUR_CO2_DEVICE_ID
   expected:
     - {row_id: 1, start: "09:00", end: "17:00", enabled: true}
   periods:
@@ -145,18 +142,16 @@ After:
 
 ```yaml
 action: chihiros.co2_override
-target:
-  device_id: YOUR_CO2_DEVICE_ID
 data:
+  device_id: YOUR_CO2_DEVICE_ID
   mode: "on"
   minutes: 30
 ```
 
 ```yaml
 action: chihiros.co2_override
-target:
-  device_id: YOUR_CO2_DEVICE_ID
 data:
+  device_id: YOUR_CO2_DEVICE_ID
   mode: cancel
 ```
 

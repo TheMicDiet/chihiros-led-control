@@ -75,9 +75,8 @@ all windows).
 
 ```yaml
 action: chihiros.set_co2_schedule
-target:
-  device_id: YOUR_CO2_DEVICE_ID
 data:
+  device_id: YOUR_CO2_DEVICE_ID
   expected:
     - {row_id: 1, start: "09:00", end: "17:00", enabled: true}
   periods:
@@ -94,17 +93,15 @@ Quote `"on"` and `"off"` in YAML so they are parsed as strings rather than boole
 
 ```yaml
 action: chihiros.co2_override
-target:
-  device_id: YOUR_CO2_DEVICE_ID
 data:
+  device_id: YOUR_CO2_DEVICE_ID
   mode: "on"
   minutes: 30
 ```
 
 ```yaml
 action: chihiros.co2_override
-target:
-  device_id: YOUR_CO2_DEVICE_ID
 data:
+  device_id: YOUR_CO2_DEVICE_ID
   mode: cancel
 ```

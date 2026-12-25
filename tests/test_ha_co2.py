@@ -149,7 +149,12 @@ async def test_co2_schedule_survives_restart_while_unreachable(tmp_path: Path) -
             entry = await _add_device(ha, CO2)
             entry_id = entry.entry_id
             switch = _entity(ha, entry, "switch", "co2_schedule")
-            await _replace_co2(ha, entry, [_co2_row(1, "09:00", "17:00", False)], [_co2_row(1, "11:30", "19:30", False)])
+            await _replace_co2(
+                ha,
+                entry,
+                [_co2_row(1, "09:00", "17:00", False)],
+                [_co2_row(1, "11:30", "19:30", False)],
+            )
             await _call(ha, "switch", "turn_on", entity_id=switch)
             adapter.expire(CO2, name)
             assert ha.states.is_state(switch, "unavailable")
@@ -624,7 +629,7 @@ async def test_co2_crash_snapshot_clears_previous_and_attempted_windows(tmp_path
         try:
             adapter.advertise(CO2, "DYPCO2-test", ble)
             entry = await _add_device(hass, CO2)
-            first = _entity(hass, entry, "switch", "co2_schedule")
+            _entity(hass, entry, "switch", "co2_schedule")
             await _replace_co2(
                 hass,
                 entry,
@@ -686,7 +691,12 @@ async def test_co2_five_row_limit_and_legacy_six_active_recovery(ha: HomeAssista
         _co2_row(hour + 1, f"{hour:02}:00", f"{hour:02}:30", False) for hour in range(1, 5)
     ]
     with pytest.raises(HomeAssistantError, match="5"):
-        await _replace_co2(ha, entry, expected_five, [*expected_five, {"start": "06:00", "end": "06:30", "enabled": False}])
+        await _replace_co2(
+            ha,
+            entry,
+            expected_five,
+            [*expected_five, {"start": "06:00", "end": "06:30", "enabled": False}],
+        )
 
     store = Store(ha, 1, f"{DOMAIN}.co2_schedule.{entry.entry_id}", atomic_writes=True)
     rows = {str(row): {"enabled": True, "start": f"{row:02}:00", "end": f"{row:02}:30"} for row in range(1, 7)}

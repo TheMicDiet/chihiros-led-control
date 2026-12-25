@@ -248,7 +248,8 @@ async def test_services_support_native_device_target_and_valid_descriptions(
     descriptions = await ha.async_add_executor_job(load_yaml, str(yaml_path))
     assert descriptions
     for name, spec in descriptions.items():
-        assert spec["target"] == {"device": {"integration": DOMAIN}}, name
+        assert "target" not in spec, name
+        assert spec["fields"]["device_id"]["selector"] == {"device": {"filter": [{"integration": DOMAIN}]}}, name
     assert descriptions["co2_override"]["fields"]["mode"]["selector"]["select"]["options"] == ["on", "off", "cancel"]
     for removed in (
         "add_schedule",
@@ -265,17 +266,26 @@ async def test_services_support_native_device_target_and_valid_descriptions(
     await ha.services.async_call(
         DOMAIN,
         "set_volume_alert",
-        {"channel": 1, "enabled": False},
+        {"device_id": pump_device_id, "channel": 1, "enabled": False},
+        blocking=True,
+    )
+    schedule_entity = _entity(ha, pump_entry, "switch", "dosing_pump_1_schedule")
+    assert ha.states.get(schedule_entity).attributes["volume_alert"] is False
+
+    await ha.services.async_call(
+        DOMAIN,
+        "set_volume_alert",
+        {"channel": 1, "enabled": True},
         target={"device_id": [pump_device_id]},
         blocking=True,
     )
-    assert ha.states.get(_entity(ha, pump_entry, "switch", "dosing_pump_1_schedule")).attributes["volume_alert"] is False
+    assert ha.states.get(schedule_entity).attributes["volume_alert"] is True
 
     with pytest.raises(vol.Invalid, match="Select a single Chihiros device"):
         await ha.services.async_call(
             DOMAIN,
             "set_volume_alert",
-            {"channel": 1, "enabled": True},
+            {"channel": 1, "enabled": False},
             target={"device_id": [pump_device_id, heater_device_id]},
             blocking=True,
         )

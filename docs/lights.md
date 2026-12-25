@@ -81,17 +81,16 @@ The integration provides two services for changing the light schedule from
   `[minutes, level]` percentage pairs). Clears the stored curve and selects
   custom-curve scheduling before writing points.
 
-Both services accept a native Home Assistant `target: { device_id: ... }`.
-`entry_id` and `address` inside `data` also remain accepted and can be omitted
-if only one Chihiros device is configured.
+Both services expose a `device_id` device selector inside `data`. `entry_id`
+and `address` (or a single-device `target`) also remain accepted and can be
+omitted if only one Chihiros device is configured.
 
 Replace the complete schedule:
 
 ```yaml
 service: chihiros.set_schedule
-target:
-  device_id: YOUR_LIGHT_DEVICE_ID
 data:
+  device_id: YOUR_LIGHT_DEVICE_ID
   periods:
     - start: "08:00"
       end: "12:00"
@@ -112,9 +111,8 @@ Clear all schedule periods:
 
 ```yaml
 service: chihiros.set_schedule
-target:
-  device_id: YOUR_LIGHT_DEVICE_ID
 data:
+  device_id: YOUR_LIGHT_DEVICE_ID
   periods: []
 ```
 
