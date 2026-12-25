@@ -39,11 +39,10 @@ boundary rules, fake devices, the scripted BLE transport, and [Docker Compose se
 
 ## Home Assistant translations
 
-Entity names are available in English, German and Hungarian. Entities declare the
-Home Assistant translation key and any placeholders directly. Edit
-`scripts/translation_names.py` for entity labels, then run
-`scripts/sync_translations.py` to regenerate `strings.json` and the translation
-JSON files.
+Entity names, config flows, options, issues, and exceptions live directly in
+`custom_components/chihiros/translations/` (`en.json`, `de.json`, `hu.json`).
+English service text comes from `services.yaml`. Run `tests/test_translations.py`
+to check key parity, placeholders, and service alignment across languages.
 
 ## Dashboard card
 

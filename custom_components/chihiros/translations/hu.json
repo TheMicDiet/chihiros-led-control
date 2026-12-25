@@ -4,6 +4,50 @@
             "message": "A pumpa elfogadta a színt, de a Home Assistant nem tudta menteni. A mentés megismétléséhez válaszd ki újra ugyanazt a színt."
         }
     },
+    "config": {
+        "abort": {
+            "already_configured": "Az eszköz már be van állítva.",
+            "already_in_progress": "A beállítás már folyamatban van.",
+            "no_devices_found": "Nem található eszköz a hálózaton.",
+            "not_supported": "Nem támogatott eszköz."
+        },
+        "error": {
+            "cannot_connect": "Nem sikerült csatlakozni.",
+            "invalid_auth": "Érvénytelen hitelesítés.",
+            "unknown": "Váratlan hiba történt."
+        },
+        "flow_title": "{name}",
+        "step": {
+            "bluetooth_confirm": {
+                "description": "Be szeretnéd állítani ezt az eszközt: {name}?"
+            },
+            "fallback_config": {
+                "data": {
+                    "device_type": "Eszköztípus",
+                    "name": "Név"
+                },
+                "description": "Válaszd ki, hogyan vezérelje a rendszer ezt a Chihiros-kompatibilis eszközt."
+            },
+            "dosing_config": {
+                "data": {
+                    "pump_count": "Pumpacsatornák"
+                },
+                "description": "Hány pumpacsatornája van ennek az adagolópumpának?"
+            },
+            "stirrer_config": {
+                "data": {
+                    "stirrer_channel_count": "Keverőcsatornák"
+                },
+                "description": "Hány keverőcsatornát jelenítsen meg ez a mágneses keverő?"
+            },
+            "user": {
+                "data": {
+                    "device": "Eszköz"
+                },
+                "description": "Válaszd ki a csatlakoztatni kívánt Chihiros eszközt."
+            }
+        }
+    },
     "issues": {
         "calibrate_pump": {
             "title": "Pumpacsatorna kalibrálása: {name}",
@@ -446,6 +490,13 @@
         }
     },
     "options": {
+        "error": {
+            "schedule_error": "{error}"
+        },
+        "abort": {
+            "no_options": "Ennek az eszköznek nincsenek beállítható opciói.",
+            "not_loaded": "Az eszköz még nincs betöltve."
+        },
         "step": {
             "co2_linked": {
                 "title": "Összekapcsolt CO₂-vezérlő",
@@ -453,6 +504,15 @@
                 "data": {
                     "master_address": "Mester lámpa",
                     "delay_minutes": "Jelenet eltolás (perc)"
+                }
+            },
+            "init": {
+                "title": "Chihiros beállítások",
+                "description": "Válaszd ki, hány csatornát jelenítsen meg ez az eszköz.",
+                "data": {
+                    "master_address": "Vezérlőpumpa",
+                    "pump_count": "Pumpacsatornák",
+                    "stirrer_channel_count": "Keverőcsatornák"
                 }
             }
         }
