@@ -112,6 +112,9 @@
                         }
                     }
                 },
+                "error": {
+                    "cannot_connect": "Verbindung fehlgeschlagen."
+                },
                 "abort": {
                     "not_dosing_pump": "Dieses Gerät ist keine Dosierpumpe.",
                     "calibration_complete": "Pumpe {pump} ist kalibriert. Die Testdosis von 4 ml war genau genug."
@@ -501,7 +504,7 @@
         },
         "set_heater_schedule": {
             "name": "Heizzeitplan einstellen",
-            "description": "Ersetzt oder löscht zeitgesteuerte Zieltemperaturen eines Heizers (DYHET) und aktiviert den Automatikmodus. Eine leere Liste löscht alle Zeiträume.",
+            "description": "Ersetzt oder löscht zeitgesteuerte Zieltemperaturen eines Heizers (DYHET / DYH1T) und aktiviert den Automatikmodus. Eine leere Liste löscht alle Zeiträume.",
             "fields": {
                 "device_id": {
                     "name": "Gerät",

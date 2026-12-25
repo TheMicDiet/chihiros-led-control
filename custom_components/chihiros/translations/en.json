@@ -112,6 +112,9 @@
                         "description": "The {dose} may or may not have run: the frame was sent, but the connection failed before the pump confirmed it. Retry sends the dose frame again (dosing a second time if the first run happened); Continue moves on without dosing again."
                     }
                 },
+                "error": {
+                    "cannot_connect": "Failed to connect"
+                },
                 "abort": {
                     "not_dosing_pump": "This device is not a dosing pump",
                     "calibration_complete": "Calibration of pump {pump} finished: the 4 ml test dose was confirmed accurate"

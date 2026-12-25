@@ -86,6 +86,7 @@ jobs:
           uv --cache-dir .uv-cache run --frozen --group ha-test pytest
           -m homeassistant
           --cov=custom_components/chihiros
+          --cov-config=tests/coveragerc.ha
           --cov-report=term-missing
           --cov-report=xml:coverage-home-assistant.xml
           --cov-fail-under=75

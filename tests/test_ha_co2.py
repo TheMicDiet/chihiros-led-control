@@ -1168,3 +1168,39 @@ async def test_dynco2_constant_period_sends_manual_and_leaves_synced_scenes_empt
         )
         await _call(ha, "select", "select_option", entity_id=master, option="None")
         assert ha.states.get(master).attributes["linked_master"] is None
+
+
+async def test_set_co2_master_requires_admin_while_sync_allows_non_admin(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """``set_co2_master`` is admin-only while ``sync_co2_from_master`` stays callable by regular users."""
+    from homeassistant.auth.const import GROUP_ID_USER
+    from homeassistant.core import Context
+    from homeassistant.exceptions import Unauthorized
+
+    proxy.advertise(LIGHT, "DYNA2-test", ScriptedResponder())
+    proxy.advertise(CO2, "DYNCO2-test", ScriptedResponder())
+    await _add_device(ha, LIGHT)
+    co2_entry = await _add_device(ha, CO2)
+    await ha.auth.async_create_user("owner")
+    user = await ha.auth.async_create_user("aquarist", group_ids=[GROUP_ID_USER])
+    assert not user.is_admin
+    user_ctx = Context(user_id=user.id)
+
+    with pytest.raises(Unauthorized):
+        await ha.services.async_call(
+            DOMAIN,
+            "set_co2_master",
+            {"entry_id": co2_entry.entry_id, "master_address": LIGHT},
+            blocking=True,
+            context=user_ctx,
+        )
+
+    await _call(ha, DOMAIN, "set_co2_master", entry_id=co2_entry.entry_id, master_address=LIGHT)
+    await ha.services.async_call(
+        DOMAIN,
+        "sync_co2_from_master",
+        {"entry_id": co2_entry.entry_id},
+        blocking=True,
+        context=user_ctx,
+    )

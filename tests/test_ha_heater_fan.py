@@ -483,7 +483,9 @@ async def test_set_heater_schedule_allows_non_admin_and_rejects_equal_times(
     ble = ScriptedResponder()
     proxy.advertise(HEATER, "DYHET-test", ble)
     entry = await _add_device(ha, HEATER)
+    await ha.auth.async_create_user("owner")
     user = await ha.auth.async_create_user("aquarist", group_ids=[GROUP_ID_USER])
+    assert not user.is_admin
     ctx = Context(user_id=user.id)
 
     with pytest.raises(vol.Invalid, match="must differ"):

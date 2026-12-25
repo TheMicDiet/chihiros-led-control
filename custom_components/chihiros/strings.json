@@ -112,6 +112,9 @@
             }
           }
         },
+        "error": {
+          "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]"
+        },
         "abort": {
           "not_dosing_pump": "This device is not a dosing pump",
           "calibration_complete": "Calibration of pump {pump} finished: the 4 ml test dose was confirmed accurate"

@@ -47,6 +47,16 @@ def test_service_translations_match_services_yaml() -> None:
             assert set(payload.get("fields", {})) <= defined[service], (path.name, service)
     german = json.loads((COMPONENT / "translations" / "de.json").read_text(encoding="utf-8"))["services"]
     assert set(german) == set(defined)
+    hungarian = json.loads((COMPONENT / "translations" / "hu.json").read_text(encoding="utf-8"))["services"]
+    assert set(hungarian) == set(defined)
+    for path in (
+        COMPONENT / "strings.json",
+        COMPONENT / "translations" / "en.json",
+        COMPONENT / "translations" / "de.json",
+        COMPONENT / "translations" / "hu.json",
+    ):
+        fix_flow = json.loads(path.read_text(encoding="utf-8"))["issues"]["calibrate_pump"]["fix_flow"]
+        assert "cannot_connect" in fix_flow["error"], path.name
 
 
 def _expected_files() -> dict[Path, str]:

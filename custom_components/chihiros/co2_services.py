@@ -10,6 +10,7 @@ import voluptuous as vol
 from bleak_retry_connector import BLEAK_RETRY_EXCEPTIONS
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.service import async_register_admin_service
 
 from .co2 import Co2ScheduleRow
 from .co2_linking import (
@@ -220,23 +221,27 @@ async def _async_sync_co2_from_master(call: ServiceCall) -> None:
 
 
 _CO2_SERVICES = (
-    (SERVICE_SET_CO2_SCHEDULE, _async_set_co2_schedule, SET_CO2_SCHEDULE_SCHEMA),
-    (SERVICE_CO2_OVERRIDE, _async_co2_override, CO2_OVERRIDE_SCHEMA),
-    (SERVICE_CO2_SET_LINKED_SCENE, _async_co2_set_linked_scene, SET_CO2_LINKED_SCENE_SCHEMA),
-    (SERVICE_SET_CO2_MASTER, _async_set_co2_master, SET_CO2_MASTER_SCHEMA),
-    (SERVICE_SYNC_CO2_FROM_MASTER, _async_sync_co2_from_master, vol.Schema(DEVICE_SELECTOR_SCHEMA)),
+    (SERVICE_SET_CO2_SCHEDULE, _async_set_co2_schedule, SET_CO2_SCHEDULE_SCHEMA, False),
+    (SERVICE_CO2_OVERRIDE, _async_co2_override, CO2_OVERRIDE_SCHEMA, False),
+    (SERVICE_CO2_SET_LINKED_SCENE, _async_co2_set_linked_scene, SET_CO2_LINKED_SCENE_SCHEMA, False),
+    (SERVICE_SET_CO2_MASTER, _async_set_co2_master, SET_CO2_MASTER_SCHEMA, True),
+    (SERVICE_SYNC_CO2_FROM_MASTER, _async_sync_co2_from_master, vol.Schema(DEVICE_SELECTOR_SCHEMA), False),
 )
 
 
 def async_register_co2_service(hass: HomeAssistant) -> None:
     """Register the services while a CO2 controller is configured."""
-    for name, handler, schema in _CO2_SERVICES:
-        if not hass.services.has_service(DOMAIN, name):
+    for name, handler, schema, admin_only in _CO2_SERVICES:
+        if hass.services.has_service(DOMAIN, name):
+            continue
+        if admin_only:
+            async_register_admin_service(hass, DOMAIN, name, handler, schema=schema)
+        else:
             hass.services.async_register(DOMAIN, name, handler, schema=schema)
 
 
 def async_remove_co2_service(hass: HomeAssistant) -> None:
     """Remove the services after the last CO2 controller is unloaded."""
-    for name, _handler, _schema in _CO2_SERVICES:
+    for name, _handler, _schema, _admin_only in _CO2_SERVICES:
         if hass.services.has_service(DOMAIN, name):
             hass.services.async_remove(DOMAIN, name)
