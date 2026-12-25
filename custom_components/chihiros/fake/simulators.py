@@ -90,7 +90,8 @@ class FakeHeaterSimulator:
             return (self._temp_frame(),)
         if subcommand == 0x28:
             self._scenes.clear()
-            return ()
+            self._recompute_power(dt_util.now())
+            return (self._temp_frame(),)
         if subcommand == 58:
             self._work_hours = 0
             return (self._status_frame(),)
@@ -117,7 +118,8 @@ class FakeHeaterSimulator:
         if cmd == 0xA5 and mode == 25 and len(payload) >= 8:
             sh, sm, eh, em, _ramp, weekdays, whole, hundredths = payload[:8]
             self._scenes.append(HeaterScene(time(sh, sm), time(eh, em), whole + hundredths / 100, weekdays))
-            return ()
+            self._recompute_power(dt_util.now())
+            return (self._temp_frame(),)
         if cmd == 0x5A and mode == 48 and len(payload) >= 2:
             self._current_c = payload[0] + payload[1] / 100
             self._recompute_power(dt_util.now())

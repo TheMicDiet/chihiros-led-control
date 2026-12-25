@@ -449,3 +449,25 @@ async def test_fan_legacy_thresholds_restore_with_disabled_peer(ha: HomeAssistan
     """Migrate legacy thresholds before disabled number entities are constructed."""
     for address, restored_high in ((STANDALONE_FAN, None), ("AA:BB:CC:00:00:25", 28), ("AA:BB:CC:00:00:26", 34)):
         await _assert_fan_legacy_threshold_restore(ha, proxy, address, restored_high)
+
+
+async def test_fake_heater_recomputes_power_on_scene_write_and_clear() -> None:
+    """FakeHeaterSimulator immediately reflects heating power after replace_scenes writes or clears scenes."""
+    from datetime import time
+
+    from chihiros_led_control.protocol.heater import HeaterScene
+
+    from custom_components.chihiros.fake import create_fake_device
+
+    heater = create_fake_device("FA:CE:C0:00:00:10")
+    await heater.replace_scenes(
+        (
+            HeaterScene(time(22, 0), time(8, 0), 30.0),
+            HeaterScene(time(8, 0), time(22, 0), 30.0),
+        )
+    )
+    assert heater.last_heater_temperature_notification is not None
+    assert heater.last_heater_temperature_notification.measured_power_watts == 30
+
+    await heater.replace_scenes(())
+    assert heater.last_heater_temperature_notification.measured_power_watts == 0
