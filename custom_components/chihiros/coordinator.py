@@ -18,11 +18,9 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util.file import WriteError
 
 from .const import DOMAIN
-from .runtime import BaseChihirosClient
-from .storage import DeferredProgramStore
-from .vendor.chihiros_led_control.models import DeviceKind
-from .vendor.chihiros_led_control.protocol.heater import heater_alarm_names
-from .vendor.chihiros_led_control.protocol.notifications import (
+from .lib.chihiros_led_control.models import DeviceKind
+from .lib.chihiros_led_control.protocol.heater import heater_alarm_names
+from .lib.chihiros_led_control.protocol.notifications import (
     DosingDailyNotification,
     DosingModesNotification,
     DosingTotalsNotification,
@@ -36,6 +34,8 @@ from .vendor.chihiros_led_control.protocol.notifications import (
     SchedulePoint,
     ScheduleSnapshotNotification,
 )
+from .runtime import BaseChihirosClient
+from .storage import DeferredProgramStore
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 ATTR_FIRMWARE_VERSION = "firmware_version"

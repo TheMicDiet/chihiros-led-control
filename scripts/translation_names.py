@@ -69,62 +69,6 @@ ENTITY_NAMES: tuple[EntityName, ...] = (
         "Hetek a teljes fényerőig",
         "Wochen bis zur vollen Helligkeit",
     ),
-    _n(
-        "button",
-        "replace_light_schedule",
-        "Replace light schedule",
-        "Világítás átütemezése",
-        "Beleuchtungsplan ersetzen",
-    ),
-    _n(
-        "select",
-        "curve_channel",
-        "Curve draft channel",
-        "Görbetervezet csatornája",
-        "Kanal des Kurvenentwurfs",
-        {
-            "white": ("White", "Fehér", "Weiß"),
-            "red": ("Red", "Piros", "Rot"),
-            "green": ("Green", "Zöld", "Grün"),
-            "blue": ("Blue", "Kék", "Blau"),
-            "warm": ("Warm white", "Meleg fehér", "Warmweiß"),
-        },
-    ),
-    _n("select", "curve_point", "Curve draft point", "Görbetervezet pontja", "Punkt des Kurvenentwurfs"),
-    _n(
-        "number",
-        "curve_minutes",
-        "Curve point minutes from midnight",
-        "Görbepont: éjfél óta eltelt perc",
-        "Kurvenpunkt: Minuten seit Mitternacht",
-    ),
-    _n("number", "curve_level", "Curve point brightness", "Görbepont fényereje", "Helligkeit des Kurvenpunkts"),
-    _n("button", "curve_add", "Add curve draft point", "Görbepont hozzáadása", "Punkt zum Kurvenentwurf hinzufügen"),
-    _n(
-        "button",
-        "curve_remove",
-        "Remove curve draft point",
-        "Görbepont eltávolítása",
-        "Punkt aus Kurvenentwurf entfernen",
-    ),
-    _n(
-        "button",
-        "curve_restore",
-        "Use last sent curve",
-        "Az utoljára küldött görbe használata",
-        "Zuletzt gesendete Kurve verwenden",
-    ),
-    _n(
-        "button",
-        "curve_apply",
-        "Replace and enable light curve",
-        "Fénygörbe cseréje és bekapcsolása",
-        "Lichtkurve ersetzen und aktivieren",
-    ),
-    _n("time", "schedule_on_time", "Schedule on time", "Ütemezés: bekapcsolás", "Einschaltzeit im Beleuchtungsplan"),
-    _n("time", "schedule_off_time", "Schedule off time", "Ütemezés: kikapcsolás", "Ausschaltzeit im Beleuchtungsplan"),
-    _n("number", "schedule_brightness", "Schedule brightness", "Ütemezés: fényerő", "Helligkeit im Beleuchtungsplan"),
-    _n("number", "schedule_ramp", "Schedule ramp", "Ütemezés: felfutás", "Dimmzeit im Beleuchtungsplan"),
     _n("switch", "temperature_protection", "Temperature protection", "Hővédelem", "Überhitzungsschutz"),
     _n("switch", "indicator_led", "Indicator LED", "Jelző LED", "Status-LED"),
     # Shared diagnostics.
@@ -186,9 +130,8 @@ ENTITY_NAMES: tuple[EntityName, ...] = (
         "Eco mód",
         "Eco-Modus",
     ),
-    # CO2 controller: independent, numbered schedules after the original row.
+    # CO2 controller.
     _n("switch", "co2_schedule", "CO2 schedule", "CO2-ütemezés", "CO₂-Zeitplan"),
-    _n("switch", "co2_schedule_row", "Schedule {period}", "Ütemezés {period}", "Zeitplan {period}"),
     _n("switch", "co2_manual", "CO2 manual", "CO2 kézi", "CO₂ manuell"),
     _n("select", "co2_master_light", "Master light", "Mester lámpa", "Master-Licht"),
     _n("number", "co2_delay_minutes", "Scene delay offset", "Jelenet eltolás", "Szenen-Versatz"),
@@ -199,10 +142,6 @@ ENTITY_NAMES: tuple[EntityName, ...] = (
         "Szinkron a mester lámpáról",
         "Vom Master-Licht synchronisieren",
     ),
-    _n("time", "co2_start", "Start time", "Kezdés", "Startzeit"),
-    _n("time", "co2_end", "End time", "Befejezés", "Endzeit"),
-    _n("time", "co2_start_row", "Schedule {period}: start", "Ütemezés {period}: kezdés", "Zeitplan {period}: Start"),
-    _n("time", "co2_end_row", "Schedule {period}: end", "Ütemezés {period}: befejezés", "Zeitplan {period}: Ende"),
     # Heater.
     _n("number", "heater_temperature", "Target temperature", "Célhőmérséklet", "Solltemperatur"),
     _n("number", "heater_power", "Power", "Teljesítmény", "Leistung"),
@@ -228,27 +167,6 @@ ENTITY_NAMES: tuple[EntityName, ...] = (
         "Automatische Leistungserhöhung",
     ),
     _n("switch", "heater_backlight", "Backlight", "Háttérvilágítás", "Hintergrundbeleuchtung"),
-    _n(
-        "time",
-        "heater_scene_on",
-        "Schedule {scene}: on",
-        "Ütemezés {scene}: bekapcsolás",
-        "Zeitplan {scene}: Einschaltzeit",
-    ),
-    _n(
-        "time",
-        "heater_scene_off",
-        "Schedule {scene}: off",
-        "Ütemezés {scene}: kikapcsolás",
-        "Zeitplan {scene}: Ausschaltzeit",
-    ),
-    _n(
-        "number",
-        "heater_scene_temperature",
-        "Schedule {scene}: temperature",
-        "Ütemezés {scene}: hőmérséklet",
-        "Zeitplan {scene}: Temperatur",
-    ),
     _n("select", "heater_temperature_unit", "Temperature unit", "Mértékegység", "Temperatureinheit"),
     _n(
         "select",
@@ -258,7 +176,6 @@ ENTITY_NAMES: tuple[EntityName, ...] = (
         "Modus",
         {"auto": ("Auto", "Automatikus", "Automatisch"), "manual": ("Manual", "Kézi", "Manuell")},
     ),
-    _n("button", "heater_schedule_save", "Save heater schedule", "Fűtési ütemezés mentése", "Heizzeitplan speichern"),
     _n("button", "heater_reset_runtime", "Reset runtime", "Üzemidő nullázása", "Betriebszeit zurücksetzen"),
     _n("sensor", "heater_alarms", "Alarms", "Riasztások", "Alarme"),
     _n("sensor", "heater_current_temperature", "Water temperature", "Vízhőmérséklet", "Wassertemperatur"),
@@ -275,88 +192,11 @@ ENTITY_NAMES: tuple[EntityName, ...] = (
     ),
     _n("switch", "pump_schedule", "Pump {pump} schedule", "{pump}. pumpa: ütemezés", "Pumpe {pump}: Zeitplan"),
     _n(
-        "button",
-        "pump_schedule_save",
-        "Pump {pump} save schedule",
-        "{pump}. pumpa: ütemezés mentése",
-        "Pumpe {pump}: Zeitplan speichern",
-    ),
-    _n(
-        "select",
-        "pump_schedule_type",
-        "Pump {pump} a) schedule type",
-        "{pump}. pumpa: a) ütemezés típusa",
-        "Pumpe {pump}: a) Zeitplantyp",
-        {
-            "single": ("Single", "Egyszeri", "Einmalig"),
-            "auto": ("24 hours", "24 órás", "24 Stunden"),
-            "timer": ("Timer", "Időzítő", "Zeitschaltuhr"),
-            "free": ("Custom", "Egyedi", "Benutzerdefiniert"),
-        },
-    ),
-    _n("select", "pump_schedule_days", "Pump {pump} b) days", "{pump}. pumpa: b) napok", "Pumpe {pump}: b) Wochentage"),
-    _n(
-        "number",
-        "pump_hourly_minute",
-        "Pump {pump} d) 24-hour minute",
-        "{pump}. pumpa: d) 24 órás perc",
-        "Pumpe {pump}: d) Minute im 24-Stunden-Modus",
-    ),
-    _n(
-        "time",
-        "pump_timer_time",
-        "Pump {pump} d) time {slot}",
-        "{pump}. pumpa: d) időpont {slot}",
-        "Pumpe {pump}: d) Zeitpunkt {slot}",
-    ),
-    _n(
-        "number",
-        "pump_timer_volume",
-        "Pump {pump} d) time {slot} dose",
-        "{pump}. pumpa: d) időpont {slot} mennyiség",
-        "Pumpe {pump}: d) Dosiermenge zum Zeitpunkt {slot}",
-    ),
-    _n(
-        "time",
-        "pump_window_start",
-        "Pump {pump} d) window {window} start",
-        "{pump}. pumpa: d) ablak {window} kezdete",
-        "Pumpe {pump}: d) Zeitfenster {window} – Beginn",
-    ),
-    _n(
-        "time",
-        "pump_window_end",
-        "Pump {pump} d) window {window} end",
-        "{pump}. pumpa: d) ablak {window} vége",
-        "Pumpe {pump}: d) Zeitfenster {window} – Ende",
-    ),
-    _n(
-        "number",
-        "pump_window_count",
-        "Pump {pump} d) window {window} doses",
-        "{pump}. pumpa: d) ablak {window} adagszám",
-        "Pumpe {pump}: d) Zeitfenster {window} – Dosierungen",
-    ),
-    _n(
-        "time",
-        "pump_dose_time",
-        "Pump {pump} d) dose time",
-        "{pump}. pumpa: d) adagolás ideje",
-        "Pumpe {pump}: d) Dosierzeit",
-    ),
-    _n(
-        "number",
-        "pump_daily_dose",
-        "Pump {pump} c) daily dose",
-        "{pump}. pumpa: c) napi mennyiség",
-        "Pumpe {pump}: c) Tagesdosis",
-    ),
-    _n(
         "number",
         "pump_container_size",
-        "Pump {pump} e) container size",
-        "{pump}. pumpa: e) tartály mérete",
-        "Pumpe {pump}: e) Behältervolumen",
+        "Pump {pump} container size",
+        "{pump}. pumpa: tartály mérete",
+        "Pumpe {pump}: Behältervolumen",
     ),
     _n(
         "number",
@@ -461,15 +301,14 @@ ENTITY_NAMES: tuple[EntityName, ...] = (
 )
 
 
-def translation_entities(language: str, pump_day_labels: dict[str, tuple[str, str, str]]) -> dict[str, dict[str, Any]]:
+def translation_entities(language: str) -> dict[str, dict[str, Any]]:
     """Return the ``entity`` section of a translation file."""
     index = LANGUAGES.index(language)
     section: dict[str, dict[str, Any]] = {}
     for name in ENTITY_NAMES:
         entry: dict[str, Any] = {"name": name.names[index]}
-        states = pump_day_labels if name.key == "pump_schedule_days" else name.states
-        if states:
-            entry["state"] = {state: labels[index] for state, labels in states.items()}
+        if name.states:
+            entry["state"] = {state: labels[index] for state, labels in name.states.items()}
         existing = section.setdefault(name.domain, {}).setdefault(name.key, entry)
         if existing != entry:
             raise ValueError(f"Conflicting translations for {name.domain}.{name.key}")

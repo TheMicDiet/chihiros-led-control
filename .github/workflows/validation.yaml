@@ -30,8 +30,6 @@ jobs:
       - name: Install lint dependencies
         run: uv --cache-dir .uv-cache sync --frozen --group lint
       - name: Run pre-commit checks
-        env:
-          SKIP: sync-vendor-check
         run: uv --cache-dir .uv-cache run --frozen --group lint pre-commit run --all-files
 
   test-library:
@@ -123,22 +121,6 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Exercise card against isolated Home Assistant
         run: npm run test:e2e
-
-  check-vendor-sync:
-    name: Vendored library is current
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-      - name: Set up Python
-        run: uv python install 3.14
-      - name: Check vendored library
-        run: uv --cache-dir .uv-cache run --no-project python scripts/sync_vendor.py --check
 
   validate-hacs:
     name: HACS and Hassfest validation

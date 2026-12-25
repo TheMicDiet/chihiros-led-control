@@ -39,10 +39,10 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 
 The card follows your Home Assistant number format. Labels are available in
 English, German and Hungarian. The sliders icon opens **Settings**; on a pump, tap
-the channel that you want to edit. The back arrow returns to the
-main view without discarding changes already stored in Home Assistant.
-Leave a field to send its value. Correct highlighted fields before saving
-or enabling a period. Timelines show the last saved schedule, not unapplied drafts.
+the channel that you want to edit. The back arrow returns to the main view without discarding unsaved schedule
+edits in this card (reloading the page discards them). Immediate settings send
+when you leave a field. Correct highlighted fields before saving or enabling a
+period. Timelines show the last saved schedule, not unapplied drafts.
 
 ## Dosing pump
 
@@ -123,10 +123,10 @@ support, **Add period**
 lets you give different days different settings. A number under a day shows
 which other period owns it. Selecting the day moves it to the period you're
 editing. Leave a day unassigned for no scheduled lighting that day.
-Other lamps use one period every day. **Use saved schedule** restores the last
-complete schedule you sent, before any acclimatization adjustments, without
-writing to the lamp. The unsaved-draft notice clears when Home Assistant
-confirms the restored draft.
+Other lamps use one period every day. **Use saved schedule** resets the
+local card draft to the last complete schedule you sent, before any
+acclimatization adjustments, without writing to the lamp. Unsaved edits stay
+in this card until saved or discarded by reloading the page.
 
 The same ramp applies at sunrise and sunset. Both must fit in the period.
 An end of `00:00` is sent as `23:59`; other overnight ranges aren't supported.
@@ -139,8 +139,9 @@ to pick a time, or enter it in the **Time** field. Adjusting a channel slider
 sets a point for that channel at that time. **Add point** fills in the other
 channels at the selected time; **Remove point** removes that time from all
 channels. **Save and enable curve** replaces the lamp's program and selects
-**Schedule**. **Use last sent curve** restores the draft without changing
-the lamp. Switch to **Lighting periods** to edit the separate period draft.
+**Schedule**. **Use last sent curve** resets the local card draft without
+changing the lamp. Switch to **Lighting periods** to edit the separate period
+draft.
 
 **Settings** is separate from the schedule editor. It contains temporary
 light, acclimatization, and device-specific controls.
@@ -170,11 +171,12 @@ mode is the last one Home Assistant selected, not a reading from the heater.
 
 Open **Edit schedule** (shown on the overview in **Auto** mode or when a draft
 has unsaved changes, and also available via **Settings → Edit schedule**) to
-compare the last schedule sent with your draft. Use **Add period** and the minus
-buttons to edit up to five non-overlapping periods. **Save and enable Auto**
-replaces the entire program. Overnight periods are allowed; a midnight end is
-sent as 23:59. To clear the program, remove all draft periods, then choose
-**More actions → Clear schedule and select Auto** and confirm.
+compare the last schedule sent with your draft. Unsaved schedule edits stay in
+this card until saved or discarded by reloading the page. Use **Add period**
+and the minus buttons to edit up to five non-overlapping periods. **Save and
+enable Auto** replaces the entire program. Overnight periods are allowed; a
+midnight end is sent as 23:59. To clear the program, remove all draft periods,
+then choose **More actions → Clear schedule and select Auto** and confirm.
 
 Changing **Configured power** selects Manual. **Automatic power increase**
 lets the heater raise its wattage in either mode. It is not an on/off switch.

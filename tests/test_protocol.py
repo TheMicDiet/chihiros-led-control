@@ -5,7 +5,6 @@ from __future__ import annotations
 import datetime
 
 import pytest
-
 from chihiros_led_control.models import RGB_CHANNELS, WHITE_CHANNELS, WRGB_CHANNELS, LedProtocol, LedSpec
 from chihiros_led_control.protocol import dosing as dosing_commands
 from chihiros_led_control.protocol import led as commands

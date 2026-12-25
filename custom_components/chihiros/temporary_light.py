@@ -13,7 +13,7 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
 from .coordinator import MODE_AUTO, MODE_MANUAL
-from .vendor.chihiros_led_control.models import LedControllerMode, LedSpec
+from .lib.chihiros_led_control.models import LedControllerMode, LedSpec
 
 if TYPE_CHECKING:
     from collections.abc import Callable

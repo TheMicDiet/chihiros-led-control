@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-
 from chihiros_led_control.devices import ChihirosDevice
 from chihiros_led_control.models import WHITE_CHANNELS, DeviceModel, LedLevelScale, LedSpec
 from chihiros_led_control.protocol.led import parse_notification

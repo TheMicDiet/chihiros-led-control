@@ -23,9 +23,9 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from .const import DOMAIN
 from .coordinator import MODE_MANUAL
 from .entity import ChihirosCoordinatorEntity
+from .lib.chihiros_led_control.models import LedSpec
 from .models import ChihirosData, LedChihirosData
 from .runtime import LedChihirosClient
-from .vendor.chihiros_led_control.models import LedSpec
 
 _LOGGER = logging.getLogger(__name__)
 

@@ -7,12 +7,8 @@ import pytest
 pytest.importorskip("homeassistant")
 
 import voluptuous as vol  # noqa: E402
-from ha_peripheral import PeripheralProxy  # noqa: E402
-from homeassistant.core import HomeAssistant  # noqa: E402
-from homeassistant.exceptions import HomeAssistantError  # noqa: E402
-from homeassistant.helpers.storage import Store  # noqa: E402
-from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM  # noqa: E402
-from test_ha_boundary import (  # noqa: E402
+from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
+from ha_harness import (  # noqa: E402
     DOMAIN,
     FAN,
     HEATER,
@@ -22,10 +18,13 @@ from test_ha_boundary import (  # noqa: E402
     _entity,
     _payloads,
 )
-from test_ha_boundary import ha as ha
-from test_ha_boundary import proxy as proxy
-
-from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
+from ha_harness import ha as ha  # noqa: E402
+from ha_harness import proxy as proxy  # noqa: E402
+from ha_peripheral import PeripheralProxy  # noqa: E402
+from homeassistant.core import HomeAssistant  # noqa: E402
+from homeassistant.exceptions import HomeAssistantError  # noqa: E402
+from homeassistant.helpers.storage import Store  # noqa: E402
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM  # noqa: E402
 
 pytestmark = [pytest.mark.homeassistant, pytest.mark.integration]
 
@@ -91,29 +90,26 @@ async def test_standalone_unknown_settings_and_invalid_timed_restore(ha: HomeAss
         )
 
 
-async def test_heater_draft_without_ble_and_pre_reset_failure_recovery(
-    ha: HomeAssistant, proxy: PeripheralProxy
-) -> None:
-    """Draft edits skip BLE and a failed pre-reset status query preserves the last saved schedule."""
+async def test_heater_pre_reset_failure_recovery(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """A failed pre-reset status query preserves the last saved heater schedule across reload."""
     saved = [{"start": "08:00", "end": "20:00", "temperature_c": 26.0}]
     key = f"chihiros_heater_schedule_{HEATER.lower().replace(':', '_')}"
     await Store(ha, 1, key).async_save({"saved_scenes": saved})
     ble = ScriptedResponder()
     proxy.advertise(HEATER, "DYHET-test", ble)
     entry = await _add_device(ha, HEATER)
-    save = _entity(ha, entry, "button", "heater_schedule_save")
-    start = _entity(ha, entry, "time", "heater_scene_1_start")
-
-    ble.writes.clear()
-    await _call(ha, "time", "set_value", entity_id=start, time="08:00:00")
-    assert ha.states.get(start).state == "08:00:00"
-    assert ha.states.get(save).attributes["schedule_dirty"] is True
-    assert not ble.writes
+    mode = _entity(ha, entry, "select", "heater_mode")
 
     ble.expect(90, 4, [1], fail=True)
     with pytest.raises(HomeAssistantError, match="Could not write"):
-        await _call(ha, "button", "press", entity_id=save)
-    assert ha.states.get(save).attributes["saved_heater_schedule"] == saved
+        await _call(
+            ha,
+            DOMAIN,
+            "set_heater_schedule",
+            entry_id=entry.entry_id,
+            periods=[{"start": "09:00", "end": "21:00", "temperature_c": 25.0}],
+        )
+    assert ha.states.get(mode).attributes["saved_heater_schedule"] == saved
     assert await ha.config_entries.async_reload(entry.entry_id)
     await ha.async_block_till_done()
-    assert ha.states.get(save).attributes["saved_heater_schedule"] == saved
+    assert ha.states.get(mode).attributes["saved_heater_schedule"] == saved

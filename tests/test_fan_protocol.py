@@ -6,7 +6,6 @@ import asyncio
 import datetime
 
 import pytest
-
 from chihiros_led_control.devices.fan import ChihirosFan
 from chihiros_led_control.protocol import co2 as co2_proto
 from chihiros_led_control.protocol import fan as fan_proto

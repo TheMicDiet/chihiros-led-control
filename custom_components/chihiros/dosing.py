@@ -19,9 +19,9 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .dose_history import DoseHistory
+from .lib.chihiros_led_control.models import DeviceKind, DosingPumpSpec
+from .lib.chihiros_led_control.protocol.dosing import DosingWorkPoint
 from .storage import DeferredProgramStore, async_write_program
-from .vendor.chihiros_led_control.models import DeviceKind, DosingPumpSpec
-from .vendor.chihiros_led_control.protocol.dosing import DosingWorkPoint
 
 if TYPE_CHECKING:
     from .container import DosingContainerTracker
@@ -79,6 +79,27 @@ def _counter_value(value: object, cycles: bool) -> float | int:
     return round(parsed) if cycles else parsed
 
 
+def _address_store_suffix(address: str) -> str:
+    return address.lower().replace(":", "_")
+
+
+def dosing_daily_totals_store(hass: HomeAssistant, address: str) -> Store[dict[str, Any]]:
+    """Return the persisted daily dosing totals store for one device."""
+    return Store(hass, STORAGE_VERSION, f"{STORAGE_KEY}_{_address_store_suffix(address)}", atomic_writes=True)
+
+
+def dosing_calibration_store(hass: HomeAssistant, address: str) -> Store[dict[str, Any]]:
+    """Return the persisted dosing calibration store for one device."""
+    key = f"{CALIBRATION_STORAGE_KEY}_{_address_store_suffix(address)}"
+    return Store(hass, STORAGE_VERSION, key, atomic_writes=True)
+
+
+def dosing_programming_store(hass: HomeAssistant, address: str) -> Store[dict[str, Any]]:
+    """Return the persisted channel programming store for one device."""
+    key = f"{PROGRAMMING_STORAGE_KEY}_{_address_store_suffix(address)}"
+    return Store(hass, STORAGE_VERSION, key, atomic_writes=True)
+
+
 @dataclass
 class DosingDailyTotals:
     """Persisted daily dosing totals for one device."""
@@ -99,12 +120,7 @@ class DosingDailyTotals:
         """Initialize storage metadata."""
         from .container import DosingContainerTracker
 
-        store = Store[dict[str, Any]](
-            self.hass,
-            STORAGE_VERSION,
-            f"{STORAGE_KEY}_{self.address.lower().replace(':', '_')}",
-            atomic_writes=True,
-        )
+        store = dosing_daily_totals_store(self.hass, self.address)
         self._state = DeferredProgramStore(self.hass, store, self._data, 10)
         self.pump_count = normalize_pump_count(self.pump_count)
         self._date = self._today()
@@ -281,12 +297,7 @@ class DosingCalibrationTracker:
 
     def __post_init__(self) -> None:
         """Create the per-address store."""
-        self._store = Store(
-            self.hass,
-            STORAGE_VERSION,
-            f"{CALIBRATION_STORAGE_KEY}_{self.address.lower().replace(':', '_')}",
-            atomic_writes=True,
-        )
+        self._store = dosing_calibration_store(self.hass, self.address)
 
     async def async_load(self) -> None:
         """Load recorded calibrations from Home Assistant storage."""
@@ -370,12 +381,7 @@ class DosingProgrammingTracker:
 
     def __post_init__(self) -> None:
         """Create the per-address store."""
-        self._store = Store(
-            self.hass,
-            STORAGE_VERSION,
-            f"{PROGRAMMING_STORAGE_KEY}_{self.address.lower().replace(':', '_')}",
-            atomic_writes=True,
-        )
+        self._store = dosing_programming_store(self.hass, self.address)
 
     async def async_load(self) -> None:
         """Load recorded channel programming from Home Assistant storage."""
@@ -547,23 +553,43 @@ def entry_pump_count(entry: ConfigEntry, device: object = None) -> int:
     return normalize_pump_count(value, pump_count_options(device))
 
 
+_OBSOLETE_PUMP_PARTS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("select", "mode"),
+        ("sensor", "container_remaining"),
+        ("button", "schedule_save"),
+        ("select", "schedule_type"),
+        ("select", "schedule_days"),
+        ("time", "dose_time"),
+        ("number", "daily_dose"),
+        ("number", "hourly_minute"),
+        *(
+            (domain, f"timer_{slot}_{suffix}")
+            for slot in range(1, 5)
+            for domain, suffix in (("time", "time"), ("number", "ml"))
+        ),
+        *(
+            (domain, f"window_{window}_{suffix}")
+            for window in (1, 2)
+            for domain, suffix in (("time", "start"), ("time", "end"), ("number", "count"))
+        ),
+    }
+)
+
+
 @callback
 def async_remove_excess_pump_entities(hass: HomeAssistant, entry: ConfigEntry, address: str, pump_count: int) -> None:
     """Remove entities of pumps beyond the configured count, e.g. after lowering it from 4 to 2.
 
-    Also drops replaced channel entities: the read-only remaining-content sensors (now
-    settable numbers) and the channel mode selects (now the schedule switches).
+    Also drops replaced channel entities and obsolete schedule draft-editor entities.
     """
     registry = er.async_get(hass)
     prefix = f"{address}_dosing_pump_"
     for registry_entry in er.async_entries_for_config_entry(registry, entry.entry_id):
         if not registry_entry.unique_id.startswith(prefix):
             continue
-        if (registry_entry.domain == "select" and registry_entry.unique_id.endswith("_mode")) or (
-            registry_entry.domain == "sensor" and registry_entry.unique_id.endswith("_container_remaining")
+        pump_number, _, part = registry_entry.unique_id.removeprefix(prefix).partition("_")
+        if (registry_entry.domain, part) in _OBSOLETE_PUMP_PARTS or (
+            pump_number.isdigit() and int(pump_number) > pump_count
         ):
-            registry.async_remove(registry_entry.entity_id)
-            continue
-        pump_number, _, _ = registry_entry.unique_id.removeprefix(prefix).partition("_")
-        if pump_number.isdigit() and int(pump_number) > pump_count:
             registry.async_remove(registry_entry.entity_id)

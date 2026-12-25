@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-
 from chihiros_led_control.schedule_validation import (
     SCHEDULE_WEEKDAYS,
     find_duplicate_schedule_weekdays,

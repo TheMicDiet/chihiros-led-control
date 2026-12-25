@@ -1,0 +1,451 @@
+"""Home Assistant integration journeys for heaters, VIVID fans, and standalone cooling fans."""
+
+from __future__ import annotations
+
+from datetime import datetime, time
+
+import pytest
+
+pytest.importorskip("homeassistant")
+
+import voluptuous as vol  # noqa: E402
+from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
+from ha_harness import (  # noqa: E402
+    DOMAIN,
+    FAN,
+    HEATER,
+    STANDALONE_FAN,
+    _add_device,
+    _call,
+    _entity,
+    _payloads,
+)
+from ha_harness import ha as ha  # noqa: E402
+from ha_harness import proxy as proxy  # noqa: E402
+from ha_peripheral import PeripheralProxy  # noqa: E402
+from homeassistant.components.number import NumberExtraStoredData  # noqa: E402
+from homeassistant.core import HomeAssistant, State  # noqa: E402
+from homeassistant.exceptions import HomeAssistantError  # noqa: E402
+from homeassistant.helpers import entity_registry as er  # noqa: E402
+from homeassistant.helpers.restore_state import StoredState  # noqa: E402
+from homeassistant.helpers.restore_state import async_get as async_get_restore_state  # noqa: E402
+from homeassistant.util import dt as dt_util  # noqa: E402
+
+pytestmark = [pytest.mark.homeassistant, pytest.mark.integration]
+
+
+async def test_vivid_fan_thresholds_and_switches_restore_across_reload(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """VIVID III fan speed, hysteresis thresholds, and switch states restore accurately across reload."""
+    ble = ScriptedResponder()
+    proxy.advertise(FAN, "DYVVD3-test", ble)
+    entry = await _add_device(ha, FAN)
+    fan = _entity(ha, entry, "fan", "fan")
+    start = _entity(ha, entry, "number", "fan_start_temp")
+    stop = _entity(ha, entry, "number", "fan_stop_temp")
+    protection = _entity(ha, entry, "switch", "temp_protect")
+    indicator = _entity(ha, entry, "switch", "bluetooth_led")
+    assert ha.states.is_state(protection, "off") and ha.states.is_state(indicator, "off") and not _payloads(ble, 5)
+
+    await _call(ha, "switch", "toggle", entity_id=protection)
+    assert ha.states.is_state(protection, "on") and _payloads(ble, 5) == ["30 ff ff"]
+    await _call(ha, "fan", "set_percentage", entity_id=fan, percentage=53)
+    await _call(ha, "fan", "set_preset_mode", entity_id=fan, preset_mode="Auto")
+    assert ha.states.get(fan).attributes["preset_mode"] == "Auto"
+    await _call(ha, "fan", "turn_off", entity_id=fan)
+    assert ha.states.is_state(fan, "off")
+    await _call(ha, "number", "set_value", entity_id=start, value=40)
+    await _call(ha, "number", "set_value", entity_id=stop, value=36)
+    assert _payloads(ble, 45) == ["28 21", "28 24"]
+
+    ble.writes.clear()
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.is_state(protection, "on") and "assumed_state" not in ha.states.get(protection).attributes
+    assert ha.states.is_state(indicator, "off") and _payloads(ble, 5) == []
+    assert _payloads(ble, 45)[-1] == "28 24"
+    assert (float(ha.states.get(start).state), float(ha.states.get(stop).state)) == (40, 36)
+    await _call(ha, "fan", "turn_on", entity_id=fan)
+    assert (ha.states.get(fan).state, ha.states.get(fan).attributes["percentage"]) == ("on", 53)
+    assert "assumed_state" not in ha.states.get(fan).attributes and _payloads(ble, 15) == ["35"]
+
+
+async def test_heater_restores_assumed_settings_mode_and_polls_quarterly(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Restore mode/settings without BLE, omit LED schedule sensor, and poll readings every 15 min."""
+    ble = ScriptedResponder()
+    proxy.advertise(HEATER, "DYHET-test", ble)
+    entry = await _add_device(ha, HEATER)
+    assert er.async_get(ha).async_get_entity_id("sensor", DOMAIN, f"{entry.unique_id}_schedule_points") is None
+    mode = _entity(ha, entry, "select", "heater_mode")
+    unit = _entity(ha, entry, "select", "heater_temperature_unit")
+    automatic_power = _entity(ha, entry, "switch", "heater_auto_heating")
+    backlight = _entity(ha, entry, "switch", "heater_backlight")
+    entities = (mode, unit, automatic_power, backlight)
+    assert [ha.states.get(entity).state for entity in entities] == ["unknown", "unknown", "off", "off"]
+
+    await _call(ha, "select", "select_option", entity_id=mode, option="auto")
+    await _call(ha, "select", "select_option", entity_id=unit, option="°F")
+    await _call(ha, "switch", "turn_on", entity_id=backlight)
+    assert _payloads(ble, 5) == ["12 ff ff", "2d ff ff"] and _payloads(ble, 56) == ["c8 c8 c8 c8 7f"]
+    assert [ha.states.get(entity).state for entity in entities] == ["auto", "°F", "off", "on"]
+    assert ha.states.get(mode).attributes["assumed_state"] is True
+
+    ble.writes.clear()
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert [ha.states.get(entity).state for entity in entities] == ["auto", "°F", "off", "on"]
+    assert ha.states.get(unit).attributes["assumed_state"] is True
+    assert all("assumed_state" not in ha.states.get(entity).attributes for entity in (automatic_power, backlight))
+    assert [frame[5] for frame in ble.writes] == [4, 9, 4]
+
+    coordinator = ha.data[DOMAIN][entry.entry_id].coordinator
+    assert coordinator._remove_status_refresh is not None  # noqa: SLF001 - the 15-minute timer is running
+    ble.writes.clear()
+    await coordinator._async_refresh_status(datetime.now())  # noqa: SLF001, DTZ005 - one timer tick
+    assert _payloads(ble, 4) == ["01"]
+
+    power = _entity(ha, entry, "number", "heater_power")
+    ble.expect(90, 43, fail=True)
+    with pytest.raises(HomeAssistantError, match="Failed to set"):
+        await _call(ha, "number", "set_value", entity_id=power, value=400)
+    assert _payloads(ble, 5) == ["0b ff ff"] * 3 and ha.states.is_state(mode, "unknown")
+
+
+async def test_heater_schedule_writes_scenes_like_the_app(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """``set_heater_schedule`` validates, replaces/clears scenes, and removes obsolete draft entities."""
+    ble = ScriptedResponder()
+    proxy.advertise(HEATER, "DYHET-test", ble)
+    entry = await _add_device(ha, HEATER)
+    registry = er.async_get(ha)
+    mode = _entity(ha, entry, "select", "heater_mode")
+    device_id = registry.async_get(mode).device_id
+    obsolete = [
+        registry.async_get_or_create(
+            "button", DOMAIN, f"{entry.unique_id}_heater_schedule_save", config_entry=entry, device_id=device_id
+        ).entity_id,
+        registry.async_get_or_create(
+            "time", DOMAIN, f"{entry.unique_id}_heater_scene_1_start", config_entry=entry, device_id=device_id
+        ).entity_id,
+    ]
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert all(registry.async_get(entity_id) is None for entity_id in obsolete)
+    assert ha.states.get(mode).attributes["saved_heater_schedule"] is None
+
+    await _call(ha, "select", "select_option", entity_id=mode, option="auto")
+    assert _payloads(ble, 5) == ["12 ff ff"]
+    ble.writes.clear()
+
+    await _call(
+        ha,
+        DOMAIN,
+        "set_heater_schedule",
+        entry_id=entry.entry_id,
+        periods=[{"start": "08:00", "end": "20:30", "temperature_c": 26.5}],
+    )
+    frames = [(frame[0], frame[5], frame[6:-1].hex(" ")) for frame in ble.writes]
+    assert frames[-4][0:3] == (90, 5, "28 ff ff")
+    assert frames[-3] == (90, 5, "12 ff ff")
+    assert frames[-2][:2] == (90, 43) and frames[-2][2].startswith("01 ")
+    assert frames[-1] == (165, 25, "08 00 14 1e 00 7f 1a 32 ff ff ff ff ff ff")
+    saved = [{"start": "08:00", "end": "20:30", "temperature_c": 26.5}]
+    assert ha.states.get(mode).attributes["saved_heater_schedule"] == saved
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.get(mode).attributes["saved_heater_schedule"] == saved
+
+    ble.writes.clear()
+    with pytest.raises(HomeAssistantError, match="overlap"):
+        await _call(
+            ha,
+            DOMAIN,
+            "set_heater_schedule",
+            entry_id=entry.entry_id,
+            periods=[
+                {"start": "08:00", "end": "20:30", "temperature_c": 26.5},
+                {"start": "19:00", "end": "22:00", "temperature_c": 25.0},
+            ],
+        )
+    assert not ble.writes
+    assert ha.states.get(mode).attributes["saved_heater_schedule"] == saved
+
+    await _call(ha, DOMAIN, "set_heater_schedule", entry_id=entry.entry_id, periods=[])
+    assert _payloads(ble, 5) == ["28 ff ff", "12 ff ff"]
+    assert _payloads(ble, 25) == []
+    assert ha.states.get(mode).attributes["saved_heater_schedule"] == []
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.get(mode).attributes["saved_heater_schedule"] == []
+
+    ble.expect(165, 25, fail=True)
+    with pytest.raises(HomeAssistantError, match="Could not write"):
+        await _call(
+            ha,
+            DOMAIN,
+            "set_heater_schedule",
+            entry_id=entry.entry_id,
+            periods=[{"start": "08:00", "end": "20:30", "temperature_c": 26.5}],
+        )
+    assert ha.states.get(mode).attributes["saved_heater_schedule"] is None
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.get(mode).attributes["saved_heater_schedule"] is None
+
+    ble.writes.clear()
+    await _call(ha, "select", "select_option", entity_id=mode, option="manual")
+    await _call(ha, "select", "select_option", entity_id=mode, option="auto")
+    assert _payloads(ble, 5) == ["0b ff ff", "12 ff ff"]
+    with pytest.raises(vol.Invalid):
+        await _call(
+            ha,
+            DOMAIN,
+            "set_heater_schedule",
+            entry_id=entry.entry_id,
+            periods=[{"start": "08:00", "end": "20:30", "temperature_c": 40}],
+        )
+
+
+async def test_fake_heater_scene_boundaries_telemetry_and_manual_override(ha: HomeAssistant) -> None:
+    """Simulated heater respects scene boundaries, manual overrides, bounded power, and empty schedules."""
+    from custom_components.chihiros.fake import create_fake_device, fake_simulator
+    from custom_components.chihiros.lib.chihiros_led_control.protocol.heater import HeaterScene
+
+    heater = create_fake_device("FA:CE:C0:00:00:10")
+    heater_sim = fake_simulator(heater)
+    assert heater_sim is not None
+    monday = datetime(2026, 1, 5, 22)
+    scene = HeaterScene(time(22), time(2), 26.0, weekdays=0x40)
+    heater_sim.async_start_simulation("auto", (scene,))
+    for instant, watts in (
+        (datetime(2026, 1, 5, 21, 59), 0),
+        (monday, 30),
+        (datetime(2026, 1, 6), 30),
+        (datetime(2026, 1, 6, 1, 59), 30),
+        (datetime(2026, 1, 6, 2), 0),
+        (datetime(2026, 1, 6, 22), 0),
+    ):
+        heater_sim.async_advance_minute(instant)
+        assert heater.measured_power_watts == watts
+
+    await heater.set_temperature(23.0)
+    heater_sim.async_advance_minute(monday)
+    assert heater.measured_power_watts == 0
+    await heater.set_auto_mode()
+    await heater.set_automatic_power(True)
+    heater_sim.async_advance_minute(monday)
+    assert heater.measured_power_watts == 30 and heater.setting_temperature_celsius == 23.0
+
+    await heater.replace_scenes((HeaterScene(time(22), time(0), 26.0),))
+    heater_sim.async_advance_minute(datetime(2026, 1, 5, 23, 58))
+    assert heater.measured_power_watts == 30
+    heater_sim.async_advance_minute(datetime(2026, 1, 5, 23, 59))
+    assert heater.measured_power_watts == 0
+
+    telemetry = create_fake_device("FA:CE:C0:00:00:10")
+    telemetry_sim = fake_simulator(telemetry)
+    assert telemetry_sim is not None
+    telemetry_sim.async_start_simulation("manual", ())
+    assert telemetry.measured_power_watts == 30
+    before = telemetry.current_temperature_celsius
+    telemetry_sim.async_advance_minute(datetime(2026, 1, 5, 12))
+    assert telemetry.current_temperature_celsius > before
+    await telemetry.set_power(10)
+    assert telemetry.measured_power_watts == 10
+    await telemetry.set_temperature(23.0)
+    assert telemetry.measured_power_watts == 0
+    await telemetry.set_temperature(26.0)
+    assert telemetry.measured_power_watts == 10
+    await telemetry.replace_scenes(())
+    assert telemetry.measured_power_watts == 0
+    telemetry_sim.async_advance_minute(datetime(2026, 1, 5, 12, 1))
+    assert telemetry.measured_power_watts == 0
+
+
+async def test_heater_measurement_and_configured_power_are_independent(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Captured reports update sensors without replacing requested setpoints."""
+    ble = ScriptedResponder()
+    boot_reports = [
+        bytes.fromhex("5b 06 0e 00 01 0a 00 00 cb ff ff ff 22 05 00 22"),
+        bytes.fromhex("5b 01 10 00 01 0b 00 00 00 00 00 00 14 00 0b 33 50 22"),
+    ]
+    temperature_report = bytes.fromhex("5b 06 0e 01 7b 25 00 1e 0b ff 00 fa 00")
+    ble.expect(90, 4, [1], respond=boot_reports)
+    ble.expect(90, 43, respond=[temperature_report])
+    ble.expect(165, 43, respond=[temperature_report])
+    proxy.advertise(HEATER, "DYHET-test", ble)
+    entry = await _add_device(ha, HEATER)
+    target = _entity(ha, entry, "number", "heater_temperature")
+    power = _entity(ha, entry, "number", "heater_power")
+    measured_power = _entity(ha, entry, "sensor", "heater_measured_power_watts")
+    water = _entity(ha, entry, "sensor", "heater_current_temperature_celsius")
+    mode = _entity(ha, entry, "select", "heater_mode")
+    await _call(ha, "number", "set_value", entity_id=target, value=25.2)
+    assert ha.states.is_state(mode, "manual")
+    await _call(ha, "number", "set_value", entity_id=power, value=400)
+    assert _payloads(ble, 43) == ["00 19 0a 14", "00 19 14 14", "00 19 14 28"]
+    assert tuple(float(ha.states.get(entity).state) for entity in (target, power, water, measured_power)) == (
+        25.2,
+        400,
+        25,
+        30,
+    )
+
+
+async def test_standalone_fan_end_to_end_lifecycle(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Standalone DYFAN creates ChihirosFan entities, handles telemetry, persists schedules, and cleans up."""
+    from custom_components.chihiros import frontend
+    from custom_components.chihiros.standalone_fan import fan_schedule_store
+
+    ble = ScriptedResponder()
+    temp_frame = bytes([0x5B, 0x01, 0x0B, 0x00, 0x01, 0x25, 0x09, 0xF6, 0x0A, 0x28, 0x01, 0x18, 0x00])
+    ble.expect(0x5A, 7, respond=lambda _frame: [temp_frame])
+    proxy.advertise(STANDALONE_FAN, "DYFAN-test", ble)
+    entry = await _add_device(ha, STANDALONE_FAN)
+    fan_id = _entity(ha, entry, "fan", "fan")
+    temp_id = _entity(ha, entry, "sensor", "fan_temperature_celsius")
+    ambient_temp_id = _entity(ha, entry, "sensor", "fan_ambient_temperature_celsius")
+    humidity_id = _entity(ha, entry, "sensor", "fan_humidity_percent")
+    low_id = _entity(ha, entry, "number", "fan_low_temp")
+    high_id = _entity(ha, entry, "number", "fan_high_temp")
+    registry = er.async_get(ha)
+    assert registry.async_get_entity_id("sensor", DOMAIN, f"{entry.unique_id}_firmware_version") is None
+    assert registry.async_get_entity_id("sensor", DOMAIN, f"{entry.unique_id}_schedule_points") is None
+
+    await _call(ha, "fan", "turn_on", entity_id=fan_id, percentage=60)
+    assert ha.states.is_state(fan_id, "on")
+    assert ha.states.get(temp_id).state == "28.0"
+    assert ha.states.get(ambient_temp_id).state == "26.0"
+    assert ha.states.get(humidity_id).state == "25.5"
+
+    await _call(ha, "number", "set_value", entity_id=low_id, value=24)
+    assert ha.states.get(fan_id).attributes["preset_mode"] == "Auto"
+    assert ha.states.is_state(fan_id, "on")
+    assert ha.states.get(low_id).attributes["max"] == 99
+    assert ha.states.get(high_id).attributes["min"] == 1
+
+    await _call(ha, "fan", "turn_on", entity_id=fan_id, percentage=60, preset_mode="Auto")
+    assert ha.states.get(fan_id).attributes["preset_mode"] == "Auto"
+
+    await _call(
+        ha,
+        DOMAIN,
+        "set_fan_schedule",
+        entry_id=entry.entry_id,
+        periods=[{"start": "09:00", "end": "18:00", "speed": 70, "weekdays": 64}],
+    )
+    assert ha.states.get(fan_id).attributes["preset_mode"] == "Timed"
+    assert ha.states.get(fan_id).attributes["saved_fan_schedule"][0]["weekdays"] == 64
+
+    with pytest.raises(vol.Invalid):
+        await _call(
+            ha,
+            DOMAIN,
+            "set_fan_schedule",
+            entry_id=entry.entry_id,
+            periods=[{"start": "25:00", "end": "18:00", "speed": 50}],
+        )
+
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.get(fan_id).attributes["preset_mode"] == "Timed"
+    device_id = er.async_get(ha).async_get(fan_id).device_id
+    assert frontend.device_entities(ha, device_id)["kind"] == "fan"
+
+    assert await ha.config_entries.async_remove(entry.entry_id)
+    await ha.async_block_till_done()
+    assert await fan_schedule_store(ha, STANDALONE_FAN).async_load() is None
+
+
+async def test_fan_threshold_fills_unset_peer(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """An unset threshold defaults two degrees away when possible and survives reload."""
+    cases = (
+        (STANDALONE_FAN, "low", 24, (24, 26)),
+        ("AA:BB:CC:00:00:25", "high", 30, (28, 30)),
+        ("AA:BB:CC:00:00:26", "low", 99, (99, 100)),
+        ("AA:BB:CC:00:00:27", "high", 1, (0, 1)),
+    )
+    for address, threshold, value, pair in cases:
+        ble = ScriptedResponder()
+        proxy.advertise(address, "DYFAN-test", ble)
+        entry = await _add_device(ha, address)
+        low = _entity(ha, entry, "number", "fan_low_temp")
+        high = _entity(ha, entry, "number", "fan_high_temp")
+        assert [ha.states.get(entity).state for entity in (low, high)] == ["unknown", "unknown"]
+        await _call(ha, "number", "set_value", entity_id=low if threshold == "low" else high, value=value)
+        assert any(frame[5] == 33 and frame[6:8] == bytes(pair) for frame in ble.writes)
+        assert [float(ha.states.get(entity).state) for entity in (low, high)] == list(pair)
+        assert await ha.config_entries.async_reload(entry.entry_id)
+        await ha.async_block_till_done()
+        assert [float(ha.states.get(entity).state) for entity in (low, high)] == list(pair)
+
+
+async def test_fan_threshold_pair_survives_disabled_peer(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """A disabled number cannot lose or overwrite the last accepted threshold pair."""
+    ble = ScriptedResponder()
+    proxy.advertise(STANDALONE_FAN, "DYFAN-test", ble)
+    entry = await _add_device(ha, STANDALONE_FAN)
+    low = _entity(ha, entry, "number", "fan_low_temp")
+    high = _entity(ha, entry, "number", "fan_high_temp")
+    await _call(ha, "number", "set_value", entity_id=low, value=24)
+    registry = er.async_get(ha)
+    registry.async_update_entity(high, disabled_by=er.RegistryEntryDisabler.USER)
+    await ha.async_block_till_done()
+    await _call(ha, "number", "set_value", entity_id=low, value=30)
+    assert any(frame[5] == 33 and frame[6:8] == bytes((30, 31)) for frame in ble.writes)
+
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    registry.async_update_entity(high, disabled_by=None)
+    await ha.async_block_till_done()
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert [float(ha.states.get(entity).state) for entity in (low, high)] == [30, 31]
+    await _call(ha, "number", "set_value", entity_id=high, value=35)
+    assert ble.writes[-1][5:8] == bytes((33, 30, 35))
+
+
+async def _assert_fan_legacy_threshold_restore(
+    ha: HomeAssistant, proxy: PeripheralProxy, address: str, restored_high: int | None
+) -> None:
+    from custom_components.chihiros.standalone_fan import fan_schedule_store
+
+    ble = ScriptedResponder()
+    proxy.advertise(address, "DYFAN-test", ble)
+    entry = await _add_device(ha, address)
+    low = _entity(ha, entry, "number", "fan_low_temp")
+    high = _entity(ha, entry, "number", "fan_high_temp")
+    fan = _entity(ha, entry, "fan", "fan")
+    now = dt_util.utcnow()
+    restored = [
+        StoredState(
+            State(entity_id, str(value)),
+            NumberExtraStoredData(maximum, minimum, 1, "°C", value),
+            now,
+        ).as_dict()
+        for entity_id, value, minimum, maximum in ((low, 20, 0, 99), (high, restored_high, 1, 100))
+        if value is not None
+    ]
+    for record in restored:
+        del record["entity_registry_id"]
+    assert await ha.config_entries.async_unload(entry.entry_id)
+    er.async_get(ha).async_update_entity(high, disabled_by=er.RegistryEntryDisabler.USER)
+    await fan_schedule_store(ha, address).async_save({"mode": "Manual", "periods": []})
+    restore = async_get_restore_state(ha)
+    await restore.store.async_save(restored)
+    await restore.async_load()
+    assert await ha.config_entries.async_setup(entry.entry_id)
+    await ha.async_block_till_done()
+    ble.writes.clear()
+    await _call(ha, "fan", "set_preset_mode", entity_id=fan, preset_mode="Auto")
+    assert ble.writes[-1][5:8] == bytes((33, 20, restored_high or 28))
+
+
+async def test_fan_legacy_thresholds_restore_with_disabled_peer(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Migrate legacy thresholds before disabled number entities are constructed."""
+    for address, restored_high in ((STANDALONE_FAN, None), ("AA:BB:CC:00:00:25", 28), ("AA:BB:CC:00:00:26", 34)):
+        await _assert_fan_legacy_threshold_restore(ha, proxy, address, restored_high)

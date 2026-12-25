@@ -9,18 +9,19 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .coordinator import MODE_AUTO, MODE_MANUAL
 from .entity import ChihirosCoordinatorEntity, chihiros_unique_id
-from .fake import FakeLedDevice
+from .fake import simulated_led_levels
 from .models import LedChihirosData
 
 
 @callback
 def async_remove_obsolete_light_entities(hass: HomeAssistant, entry: ConfigEntry, address: str) -> None:
-    """Remove superseded lamp controls without touching the original Auto Mode entity."""
+    """Remove superseded lamp controls and draft editors without touching Auto Mode."""
     registry = er.async_get(hass)
     obsolete = (
         ("switch", "led_schedule"),
@@ -29,6 +30,19 @@ def async_remove_obsolete_light_entities(hass: HomeAssistant, entry: ConfigEntry
         ("switch", "light_feeding"),
         ("number", "light_feeding_minutes"),
         ("switch", "light_sun_cycle"),
+        ("time", "light_on_time"),
+        ("time", "light_off_time"),
+        ("number", "light_brightness"),
+        ("number", "light_ramp_minutes"),
+        ("button", "light_schedule_apply"),
+        ("select", "light_curve_channel"),
+        ("select", "light_curve_point"),
+        ("number", "light_curve_minutes"),
+        ("number", "light_curve_level"),
+        ("button", "light_curve_add"),
+        ("button", "light_curve_remove"),
+        ("button", "light_curve_restore"),
+        ("button", "light_curve_apply"),
     )
     for platform, suffix in obsolete:
         entity_id = registry.async_get_entity_id(platform, DOMAIN, chihiros_unique_id(address, suffix))
@@ -50,6 +64,13 @@ class ChihirosAutoManualSwitch(ChihirosCoordinatorEntity, SwitchEntity):
         self._device = data.device
         self._data = data
 
+    async def async_added_to_hass(self) -> None:
+        """Track schedule/curve state updates published on this switch."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(self.hass, self._data.light_schedule._signal, self.async_write_ha_state)
+        )
+
     @property
     def is_on(self) -> bool | None:
         """Report the last successfully commanded mode, if known."""
@@ -58,10 +79,18 @@ class ChihirosAutoManualSwitch(ChihirosCoordinatorEntity, SwitchEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Distinguish simulator output from hardware measurements."""
-        if isinstance(self._device, FakeLedDevice):
-            return {"simulated_levels": self._device.simulated_levels}
-        return {}
+        """Expose last HA-written schedule/curve state and optional demo levels."""
+        store = self._data.light_schedule
+        saved_curve = store.saved_curve
+        attrs: dict[str, Any] = {
+            "saved_kind": store.saved_kind,
+            "saved_periods": [] if store.saved_kind == "cleared" else store.managed_periods,
+            "saved_curve": saved_curve,
+            "saved_point_count": sum(map(len, saved_curve.values())) if saved_curve is not None else None,
+        }
+        if (levels := simulated_led_levels(self._device)) is not None:
+            attrs["simulated_levels"] = levels
+        return attrs
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Run the stored schedule without programming scenes."""

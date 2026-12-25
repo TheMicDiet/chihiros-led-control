@@ -14,11 +14,11 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 
 from .const import DOMAIN
-from .models import ChihirosData
-from .vendor.chihiros_led_control.weekday_encoding import (
+from .lib.chihiros_led_control.weekday_encoding import (
     WeekdaySelect,
     encode_selected_weekdays,
 )
+from .models import ChihirosData
 
 ATTR_ADDRESS = "address"
 ATTR_ENTRY_ID = "entry_id"
@@ -28,8 +28,20 @@ ATTR_FREQUENCY = "frequency"
 
 WEEKDAY_VALUES = [weekday.value for weekday in WeekdaySelect]
 
+
+def _single_device_id(value: Any) -> str:
+    """Accept a single device ID string or a 1-element list from HA's target selector."""
+    if isinstance(value, list):
+        if len(value) != 1:
+            raise vol.Invalid("Select a single Chihiros device")
+        value = value[0]
+    if not isinstance(value, str) or not value:
+        raise vol.Invalid("Expected a non-empty device_id")
+    return value
+
+
 DEVICE_SELECTOR_SCHEMA = {
-    vol.Exclusive(ATTR_DEVICE_ID, "device"): vol.All(str, vol.Length(min=1)),
+    vol.Exclusive(ATTR_DEVICE_ID, "device"): _single_device_id,
     vol.Exclusive(ATTR_ENTRY_ID, "device"): vol.All(str, vol.Length(min=1)),
     vol.Exclusive(ATTR_ADDRESS, "device"): vol.All(str, vol.Length(min=1)),
 }
@@ -64,15 +76,6 @@ def config_entry_for_address(hass: HomeAssistant, address: str) -> ConfigEntry |
     return None
 
 
-def _resolve_by_address(entries: dict[str, ChihirosData], address: str) -> ChihirosData:
-    """Find one configured device by Bluetooth address (case-insensitive)."""
-    normalized_address = address.upper()
-    for chihiros_data in entries.values():
-        if chihiros_data.device.address.upper() == normalized_address:
-            return chihiros_data
-    raise HomeAssistantError(f"Chihiros device address not found: {address}")
-
-
 def _device_config_entry_ids(device: dr.DeviceEntry) -> tuple[str, ...]:
     """Return a device's config entry IDs across HA 2025.11–2026.12+ without deprecation warnings."""
     if hasattr(device, "config_entry_id"):
@@ -80,32 +83,15 @@ def _device_config_entry_ids(device: dr.DeviceEntry) -> tuple[str, ...]:
     return tuple(device.config_entries)  # type: ignore[attr-defined]
 
 
-def _resolve_by_device_id(hass: HomeAssistant, device_id: str) -> ChihirosData:
+def _resolve_by_device_id(hass: HomeAssistant, entries: dict[str, ChihirosData], device_id: str) -> ChihirosData:
     """Find one configured Chihiros device by Home Assistant device ID."""
     device = dr.async_get(hass).async_get(device_id)
     if device is None:
         raise HomeAssistantError(f"Chihiros device not found: {device_id}")
-    entries: dict[str, ChihirosData] = hass.data.get(DOMAIN, {})
     for entry_id in _device_config_entry_ids(device):
         if entry_id in entries:
             return entries[entry_id]
     raise HomeAssistantError(f"Chihiros config entry not found for device {device.name}")
-
-
-def _resolve_by_entry_id(entries: dict[str, ChihirosData], entry_id: str) -> ChihirosData:
-    """Find one configured device by config entry ID."""
-    if entry_id in entries:
-        return entries[entry_id]
-    raise HomeAssistantError(f"Chihiros config entry not found: {entry_id}")
-
-
-def _resolve_sole_device(entries: dict[str, ChihirosData]) -> ChihirosData:
-    """Return the only configured device, or raise when the target is ambiguous."""
-    if len(entries) == 1:
-        return next(iter(entries.values()))
-    if not entries:
-        raise HomeAssistantError("No Chihiros devices are configured")
-    raise HomeAssistantError("Multiple Chihiros devices are configured; provide a device, entry_id, or address")
 
 
 def resolve_service_device(hass: HomeAssistant, data: dict[str, Any]) -> ChihirosData:
@@ -113,12 +99,22 @@ def resolve_service_device(hass: HomeAssistant, data: dict[str, Any]) -> Chihiro
     entries: dict[str, ChihirosData] = hass.data.get(DOMAIN, {})
 
     if device_id := data.get(ATTR_DEVICE_ID):
-        return _resolve_by_device_id(hass, device_id)
+        return _resolve_by_device_id(hass, entries, device_id)
     if entry_id := data.get(ATTR_ENTRY_ID):
-        return _resolve_by_entry_id(entries, entry_id)
+        if entry_id in entries:
+            return entries[entry_id]
+        raise HomeAssistantError(f"Chihiros config entry not found: {entry_id}")
     if address := data.get(ATTR_ADDRESS):
-        return _resolve_by_address(entries, address)
-    return _resolve_sole_device(entries)
+        normalized = address.upper()
+        for chihiros_data in entries.values():
+            if chihiros_data.device.address.upper() == normalized:
+                return chihiros_data
+        raise HomeAssistantError(f"Chihiros device address not found: {address}")
+    if len(entries) == 1:
+        return next(iter(entries.values()))
+    if not entries:
+        raise HomeAssistantError("No Chihiros devices are configured")
+    raise HomeAssistantError("Multiple Chihiros devices are configured; provide a device, entry_id, or address")
 
 
 def _parse_start_time_parts(value: str) -> tuple[int, int, int]:

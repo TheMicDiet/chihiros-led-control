@@ -1,44 +1,43 @@
 # Lights in Home Assistant
 
-[Install the integration](../README.md#home-assistant) · [Dashboard card](dashboard-card.md#lamp) · [CLI examples](cli.md)
+[Install the integration](../README.md#home-assistant) · [Dashboard card](dashboard-card.md#lamp) · [CLI examples](cli.md) · [Migrating to v2.0](migrating-to-v2.md)
 
 ## Light schedules
 
-**Schedule** runs the program already stored on the lamp; switching it off
-selects manual mode. Use the [lamp card](dashboard-card.md#lamp) to set
-per-channel brightness, times and sunrise/sunset ramps. Models that support
-weekday selection can use different periods on different days. Each day
-can belong to at most one period. Both fades must fit inside the period.
+**Schedule** (`switch.*_auto_mode`) runs the program already stored on the lamp;
+switching it off selects manual mode. Use the [lamp card](dashboard-card.md#lamp)
+or `chihiros.set_schedule` to set per-channel brightness, times and
+sunrise/sunset ramps. Models that support weekday selection can use different
+periods on different days. Each day can belong to at most one period. Both
+fades must fit inside the period.
 
-The native time, ramp and brightness entities edit the first period of the
-same draft. A single brightness value targets white, or the first channel
-if there is no white channel. Changing it preserves the other channels.
-**Replace light schedule** sends the entire draft, not just the first period,
-and turns on **Schedule**. The **Reported schedule** sensor shows only what the lamp reports.
-**Last sent by HA** shows when Home Assistant last completed a schedule write
-and lists the action and requested settings in its attributes. It stays
-readable offline and after restart. It does not show drafts, live mode,
-changes from My Chihiros, or whether the lamp still has the program.
+The **Schedule** switch exposes the last program Home Assistant successfully
+sent via its `saved_kind`, `saved_periods`, `saved_curve`, and
+`saved_point_count` attributes. The **Reported schedule** sensor shows only
+what the lamp reports. **Last sent by HA** shows when Home Assistant last
+completed a schedule write and lists the action and requested settings in its
+attributes. It stays readable offline and after restart. It does not show
+drafts, live mode, changes from My Chihiros, or whether the lamp still has the
+program.
 
 ## Custom curves
 
 On the lamp card, open **Edit schedule → Custom curve**. Pick a time on the graph and
-adjust the channel sliders. The lines connect draft points; they are not lamp
-readback. You can also enter the time as `HH:MM` (`25:00` is 01:00 the next day).
+adjust the channel sliders. The lines connect draft points inside the card; they
+are not lamp readback. You can also enter the time as `HH:MM` (`25:00` is 01:00
+the next day).
 
-On the native Home Assistant device page, select a **Curve draft channel** and
-**Curve draft point**, or press **Add curve draft point**. Edit its minutes from
-midnight and brightness (0–100%), or press **Remove curve draft point**. Minutes
-range from 0 to 2880. SeaLed controllers use exact minutes; BleLed and NewBleLed
-controllers round to the nearest half hour.
+Draft points stay in the browser session while you edit and are discarded if you
+reload the page. You can edit while the lamp is offline without changing the
+lamp's program or sending BLE commands. Minutes range from 0 to 2880. SeaLed
+controllers use exact minutes; BleLed and NewBleLed controllers round to the
+nearest half hour.
 
-The card and native entities share one draft per lamp. You can edit it while
-the lamp is offline, without changing its scene draft or sending BLE commands.
-**Replace and enable light curve** sends the entire curve, requires at least
-one point, replaces the lamp's current program, and turns on **Schedule**.
-**Use last sent curve** restores the draft from Home Assistant's last confirmed
-curve when that curve is still the program on record. It does not read the
-lamp or import curves written by My Chihiros.
+**Save and enable curve** (or `chihiros.set_auto_curve`) sends the entire curve,
+requires at least one point, replaces the lamp's current program, and turns on
+**Schedule**. **Use last sent curve** restores the draft from Home Assistant's
+last confirmed curve when that curve is still the program on record. It does not
+read the lamp or import curves written by My Chihiros.
 
 ## Temporary light
 
@@ -53,7 +52,7 @@ or you can retry by switching it off.
 ## Acclimatization
 
 **Acclimatization** gradually increases brightness over 1–12 weeks. First
-save a complete scene program with **Replace light schedule** or
+save a complete scene program from the dashboard card or
 `chihiros.set_schedule`, then set the starting percentage and duration and
 turn on **Acclimatization** while **Schedule** is on. At 50%, a scene with red at 80%
 and blue at 40% starts at 40% and 20%. Times, weekdays and ramps stay intact.
@@ -66,40 +65,33 @@ A new manual light command, mode selection or full schedule replacement
 ends both controls without restoring over your new command. Switching to
 Manual during acclimatization leaves the reduced program on the lamp. To
 keep the original program, stop acclimatization first. Stop Temporary
-light before adding, removing or resetting scenes. During acclimatization,
+light before replacing or clearing scenes. During acclimatization,
 edit schedules in HA only: HA cannot detect edits in My Chihiros and the
 next step can overwrite them.
 
 ## Schedule actions
 
-The integration provides services for changing the light schedule from
+The integration provides two services for changing the light schedule from
 **Developer Tools → Actions** or from automations:
 
-- `chihiros.add_schedule`: add one schedule period.
-- `chihiros.remove_schedule`: remove one schedule period.
-- `chihiros.reset_schedule`: remove all schedule periods.
-- `chihiros.update_light_draft`: stage one to seven periods locally without
-  programming the lamp. Use the same `periods` format as `set_schedule`.
-  Omitting `weekdays` selects every day. An empty list selects none and
-  must be corrected before saving.
-- `chihiros.set_schedule`: replace the complete schedule.
-- `chihiros.update_light_curve_draft`: stage a custom-curve draft locally
-  without programming the lamp.
+- `chihiros.set_schedule`: replace the complete schedule. Pass `periods: []` to
+  clear all schedule periods (`saved_kind` becomes `"cleared"`).
 - `chihiros.set_auto_curve`: replace the device's stored auto curve with the
   vendor app's per-point `0x5A/0x06` format (channel id → list of
   `[minutes, level]` percentage pairs). Clears the stored curve and selects
   custom-curve scheduling before writing points.
 
-If only one Chihiros device is configured, `entry_id` and `address` can be
-omitted. If multiple devices are configured, include either the config entry ID
-or Bluetooth address.
+Both services accept a native Home Assistant `target: { device_id: ... }`.
+`entry_id` and `address` inside `data` also remain accepted and can be omitted
+if only one Chihiros device is configured.
 
 Replace the complete schedule:
 
 ```yaml
 service: chihiros.set_schedule
+target:
+  device_id: YOUR_LIGHT_DEVICE_ID
 data:
-  address: "AA:BB:CC:DD:EE:FF"
   periods:
     - start: "08:00"
       end: "12:00"
@@ -116,49 +108,23 @@ data:
         - thursday
 ```
 
-Add one period for the primary channel:
+Clear all schedule periods:
 
 ```yaml
-service: chihiros.add_schedule
+service: chihiros.set_schedule
+target:
+  device_id: YOUR_LIGHT_DEVICE_ID
 data:
-  start: "08:00"
-  end: "18:30"
-  brightness: 70
-  ramp_up_minutes: 30
-  weekdays:
-    - monday
-    - tuesday
-```
-
-Remove a matching period:
-
-```yaml
-service: chihiros.remove_schedule
-data:
-  start: "08:00"
-  end: "18:30"
-  ramp_up_minutes: 30
-  weekdays:
-    - monday
-    - tuesday
-```
-
-Reset all schedule periods:
-
-```yaml
-service: chihiros.reset_schedule
-data:
-  address: "AA:BB:CC:DD:EE:FF"
+  periods: []
 ```
 
 Schedule writes are validated before sending commands to the device. Unsupported
-channels, invalid brightness values, invalid weekdays, empty replacement
-schedules, and multiple replacement periods for the same weekday are rejected.
-Known devices replace the previous period for a weekday when another one is
-written, so `set_schedule` accepts at most one period per weekday. Full schedule
-and curve replacements select their respective schedule controller and turn the
-**Schedule** switch on after a successful write. After incremental edits, turn
-the switch on to run the stored schedule.
+channels, invalid brightness values, invalid weekdays, and multiple replacement
+periods for the same weekday are rejected. Known devices replace the previous
+period for a weekday when another one is written, so `set_schedule` accepts at
+most one period per weekday. Full schedule and curve replacements select their
+respective schedule controller and turn the **Schedule** switch on after a
+successful write.
 
 ## What the controls report
 

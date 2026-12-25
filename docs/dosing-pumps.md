@@ -1,6 +1,6 @@
 # Dosing pumps in Home Assistant
 
-[Install the integration](../README.md#home-assistant) · [Dashboard card](dashboard-card.md#dosing-pump) · [CLI examples](cli.md)
+[Install the integration](../README.md#home-assistant) · [Dashboard card](dashboard-card.md#dosing-pump) · [CLI examples](cli.md) · [Migrating to v2.0](migrating-to-v2.md)
 
 > [!WARNING]
 > If you previously programmed a DYDOSE-8 with Home Assistant or the CLI,
@@ -17,8 +17,9 @@ dialog. Use `chihiros.dose_ml` to trigger a manual dose from an automation:
 
 ```yaml
 service: chihiros.dose_ml
+target:
+  device_id: YOUR_PUMP_DEVICE_ID
 data:
-  address: "AA:BB:CC:DD:EE:FF"
   pump: 1
   ml: 2.5
 ```
@@ -48,27 +49,25 @@ calibratable (matching the app).
 
 ## Liquid names and pump schedules
 
-Each channel has a **Pump N** text entity for its liquid name. A channel's
-**Schedule** switch and its configuration entities provide four schedule
-types:
+Each channel has a **Pump N** text entity for its liquid name and a **Schedule**
+switch that enables or pauses the channel's accepted program. Edit schedules in
+the [Chihiros dashboard card](dashboard-card.md#set-up-a-dosing-schedule) or
+call `chihiros.set_dosing_schedule`.
+
+Four schedule types are supported:
 
 | Type | Settings |
 | --- | --- |
-| Single | **dose time**, **daily dose** |
-| 24 hours | **daily dose** divided into 24 hourly doses, **24-hour minute** |
-| Timer | **time 1–4** and **time 1–4 dose**; zero volume leaves a slot unused |
-| Custom | **window 1–2 start / end / doses**; zero doses leaves a window unused, and the pump divides **daily dose** among the doses |
+| Single | one dose time and daily volume |
+| 24 hours | daily volume divided into 24 hourly doses at a chosen minute |
+| Timer | up to 4 fixed time/volume slots in the card (more via `chihiros.set_dosing_schedule`) |
+| Custom | up to 2 windows (start / end / doses) splitting the daily volume equally |
 
-**Days** supports any combination of weekdays. Timer and Custom settings
-are enabled by default for new entities and retain their values when you change
-types. The device page lists settings with letter prefixes: `a) schedule type`,
-`b) days`, `c) daily dose`, `d)` for times and windows, and `e) container size`.
-Use `chihiros.set_dosing_schedule` for programs larger than the editor supports.
-
-Edit the draft, then press **Save schedule** to send it to the pump and any
-linked stirrers. Saving does not enable a paused channel. The **Schedule**
-switch resumes the saved program; switching it off deactivates dosing
-regardless of the draft. Save the first draft before enabling the channel.
+Any combination of weekdays can be selected. The **Schedule** switch exposes
+`saved_schedule`, using a Monday-first 7-bit `frequency` bitmask (Monday =
+`0x40`, Sunday = `0x01`, every day = `0x7F`). Saving a schedule sends it to the
+pump and any linked stirrers without enabling a paused channel. Turning the
+switch on resumes the saved program; switching it off deactivates dosing.
 Validation requires at least 0.2 mL per dose, at most 24 doses a day, and
 windows of at least 30 minutes.
 
@@ -125,11 +124,11 @@ Assistant subtracts its estimated doses since the last refill instead.
 To set the current level from an automation:
 
 ```yaml
-action: chihiros.set_container_remaining
+action: number.set_value
+target:
+  entity_id: number.chihiros_dosing_pump_1_container_remaining
 data:
-  device_id: <pump device>
-  pump: 1
-  ml: 320
+  value: 320
 ```
 
 ## Reprogramming a dosing pump

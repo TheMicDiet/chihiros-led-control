@@ -9,7 +9,6 @@ volumes ride as 0.1 mL buckets ``(hi << 8 | lo)``.
 from __future__ import annotations
 
 import pytest
-
 from chihiros_led_control.protocol import dosing as commands
 from chihiros_led_control.protocol import stirrer as stirrer_protocol
 from chihiros_led_control.protocol.dosing import DosingMode, DosingWorkPoint, parse_notification

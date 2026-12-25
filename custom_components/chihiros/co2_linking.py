@@ -27,9 +27,9 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import CONF_CO2_DELAY_MINUTES, CONF_CO2_MASTER_ADDRESS, DOMAIN
+from .lib.chihiros_led_control.exceptions import CharacteristicMissingError
+from .lib.chihiros_led_control.weekday_encoding import WeekdaySelect, encode_selected_weekdays
 from .models import Co2ChihirosData, LedChihirosData
-from .vendor.chihiros_led_control.exceptions import CharacteristicMissingError
-from .vendor.chihiros_led_control.weekday_encoding import WeekdaySelect, encode_selected_weekdays
 
 _LOGGER = logging.getLogger(__name__)
 _LINK_ERRORS = (*BLEAK_RETRY_EXCEPTIONS, CharacteristicMissingError, ValueError, HomeAssistantError)

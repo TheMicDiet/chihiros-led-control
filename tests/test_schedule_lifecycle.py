@@ -9,7 +9,6 @@ from datetime import datetime, time
 
 import pytest
 from bleak_retry_connector import BleakError
-
 from chihiros_led_control.devices.led import ChihirosDevice, LedSchedule
 from chihiros_led_control.models import WHITE_CHANNELS, DeviceModel, LedControllerMode, LedSpec, supports_weekdays
 from chihiros_led_control.protocol import led as commands

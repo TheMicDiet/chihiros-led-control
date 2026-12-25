@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 from bleak_retry_connector import BleakError
-
 from chihiros_led_control.devices import ChihirosDevice, ChihirosDosingPump, ChihirosMagStirrer
 from chihiros_led_control.factory import create_device, detect_model
 from chihiros_led_control.protocol import dosing as dosing_commands

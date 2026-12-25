@@ -8,7 +8,7 @@ Control Chihiros aquarium equipment over Bluetooth Low Energy with [Home Assista
 - [Dosing pumps](docs/dosing-pumps.md) — calibrate, schedule doses and track liquid levels
 - [Magnetic stirrers](docs/stirrers.md) — set speeds, run timers and link a pump
 - [Heaters](docs/heaters.md) — set temperatures, monitor power and check alarms
-- [CO₂ controllers](docs/co2.md) — schedule daily on/off periods (plus temporary overrides on `DYAPRCO2`)
+- [CO₂ controllers](docs/co2.md) — schedule daily on/off periods (plus temporary overrides on `DYAPRCO2` and master-light linking on `DYNCO2` / `DYNSCO2`)
 - [Cooling fans](docs/supported-devices.md#other-devices) — manual speed, auto temperature thresholds, timed schedules, eco mode and probe calibration (`DYFAN` / `DYNFAN`)
 
 [Check your model’s compatibility](docs/supported-devices.md)
@@ -34,6 +34,8 @@ On **Home Assistant 2026.11 or later**, use the button above or go to **Settings
 
 After installation, restart if prompted and select your device. If setup doesn’t open automatically, go to **Settings → Devices & services → Add integration → Chihiros**.
 
+Upgrading from v1.x? Read the [v2.0 migration guide](docs/migrating-to-v2.md).
+
 ### Dashboard preview
 
 The optional [Chihiros dashboard card](docs/dashboard-card.md) comes with the integration. Here’s how it looks in Home Assistant with simulated devices.
@@ -52,7 +54,7 @@ uv --cache-dir .uv-cache run --extra cli chihirosctl list-devices
 
 ---
 
-[Contributing](CONTRIBUTING.md) · [Bluetooth protocol](docs/protocol.md) · [MIT license](LICENSE)
+[Contributing](CONTRIBUTING.md) · [Migrating to v2.0](docs/migrating-to-v2.md) · [Bluetooth protocol](docs/protocol.md) · [MIT license](LICENSE)
 
 This community project is not affiliated with Chihiros Aquatic Studio.
 [Use at your own risk](docs/supported-devices.md#disclaimer).

@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 
 import pytest
-
 from chihiros_led_control.registry import SUPPORTED_MODELS
 
 pytestmark = pytest.mark.unit

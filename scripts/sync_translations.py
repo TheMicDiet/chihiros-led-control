@@ -24,40 +24,9 @@ def _load_data(name: str, path: Path) -> ModuleType:
     return module
 
 
-# Full names for single days, abbreviations for combinations (Monday first).
-_WEEKDAY_LABELS = {
-    "monday": (("Monday", "Hétfő", "Montag"), ("Mon", "H", "Mo")),
-    "tuesday": (("Tuesday", "Kedd", "Dienstag"), ("Tue", "K", "Di")),
-    "wednesday": (("Wednesday", "Szerda", "Mittwoch"), ("Wed", "Sze", "Mi")),
-    "thursday": (("Thursday", "Csütörtök", "Donnerstag"), ("Thu", "Cs", "Do")),
-    "friday": (("Friday", "Péntek", "Freitag"), ("Fri", "P", "Fr")),
-    "saturday": (("Saturday", "Szombat", "Samstag"), ("Sat", "Szo", "Sa")),
-    "sunday": (("Sunday", "Vasárnap", "Sonntag"), ("Sun", "V", "So")),
-}
-
-
-def _day_labels() -> dict[str, tuple[str, str, str]]:
-    options = _load_data("pump_weekdays", COMPONENT / "pump_weekdays.py").PUMP_DAY_OPTIONS
-    special = {
-        "everyday": ("Every day", "Minden nap", "Täglich"),
-        "weekdays": ("Weekdays", "Hétköznap", "Montag bis Freitag"),
-        "weekend": ("Weekend", "Hétvége", "Wochenende"),
-        **{day: values[0] for day, values in _WEEKDAY_LABELS.items()},
-    }
-    labels = {}
-    for key, option in options.items():
-        if key in special:
-            labels[key] = special[key]
-        else:
-            by_language = zip(*(_WEEKDAY_LABELS[day][1] for day in option.days), strict=True)
-            labels[key] = tuple(", ".join(parts) for parts in by_language)
-    return labels
-
-
 def expected_files() -> dict[Path, str]:
     """Return each translation file's expected content."""
     names = _load_data("names", REPO_ROOT / "scripts" / "translation_names.py")
-    day_labels = _day_labels()
     files: dict[Path, str] = {}
     targets = {
         COMPONENT / "strings.json": ("en", 2),
@@ -65,7 +34,7 @@ def expected_files() -> dict[Path, str]:
     }
     for path, (language, indent) in targets.items():
         data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        data["entity"] = names.translation_entities(language, day_labels)
+        data["entity"] = names.translation_entities(language)
         files[path] = json.dumps(data, ensure_ascii=False, indent=indent) + "\n"
     return files
 

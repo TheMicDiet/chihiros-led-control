@@ -10,7 +10,6 @@ from homeassistant.core import HomeAssistant  # noqa: E402
 from homeassistant.helpers.storage import Store  # noqa: E402
 from homeassistant.util import dt as dt_util  # noqa: E402
 
-from custom_components.chihiros.container import PumpScheduleConfig, PumpScheduleDraft  # noqa: E402
 from custom_components.chihiros.dose_history import DoseHistory  # noqa: E402
 from custom_components.chihiros.dosing import (  # noqa: E402
     CALIBRATION_STORAGE_KEY,
@@ -72,8 +71,8 @@ async def test_persisted_dosing_migration_calibration_and_container_accounting(t
     await totals.async_close()
 
 
-def test_dose_history_encoding_changes_and_corrupt_draft_fallbacks():
-    """Encoding changes split runnable periods, stale starts prune, and corrupt drafts fall back."""
+def test_dose_history_encoding_changes_and_stale_start_pruning():
+    """Encoding changes split runnable periods and stale starts prune."""
     now = dt_util.utcnow().timestamp()
     history = DoseHistory(legacy_pump=True)
     record = {"active": True, "mode": "single", "frequency": 1, "frequency_sunday_first": True}
@@ -89,6 +88,3 @@ def test_dose_history_encoding_changes_and_corrupt_draft_fallbacks():
     assert len(periods) == 2
     assert periods[0].record.get("monday_first_settings_written") is None
     assert periods[1].record["monday_first_settings_written"] is True
-
-    assert PumpScheduleDraft.from_dict({"dose_time": "not a time"}).dose_time == "09:00"
-    assert PumpScheduleConfig.from_dict({"minute": True}).minute == 0

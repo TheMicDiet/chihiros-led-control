@@ -7,9 +7,6 @@ import re
 import pytest
 from bleak.backends.device import BLEDevice
 from bleak_retry_connector import BleakError
-from dosing_frames import dydose_daily_frame
-from typer.testing import CliRunner
-
 from chihiros_led_control.cli import BluetoothAccess, CliDevice, app
 from chihiros_led_control.devices import (
     ChihirosCo2Controller,
@@ -23,6 +20,8 @@ from chihiros_led_control.exceptions import DeviceNotFound
 from chihiros_led_control.models import DeviceKind
 from chihiros_led_control.registry import detect_model
 from chihiros_led_control.testing import ScriptedTransport
+from dosing_frames import dydose_daily_frame
+from typer.testing import CliRunner
 
 pytestmark = pytest.mark.component
 RUNNER = CliRunner()

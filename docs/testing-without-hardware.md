@@ -38,22 +38,24 @@ uv --cache-dir .uv-cache run --group ha-test pytest -m homeassistant
 uv --cache-dir .uv-cache run --group dev pytest
 ```
 
-CI measures branch coverage against production code, not the vendor copy or
-hardware simulators. Physical BLE/app verification remains manual; the automated
+CI measures branch coverage against production code, not the hardware
+simulators. Physical BLE/app verification remains manual; the automated
 suite cannot prove radio or firmware behavior.
 
 ## Home Assistant Bluetooth proxy tests
 
 `tests/ha_peripheral.py` registers an in-memory Bluetooth proxy through the
 normal HA Bluetooth API. It advertises devices and supplies a Bleak backend:
-config flows, services, registries, the vendored driver, and the BLE transport
-all run unchanged. `tests/test_ha_boundary.py` checks public HA state and writes
-observed at the peripheral. Use this path for regressions that need HA.
+config flows, services, registries, the library driver, and the BLE transport
+all run unchanged. The per-family `tests/test_ha_*.py` integration suites (built on
+`tests/ha_harness.py`) check public HA state and writes observed at the
+peripheral. Use this path for regressions that need HA.
 
 ## Home Assistant demo devices
 
-`custom_components/chihiros/fake/` provides in-memory devices that implement
-family-specific fake device surfaces. They appear in the integration's device
+`custom_components/chihiros/fake/` provides in-memory demo devices by running
+the real library drivers over `FakeTransport` with lightweight responders and
+LED/heater clock simulators. They appear in the integration's device
 picker when `CHIHIROS_FAKE_DEVICES=1` (the default in the Docker compose
 setup; see [home-assistant-docker.md](home-assistant-docker.md)).
 
@@ -91,7 +93,7 @@ family, extend `FAKE_DEVICES` with its advertised codes and channels.
 
 ## Scripted BLE transport
 
-`src/chihiros_led_control/testing.py` provides `ScriptedTransport`, which
+`custom_components/chihiros/lib/chihiros_led_control/testing.py` provides `ScriptedTransport`, which
 supplies a scripted BLE client to the production `BleTransport`. Real family
 drivers and the production transport run connection setup, retries, locking,
 idle disconnect, command pacing, and notification parsing against scripted
@@ -135,9 +137,6 @@ Successful transactions reuse the configured connection. Call
 `await device.disconnect()` in a test when the lifecycle boundary itself is
 under test; retries and failed setup paths disconnect before reconnecting.
 
-The harness is excluded from the vendored HA package
-(`scripts/sync_vendor.py`), so it stays a library/test-only tool.
-
 ## Pump replay and partial-write checks
 
 Run `uv --cache-dir .uv-cache run --no-sync python scripts/verify_manual_dose.py`
@@ -168,14 +167,14 @@ ESP32 advertising the Chihiros UART service as a test peripheral.
 
 ## Issue #133 regression scenarios
 
-`test_led_levels.py`, `test_ha_boundary.py`, and
+`test_led_levels.py`, `test_ha_light.py`, and
 `test_schedule_lifecycle.py` exercise model-unit conversion, scene/custom-curve
 selection, safe validation failures, and authoritative Lite reconnect replay.
 The heater and scripted-transport suites cover backlight scheduling, VIVID
 switch polarities, FFE1 subscription, and unescaped framing.
 
 A smoke session through the real Home Assistant service registry, coordinator,
-vendored LED driver, and production transport with scripted BLE emitted:
+library LED driver, and production transport with scripted BLE emitted:
 
 ```text
 a5 01 13 00 02 19 08 00 17 3b 00 7f 73 41 00 ff ff ff ff ff 9f

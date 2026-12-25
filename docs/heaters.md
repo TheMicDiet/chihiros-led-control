@@ -1,6 +1,6 @@
 # Heaters in Home Assistant
 
-[Install the integration](../README.md#home-assistant) · [Dashboard card](dashboard-card.md#heater) · [CLI examples](cli.md)
+[Install the integration](../README.md#home-assistant) · [Dashboard card](dashboard-card.md#heater) · [CLI examples](cli.md) · [Migrating to v2.0](migrating-to-v2.md)
 
 ## Controls and sensors
 
@@ -18,11 +18,10 @@ DYHET and DYH1T heaters expose these entities:
   because Home Assistant writes a new power setting.
 - **Mode** (select) — Manual regulates to one fixed temperature. Auto runs
   the program stored on the heater. Switching modes does not save draft
-  edits or erase the existing program.
-- **Save heater schedule** (button) — replaces the stored program with up to
-  five non-overlapping scenes and selects Auto. Each scene has a start, end
-  and target temperature. Equal start and end times mark a scene unused;
-  saving with all rows unused clears the stored scenes.
+  edits or erase the existing program. To edit or clear the stored program
+  (up to five non-overlapping scenes), use the [heater card](dashboard-card.md#heater)
+  or `chihiros.set_heater_schedule` (`periods: []` clears all scenes and selects
+  Auto).
 - **Automatic power increase** (switch) — allows the firmware to increase
   configured power automatically. It works in either mode; it is not a
   heating-element on/off switch.
@@ -53,12 +52,11 @@ heater. Until there's a saved successful command, or if a later failed write may
 have changed the mode, it shows `unknown`.
 
 The heater also does not report its schedule. Home Assistant keeps the last
-program it successfully sent separately from your draft. On **Save heater
-schedule**, `saved_heater_schedule` lists those periods (`start`, `end` and
+program it successfully sent. On **Mode** (`select.*_heater_mode`),
+`saved_heater_schedule` lists those periods (`start`, `end` and
 `temperature_c`). An empty list means the schedule was cleared. A missing
 record or a potentially interrupted replacement means the program is unknown,
-not empty. `schedule_dirty` indicates unsaved changes to the periods.
-Changing the schedule in another app won't update this record.
+not empty. Changing the schedule in another app won't update this record.
 
 **Automatic power increase**, **Backlight**, and **Temperature unit** are
 write-only settings. Home Assistant restores their last known values as
@@ -96,6 +94,18 @@ target:
   entity_id: select.chihiros_heater_mode
 data:
   option: auto
+```
+
+```yaml
+# replace the heater schedule and select Auto (pass periods: [] to clear)
+service: chihiros.set_heater_schedule
+target:
+  device_id: YOUR_HEATER_DEVICE_ID
+data:
+  periods:
+    - start: "08:00"
+      end: "20:00"
+      temperature_c: 26.0
 ```
 
 ## Alarms
