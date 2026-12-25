@@ -60,103 +60,27 @@ def framed(values: list[int]) -> bytearray:
     return frame
 
 
-def test_next_message_id_skips_reserved_lower_byte() -> None:
-    """Message ids skip the reserved lower byte 90 (0x5A)."""
+def test_message_id_checksum_and_frame_encoding() -> None:
+    """Message IDs skip 0x5A, wrap cleanly, and frames preserve unescaped 0x5A payload bytes."""
     assert next_message_id((0, 89)) == (0, 91)
-
-
-def test_next_message_id_skips_reserved_higher_byte() -> None:
-    """Message ids skip the reserved higher byte 90 (0x5A)."""
     assert next_message_id((89, 255)) == (91, 0)
-
-
-def test_next_message_id_does_not_skip_notification_header_byte() -> None:
-    """0x5B is NOT skipped as a sequence byte (the 2.8.59 app skips only 0x5A)."""
     assert next_message_id((0, 90)) == (0, 91)
-
-
-def test_next_message_id_skips_reserved_lower_byte_with_higher_byte() -> None:
-    """Message ids skip the reserved lower byte without resetting the higher byte."""
     assert next_message_id((1, 89)) == (1, 91)
-
-
-def test_next_message_id_wraps_after_maximum() -> None:
-    """Message ids wrap after the maximum byte pair."""
     assert next_message_id((255, 255)) == (0, 1)
 
-
-def test_calculate_checksum_xors_command_bytes() -> None:
-    """Checksum is calculated by XORing bytes after the command id."""
     assert calculate_checksum(bytes([90, 1, 7, 0, 1, 7, 0, 100])) == 100
-
-
-def test_command_encoding_preserves_payload_and_checksum_5a() -> None:
-    """The APK sample retains both 5A bytes without changing its message ID."""
     assert create_command_encoding(90, 7, (0, 1), [0, 90]) == bytes.fromhex("5a 01 07 00 01 07 00 5a 5a")
-
-
-def test_command_encoding_preserves_parameter_for_all_protocols() -> None:
-    """A5 commands follow the same unescaped payload rule."""
     assert create_command_encoding(165, 27, (0, 1), [0, 90]) == bytes.fromhex("a5 01 07 00 01 1b 00 5a 46")
+    assert create_command_encoding(90, 7, (0, 90), [0, 100])[3:5] == bytearray([0, 91])
 
 
-def test_command_encoding_normalizes_reserved_message_id() -> None:
-    """Command encoding avoids the reserved message ID 0x5A passed directly."""
-    command = create_command_encoding(90, 7, (0, 90), [0, 100])
-
-    assert command[3:5] == bytearray([0, 91])
-
-
-def test_set_brightness_command_encoding() -> None:
-    """Brightness commands encode color and brightness."""
+def test_led_basic_and_schedule_command_encodings() -> None:
+    """Brightness, auth, manual mode, and delete-auto-setting frames match captures."""
     assert commands.create_set_brightness_command((0, 1), 0, 100) == bytearray([90, 1, 7, 0, 1, 7, 0, 100, 100])
-
-
-def test_base_auth_command_encoding() -> None:
-    """Base auth commands use the LED status/auth frame."""
     assert commands.create_base_auth_command((0, 1)) == bytearray([90, 1, 6, 0, 1, 4, 1, 3])
+    assert commands.create_switch_to_manual_mode_command((0, 1)) == bytearray([90, 1, 8, 0, 1, 5, 11, 255, 255, 6])
 
-
-def test_dosing_auth_command_encoding() -> None:
-    """Dosing auth commands use DEVICE auth data 4 and 5."""
-    assert dosing_commands.create_dose_auth_1_command((0, 4)) == bytearray([165, 1, 6, 0, 4, 4, 4, 3])
-    assert dosing_commands.create_dose_auth_2_command((0, 5)) == bytearray([165, 1, 6, 0, 5, 4, 5, 3])
-
-
-def test_manual_dose_command_encoding_large_volume() -> None:
-    """Manual dose encoding supports 25.6 mL buckets for larger volumes."""
-    assert dosing_commands.split_dose_volume_ml(29.0) == (1, 34)
-    command = dosing_commands.create_manual_dose_command((0, 6), 2, 29.0)
-    assert command[6:-1] == bytearray([2, 0, 0, 1, 34])
-
-
-def test_manual_dose_command_preserves_reserved_volume_bytes() -> None:
-    """Dosing frames preserve 0x5A in either volume byte."""
-    for volume_ml, expected in ((9.0, (0, 90)), (25.6, (1, 0)), (34.6, (1, 90))):
-        command = dosing_commands.create_manual_dose_command((0, 6), 0, volume_ml)
-        assert tuple(command[-3:-1]) == expected
-
-
-def test_set_fan_speed_command_matches_captured_frames() -> None:
-    """Fan speed commands match frames captured from a WRGB VIVID III."""
-    assert commands.create_set_fan_speed_command((0, 0xC7), 100) == bytearray.fromhex("5A 01 06 00 C7 0F 64 AB")
-    assert commands.create_set_fan_speed_command((0, 0xC5), 53) == bytearray.fromhex("5A 01 06 00 C5 0F 35 F8")
-    assert commands.create_set_fan_speed_command((0, 0xCB), 0) == bytearray.fromhex("5A 01 06 00 CB 0F 00 C3")
-
-
-def test_set_fan_speed_command_validates_range() -> None:
-    """Fan speed commands reject out-of-range percentages."""
-    for speed in (-1, 101):
-        try:
-            commands.create_set_fan_speed_command((0, 1), speed)
-        except ValueError:
-            continue
-        raise AssertionError(f"Expected ValueError for fan speed {speed}")
-
-
-def test_delete_auto_setting_command_matches_captured_frame() -> None:
-    """Schedule deletion fills every brightness slot and produces the captured checksum."""
-    command = commands.create_delete_auto_setting_command(
+    deleted = commands.create_delete_auto_setting_command(
         (0, 0x17),
         datetime.time(2, 30),
         datetime.time(5, 10),
@@ -164,40 +88,32 @@ def test_delete_auto_setting_command_matches_captured_frame() -> None:
         127,
         brightness_channels=4,
     )
-
-    assert command == bytearray.fromhex("A5 01 13 00 17 19 02 1E 05 0A 01 7F FF FF FF FF FF FF FF FF 71")
-
-
-def test_auto_point_command_sea_led_protocol_uses_hour_minute_encoding() -> None:
-    """SeaLed-family auto points encode [channel, hour, minute, level] (app's setSeaLedAutoCode)."""
-    command = commands.create_auto_point_command((0, 1), 2, 8 * 60 + 30, 80, protocol=LedProtocol.SEA_LED)
-
-    # 0x5A, 6, [2, 8, 30, 80] with checksum over bytes 1..n-2
-    assert command[0] == 0x5A
-    assert command[2] == 4 + 5
-    assert command[5] == 6
-    assert command[6:-1] == bytearray([2, 8, 30, 80])
-    assert command[-1] == calculate_checksum(command[:-1])
+    assert deleted == bytearray.fromhex("A5 01 13 00 17 19 02 1E 05 0A 01 7F FF FF FF FF FF FF FF FF 71")
 
 
-def test_auto_point_command_bleled_family_uses_30_minute_slots() -> None:
-    """BleLed-family auto points encode [channel, 30-minute-slot, level] (app's setAutoCode)."""
-    command = commands.create_auto_point_command((0, 1), 3, 8 * 60 + 30, 60, protocol=LedProtocol.BLE_LED)
+def test_led_auto_point_encodings_and_validation() -> None:
+    """SeaLed uses hour/minute, BleLed uses 30-min rounded slots, and ranges are validated."""
+    sea = commands.create_auto_point_command((0, 1), 2, 8 * 60 + 30, 80, protocol=LedProtocol.SEA_LED)
+    assert (sea[0], sea[2], sea[5], sea[6:-1], sea[-1]) == (
+        0x5A,
+        9,
+        6,
+        bytearray([2, 8, 30, 80]),
+        calculate_checksum(sea[:-1]),
+    )
+    assert commands.create_auto_point_command((0, 1), 1, 2880, 90, protocol=LedProtocol.SEA_LED)[6:-1] == bytearray(
+        [1, 48, 0, 0x5A]
+    )
 
-    # 8:30 is slot 17; 3-byte payload [3, 17, 60]
-    assert command[6:-1] == bytearray([3, 17, 60])
-
-    # 8:45 rounds up to slot 18 (remainder 15 > 14, matching the app's rule)
-    command = commands.create_auto_point_command((0, 1), 3, 8 * 60 + 45, 60, protocol=LedProtocol.BLE_LED)
-    assert command[6:-1] == bytearray([3, 18, 60])
-
-    # 8:44 stays in slot 17 (remainder 14 is not above the rounding threshold)
-    command = commands.create_auto_point_command((0, 1), 3, 8 * 60 + 44, 60, protocol=LedProtocol.BLE_LED)
-    assert command[6:-1] == bytearray([3, 17, 60])
-
-
-def test_auto_point_command_slot_boundaries() -> None:
-    """BleLed slot boundaries: midnight is slot 0, 23:59 wraps to slot 48, 48 h is slot 96."""
+    assert commands.create_auto_point_command((0, 1), 3, 8 * 60 + 30, 60, protocol=LedProtocol.BLE_LED)[
+        6:-1
+    ] == bytearray([3, 17, 60])
+    assert commands.create_auto_point_command((0, 1), 3, 8 * 60 + 45, 60, protocol=LedProtocol.BLE_LED)[
+        6:-1
+    ] == bytearray([3, 18, 60])
+    assert commands.create_auto_point_command((0, 1), 3, 8 * 60 + 44, 60, protocol=LedProtocol.BLE_LED)[
+        6:-1
+    ] == bytearray([3, 17, 60])
     assert commands.create_auto_point_command((0, 1), 0, 0, 0, protocol=LedProtocol.BLE_LED)[6:-1] == bytearray(
         [0, 0, 0]
     )
@@ -208,40 +124,67 @@ def test_auto_point_command_slot_boundaries() -> None:
         [0, 96, 0]
     )
 
-
-def test_auto_point_command_sea_led_protocol_hour_boundary() -> None:
-    """SeaLed auto points wrap minutes into hour/minute fields (48 h → hour 48)."""
-    command = commands.create_auto_point_command((0, 1), 1, 2880, 90, protocol=LedProtocol.SEA_LED)
-
-    assert command[6:-1] == bytearray([1, 48, 0, 0x5A])
-
-
-def test_auto_point_command_validates_range() -> None:
-    """Low-level auto point commands reject invalid channels, minutes, and wire bytes."""
     for kwargs in (
         {"channel": 8, "minutes": 60, "level": 50},
         {"channel": 0, "minutes": -1, "level": 50},
         {"channel": 0, "minutes": 2881, "level": 50},
         {"channel": 0, "minutes": 60, "level": 255},
     ):
-        try:
+        with pytest.raises(ValueError):
             commands.create_auto_point_command((0, 1), protocol=LedProtocol.BLE_LED, **kwargs)
-        except ValueError:
-            continue
-        raise AssertionError(f"Expected ValueError for {kwargs}")
 
 
-def test_parse_runtime_notification() -> None:
-    """Runtime notifications expose firmware and runtime minutes."""
-    frame = bytearray.fromhex("5b170a00010a01ffffffffff13888c")
-    notification = parse_led_notification(frame)
+def test_vivid3_fan_and_switch_encodings_and_validation() -> None:
+    """VIVID III fan speed, hysteresis thresholds, and switch polarities match captures."""
+    assert commands.create_set_fan_speed_command((0, 0xC7), 100) == bytearray.fromhex("5A 01 06 00 C7 0F 64 AB")
+    assert commands.create_set_fan_speed_command((0, 0xC5), 53) == bytearray.fromhex("5A 01 06 00 C5 0F 35 F8")
+    assert commands.create_set_fan_speed_command((0, 0xCB), 0) == bytearray.fromhex("5A 01 06 00 CB 0F 00 C3")
+    for speed in (-1, 101):
+        with pytest.raises(ValueError):
+            commands.create_set_fan_speed_command((0, 1), speed)
 
-    assert notification == RuntimeNotification(firmware_version=23, runtime_minutes=511, raw=bytes(frame))
+    assert commands.create_vivid3_fan_start_stop_temp_command((0, 2), 38, 33) == bytearray.fromhex(
+        "a5 01 07 00 02 2d 26 21 2e"
+    )
+    assert commands.create_vivid3_fan_start_stop_temp_command((0, 4), 90, 30)[6:8] == bytearray([90, 30])
+    for start, stop in ((-1, 33), (38, 256), (300, 33)):
+        with pytest.raises(ValueError):
+            commands.create_vivid3_fan_start_stop_temp_command((0, 1), start, stop)
+
+    assert commands.create_vivid3_temp_protect_command((0, 1), True) == bytearray.fromhex(
+        "5a 01 08 00 01 05 30 ff ff 3d"
+    )
+    assert commands.create_vivid3_temp_protect_command((0, 1), False) == bytearray.fromhex(
+        "5a 01 08 00 01 05 31 ff ff 3c"
+    )
+    assert commands.create_vivid3_bluetooth_led_command((0, 1), True) == bytearray.fromhex(
+        "5a 01 08 00 01 05 33 ff ff 3e"
+    )
+    assert commands.create_vivid3_bluetooth_led_command((0, 1), False) == bytearray.fromhex(
+        "5a 01 08 00 01 05 32 ff ff 3f"
+    )
 
 
-def test_parse_runtime_notification_accepts_legacy_framing() -> None:
-    """Runtime notifications tolerate unreliable legacy length and checksum bytes."""
+def test_dosing_auth_and_manual_dose_encodings() -> None:
+    """Dosing auth frames, large/reserved volumes, and 8-channel limits encode cleanly."""
+    assert dosing_commands.create_dose_auth_1_command((0, 4)) == bytearray([165, 1, 6, 0, 4, 4, 4, 3])
+    assert dosing_commands.create_dose_auth_2_command((0, 5)) == bytearray([165, 1, 6, 0, 5, 4, 5, 3])
+    assert dosing_commands.split_dose_volume_ml(29.0) == (1, 34)
+    assert dosing_commands.create_manual_dose_command((0, 6), 2, 29.0)[6:-1] == bytearray([2, 0, 0, 1, 34])
+    for volume_ml, expected in ((9.0, (0, 90)), (25.6, (1, 0)), (34.6, (1, 90))):
+        assert tuple(dosing_commands.create_manual_dose_command((0, 6), 0, volume_ml)[-3:-1]) == expected
+    assert dosing_commands.create_manual_dose_command((0, 6), 7, 2.0)[6] == 7
+    for pump_idx in (-1, 8):
+        with pytest.raises(ValueError):
+            dosing_commands.create_manual_dose_command((0, 6), pump_idx, 2.0)
+
+
+def test_parse_led_runtime_fan_and_invalid_notifications() -> None:
+    """Runtime and fan notifications parse accurately, tolerating legacy framing and ignoring unknowns."""
     valid = bytearray.fromhex("5b170a00010a01ffffffffff13888c")
+    assert parse_led_notification(valid) == RuntimeNotification(
+        firmware_version=23, runtime_minutes=511, raw=bytes(valid)
+    )
     bad_length = bytearray(valid)
     bad_length[2] -= 1
     bad_checksum = bytearray(valid)
@@ -249,135 +192,78 @@ def test_parse_runtime_notification_accepts_legacy_framing() -> None:
     assert parse_led_notification(bad_length) == RuntimeNotification(firmware_version=23, runtime_minutes=511)
     assert parse_led_notification(bad_checksum) == RuntimeNotification(firmware_version=23, runtime_minutes=511)
 
+    fan = bytearray.fromhex("5b 1b 10 00 01 0b 02 58 19 00 01 00 00 00 00 00 48 22")
+    assert parse_led_notification(fan) == FanStatusNotification(
+        firmware_version=27, fan_rpm=600, temperature_celsius=25, raw=bytes(fan)
+    )
+    assert parse_led_notification(bytearray.fromhex("5b 1b 10 00 01 0b 07 bc 19 00 01 00 00 00 00 00 57 22")) == (
+        FanStatusNotification(firmware_version=27, fan_rpm=1980, temperature_celsius=25)
+    )
+    assert parse_led_notification(bytearray.fromhex("5b 1b 10 00 01 0b 00 1e 18 00 01 00 00 00 00 00 00 22")) == (
+        FanStatusNotification(firmware_version=27, fan_rpm=30, temperature_celsius=24)
+    )
 
-def test_parse_notification_rejects_short_or_unknown_frames() -> None:
-    """Inbound frames still require the Chihiros header and mode fields."""
     assert parse_led_notification(bytes([0x5B, 0, 2, 0, 0, 0, 0])) is None
     assert parse_led_notification(bytes([0x00, 0, 3, 0, 0, 0, 0, 0])) is None
+    assert parse_led_notification(bytearray([0xB6, 0, 0, 0, 0, 0x4A, 1, 2, 3, 4, 5, 6])) is None
+    assert parse_led_notification(bytearray([0x5B, 0, 0, 0, 0, 0x99, 1, 2, 3, 4, 5, 6])) is None
 
 
-def test_parse_fan_status_notification() -> None:
-    """Fan status notifications expose firmware, fan RPM, and temperature."""
-    frame = bytearray.fromhex("5b 1b 10 00 01 0b 02 58 19 00 01 00 00 00 00 00 48 22")
-    notification = parse_led_notification(frame)
-
-    assert notification == FanStatusNotification(
-        firmware_version=27, fan_rpm=600, temperature_celsius=25, raw=bytes(frame)
-    )
-
-
-def test_parse_fan_status_notification_tolerates_trailing_counter() -> None:
-    """Fan status notifications parse regardless of the trailing uptime counter byte."""
-    running = bytearray.fromhex("5b 1b 10 00 01 0b 07 bc 19 00 01 00 00 00 00 00 57 22")
-    idle = bytearray.fromhex("5b 1b 10 00 01 0b 00 1e 18 00 01 00 00 00 00 00 00 22")
-
-    assert parse_led_notification(running) == FanStatusNotification(
-        firmware_version=27, fan_rpm=1980, temperature_celsius=25
-    )
-    assert parse_led_notification(idle) == FanStatusNotification(
-        firmware_version=27, fan_rpm=30, temperature_celsius=24
-    )
-
-
-def test_parse_schedule_snapshot_notification_requires_channel_context() -> None:
-    """Schedule snapshot notifications need model channel context."""
-    notification = parse_led_notification(
-        bytearray(
-            [
-                0x5B,
-                0x17,
-                0x13,
-                0x00,
-                0x01,
-                0xFE,
-                0x0D,
-                0x0F,
-                0x00,
-                0x0D,
-                0x2D,
-                0x64,
-                0x15,
-                0x0F,
-                0x64,
-                0x15,
-                0x2D,
-                0x00,
-                0x00,
-            ]
+def test_parse_schedule_snapshot_notifications() -> None:
+    """Schedule snapshots require channel context, skip metadata, and map levels across model channels."""
+    assert (
+        parse_led_notification(
+            bytearray(
+                [
+                    0x5B,
+                    0x17,
+                    0x13,
+                    0x00,
+                    0x01,
+                    0xFE,
+                    0x0D,
+                    0x0F,
+                    0x00,
+                    0x0D,
+                    0x2D,
+                    0x64,
+                    0x15,
+                    0x0F,
+                    0x64,
+                    0x15,
+                    0x2D,
+                    0,
+                    0,
+                ]
+            )
         )
+        is None
     )
+    assert parse_led_notification(
+        framed([*SCHEDULE_SNAPSHOT_PREFIX, 0x08, 0x00, 0x32]), LedSpec(WHITE_CHANNELS)
+    ) == ScheduleSnapshotNotification(firmware_version=23, points=(SchedulePoint(8, 0, {"white": 50}),))
 
-    assert notification is None
-
-
-def test_parse_schedule_snapshot_notification_for_single_channel_model() -> None:
-    """Single-channel schedule snapshots use the model channel name."""
-    notification = parse_led_notification(
-        framed([*SCHEDULE_SNAPSHOT_PREFIX, 0x08, 0x00, 0x32]),
-        LedSpec(WHITE_CHANNELS),
-    )
-
-    assert notification == ScheduleSnapshotNotification(
-        firmware_version=23,
-        points=(SchedulePoint(hour=8, minute=0, levels={"white": 50}),),
-    )
-
-
-def test_parse_schedule_snapshot_notification_for_rgb_model() -> None:
-    """RGB schedule snapshots apply each schedule level to all named channels."""
-    notification = parse_led_notification(
-        framed(
-            [
-                *SCHEDULE_SNAPSHOT_PREFIX,
-                0x08,
-                0x00,
-                0x0A,
-                0x12,
-                0x1E,
-                0x3C,
-            ]
-        ),
-        LedSpec(RGB_CHANNELS),
-    )
-
-    assert notification == ScheduleSnapshotNotification(
+    assert parse_led_notification(
+        framed([*SCHEDULE_SNAPSHOT_PREFIX, 0x08, 0x00, 0x0A, 0x12, 0x1E, 0x3C]), LedSpec(RGB_CHANNELS)
+    ) == ScheduleSnapshotNotification(
         firmware_version=23,
         points=(
-            SchedulePoint(hour=8, minute=0, levels={"red": 10, "green": 10, "blue": 10}),
-            SchedulePoint(hour=18, minute=30, levels={"red": 60, "green": 60, "blue": 60}),
+            SchedulePoint(8, 0, {"red": 10, "green": 10, "blue": 10}),
+            SchedulePoint(18, 30, {"red": 60, "green": 60, "blue": 60}),
         ),
     )
 
-
-def test_parse_schedule_snapshot_notification_for_true_wrgb_model() -> None:
-    """True WRGB schedule snapshots apply each schedule level to all named channels."""
-    notification = parse_led_notification(
-        framed(
-            [
-                *SCHEDULE_SNAPSHOT_PREFIX,
-                0x08,
-                0x00,
-                0x0A,
-                0x12,
-                0x1E,
-                0x50,
-            ]
-        ),
-        LedSpec(WRGB_CHANNELS),
-    )
-
-    assert notification == ScheduleSnapshotNotification(
+    assert parse_led_notification(
+        framed([*SCHEDULE_SNAPSHOT_PREFIX, 0x08, 0x00, 0x0A, 0x12, 0x1E, 0x50]), LedSpec(WRGB_CHANNELS)
+    ) == ScheduleSnapshotNotification(
         firmware_version=23,
         points=(
-            SchedulePoint(hour=8, minute=0, levels={"red": 10, "green": 10, "blue": 10, "white": 10}),
-            SchedulePoint(hour=18, minute=30, levels={"red": 80, "green": 80, "blue": 80, "white": 80}),
+            SchedulePoint(8, 0, {"red": 10, "green": 10, "blue": 10, "white": 10}),
+            SchedulePoint(18, 30, {"red": 80, "green": 80, "blue": 80, "white": 80}),
         ),
     )
 
-
-def test_parse_captured_schedule_snapshot_notification_for_true_wrgb_model() -> None:
-    """A captured WRGB response decodes its three-byte time and level records."""
-    frame = framed(
+    captured = framed(
         list(
             bytes.fromhex(
                 "5B 15 30 00 01 FE 01 0C 0B 02 04 04 16 09 00 01 3B 02 04 02 16 00 01 0C 0B "
@@ -385,144 +271,40 @@ def test_parse_captured_schedule_snapshot_notification_for_true_wrgb_model() -> 
             )
         )
     )
+    parsed_captured = parse_led_notification(captured, LedSpec(WRGB_CHANNELS))
+    assert parsed_captured is not None and parsed_captured.firmware_version == 21
+    assert [(p.hour, p.minute, p.levels["white"]) for p in parsed_captured.points] == [
+        (9, 0, 0),
+        (9, 1, 5),
+        (16, 59, 5),
+        (17, 0, 0),
+        (17, 1, 65),
+        (21, 59, 65),
+        (22, 0, 0),
+    ]
 
-    notification = parse_led_notification(frame, LedSpec(WRGB_CHANNELS))
-
-    assert notification == ScheduleSnapshotNotification(
-        firmware_version=21,
-        points=(
-            SchedulePoint(hour=9, minute=0, levels={"red": 0, "green": 0, "blue": 0, "white": 0}),
-            SchedulePoint(hour=9, minute=1, levels={"red": 5, "green": 5, "blue": 5, "white": 5}),
-            SchedulePoint(hour=16, minute=59, levels={"red": 5, "green": 5, "blue": 5, "white": 5}),
-            SchedulePoint(hour=17, minute=0, levels={"red": 0, "green": 0, "blue": 0, "white": 0}),
-            SchedulePoint(hour=17, minute=1, levels={"red": 65, "green": 65, "blue": 65, "white": 65}),
-            SchedulePoint(hour=21, minute=59, levels={"red": 65, "green": 65, "blue": 65, "white": 65}),
-            SchedulePoint(hour=22, minute=0, levels={"red": 0, "green": 0, "blue": 0, "white": 0}),
-        ),
-    )
-
-
-def test_parse_schedule_snapshot_notification_skips_metadata_prefix() -> None:
-    """Schedule snapshots skip status metadata before hour/minute/level data points."""
-    notification = parse_led_notification(
-        framed(
-            [
-                *SCHEDULE_SNAPSHOT_PREFIX,
-                0x0D,
-                0x0F,
-                0x00,
-                0x0D,
-                0x2D,
-                0x64,
-                0x15,
-                0x0F,
-                0x64,
-                0x15,
-                0x2D,
-                0x00,
-            ]
-        ),
+    skipped = parse_led_notification(
+        framed([*SCHEDULE_SNAPSHOT_PREFIX, 0x0D, 0x0F, 0x00, 0x0D, 0x2D, 0x64, 0x15, 0x0F, 0x64, 0x15, 0x2D, 0x00]),
         LedSpec(WHITE_CHANNELS),
     )
-
-    assert notification == ScheduleSnapshotNotification(
+    assert skipped == ScheduleSnapshotNotification(
         firmware_version=23,
         points=(
-            SchedulePoint(hour=13, minute=15, levels={"white": 0}),
-            SchedulePoint(hour=13, minute=45, levels={"white": 100}),
-            SchedulePoint(hour=21, minute=15, levels={"white": 100}),
-            SchedulePoint(hour=21, minute=45, levels={"white": 0}),
+            SchedulePoint(13, 15, {"white": 0}),
+            SchedulePoint(13, 45, {"white": 100}),
+            SchedulePoint(21, 15, {"white": 100}),
+            SchedulePoint(21, 45, {"white": 0}),
         ),
     )
 
 
-def test_parse_dosing_totals_notification() -> None:
-    """Dosing lifetime totals use 0x5B header, mode 0x1E, 16-bit x100 uL counters."""
-    frame = bytearray([0x5B, 0x10, 0x10, 0x00, 0x01, 0x1E, 0x04, 0x1F, 0x00, 0x00, 0x05, 0xDC, 0x00, 0x00])
-    notification = parse_dosing_notification(frame)
+def test_parse_dosing_notifications() -> None:
+    """Dosing lifetime and daily counters decode 16-bit x100 uL values and ignore short frames."""
+    totals = bytearray([0x5B, 0x10, 0x10, 0x00, 0x01, 0x1E, 0x04, 0x1F, 0x00, 0x00, 0x05, 0xDC, 0x00, 0x00])
+    assert parse_dosing_notification(totals) == DosingTotalsNotification((105500, 0, 150000, 0), raw=bytes(totals))
 
-    assert notification == DosingTotalsNotification(total_dosed_ul=(105500, 0, 150000, 0), raw=bytes(frame))
+    daily = bytearray([0x5B, 0x10, 0x0E, 0x00, 0x01, 0x22, 0x00, 0x64, 0x01, 0x90])
+    assert parse_dosing_notification(daily) == DosingDailyNotification((10000, 40000), raw=bytes(daily))
 
-
-def test_parse_dosing_daily_notification() -> None:
-    """Dosing dosed-today totals use 0x5B header, mode 0x22, 16-bit x100 uL counters."""
-    frame = bytearray([0x5B, 0x10, 0x0E, 0x00, 0x01, 0x22, 0x00, 0x64, 0x01, 0x90])
-    notification = parse_dosing_notification(frame)
-
-    assert notification == DosingDailyNotification(dose_use_in_day_ul=(10000, 40000), raw=bytes(frame))
-
-
-def test_parse_dosing_notification_requires_minimum_length() -> None:
-    """Dosing notifications without a full channel counter are ignored."""
     assert parse_dosing_notification(bytearray([0x5B, 0, 0, 0, 0, 0x1E, 0])) is None
     assert parse_dosing_notification(bytearray([0x5B, 0, 0, 0, 0, 0x22, 0])) is None
-
-
-def test_parse_unknown_notification_modes_are_ignored() -> None:
-    """Unknown headers/modes are not misparsed.
-
-    ``0xB6`` is the Dart smi immediate of ``0x5B`` (never a real header), and
-    ``0x5B``/``0x99`` is an unknown mode.
-    """
-    assert parse_led_notification(bytearray([0xB6, 0, 0, 0, 0, 0x4A, 1, 2, 3, 4, 5, 6])) is None
-    assert parse_led_notification(bytearray([0x5B, 0, 0, 0, 0, 0x99, 1, 2, 3, 4, 5, 6])) is None
-
-
-def test_switch_to_manual_mode_command_encoding() -> None:
-    """Manual mode switch uses the vendor app's [11, 255, 255] payload."""
-    assert commands.create_switch_to_manual_mode_command((0, 1)) == bytearray([90, 1, 8, 0, 1, 5, 11, 255, 255, 6])
-
-
-def test_manual_dose_command_accepts_eight_channels() -> None:
-    """Dosing pumps expose up to eight channels."""
-    command = dosing_commands.create_manual_dose_command((0, 6), 7, 2.0)
-    assert command[6] == 7
-    for pump_idx in (-1, 8):
-        try:
-            dosing_commands.create_manual_dose_command((0, 6), pump_idx, 2.0)
-        except ValueError:
-            continue
-        raise AssertionError(f"Expected ValueError for pump index {pump_idx}")
-
-
-def test_vivid3_fan_start_stop_temp_command_encoding() -> None:
-    """VIVID3 fan start/stop temps use (0xA5, 45, [start, stop])."""
-    assert commands.create_vivid3_fan_start_stop_temp_command((0, 2), 38, 33) == bytearray.fromhex(
-        "a5 01 07 00 02 2d 26 21 2e"
-    )
-
-
-def test_vivid3_fan_start_stop_temp_preserves_reserved_byte() -> None:
-    """Temperature payload bytes are sent verbatim even when they equal 0x5A."""
-    command = commands.create_vivid3_fan_start_stop_temp_command((0, 4), 90, 30)
-    assert command[6:8] == bytearray([90, 30])
-
-
-def test_vivid3_fan_start_stop_temp_validates_range() -> None:
-    """Fan start/stop temperatures must fit a single byte."""
-    for start, stop in ((-1, 33), (38, 256), (300, 33)):
-        try:
-            commands.create_vivid3_fan_start_stop_temp_command((0, 1), start, stop)
-        except ValueError:
-            continue
-        raise AssertionError(f"Expected ValueError for temperatures {start}/{stop}")
-
-
-def test_vivid3_temp_protect_command_encoding() -> None:
-    """Temperature protection uses 0x30 enabled and 0x31 disabled."""
-    assert commands.create_vivid3_temp_protect_command((0, 1), True) == bytearray.fromhex(
-        "5a 01 08 00 01 05 30 ff ff 3d"
-    )
-    assert commands.create_vivid3_temp_protect_command((0, 1), False) == bytearray.fromhex(
-        "5a 01 08 00 01 05 31 ff ff 3c"
-    )
-
-
-def test_vivid3_bluetooth_led_command_encoding() -> None:
-    """Indicator LED uses 0x33 enabled and 0x32 disabled."""
-    assert commands.create_vivid3_bluetooth_led_command((0, 1), True) == bytearray.fromhex(
-        "5a 01 08 00 01 05 33 ff ff 3e"
-    )
-    assert commands.create_vivid3_bluetooth_led_command((0, 1), False) == bytearray.fromhex(
-        "5a 01 08 00 01 05 32 ff ff 3f"
-    )

@@ -44,7 +44,7 @@ from .const import (
     UART_RX_CHAR_UUID,
     UART_TX_CHAR_UUID,
 )
-from .transport import BATCH_WRITE_DELAY, DISCONNECT_DELAY, BleTransport, PreludeCallback, WriteBoundary
+from .transport import DISCONNECT_DELAY, BleTransport, PreludeCallback
 
 NotificationHandler = Callable[[object, bytearray], None]
 DisconnectedCallback = Callable[[object], None]
@@ -270,7 +270,6 @@ class ScriptedTransport(BleTransport):
         self.address = address
         self.notify_characteristics = notify_characteristics
         self.characteristics = characteristics
-        self.realtime = realtime
         self.responder = ScriptedResponder()
         self.connections = 0
         self.clients: list[_ScriptedBleClient] = []
@@ -282,29 +281,13 @@ class ScriptedTransport(BleTransport):
             notification_callback=notification_callback,
             prelude_callback=prelude_callback,
             idle_disconnect_delay=idle_disconnect_delay,
+            realtime=realtime,
         )
 
     @property
     def writes(self) -> list[bytes]:
         """Return every command frame written by this transport."""
         return self.responder.writes
-
-    @property
-    def batch_write_delay(self) -> float:
-        """Return the scriptable production pacing interval."""
-        return BATCH_WRITE_DELAY if self.realtime else 0
-
-    def _batch_delay(self, boundary: WriteBoundary | None) -> float:
-        """Skip both default and per-batch pacing when not running in real time."""
-        return super()._batch_delay(boundary) if self.realtime else 0
-
-    async def send(
-        self, frames: Sequence[bytes], *, attempts: int, notification_wait: float, boundary: WriteBoundary | None = None
-    ) -> None:
-        """Send through the real transport, optionally skipping hardware-only delays."""
-        await super().send(
-            frames, attempts=attempts, notification_wait=notification_wait if self.realtime else 0, boundary=boundary
-        )
 
     def notify(self, frame: bytes) -> None:
         """Send an unsolicited notification from the connected peripheral."""

@@ -20,6 +20,7 @@ from .registry import (
     detect_model,
     is_known_unsupported_device,
 )
+from .transport import ChihirosTransport
 
 _DEVICE_DRIVERS = {
     DosingPumpSpec: ChihirosDosingPump,
@@ -58,6 +59,7 @@ def create_device(
     device_type: str | None = None,
     advertisement_data: AdvertisementData | None = None,
     *,
+    transport: ChihirosTransport | None = None,
     clock: DeviceClock | None = None,
 ) -> ChihirosDevice | ChihirosDosingPump | ChihirosFan | ChihirosMagStirrer | ChihirosHeater | ChihirosCo2Controller:
     """Create the selected family driver with an optional local wall clock."""
@@ -65,7 +67,7 @@ def create_device(
         raise UnsupportedDeviceError(f"Unsupported Chihiros device: {ble_device.name}")
     resolved_model = resolve_model(ble_device.name, model, device_type)
     driver = _DEVICE_DRIVERS.get(type(resolved_model.spec), ChihirosDevice)
-    return driver(ble_device, resolved_model, advertisement_data, clock=clock)
+    return driver(ble_device, resolved_model, advertisement_data, transport=transport, clock=clock)
 
 
 async def get_device_from_address(device_address: str, device_type: str | None = None):

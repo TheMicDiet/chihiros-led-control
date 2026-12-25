@@ -37,6 +37,7 @@ from .vendor.chihiros_led_control.protocol.notifications import (
     ScheduleSnapshotNotification,
 )
 from .vendor.chihiros_led_control.protocol.stirrer import STIRRER_SPEED_DEFAULT
+from .vendor.chihiros_led_control.transport import BleTransport
 from .vendor.chihiros_led_control.weekday_encoding import WeekdaySelect
 
 NotificationCallback = Callable[[ParsedNotification], None]
@@ -399,6 +400,14 @@ async def resolve_chihiros_runtime(hass: HomeAssistant, entry: ConfigEntry) -> C
     return await _resolve_ble_runtime(hass, entry, address)
 
 
+def _ble_transport(ble_device: Any) -> BleTransport | None:
+    """Honor non-realtime simulated Bluetooth proxies without altering real hardware timing."""
+    details = getattr(ble_device, "details", None)
+    if isinstance(details, Mapping) and details.get("realtime") is False:
+        return BleTransport(ble_device, realtime=False)
+    return None
+
+
 async def _resolve_ble_runtime(hass: HomeAssistant, entry: ConfigEntry, address: str) -> ChihirosRuntime:
     """Resolve a config entry to a real BLE client."""
     ble_device = bluetooth.async_ble_device_from_address(hass, address.upper(), True)
@@ -407,7 +416,12 @@ async def _resolve_ble_runtime(hass: HomeAssistant, entry: ConfigEntry, address:
     if not ble_device.name:
         raise ConfigEntryNotReady(f"Found Chihiros BLE device with address {address} but can not find its name")
     try:
-        client = create_device(ble_device, device_type=entry.data.get("device_type"), clock=dt_util.now)
+        client = create_device(
+            ble_device,
+            device_type=entry.data.get("device_type"),
+            transport=_ble_transport(ble_device),
+            clock=dt_util.now,
+        )
     except UnsupportedDeviceError as ex:
         raise ConfigEntryNotReady(str(ex)) from ex
     return ChihirosRuntime(client=client, address=ble_device.address)
