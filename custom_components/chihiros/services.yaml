@@ -117,14 +117,27 @@ set_auto_curve:
       selector:
         object:
 
+reset_auto_curve:
+  name: Reset auto curve
+  description: Clear custom auto-curve points without clearing scenes or changing the selected mode. End Temporary light first.
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+
 set_stir_schedule:
   name: Set stir schedule
   description: >
     Replace one magnetic stirrer channel's timer schedule (DYMIXR). Each
-    point is a start time and a run time in minutes; the device encodes run
-    minutes with the vendor app's 0.6 mL/min dose-rate equivalence. Overlapping
-    or duplicate dose-derived work intervals are rejected before writing.
-    Standalone schedules always use first_setting true. Use YAML mode.
+    point is a start time and a run time in seconds (1-999); the device encodes
+    run seconds with the vendor app's 0.6 mL/s equivalence. Overlapping or
+    duplicate dose-derived work intervals (including pre-run seconds) are
+    rejected before writing. Standalone schedules always use first_setting
+    true. Use YAML mode.
   fields:
     device_id:
       name: Device
@@ -147,14 +160,14 @@ set_stir_schedule:
     points:
       name: Points
       description: >
-        Timer points to write, each with start (HH:MM) and minutes (run
+        Timer points to write, each with start (HH:MM) and seconds (run
         time, 1-999). Replaces the channel's previous schedule.
       required: true
       example:
         - start: "08:00"
-          minutes: 30
+          seconds: 60
         - start: "20:00"
-          minutes: 15
+          seconds: 30
       selector:
         object:
     weekdays:
@@ -193,6 +206,31 @@ set_stir_schedule:
       default: true
       selector:
         boolean:
+
+reset_stir_channel:
+  name: Reset stir channel
+  description: >
+    Reset one standalone magnetic stirrer channel's programming on the device
+    and clear its saved timers in Home Assistant.
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    channel:
+      name: Channel
+      description: Stirrer channel number (1-8).
+      required: true
+      example: 1
+      selector:
+        number:
+          min: 1
+          max: 8
+          step: 1
+          mode: box
 
 set_dosing_schedule:
   name: Set dosing schedule
@@ -716,7 +754,7 @@ set_volume_alert:
 
 set_fan_schedule:
   name: Set fan schedule
-  description: Replace or clear timed fan speed periods on a standalone cooling fan (DYFAN / DYNFAN). An empty periods list clears the schedule.
+  description: Replace or clear timed fan speed and target temperature periods on a standalone cooling fan (DYFAN / DYNFAN). An empty periods list clears the schedule.
   fields:
     device_id:
       name: Device
@@ -727,7 +765,7 @@ set_fan_schedule:
             - integration: chihiros
     periods:
       name: Periods
-      description: List of {start, end, speed, weekdays} dicts. Pass [] to clear all schedules.
+      description: List of {start, end, speed, temperature_c, weekdays} dicts (temperature_c 0-100 °C, default 25). Pass [] to clear all schedules.
       required: true
       selector:
         object:
@@ -749,3 +787,83 @@ set_heater_schedule:
       required: true
       selector:
         object:
+
+set_heater_auto_defaults:
+  name: Set heater auto defaults
+  description: Set the shared target temperature and configured power (0x5A/0x2B flag 1) without switching away from the active mode.
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    temperature_c:
+      name: Target temperature
+      description: Shared target temperature in Celsius (10-35 °C). Omit to keep the current value.
+      selector:
+        number:
+          min: 10
+          max: 35
+          step: 0.1
+          mode: box
+          unit_of_measurement: °C
+    power_watts:
+      name: Power
+      description: Configured heating power in watts (0-2000 W, 10 W steps). Omit to keep the current value.
+      selector:
+        number:
+          min: 0
+          max: 2000
+          step: 10
+          mode: box
+          unit_of_measurement: W
+
+set_heater_backlight_schedule:
+  name: Set heater backlight schedule
+  description: Schedule when the heater's display backlight turns on and off (0xA5/0x38).
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    start:
+      name: Start time
+      description: Start time in HH:MM format.
+      required: true
+      selector:
+        text:
+    end:
+      name: End time
+      description: End time in HH:MM format.
+      required: true
+      selector:
+        text:
+    weekdays:
+      name: Weekdays
+      description: Days when the backlight schedule applies. Omit for every day or to provide a frequency mask instead.
+      selector:
+        select:
+          multiple: true
+          options:
+            - everyday
+            - monday
+            - tuesday
+            - wednesday
+            - thursday
+            - friday
+            - saturday
+            - sunday
+    frequency:
+      name: Frequency mask
+      description: Raw Monday-first weekday bitmask (1-127). Use instead of weekdays.
+      selector:
+        number:
+          min: 1
+          max: 127
+          step: 1
+          mode: box

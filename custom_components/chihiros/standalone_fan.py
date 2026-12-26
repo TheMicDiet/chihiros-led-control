@@ -35,7 +35,7 @@ from homeassistant.helpers.storage import Store
 from .const import DOMAIN
 from .entity import ChihirosCoordinatorEntity, chihiros_unique_id
 from .lib.chihiros_led_control.exceptions import CharacteristicMissingError
-from .lib.chihiros_led_control.protocol.fan import FanSchedulePeriod
+from .lib.chihiros_led_control.protocol.fan import FAN_DEFAULT_SCHEDULE_TEMP_C, FanSchedulePeriod
 from .models import ChihirosData, FanChihirosData
 from .service_utils import DEVICE_SELECTOR_SCHEMA, parse_start_minutes, resolve_service_device
 
@@ -68,6 +68,9 @@ _FAN_PERIOD_SCHEMA = vol.All(
             vol.Required("start"): _validate_fan_time,
             vol.Required("end"): _validate_fan_time,
             vol.Required("speed"): vol.All(vol.Coerce(int), vol.Range(min=0, max=100)),
+            vol.Optional("temperature_c", default=FAN_DEFAULT_SCHEDULE_TEMP_C): vol.All(
+                vol.Coerce(int), vol.Range(min=0, max=100)
+            ),
             vol.Optional("weekdays", default=127): vol.All(vol.Coerce(int), vol.Range(min=1, max=127)),
         }
     ),
@@ -187,6 +190,7 @@ def _schedule_periods(saved: list[dict[str, Any]]) -> list[FanSchedulePeriod]:
                 end=datetime.time(end_m // 60, end_m % 60),
                 speed=int(raw["speed"]),
                 weekdays=int(raw["weekdays"]),
+                temperature_c=int(raw.get("temperature_c", FAN_DEFAULT_SCHEDULE_TEMP_C)),
             )
         )
     return periods

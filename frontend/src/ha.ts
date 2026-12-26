@@ -35,6 +35,7 @@ export interface LinkedCo2State {
 export interface EntityState {
   readonly state: string;
   readonly attributes: LinkedCo2State & {
+    readonly assumed_state?: boolean;
     readonly options?: readonly string[];
     readonly schedule_type?: string | null;
     readonly saved_schedule?: SavedSchedule | null;
@@ -42,15 +43,17 @@ export interface EntityState {
     readonly saved_stir_schedule?: {
       readonly active: boolean;
       readonly frequency: number;
-      readonly points: readonly { readonly start: string; readonly minutes: number }[];
+      readonly points: readonly { readonly start: string; readonly seconds: number }[];
     } | null;
     readonly saved_fan_schedule?: readonly {
       readonly start: string;
       readonly end: string;
       readonly speed: number;
+      readonly temperature_c?: number;
       readonly weekdays: number;
     }[];
     readonly saved_heater_schedule?: readonly { start: string; end: string; temperature_c: number }[] | null;
+    readonly backlight_schedule?: { readonly start: string; readonly end: string; readonly weekdays: number } | null;
     readonly saved_point_count?: number | null;
     readonly saved_curve?: LightCurve | null;
     readonly saved_periods?: readonly LightPeriod[] | null;
@@ -77,6 +80,7 @@ export interface EntityState {
     readonly preset_modes?: readonly string[];
     readonly percentage_step?: number;
     readonly supported_color_modes?: readonly string[];
+    readonly color?: string;
     readonly rgb_color?: readonly number[];
     readonly rgbw_color?: readonly number[];
     readonly brightness?: number;
@@ -115,6 +119,7 @@ export interface HomeAssistant {
     readonly manufacturer?: string | null;
   }>>;
   readonly connected?: boolean;
+  readonly user?: { readonly is_admin: boolean };
   readonly connection: {
     subscribeMessage<T>(callback: (event: T) => void, message:
       { type: "config_entries/subscribe" } | { type: "subscribe_events"; event_type: "entity_registry_updated" }): Promise<() => void>;
@@ -142,6 +147,7 @@ export interface HomeAssistant {
     types: ("mean" | "min" | "max")[];
   }): Promise<T>;
   callService(domain: string, service: string, data: ServiceData): Promise<unknown>;
+  callApi<T>(method: "POST" | "DELETE", path: string, data?: Readonly<Record<string, string | number>>): Promise<T>;
   formatEntityState?(state: EntityState, value?: string): string;
 }
 
@@ -154,7 +160,7 @@ interface Layout<Kind extends string> {
 
 type PumpPart =
   | "liquid" | "schedule" | "container_size" | "container_remaining" | "container_refilled" | "days_left"
-  | "dose" | "dose_volume" | "dosed_today";
+  | "dose" | "dose_volume" | "dosed_today" | "total_dosed" | "last_calibration";
 
 type Channel<Part extends string> = {
   readonly channel: number;
@@ -165,10 +171,11 @@ export type PumpChannel = Channel<PumpPart>;
 export type PumpEntities = PumpChannel["entities"];
 export type PumpLayout = Layout<"pump"> & {
   readonly legacy_pump: boolean;
+  readonly calibration_issue?: string;
   readonly channels: readonly PumpChannel[];
 };
 export type StirrerLayout = Layout<"stirrer"> & {
-  readonly channels: readonly Channel<"switch" | "speed" | "pre_run">[];
+  readonly channels: readonly Channel<"switch" | "speed" | "pre_run" | "name" | "liquid">[];
   readonly master?: string | null;
   readonly linked?: boolean;
   readonly available_pumps?: readonly { readonly address: string; readonly name: string }[];
@@ -181,6 +188,13 @@ export type LightLayout = Layout<"light"> & {
   readonly supports_weekdays: boolean;
   readonly scene_supported?: boolean;
   readonly min_fan_speed?: number;
+  readonly color_presets?: Readonly<Record<string, LightLevels>>;
+  readonly cct_anchors?: readonly { readonly kelvin: number; readonly levels: LightLevels }[];
+  readonly power_profile?: {
+    readonly overhead: number;
+    readonly multiplier: number;
+    readonly channels: Readonly<Record<string, readonly [voltsAt1: number, voltsAt100: number, ampsAt100: number]>>;
+  };
 };
 export type HeaterLayout = Layout<"heater">;
 export type Co2Layout = Layout<"co2"> & LinkedCo2State & {

@@ -137,6 +137,24 @@ export function savedCurveGraph(view: View, layout: LightLayout) {
   </svg>`;
 }
 
+function previewChart(view: View, series: readonly { name: string; points: Points }[]) {
+  const end = series.some(({ points }) => points.some(([time]) => time > DAY)) ? MAX_MINUTE : DAY;
+  const { x, y, grid } = renderCurveGrid(end, 0);
+  return html`<svg id="light-curve-preview" class="curve-chart" viewBox="0 0 ${WIDTH} ${HEIGHT}"
+    role="img" aria-label=${view.t.lightPreview}>
+    ${grid}
+    ${series.map(({ name, points }) => svg`<g class="curve-series" data-channel=${name}>
+      <polyline points=${points.map(([time, level]) => `${x(time)},${y(level)}`).join(' ')} />
+      ${points.map(([time, level]) => svg`<circle cx=${x(time)} cy=${y(level)} r="3" />`)}
+    </g>`)}
+    ${window.matchMedia('(prefers-reduced-motion: reduce)').matches ? nothing : svg`
+      <line x1=${x(0)} x2=${x(0)} y1=${TOP} y2=${BOTTOM} stroke="currentColor">
+        <animateTransform attributeName="transform" type="translate" from="0 0" to=${`${x(end) - x(0)} 0`}
+          dur="12s" repeatCount="indefinite" />
+      </line>`}
+  </svg>`;
+}
+
 export function lightCurveEditor(view: View, layout: LightLayout) {
   const { t } = view;
   const p = layout.parts;
@@ -147,7 +165,7 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
   const saved = attrs?.saved_curve;
   const draft = view.lightCurveDraft ?? saved ?? {};
   const dirty = view.lightCurveDraft !== undefined;
-  const saving = view.actionState('light_curve') === 'pending';
+  const saving = view.actionState('light_curve') === 'pending' || view.actionState('light_curve_reset') === 'pending';
   const step = layout.curve_time_step ?? 1;
   const minute = view.curveMinute;
   const series = Object.entries(channels).sort((a, b) => a[1] - b[1]).map(([name, id]) => {
@@ -198,6 +216,18 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
       }}>${t.addCurvePoint}</button>
       <button ?disabled=${saving || !series.some(({ has }) => has)} @click=${remove}>${t.removeCurvePoint}</button>
     </div>
+    ${totalPoints ? html`<div class="actions">
+      <button type="button" aria-expanded=${view.lightCurveDemo}
+        aria-controls=${view.lightCurveDemo ? "light-curve-preview" : nothing}
+        @click=${() => view.showLightCurveDemo(!view.lightCurveDemo)}>
+        ${view.lightCurveDemo ? t.lightStopPreview : t.lightPreview}
+      </button>
+    </div>` : nothing}
+    ${totalPoints && view.lightCurveDemo ? html`<p class="hint">${t.lightPreviewHelp}</p>${previewChart(view, series)}` : nothing}
+    ${view.command(t.lightResetAuto, apply, 'chihiros.reset_auto_curve', {}, {
+      disabled: saving || view.state(p.light_temporary_light)?.state === 'on',
+      confirm: t.lightResetAutoConfirm, destructive: true, schedule: true, feedbackKey: 'light_curve_reset',
+    })}
     ${dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing}
     ${dirty ? html`<div class="actions"><button ?disabled=${saving} @click=${() => {
       const msg = saved ? t.discardCurveDraft : t.discardUnsavedCurveDraft;

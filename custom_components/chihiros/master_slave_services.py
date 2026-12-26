@@ -967,9 +967,7 @@ async def _async_set_stirrer_master(hass: HomeAssistant, call: ServiceCall) -> N
             stored = {**entry.data, ATTR_MASTER_ADDRESS: master.device.address}
         hass.config_entries.async_update_entry(entry, data=stored)
         data.coordinator.async_update_listeners()
-        set_stirrer_pre_run_entities_enabled(
-            hass, data.device.address, len(data.stirrer_states), enabled=master is not None
-        )
+        set_stirrer_pre_run_entities_enabled(hass, data.device.address, len(data.stirrer_states), enabled=True)
 
 
 async def _async_mirror_stirrer(hass: HomeAssistant, call: ServiceCall) -> None:

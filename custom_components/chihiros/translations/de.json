@@ -171,6 +171,16 @@
                 }
             }
         },
+        "reset_auto_curve": {
+            "name": "Lichtkurve zurücksetzen",
+            "description": "Löscht die eigene Lichtkurve, ohne Beleuchtungszeiträume oder den gewählten Modus zu ändern. Beende zuerst das temporäre Licht.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät. Nur erforderlich, wenn mehrere Chihiros-Geräte eingerichtet sind."
+                }
+            }
+        },
         "set_auto_curve": {
             "name": "Lichtkurve ersetzen",
             "description": "Löscht die bisherige Kurve und aktiviert den Kurvenmodus vor dem Schreiben. Lichtkurven sind auch ab Firmware 20 von Sonnenaufgangs- und Sonnenuntergangsszenen getrennt. Verwende den YAML-Modus.",
@@ -199,7 +209,7 @@
                 },
                 "points": {
                     "name": "Rührzeiten",
-                    "description": "Pro Eintrag: start (HH:MM) und minutes (Laufzeit von 1 bis 999 Minuten)."
+                    "description": "Pro Eintrag: start (HH:MM) und seconds (Laufzeit von 1 bis 999 Sekunden)."
                 },
                 "weekdays": {
                     "name": "Wochentage",
@@ -215,6 +225,20 @@
                 },
                 "active": {
                     "name": "Kanal nach dem Speichern aktivieren"
+                }
+            }
+        },
+        "reset_stir_channel": {
+            "name": "Rührkanal zurücksetzen",
+            "description": "Setzt die Programmierung eines eigenständigen Rührkanals auf dem Gerät zurück und löscht seine gespeicherten Timer in Home Assistant.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
+                "channel": {
+                    "name": "Rührkanal",
+                    "description": "Nummer des Rührkanals (1–8)."
                 }
             }
         },
@@ -490,7 +514,7 @@
         },
         "set_fan_schedule": {
             "name": "Lüfterzeitplan einstellen",
-            "description": "Ersetzt oder löscht zeitgesteuerte Lüftergeschwindigkeiten eines eigenständigen Kühlungslüfters (DYFAN / DYNFAN).",
+            "description": "Ersetzt oder löscht zeitgesteuerte Lüftergeschwindigkeiten und Zieltemperaturen eines eigenständigen Kühlungslüfters (DYFAN / DYNFAN).",
             "fields": {
                 "device_id": {
                     "name": "Gerät",
@@ -498,7 +522,7 @@
                 },
                 "periods": {
                     "name": "Zeiträume",
-                    "description": "Liste von {start, end, speed, weekdays}-Einträgen. Eine leere Liste löscht den Zeitplan."
+                    "description": "Liste von {start, end, speed, temperature_c, weekdays}-Einträgen (temperature_c 0–100 °C, Standard 25). Eine leere Liste löscht den Zeitplan."
                 }
             }
         },
@@ -513,6 +537,50 @@
                 "periods": {
                     "name": "Zeiträume",
                     "description": "Bis zu fünf {start, end, temperature_c}-Einträge (10–35 °C). Eine leere Liste löscht alle Zeiträume."
+                }
+            }
+        },
+        "set_heater_auto_defaults": {
+            "name": "Standardwerte für Heiz-Automatik einstellen",
+            "description": "Setzt die gemeinsame Zieltemperatur und Leistung (0x5A/0x2B Flag 1), ohne den aktiven Modus zu wechseln.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
+                "temperature_c": {
+                    "name": "Zieltemperatur",
+                    "description": "Gemeinsame Zieltemperatur in Celsius (10–35 °C)."
+                },
+                "power_watts": {
+                    "name": "Leistung",
+                    "description": "Eingestellte Heizleistung in Watt (0–2000 W, 10-W-Schritte)."
+                }
+            }
+        },
+        "set_heater_backlight_schedule": {
+            "name": "Zeitplan für Hintergrundbeleuchtung einstellen",
+            "description": "Legt fest, wann die Display-Hintergrundbeleuchtung des Heizers ein- und ausgeschaltet wird (0xA5/0x38).",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
+                "start": {
+                    "name": "Startzeit",
+                    "description": "Startzeit im Format HH:MM."
+                },
+                "end": {
+                    "name": "Endzeit",
+                    "description": "Endzeit im Format HH:MM."
+                },
+                "weekdays": {
+                    "name": "Wochentage",
+                    "description": "Tage, an denen der Zeitplan gilt."
+                },
+                "frequency": {
+                    "name": "Wochentags-Bitmaske",
+                    "description": "Bitmaske 1–127 (Montag zuerst). Statt weekdays verwenden."
                 }
             }
         }
@@ -753,6 +821,9 @@
         "text": {
             "pump_liquid": {
                 "name": "Pumpe {pump}"
+            },
+            "stir_channel_name": {
+                "name": "Kanal {channel} Name"
             }
         }
     }

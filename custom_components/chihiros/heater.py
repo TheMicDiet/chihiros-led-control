@@ -150,9 +150,7 @@ class ChihirosHeaterTemperatureNumber(ChihirosHeaterNumber):
         super().__init__(data, "heater_temperature", "heater_temperature")
 
     def _fallback_value(self) -> float | None:
-        """Return the last restored or written target, never a measurement."""
-        if self._restored_value is not None:
-            return self._restored_value
+        """Return the client's tracked target temperature, never a measurement."""
         return self._client.setting_temperature_celsius
 
     def _restore_client_value(self, value: float) -> None:
@@ -305,6 +303,18 @@ class ChihirosHeaterBacklightSwitch(ChihirosHeaterOptimisticSwitch):
     _translation_key = "heater_backlight"
     _attr_entity_category = EntityCategory.CONFIG
 
+    def __init__(self, data: HeaterChihirosData) -> None:
+        """Initialize the backlight switch with its schedule store."""
+        super().__init__(data)
+        self._schedule = data.heater_schedule
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the saved backlight schedule or last on/off state without BLE writes."""
+        await super().async_added_to_hass()
+        self.async_on_remove(async_dispatcher_connect(self.hass, self._schedule.signal, self.async_write_ha_state))
+        if self._schedule.backlight_schedule is not None:
+            self._client.restore_backlight_schedule(self._schedule.backlight_schedule)
+
     @property
     def is_on(self) -> bool | None:
         """Return unknown while a backlight schedule controls the display."""
@@ -312,9 +322,18 @@ class ChihirosHeaterBacklightSwitch(ChihirosHeaterOptimisticSwitch):
             return None
         return super().is_on
 
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose the persisted backlight schedule, if any."""
+        return {"backlight_schedule": self._schedule.saved_backlight_schedule()}
+
     async def _async_write(self, enabled: bool) -> None:
-        """Turn the display backlight on or off."""
+        """Turn the display backlight on or off and clear any active schedule."""
         await self._client.set_backlight(enabled)
+        if self._schedule.backlight_schedule is not None:
+            self._schedule.backlight_schedule = None
+            self._schedule.async_save()
+            await self._schedule.async_flush()
 
 
 class ChihirosHeaterModeSelect(ChihirosHeaterEntity, SelectEntity):

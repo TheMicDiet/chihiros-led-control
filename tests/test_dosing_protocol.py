@@ -16,8 +16,8 @@ from chihiros_led_control.protocol.dosing import DosingMode, DosingWorkPoint, pa
 from chihiros_led_control.protocol.frame import calculate_checksum
 from chihiros_led_control.protocol.notifications import DosingDailyNotification, DosingTotalsNotification
 from chihiros_led_control.protocol.stirrer import (
-    stirrer_dosage_for_minutes,
-    stirrer_minutes_for_dosage,
+    stirrer_dosage_for_seconds,
+    stirrer_seconds_for_dosage,
     validate_stirrer_work_points,
 )
 
@@ -44,8 +44,8 @@ def test_dosing_volume_dosing_set_and_manual_dose_encoding() -> None:
     with pytest.raises(ValueError, match="between 0 and"):
         commands.encode_dose_volume_ml(-0.1)
 
-    assert stirrer_dosage_for_minutes(10) == pytest.approx(6.0)
-    assert stirrer_minutes_for_dosage(6.0) == pytest.approx(10.0)
+    assert stirrer_dosage_for_seconds(10) == pytest.approx(6.0)
+    assert stirrer_seconds_for_dosage(6.0) == pytest.approx(10.0)
 
     frame = commands.create_dosing_set_command(MSG_ID, 0, 10.0, 127, is_first_setting=True)
     assert (frame[0], frame[5], _payload(frame)) == (165, 27, [0, 127, 1, 0, 0, 100])
@@ -143,17 +143,29 @@ def test_stirrer_temp_run_pre_second_and_work_point_validation() -> None:
     with pytest.raises(ValueError, match="Channel"):
         commands.create_general_temp_run_command(MSG_ID, {8: True})
 
+    # 60s -> ceil(60/60) + 1 = 2-minute span (inclusive): 08:00..08:02 overlaps 08:02.
     with pytest.raises(ValueError, match="overlap"):
         validate_stirrer_work_points(
             [
-                DosingWorkPoint(8, 0, volume_ml=stirrer_dosage_for_minutes(5)),
-                DosingWorkPoint(8, 5, volume_ml=stirrer_dosage_for_minutes(1)),
+                DosingWorkPoint(8, 0, volume_ml=stirrer_dosage_for_seconds(60)),
+                DosingWorkPoint(8, 2, volume_ml=stirrer_dosage_for_seconds(30)),
             ]
         )
+    # 08:03 clears 08:00..08:02 without pre-stir, but overlaps with pre_seconds > 0 (effective start 08:02).
+    points_with_gap = [
+        DosingWorkPoint(8, 0, volume_ml=stirrer_dosage_for_seconds(60)),
+        DosingWorkPoint(8, 3, volume_ml=stirrer_dosage_for_seconds(30)),
+    ]
+    validate_stirrer_work_points(points_with_gap)
+    with pytest.raises(ValueError, match="overlap"):
+        validate_stirrer_work_points(points_with_gap, pre_seconds=10)
+    # Combined duration + pre-stir cannot exceed 999 s.
+    with pytest.raises(ValueError, match="999 seconds"):
+        validate_stirrer_work_points([DosingWorkPoint(8, 0, volume_ml=stirrer_dosage_for_seconds(950))], pre_seconds=50)
     validate_stirrer_work_points(
         [
-            DosingWorkPoint(0, 0, volume_ml=stirrer_dosage_for_minutes(1)),
-            DosingWorkPoint(23, 59, volume_ml=stirrer_dosage_for_minutes(1)),
+            DosingWorkPoint(0, 0, volume_ml=stirrer_dosage_for_seconds(30)),
+            DosingWorkPoint(23, 59, volume_ml=stirrer_dosage_for_seconds(30)),
         ]
     )
 

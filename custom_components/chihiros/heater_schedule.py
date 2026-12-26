@@ -16,11 +16,19 @@ from homeassistant.helpers.storage import Store
 from .const import DOMAIN
 from .coordinator import MODE_AUTO, ChihirosDataUpdateCoordinator
 from .entity import chihiros_unique_id
-from .lib.chihiros_led_control.protocol.heater import HEATER_MAX_SCENES, HeaterScene, validate_heater_scenes
+from .lib.chihiros_led_control.protocol.heater import (
+    HEATER_MAX_POWER_WATTS,
+    HEATER_MAX_SCENES,
+    HeaterBacklightSchedule,
+    HeaterScene,
+    validate_heater_scenes,
+)
+from .lib.chihiros_led_control.weekday_encoding import WeekdaySelect, encode_selected_weekdays
 from .models import HeaterChihirosData
 from .runtime import HeaterChihirosClient
 from .service_utils import (
     DEVICE_SELECTOR_SCHEMA,
+    WEEKDAY_VALUES,
     finite_float,
     parse_start_minutes,
     resolve_service_device,
@@ -28,11 +36,39 @@ from .service_utils import (
 from .storage import DeferredProgramStore
 
 SERVICE_SET_HEATER_SCHEDULE = "set_heater_schedule"
+SERVICE_SET_HEATER_AUTO_DEFAULTS = "set_heater_auto_defaults"
+SERVICE_SET_HEATER_BACKLIGHT_SCHEDULE = "set_heater_backlight_schedule"
 STORAGE_VERSION = 1
 STORAGE_KEY = "chihiros_heater_schedule"
 # Scene targets stay within a range that is safe for an aquarium.
 SCENE_MIN_TEMPERATURE_C = 10.0
 SCENE_MAX_TEMPERATURE_C = 35.0
+
+
+def _strict_int(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise vol.Invalid("Expected an integer")
+    return value
+
+
+def _validate_power_step(value: int) -> int:
+    if value % 10:
+        raise vol.Invalid("Heater power must be divisible by 10 watts")
+    return value
+
+
+def _validate_auto_defaults(data: dict[str, Any]) -> dict[str, Any]:
+    if "temperature_c" not in data and "power_watts" not in data:
+        raise vol.Invalid("Provide temperature_c and/or power_watts")
+    return data
+
+
+def _validate_backlight_schedule(data: dict[str, Any]) -> dict[str, Any]:
+    if data["start"] == data["end"]:
+        raise vol.Invalid("Backlight schedule start and end time must differ")
+    if "weekdays" in data and "frequency" in data:
+        raise vol.Invalid("Provide weekdays or frequency, not both")
+    return data
 
 
 def _validate_heater_time(value: Any) -> datetime.time:
@@ -68,6 +104,36 @@ HEATER_SCHEDULE_SCHEMA = vol.Schema(
         **DEVICE_SELECTOR_SCHEMA,
         vol.Required("periods"): vol.All(list, vol.Length(max=HEATER_MAX_SCENES), [_HEATER_PERIOD_SCHEMA]),
     }
+)
+HEATER_AUTO_DEFAULTS_SCHEMA = vol.All(
+    vol.Schema(
+        {
+            **DEVICE_SELECTOR_SCHEMA,
+            vol.Optional("temperature_c"): vol.All(
+                finite_float,
+                vol.Range(min=SCENE_MIN_TEMPERATURE_C, max=SCENE_MAX_TEMPERATURE_C),
+                lambda value: round(value, 1),
+            ),
+            vol.Optional("power_watts"): vol.All(
+                _strict_int,
+                vol.Range(min=0, max=HEATER_MAX_POWER_WATTS),
+                _validate_power_step,
+            ),
+        }
+    ),
+    _validate_auto_defaults,
+)
+HEATER_BACKLIGHT_SCHEDULE_SCHEMA = vol.All(
+    vol.Schema(
+        {
+            **DEVICE_SELECTOR_SCHEMA,
+            vol.Required("start"): _validate_heater_time,
+            vol.Required("end"): _validate_heater_time,
+            vol.Optional("weekdays"): vol.All(list, vol.Length(min=1), [vol.In(WEEKDAY_VALUES)]),
+            vol.Optional("frequency"): vol.All(_strict_int, vol.Range(min=1, max=127)),
+        }
+    ),
+    _validate_backlight_schedule,
 )
 
 
@@ -115,21 +181,35 @@ def _load_saved_scenes(raw: object) -> tuple[HeaterScene, ...] | None:
     return tuple(scenes)
 
 
+def _load_backlight_schedule(raw: object) -> HeaterBacklightSchedule | None:
+    if not isinstance(raw, dict):
+        return None
+    try:
+        start = datetime.time.fromisoformat(raw["start"])
+        end = datetime.time.fromisoformat(raw["end"])
+        weekdays = raw["weekdays"]
+        return HeaterBacklightSchedule(start.hour, start.minute, end.hour, end.minute, weekdays)
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 class HeaterScheduleStore:
     """Load and save the last schedule written by Home Assistant for one heater."""
 
     def __init__(self, hass: HomeAssistant, address: str) -> None:
         """Create the store; call ``async_load`` before use."""
         self.saved_scenes: tuple[HeaterScene, ...] | None = None
+        self.backlight_schedule: HeaterBacklightSchedule | None = None
         self._state = DeferredProgramStore(hass, heater_schedule_store(hass, address), self._data, 1)
         self.signal = f"{STORAGE_KEY}_{address.lower()}"
 
     async def async_load(self) -> None:
-        """Load known saved scenes, ignoring malformed records."""
+        """Load known saved scenes and backlight schedule, ignoring malformed records."""
         data = await self._state.store.async_load()
         if not isinstance(data, dict):
             return
         self.saved_scenes = _load_saved_scenes(data.get("saved_scenes"))
+        self.backlight_schedule = _load_backlight_schedule(data.get("backlight_schedule"))
 
     def saved_program(self) -> list[dict[str, str | float]] | None:
         """Serialize the last daily program sent by HA, distinct from device readback."""
@@ -144,8 +224,22 @@ class HeaterScheduleStore:
             for scene in self.saved_scenes
         ]
 
+    def saved_backlight_schedule(self) -> dict[str, str | int] | None:
+        """Serialize the saved backlight schedule, if active."""
+        schedule = self.backlight_schedule
+        if schedule is None:
+            return None
+        return {
+            "start": f"{schedule.start_hour:02d}:{schedule.start_minute:02d}",
+            "end": f"{schedule.end_hour:02d}:{schedule.end_minute:02d}",
+            "weekdays": schedule.weekdays,
+        }
+
     def _data(self) -> dict[str, Any]:
-        return {"saved_scenes": self.saved_program()}
+        return {
+            "saved_scenes": self.saved_program(),
+            "backlight_schedule": self.saved_backlight_schedule(),
+        }
 
     @callback
     def async_save(self) -> None:
@@ -211,29 +305,78 @@ async def async_write_heater_schedule(
         async_dispatcher_send(coordinator.hass, store.signal)
 
 
-def async_register_heater_service(hass: HomeAssistant) -> None:
-    """Register the ``chihiros.set_heater_schedule`` service."""
-    if hass.services.has_service(DOMAIN, SERVICE_SET_HEATER_SCHEDULE):
-        return
+def _resolve_heater(hass: HomeAssistant, data: dict[str, Any]) -> HeaterChihirosData:
+    resolved = resolve_service_device(hass, data)
+    if not isinstance(resolved, HeaterChihirosData):
+        raise HomeAssistantError(f"{resolved.device.name} is not a heater")
+    return resolved
 
-    async def _handle_set_heater_schedule(call: ServiceCall) -> None:
-        data = resolve_service_device(hass, call.data)
-        if not isinstance(data, HeaterChihirosData):
-            raise HomeAssistantError(f"{data.device.name} is not a heater")
-        try:
-            scenes = tuple(
-                HeaterScene(period["start"], period["end"], period["temperature_c"]) for period in call.data["periods"]
+
+def _backlight_mask(data: dict[str, Any]) -> int:
+    if "weekdays" in data:
+        return encode_selected_weekdays([WeekdaySelect(day) for day in data["weekdays"]])
+    return int(data.get("frequency", 127))
+
+
+async def _handle_set_heater_schedule(call: ServiceCall) -> None:
+    data = _resolve_heater(call.hass, call.data)
+    try:
+        scenes = tuple(
+            HeaterScene(period["start"], period["end"], period["temperature_c"]) for period in call.data["periods"]
+        )
+    except ValueError as ex:
+        raise HomeAssistantError(str(ex)) from ex
+    await async_write_heater_schedule(data.coordinator, data.device, data.heater_schedule, scenes)
+
+
+async def _handle_set_heater_auto_defaults(call: ServiceCall) -> None:
+    data = _resolve_heater(call.hass, call.data)
+    try:
+        async with data.coordinator.async_device_command():
+            await data.device.set_state(call.data.get("temperature_c"), call.data.get("power_watts"))
+    except Exception as ex:
+        raise HomeAssistantError(f"Could not set heater auto defaults for {data.device.name}: {ex}") from ex
+    data.coordinator.async_update_listeners()
+
+
+async def _handle_set_heater_backlight_schedule(call: ServiceCall) -> None:
+    data = _resolve_heater(call.hass, call.data)
+    start: datetime.time = call.data["start"]
+    end: datetime.time = call.data["end"]
+    schedule = HeaterBacklightSchedule(start.hour, start.minute, end.hour, end.minute, _backlight_mask(call.data))
+    try:
+        async with data.coordinator.async_device_command():
+            await data.device.set_backlight_schedule(
+                schedule.start_hour,
+                schedule.start_minute,
+                schedule.end_hour,
+                schedule.end_minute,
+                weekdays=schedule.weekdays,
             )
-        except ValueError as ex:
-            raise HomeAssistantError(str(ex)) from ex
-        await async_write_heater_schedule(data.coordinator, data.device, data.heater_schedule, scenes)
+    except Exception as ex:
+        raise HomeAssistantError(f"Could not set backlight schedule for {data.device.name}: {ex}") from ex
+    data.heater_schedule.backlight_schedule = schedule
+    data.heater_schedule.async_save()
+    await data.heater_schedule.async_flush()
+    async_dispatcher_send(data.coordinator.hass, data.heater_schedule.signal)
 
-    hass.services.async_register(
-        DOMAIN, SERVICE_SET_HEATER_SCHEDULE, _handle_set_heater_schedule, schema=HEATER_SCHEDULE_SCHEMA
-    )
+
+_HEATER_SERVICES = (
+    (SERVICE_SET_HEATER_SCHEDULE, _handle_set_heater_schedule, HEATER_SCHEDULE_SCHEMA),
+    (SERVICE_SET_HEATER_AUTO_DEFAULTS, _handle_set_heater_auto_defaults, HEATER_AUTO_DEFAULTS_SCHEMA),
+    (SERVICE_SET_HEATER_BACKLIGHT_SCHEDULE, _handle_set_heater_backlight_schedule, HEATER_BACKLIGHT_SCHEDULE_SCHEMA),
+)
+
+
+def async_register_heater_service(hass: HomeAssistant) -> None:
+    """Register heater schedule, auto-default, and backlight-schedule services."""
+    for name, handler, schema in _HEATER_SERVICES:
+        if not hass.services.has_service(DOMAIN, name):
+            hass.services.async_register(DOMAIN, name, handler, schema=schema)
 
 
 def async_remove_heater_service(hass: HomeAssistant) -> None:
-    """Unregister the heater schedule service when no heaters remain."""
-    if hass.services.has_service(DOMAIN, SERVICE_SET_HEATER_SCHEDULE):
-        hass.services.async_remove(DOMAIN, SERVICE_SET_HEATER_SCHEDULE)
+    """Unregister heater services when no heaters remain."""
+    for name, _handler, _schema in _HEATER_SERVICES:
+        if hass.services.has_service(DOMAIN, name):
+            hass.services.async_remove(DOMAIN, name)

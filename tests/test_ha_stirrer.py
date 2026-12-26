@@ -76,7 +76,7 @@ async def test_stirrer_links_unprogrammed_pump_but_explicit_sync_reports_missing
         "set_stir_schedule",
         address=STIRRER,
         channel=1,
-        points=[{"start": "07:00", "minutes": 5}],
+        points=[{"start": "07:00", "seconds": 5}],
     )
     await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP, delay=True)
     assert entry.data["master_address"] == PUMP
@@ -98,7 +98,7 @@ async def test_stirrer_unlink_restores_standalone_and_rejects_linked_writes(
     proxy.advertise(STIRRER, "DYMIXR-test", stirrer)
     await _add_device(ha, PUMP, pump_count=2)
     entry = await _add_device(ha, STIRRER, stirrer_channel_count=2)
-    standalone = {"address": STIRRER, "channel": 1, "points": [{"start": "07:00", "minutes": 5}]}
+    standalone = {"address": STIRRER, "channel": 1, "points": [{"start": "07:00", "seconds": 5}]}
     await _call(ha, DOMAIN, "set_stir_schedule", **standalone, weekdays=["monday"])
     for channel in (1, 2):
         await _call(
@@ -141,7 +141,7 @@ async def test_stirrer_unlink_serializes_inflight_pump_mirroring(ha: HomeAssista
         "set_stir_schedule",
         address=STIRRER,
         channel=1,
-        points=[{"start": "07:00", "minutes": 5}],
+        points=[{"start": "07:00", "seconds": 5}],
     )
     await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP, mirror=False)
     pump_written = asyncio.Event()
@@ -202,7 +202,7 @@ async def test_stirrer_options_unlink_restores_old_channel_count(ha: HomeAssista
         "set_stir_schedule",
         address=STIRRER,
         channel=1,
-        points=[{"start": "07:00", "minutes": 5}],
+        points=[{"start": "07:00", "seconds": 5}],
         active=False,
     )
     await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP, mirror=False)
@@ -301,7 +301,7 @@ async def test_stirrer_options_unlink_failure_is_retryable(ha: HomeAssistant, pr
     proxy.advertise(STIRRER, "DYMIXR-test", stirrer)
     await _add_device(ha, PUMP, pump_count=2)
     entry = await _add_device(ha, STIRRER, stirrer_channel_count=2)
-    await _call(ha, DOMAIN, "set_stir_schedule", address=STIRRER, channel=1, points=[{"start": "07:00", "minutes": 5}])
+    await _call(ha, DOMAIN, "set_stir_schedule", address=STIRRER, channel=1, points=[{"start": "07:00", "seconds": 5}])
     await _call(
         ha,
         DOMAIN,
@@ -349,8 +349,8 @@ async def test_stirrer_service_channels_cap_and_empty_master_delay(ha: HomeAssis
     assert ha.states.is_state(switch, "on") and float(ha.states.get(speed).state) == 16
     assert _payloads(ble, 42) == ["01 00 00 10"]
 
-    points = [{"start": "08:00", "minutes": 5}]
-    too_many = [{"start": f"{minute // 60:02d}:{minute % 60:02d}", "minutes": 1} for minute in range(0, 98, 2)]
+    points = [{"start": "08:00", "seconds": 5}]
+    too_many = [{"start": f"{minute // 60:02d}:{minute % 60:02d}", "seconds": 1} for minute in range(0, 98, 2)]
     before = list(ble.writes)
     with pytest.raises(HomeAssistantError, match="has 2 stir channels configured"):
         await _call(ha, DOMAIN, "set_stir_schedule", address=STIRRER, channel=3, points=points)
@@ -371,11 +371,51 @@ async def test_stirrer_service_channels_cap_and_empty_master_delay(ha: HomeAssis
     assert _payloads(ble, 31) == ["01"]
 
 
+async def test_pre_run_preserves_stir_timer_limits(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Reject invalid combinations regardless of which setting was written first."""
+    ble = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", ble)
+    entry = await _add_device(ha, STIRRER, stirrer_channel_count=2)
+    pre_run = _entity(ha, entry, "number", "stir_channel_1_pre_run")
+    schedule = {"entry_id": entry.entry_id, "channel": 1}
+    long_run = [{"start": "08:00", "seconds": 990}]
+    close_runs = [{"start": "08:00", "seconds": 60}, {"start": "08:03", "seconds": 60}]
+    await _call(ha, DOMAIN, "set_stir_schedule", **schedule, points=long_run)
+    await _call(ha, "number", "set_value", entity_id=pre_run, value=9)
+    ble.writes.clear()
+    with pytest.raises(HomeAssistantError, match="999"):
+        await _call(ha, "number", "set_value", entity_id=pre_run, value=20)
+    with pytest.raises(HomeAssistantError, match="overlap"):
+        await _call(ha, DOMAIN, "set_stir_schedule", **schedule, points=close_runs)
+    assert not ble.writes
+    assert float(ha.states.get(pre_run).state) == 9
+
+    await _call(ha, "number", "set_value", entity_id=pre_run, value=0)
+    await _call(ha, DOMAIN, "set_stir_schedule", **schedule, points=close_runs)
+    ble.writes.clear()
+    with pytest.raises(HomeAssistantError, match="overlap"):
+        await _call(ha, "number", "set_value", entity_id=pre_run, value=1)
+    assert not ble.writes
+    assert float(ha.states.get(pre_run).state) == 0
+
+
 async def test_stirrer_saved_schedule(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """Stirrer exposes saved_stir_schedule."""
-    proxy.advertise(STIRRER, "DYMIXR-test", ScriptedResponder())
+    """Stirrer exposes saved_stir_schedule in seconds, channel names, standalone pre-run, and reset."""
+    ble = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", ble)
     stir_entry = await _add_device(ha, STIRRER, stirrer_channel_count=2)
     stir_sw = _entity(ha, stir_entry, "switch", "stir_channel_1")
+    pre_run = _entity(ha, stir_entry, "number", "stir_channel_1_pre_run")
+    name_entity = _entity(ha, stir_entry, "text", "stir_channel_1_name")
+    assert ha.states.get(pre_run) is not None and float(ha.states.get(pre_run).state) == 0
+    assert ha.states.get(name_entity).state == ""
+
+    await _call(ha, "text", "set_value", entity_id=name_entity, value="  Macro Mix  ")
+    assert ha.states.get(name_entity).state == "Macro Mix"
+    assert await ha.config_entries.async_reload(stir_entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.get(name_entity).state == "Macro Mix"
+
     await _call(
         ha,
         DOMAIN,
@@ -384,7 +424,20 @@ async def test_stirrer_saved_schedule(ha: HomeAssistant, proxy: PeripheralProxy)
         channel=1,
         active=True,
         frequency=64,
-        points=[{"start": "08:30", "minutes": 5}],
+        points=[{"start": "08:30", "seconds": 60}],
     )
     saved = ha.states.get(stir_sw).attributes["saved_stir_schedule"]
-    assert saved == {"active": True, "frequency": 64, "points": [{"start": "08:30", "minutes": 5}]}
+    assert saved == {"active": True, "frequency": 64, "points": [{"start": "08:30", "seconds": 60}]}
+
+    ble.writes.clear()
+    await _call(ha, DOMAIN, "reset_stir_channel", entry_id=stir_entry.entry_id, channel=1)
+    assert _payloads(ble, 5) == ["19 ff ff"]
+    assert ha.states.get(stir_sw).attributes["saved_stir_schedule"] is None
+
+    _pump(proxy)
+    await _add_device(ha, PUMP, pump_count=2)
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP, mirror=False)
+    with pytest.raises(HomeAssistantError, match="linked to a master pump"):
+        await _call(ha, DOMAIN, "reset_stir_channel", entry_id=stir_entry.entry_id, channel=1)
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER)
+    assert ha.states.get(pre_run) is not None and ha.states.get(pre_run).state != "unavailable"

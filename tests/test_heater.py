@@ -526,6 +526,7 @@ async def test_power_readback_during_write_and_cold_mutations() -> None:
             await _assert_power_readback(method, flag, reported_power)
 
     cold_cases = (
+        ("set_state", (25.1,), 600, 25.2, [[1, 25, 10, 60], [0, 25, 20, 60]]),
         ("set_power", (400,), 200, 25.1, [[0, 25, 0, 40], [0, 25, 10, 40]]),
         ("set_temperature", (25.1,), 600, 25.2, [[0, 25, 10, 60], [0, 25, 20, 60]]),
     )

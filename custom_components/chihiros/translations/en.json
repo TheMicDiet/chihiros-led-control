@@ -358,6 +358,9 @@
         "text": {
             "pump_liquid": {
                 "name": "Pump {pump}"
+            },
+            "stir_channel_name": {
+                "name": "Channel {channel} name"
             }
         }
     }

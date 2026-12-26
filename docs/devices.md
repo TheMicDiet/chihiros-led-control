@@ -19,6 +19,7 @@ All `chihiros.*` services accept a `device_id` selector inside `data` (plus `ent
 
 - `chihiros.set_schedule`: Replaces the entire schedule (at most one period per weekday) and turns **Schedule** on. Pass `periods: []` to clear (`saved_kind: "cleared"`) without switching **Schedule** on (requires Temporary light to be off).
 - `chihiros.set_auto_curve`: Replaces the stored auto curve (`0x5A/0x06` format: channel ID → `[minutes, level]` percentage pairs; requires ≥1 point) and selects custom-curve mode.
+- `chihiros.reset_auto_curve`: Clears custom-curve points without clearing lighting periods or changing the active mode. End Temporary light before running this action.
 
 ```yaml
 action: chihiros.set_schedule
@@ -49,7 +50,7 @@ data:
 > **Upgrading a DYDOSE-8 previously programmed by HA or the CLI?** Disable its channels before connecting. See [Legacy DYDOSE / DYDOSED notes](#legacy-dydose--dydosed-notes).
 
 - **Channels & manual dosing:** Legacy `DYDOSE` / `DYDOSED` expose 2 or 4 channels; generic `DYTDOS` / `DYNDOS` expose 2, 4, or 8 (configurable under **Configure**). Each channel has a manual dose button and dose-volume setting that run even when the schedule is paused.
-- **Calibration:** Press **Calibrate pump** and open the repair under **Settings → System → Repairs**: 5 s timed run → enter measured mL (nearest 0.05 mL) → 4 mL verification dose (on legacy pumps this increments lifetime total only, not `dosed today`) → confirm (*No* restarts). Frames mirror verbatim to linked stirrers.
+- **Calibration:** Open a channel's settings in the [dosing pump card](dashboard-card.md#dosing-pump), then select **Maintenance → Calibrate pump**. The popup wizard guides administrators through a 5 s timed run, the measured volume in mL (nearest 0.05 mL), and a 4 mL verification dose. Closing the wizard does not undo steps that already ran. The standalone **Calibrate pump** entity still creates a repair under **Settings → System → Repairs**. On legacy pumps the test dose increments lifetime total, not `dosed today`. Calibration frames mirror verbatim to linked stirrers.
 
 ```yaml
 action: chihiros.dose_ml
@@ -101,11 +102,13 @@ data:
 
 ## Magnetic stirrers
 
-- **Controls (`DYMIXR`):** 2, 4, or 8 channels (set under **Configure**), each with a stir switch, unitless speed (0–20, default 20), and pre-run (0–999 s, disabled until linked to a pump). No status readback exists, so switch state is optimistic (last command sent, not actual motion).
+- **Controls (`DYMIXR`):** 2, 4, or 8 channels (set under **Configure**), each with a stir switch, unitless speed (0–20, default 20), custom channel name, and pre-run (0–999 s). No status readback exists, so switch state is optimistic (last command sent, not actual motion).
 
 ### Timer schedules
 
-On an unlinked stirrer, use **Settings → Timer schedule** or `chihiros.set_stir_schedule`. Run times are in minutes, ≥2 min apart, and always use `first_setting: true` (rejects `false`).
+On an unlinked stirrer, use **Settings → Timer schedule** or `chihiros.set_stir_schedule`. Run times are in seconds (1–999 s, encoded with the vendor app's 0.6 mL/s equivalence), validated against the app's 1-minute buffer overlap rule (including pre-run seconds), and always use `first_setting: true` (rejects `false`). Use `chihiros.reset_stir_channel` to clear a channel's programming on the device and in Home Assistant.
+
+**Breaking change:** Replace `minutes` with `seconds` in `set_stir_schedule` automations and templates reading `saved_stir_schedule`. The old field is no longer accepted. Keep the same number to reproduce the previous device command. For an intended five-minute run, use `seconds: 300` instead. Run time plus pre-run must not exceed 999 seconds. Changing pre-run also checks saved timers for overlaps.
 
 ```yaml
 action: chihiros.set_stir_schedule
@@ -114,8 +117,8 @@ data:
   channel: 1
   weekdays: [everyday]
   points:
-    - {start: "08:00", minutes: 30}
-    - {start: "20:00", minutes: 15}
+    - {start: "08:00", seconds: 60}
+    - {start: "20:00", seconds: 30}
 ```
 
 ### Link a stirrer to a pump
@@ -161,7 +164,7 @@ data:
 | **Automatic power increase** (switch) | Lets firmware raise configured wattage in either mode (not an on/off switch). |
 | **Protection temperature** (number, °C) | Overheat protection limit. |
 | **Calibration temperature** (number, °C) | Reference thermometer reading for sensor calibration. |
-| **Backlight** (switch) | Always on/off (`unknown` while scheduled via library/CLI `backlight-schedule`). |
+| **Backlight** (switch) | Always on/off (`unknown` while scheduled via `chihiros.set_heater_backlight_schedule` or library/CLI `backlight-schedule`). Exposes `backlight_schedule`. |
 | **Temperature unit** (select) | Device display only; HA uses your instance unit system. |
 | **Water temperature / Measured power / Heating runtime / Alarms** (sensors) | Device-pushed readings. Measured power is actual draw, distinct from configured power. |
 | **Reset runtime** (button) | Zeroes cleaning-runtime counter (app warns past ~1944 h). |
@@ -169,6 +172,8 @@ data:
 ### Schedules & state
 
 - **Edit schedule:** Use the [heater card](dashboard-card.md#heater) or `chihiros.set_heater_schedule` (up to 5 non-overlapping scenes; `periods: []` clears and selects Auto).
+- **Auto defaults:** `chihiros.set_heater_auto_defaults` writes the shared target temperature (`10–35 °C`) and power (`0–2000 W`, 10 W steps) with `0x5A/0x2B` flag `1` without switching modes.
+- **Backlight schedule:** `chihiros.set_heater_backlight_schedule` writes `0xA5/0x38` with `start`, `end`, and `weekdays` or `frequency` (1–127), sets `switch.*_heater_backlight` to `unknown`, and persists across restarts without re-sending BLE. Turning the backlight switch on or off clears the schedule.
 - **Restart state:** Mode restores the last successful HA command as assumed (`unknown` until commanded or after an ambiguous failure). `saved_heater_schedule` is `[]` when cleared, or unknown if missing/interrupted. Write-only settings (**Automatic power increase**, **Backlight**, **Temperature unit**) restore as assumed (switches default off, unit `unknown`).
 - **Alarms:** `ok` when clear; otherwise lists `insufficient_water`, `power_too_low`, `water_overheat`, `needs_cleaning`, `exceeds_protection_temperature`, `heating_failure`, `sensor_failure`.
 
@@ -233,7 +238,7 @@ Follow a linked master Chihiros light instead of classic daily windows:
 Standalone Chihiros cooling fans (`DYFAN`, `DYNFAN`) support three modes:
 
 - **Manual:** On/off switch and speed slider (0–100%).
-- **Auto:** Temperature hysteresis using **Fan stop temperature** and **Fan start temperature**.
-- **Timed:** Saved daily or overnight speed periods with **Eco mode** (edit in the card or via `chihiros.set_fan_schedule`).
+- **Auto:** Temperature hysteresis using **Fan stop temperature** and **Fan start temperature**, plus **Eco mode**.
+- **Timed:** Saved daily or overnight speed and target temperature periods (edit in the card or via `chihiros.set_fan_schedule`; `temperature_c` defaults to 25 °C).
 
 Also exposes **Alert temperature**, **Calibration temperature**, and live water temperature, ambient temperature, and humidity sensors (when reported).

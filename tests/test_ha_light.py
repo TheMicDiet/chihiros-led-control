@@ -58,6 +58,56 @@ async def test_light_curve_manual_override_and_unload(ha: HomeAssistant, proxy: 
     assert not ha.services.has_service(DOMAIN, "set_auto_curve")
 
 
+async def test_reset_auto_curve_keeps_scenes_and_clears_only_known_curve(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Custom reset neither selects a mode nor discards the scene record."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYNA2-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    auto = _entity(ha, entry, "switch", "auto_mode")
+    selector = {"entry_id": entry.entry_id}
+    await _call(ha, DOMAIN, "set_schedule", **selector, periods=[{"start": "08:00", "end": "18:00"}])
+    saved = ha.states.get(auto).attributes["saved_periods"]
+    ble.writes.clear()
+    await _call(ha, DOMAIN, "reset_auto_curve", **selector)
+    assert _payloads(ble, 5) == ["05 ff ff"]
+    assert ha.states.get(auto).attributes["saved_kind"] == "scene"
+    assert ha.states.get(auto).attributes["saved_periods"] == saved
+    assert ha.states.is_state(auto, "on")
+
+    await _call(ha, DOMAIN, "set_auto_curve", **selector, curve={"0": [[480, 50]]})
+    ble.writes.clear()
+    await _call(ha, DOMAIN, "reset_auto_curve", **selector)
+    assert _payloads(ble, 5) == ["05 ff ff"]
+    assert ha.states.get(auto).attributes["saved_kind"] == "cleared"
+    assert ha.states.get(auto).attributes["saved_curve"] is None
+    assert ha.states.is_state(auto, "on")
+
+
+async def test_reset_auto_curve_failure_and_temporary_override(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """An outstanding temporary restore blocks reset; a submitted failure revokes curve certainty."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYRGBV-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    auto = _entity(ha, entry, "switch", "auto_mode")
+    temporary = _entity(ha, entry, "switch", "light_temporary_light")
+    selector = {"entry_id": entry.entry_id}
+    await _call(ha, DOMAIN, "set_auto_curve", **selector, curve={"0": [[480, 50]]})
+    await _call(ha, "switch", "turn_on", entity_id=temporary)
+    ble.writes.clear()
+    with pytest.raises(HomeAssistantError, match="End Temporary light"):
+        await _call(ha, DOMAIN, "reset_auto_curve", **selector)
+    assert not ble.writes
+    assert ha.states.get(auto).attributes["saved_kind"] == "curve"
+    await _call(ha, "switch", "turn_off", entity_id=temporary)
+    ble.expect(90, 5, [5, 255, 255], fail=True)
+    with pytest.raises(HomeAssistantError, match="previous curve may be lost"):
+        await _call(ha, DOMAIN, "reset_auto_curve", **selector)
+    assert ha.states.get(auto).attributes["saved_kind"] == "partial"
+    assert ha.states.get(auto).attributes["saved_curve"] is None
+
+
 async def test_auto_mode_restores_command_but_not_schedule_inference(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
     """Stored points don't establish the mode; the last command survives reload without replay."""
     ble = ScriptedResponder()

@@ -29,6 +29,7 @@ from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.selector import NumberSelector, NumberSelectorMode
 
 from .const import DOMAIN
 from .dosing_services import DosePersistenceError
@@ -110,12 +111,28 @@ def _pump_schema(pump_count: int) -> vol.Schema:
     return vol.Schema({vol.Required(ATTR_PUMP): vol.In(options)})
 
 
+class _CalibrationVolumeSelector(NumberSelector):
+    """Render a numeric field without accepting booleans or non-finite volumes."""
+
+    def __call__(self, value: Any) -> float:
+        level = finite_float(value)
+        if not self.config["min"] <= level <= self.config["max"]:
+            raise vol.Invalid("Measured volume is outside the calibration range")
+        return level
+
+
 def _measure_schema() -> vol.Schema:
-    """Return the measured-volume schema (the app asks for the nearest 0.05 mL)."""
+    """Return a Repairs-serializable measured-volume schema."""
     return vol.Schema(
         {
-            vol.Required(ATTR_VOLUME_ML): vol.All(
-                finite_float, vol.Range(min=MIN_MEASURED_VOLUME, max=MAX_MEASURED_VOLUME)
+            vol.Required(ATTR_VOLUME_ML): _CalibrationVolumeSelector(
+                {
+                    "min": MIN_MEASURED_VOLUME,
+                    "max": MAX_MEASURED_VOLUME,
+                    "step": 0.01,
+                    "mode": NumberSelectorMode.BOX,
+                    "unit_of_measurement": "mL",
+                }
             )
         }
     )
