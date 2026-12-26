@@ -529,6 +529,50 @@
                     "description": "Bis zu fünf {start, end, temperature_c}-Einträge (10–35 °C). Eine leere Liste löscht alle Zeiträume."
                 }
             }
+        },
+        "set_heater_auto_defaults": {
+            "name": "Standardwerte für Heiz-Automatik einstellen",
+            "description": "Setzt die gemeinsame Zieltemperatur und Leistung (0x5A/0x2B Flag 1), ohne den aktiven Modus zu wechseln.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
+                "temperature_c": {
+                    "name": "Zieltemperatur",
+                    "description": "Gemeinsame Zieltemperatur in Celsius (10–35 °C)."
+                },
+                "power_watts": {
+                    "name": "Leistung",
+                    "description": "Eingestellte Heizleistung in Watt (0–2000 W, 10-W-Schritte)."
+                }
+            }
+        },
+        "set_heater_backlight_schedule": {
+            "name": "Zeitplan für Hintergrundbeleuchtung einstellen",
+            "description": "Legt fest, wann die Display-Hintergrundbeleuchtung des Heizers ein- und ausgeschaltet wird (0xA5/0x38).",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
+                "start": {
+                    "name": "Startzeit",
+                    "description": "Startzeit im Format HH:MM."
+                },
+                "end": {
+                    "name": "Endzeit",
+                    "description": "Endzeit im Format HH:MM."
+                },
+                "weekdays": {
+                    "name": "Wochentage",
+                    "description": "Tage, an denen der Zeitplan gilt."
+                },
+                "frequency": {
+                    "name": "Wochentags-Bitmaske",
+                    "description": "Bitmaske 1–127 (Montag zuerst). Statt weekdays verwenden."
+                }
+            }
         }
     },
     "entity": {

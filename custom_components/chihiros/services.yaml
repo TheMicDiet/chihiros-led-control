@@ -775,3 +775,83 @@ set_heater_schedule:
       required: true
       selector:
         object:
+
+set_heater_auto_defaults:
+  name: Set heater auto defaults
+  description: Set the shared target temperature and configured power (0x5A/0x2B flag 1) without switching away from the active mode.
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    temperature_c:
+      name: Target temperature
+      description: Shared target temperature in Celsius (10-35 °C). Omit to keep the current value.
+      selector:
+        number:
+          min: 10
+          max: 35
+          step: 0.1
+          mode: box
+          unit_of_measurement: °C
+    power_watts:
+      name: Power
+      description: Configured heating power in watts (0-2000 W, 10 W steps). Omit to keep the current value.
+      selector:
+        number:
+          min: 0
+          max: 2000
+          step: 10
+          mode: box
+          unit_of_measurement: W
+
+set_heater_backlight_schedule:
+  name: Set heater backlight schedule
+  description: Schedule when the heater's display backlight turns on and off (0xA5/0x38).
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    start:
+      name: Start time
+      description: Start time in HH:MM format.
+      required: true
+      selector:
+        text:
+    end:
+      name: End time
+      description: End time in HH:MM format.
+      required: true
+      selector:
+        text:
+    weekdays:
+      name: Weekdays
+      description: Days when the backlight schedule applies. Omit for every day or to provide a frequency mask instead.
+      selector:
+        select:
+          multiple: true
+          options:
+            - everyday
+            - monday
+            - tuesday
+            - wednesday
+            - thursday
+            - friday
+            - saturday
+            - sunday
+    frequency:
+      name: Frequency mask
+      description: Raw Monday-first weekday bitmask (1-127). Use instead of weekdays.
+      selector:
+        number:
+          min: 1
+          max: 127
+          step: 1
+          mode: box

@@ -52,6 +52,18 @@ export interface HeaterPeriodDraft {
   readonly temperature: string;
 }
 
+export interface HeaterAutoDefaultsDraft {
+  readonly temperature: string;
+  readonly power: string;
+}
+
+export interface HeaterBacklightDraft {
+  readonly start: string;
+  readonly end: string;
+  readonly weekdays: number;
+  readonly editing?: boolean;
+}
+
 export type PumpMode = "single" | "auto" | "timer" | "free";
 
 export interface PumpTimerRow {
@@ -104,6 +116,10 @@ export interface View {
   setFanScheduleDraft(periods?: readonly FanPeriodDraft[]): void;
   readonly heaterScheduleDraft?: readonly HeaterPeriodDraft[];
   setHeaterScheduleDraft(periods?: readonly HeaterPeriodDraft[]): void;
+  readonly heaterAutoDefaultsDraft?: HeaterAutoDefaultsDraft;
+  setHeaterAutoDefaultsDraft(draft?: HeaterAutoDefaultsDraft): void;
+  readonly heaterBacklightDraft?: HeaterBacklightDraft;
+  setHeaterBacklightDraft(draft?: HeaterBacklightDraft): void;
   readonly pumpScheduleDrafts: ReadonlyMap<number, PumpScheduleDraft>;
   setPumpScheduleDraft(channel: number, draft?: PumpScheduleDraft): void;
   chooseCurveMinute(minute: number): void;
@@ -129,6 +145,7 @@ export interface View {
   selectOption(id: EntityId, option: string): void;
   fmt(value: unknown, digits?: number): string;
   formatTime(timestamp: number): string;
+  formatDateTime(iso: string): string | null;
   head(sub: string, available: boolean, control?: TemplateResult): TemplateResult;
   settingsHead(heading?: string, sub?: string): TemplateResult;
   switchButton(label: string, on: boolean, disabled: boolean, onClick: () => void): TemplateResult;

@@ -229,6 +229,7 @@ export class Co2Editor {
     }
     return html`${view.head(subtitle, available)}
       ${linkedName ? this.linkedSummary(view, syncedScenes, delay) : nothing}
+      ${layout.parts.co2_manual ? view.switchControl(view.t.co2Manual, layout.parts.co2_manual, view.t.co2ManualHint) : nothing}
       <p class="hint">${view.t.co2Notice}</p>`;
   }
 
@@ -295,10 +296,19 @@ export class Co2Editor {
             this.update();
           }}>
       </label>
+      <div class="chips" role="group" aria-label=${t.co2OverrideMinutes}>
+        ${[15, 30, 60, 120, 180].map((preset) => html`<button type="button"
+          class=${`opt ${valid && parsed === preset ? 'sel' : ''}`}
+          aria-pressed=${valid && parsed === preset} ?disabled=${disabled}
+          @click=${() => {
+            this.overrideMinutes = String(preset);
+            this.update();
+          }}>${t.minutesShort(preset)}</button>`)}
+      </div>
       <div class="actions override-actions">
         <button ?disabled=${disabled || !valid} @click=${() => startOverride(true)}>${t.co2OverrideOn}</button>
         <button ?disabled=${disabled || !valid} @click=${() => startOverride(false)}>${t.co2OverrideOff}</button>
-        <button ?disabled=${disabled} @click=${cancelOverride}>${t.co2OverrideCancel}</button>
+        <button class=${active ? 'primary' : nothing} ?disabled=${disabled} @click=${cancelOverride}>${t.co2OverrideCancel}</button>
       </div>
       ${view.feedback('co2_override')}
     </section>`;

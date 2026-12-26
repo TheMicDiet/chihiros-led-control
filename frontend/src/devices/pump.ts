@@ -374,6 +374,12 @@ function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
       <h3>${t.manualDosing}</h3>
       <p class="hint">${t.manualHint}</p>
       ${view.field(t.manualDose, e.dose_volume, 'number')}
+      ${(() => {
+        const rawCal = view.value(e.last_calibration);
+        const calLabel = rawCal ? view.formatDateTime(rawCal) : null;
+        return calLabel ? html`<p class="hint">${t.lastCalibrated(calLabel)}</p>`
+          : html`<p class="hint">${t.neverCalibrated}</p>`;
+      })()}
       ${layout.parts.dosing_pump_calibrate ? view.command(t.calibrate, layout.parts.dosing_pump_calibrate,
         'button.press', {}, { confirm: t.calibrateConfirm, success: t.calibrateNext }) : nothing}
     </section>
@@ -408,6 +414,13 @@ function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
         success: t.resetChannelDone, feedbackKey: `reset_${ch.channel}`,
         onSuccess: () => view.setPumpScheduleDraft(ch.channel, undefined),
       })}
+      ${(() => {
+        const lifetimeVal = num(view.value(e.total_dosed));
+        const lifetimeUnit = view.unit(e.total_dosed);
+        return lifetimeVal !== null && lifetimeUnit
+          ? html`<p class="hint">${t.lifetimeDosed(`${view.fmt(lifetimeVal, lifetimeUnit === 'mL' ? 1 : 4)} ${lifetimeUnit}`)}</p>`
+          : nothing;
+      })()}
       ${view.command(t.resetTotalDosed, e.dosed_today, 'chihiros.reset_total_dosed', { channel: ch.channel }, {
         confirm: t.resetTotalDosedConfirm(ch.channel), confirmLabel: t.resetTotalDosed, destructive: true,
         success: t.resetTotalDosedDone,
@@ -446,6 +459,14 @@ function channelView(view: View, ch: Channel, index: number): TemplateResult {
   const name = liquid || t.pump(ch.channel);
   const status = on ? [t.scheduleOn, written && modeName(view, written)].filter(Boolean).join(' · ')
     : schedule === 'off' ? t.off : t.unavailable;
+  const todayVal = num(view.value(e.dosed_today));
+  const todayUnit = view.unit(e.dosed_today);
+  const todayText = todayVal !== null && todayUnit
+    ? (view.state(e.dosed_today)?.attributes.source === 'pump' ? t.channelDosedToday : t.channelEstimatedToday)(
+      `${view.fmt(todayVal, todayUnit === 'mL' ? 1 : 4)} ${todayUnit}`,
+    )
+    : '';
+  const statusLine = [status, todayText].filter(Boolean).join(' · ');
   const infoId = `channel-info-${ch.channel}`;
   const percentageId = `channel-percentage-${ch.channel}`;
   return html`<article><div class="row">
@@ -461,7 +482,7 @@ function channelView(view: View, ch: Channel, index: number): TemplateResult {
         </span>
         <span class="info" id=${infoId}>
           <span><strong>${name}</strong>${liquid ? html`<small>${t.pump(ch.channel)}</small>` : nothing}</span>
-          <span>${level}</span><span>${status}</span>
+          <span>${level}</span><span>${statusLine}</span>
         </span>
         <span class="channel-settings-icon">${icon('tune')}</span>
       </button>

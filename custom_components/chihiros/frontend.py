@@ -59,6 +59,8 @@ _CHANNEL_PARTS: dict[str, tuple[str, str]] = {
     "dose": ("button", "dose"),
     "dose_volume": ("number", "dose_volume"),
     "dosed_today": ("sensor", "dosing_daily_ul"),
+    "total_dosed": ("sensor", "dosing_lifetime_ul"),
+    "last_calibration": ("sensor", "last_calibration"),
 }
 
 

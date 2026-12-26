@@ -553,3 +553,75 @@ async def test_fake_heater_simulation_preserves_restored_target_and_power(ha: Ho
             unsub()
         await store.async_close()
         await coordinator.async_close()
+
+
+async def test_heater_auto_defaults_and_backlight_schedule_services(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Auto defaults preserve mode (flag 1) and backlight schedule persists without BLE writes."""
+    ble = ScriptedResponder()
+    proxy.advertise(HEATER, "DYHET-test", ble)
+    entry = await _add_device(ha, HEATER)
+    mode = _entity(ha, entry, "select", "heater_mode")
+    temp = _entity(ha, entry, "number", "heater_temperature")
+    power = _entity(ha, entry, "number", "heater_power")
+    backlight = _entity(ha, entry, "switch", "heater_backlight")
+
+    await _call(ha, "select", "select_option", entity_id=mode, option="auto")
+    ble.writes.clear()
+    await _call(ha, DOMAIN, "set_heater_auto_defaults", entry_id=entry.entry_id, temperature_c=27.5, power_watts=800)
+    assert _payloads(ble, 43) == ["01 1b 32 50"]
+    assert ha.states.is_state(mode, "auto")
+    assert float(ha.states.get(temp).state) == 27.5
+    assert float(ha.states.get(power).state) == 800.0
+
+    with pytest.raises(vol.Invalid):
+        await _call(ha, DOMAIN, "set_heater_auto_defaults", entry_id=entry.entry_id)
+    with pytest.raises(vol.Invalid):
+        await _call(ha, DOMAIN, "set_heater_auto_defaults", entry_id=entry.entry_id, power_watts=205)
+
+    ble.writes.clear()
+    await _call(
+        ha,
+        DOMAIN,
+        "set_heater_backlight_schedule",
+        entry_id=entry.entry_id,
+        start="07:30",
+        end="21:30",
+        weekdays=["monday", "tuesday"],
+    )
+    assert _payloads(ble, 56) == ["07 1e 15 1e 60"]
+    expected_schedule = {"start": "07:30", "end": "21:30", "weekdays": 0x60}
+    assert ha.states.is_state(backlight, "unknown")
+    assert ha.states.get(backlight).attributes["backlight_schedule"] == expected_schedule
+
+    ble.writes.clear()
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.is_state(backlight, "unknown")
+    assert ha.states.get(backlight).attributes["backlight_schedule"] == expected_schedule
+    assert _payloads(ble, 56) == []
+
+    await _call(ha, "switch", "turn_off", entity_id=backlight)
+    assert _payloads(ble, 56) == ["64 64 64 64 7f"]
+    assert ha.states.is_state(backlight, "off")
+    assert ha.states.get(backlight).attributes["backlight_schedule"] is None
+
+    with pytest.raises(vol.Invalid):
+        await _call(
+            ha,
+            DOMAIN,
+            "set_heater_backlight_schedule",
+            entry_id=entry.entry_id,
+            start="08:00",
+            end="08:00",
+        )
+    with pytest.raises(vol.Invalid):
+        await _call(
+            ha,
+            DOMAIN,
+            "set_heater_backlight_schedule",
+            entry_id=entry.entry_id,
+            start="08:00",
+            end="20:00",
+            weekdays=["monday"],
+            frequency=64,
+        )

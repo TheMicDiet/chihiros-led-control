@@ -11,7 +11,7 @@ import type { DeviceLayout, EntityId, EntityState, HomeAssistant, LightCurve, Li
 import { messages } from "./strings";
 import { styles } from "./styles";
 import { hhmm, icon, num } from "./ui";
-import type { ActionOptions, FanPeriodDraft, FieldOptions, HeaterPeriodDraft, PumpScheduleDraft, Segment, StirScheduleDraft, View } from "./ui";
+import type { ActionOptions, FanPeriodDraft, FieldOptions, HeaterAutoDefaultsDraft, HeaterBacklightDraft, HeaterPeriodDraft, PumpScheduleDraft, Segment, StirScheduleDraft, View } from "./ui";
 
 interface CardConfig {
   readonly device?: string;
@@ -119,6 +119,7 @@ class ChihirosCard extends LitElement implements View {
   private pumpChannel: number | null = null;
   private timeFormat?: Intl.DateTimeFormat;
   private displayTimeFormat?: Intl.DateTimeFormat;
+  private displayDateTimeFormat?: Intl.DateTimeFormat;
   private weekdayFormat?: Intl.DateTimeFormat;
   private readonly numberFormats = new Map<number, Intl.NumberFormat>();
   private readonly actions = new Map<string, ActionStatus>();
@@ -144,6 +145,8 @@ class ChihirosCard extends LitElement implements View {
   stirScheduleDraft?: StirScheduleDraft;
   fanScheduleDraft?: readonly FanPeriodDraft[];
   heaterScheduleDraft?: readonly HeaterPeriodDraft[];
+  heaterAutoDefaultsDraft?: HeaterAutoDefaultsDraft;
+  heaterBacklightDraft?: HeaterBacklightDraft;
   private confirmState?: { message: string; confirmLabel?: string; destructive?: boolean; resolve: (ok: boolean) => void };
   private readonly selectEdits = new Map<string, SelectEdit>();
   private readonly actionTimers = new Set<number>();
@@ -206,6 +209,8 @@ class ChihirosCard extends LitElement implements View {
       this.stirScheduleDraft = undefined;
       this.fanScheduleDraft = undefined;
       this.heaterScheduleDraft = undefined;
+      this.heaterAutoDefaultsDraft = undefined;
+      this.heaterBacklightDraft = undefined;
       this.resolveConfirm(false);
       this.fieldFocus = undefined;
       this.fieldEdits.clear();
@@ -249,7 +254,10 @@ class ChihirosCard extends LitElement implements View {
     }
     const timePrefsChanged = zoneChanged || languageChanged ||
       previous?.locale?.time_format !== home.locale?.time_format || previous?.locale?.time_zone !== home.locale?.time_zone;
-    if (timePrefsChanged) this.displayTimeFormat = undefined;
+    if (timePrefsChanged) {
+      this.displayTimeFormat = undefined;
+      this.displayDateTimeFormat = undefined;
+    }
     if (languageChanged) this.strings = messages(language);
     for (const [id, edit] of this.selectEdits) {
       if (edit.ackTimer !== undefined && home.states[id]?.state === edit.value) this.finishSelect(id, edit);
@@ -632,6 +640,19 @@ class ChihirosCard extends LitElement implements View {
     return this.displayTimeFormat.format(timestamp);
   }
 
+  formatDateTime(iso: string): string | null {
+    const timestamp = Date.parse(iso);
+    if (Number.isNaN(timestamp)) return null;
+    if (!this.displayDateTimeFormat) {
+      const language = this.home?.locale?.language || this.home?.language;
+      this.displayDateTimeFormat = new Intl.DateTimeFormat(language, {
+        dateStyle: "medium", timeStyle: "short",
+        timeZone: this.home?.locale?.time_zone === "local" ? undefined : this.home?.config?.time_zone,
+      });
+    }
+    return this.displayDateTimeFormat.format(timestamp);
+  }
+
   head(sub: string, available: boolean, control?: TemplateResult): TemplateResult {
     return html`<header class="head">
       <div class="grow"><h2>${this.heading}</h2>
@@ -937,6 +958,16 @@ class ChihirosCard extends LitElement implements View {
 
   setHeaterScheduleDraft(periods?: readonly HeaterPeriodDraft[]): void {
     this.heaterScheduleDraft = periods;
+    this.requestUpdate();
+  }
+
+  setHeaterAutoDefaultsDraft(draft?: HeaterAutoDefaultsDraft): void {
+    this.heaterAutoDefaultsDraft = draft;
+    this.requestUpdate();
+  }
+
+  setHeaterBacklightDraft(draft?: HeaterBacklightDraft): void {
+    this.heaterBacklightDraft = draft;
     this.requestUpdate();
   }
 

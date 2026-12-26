@@ -21,6 +21,7 @@ const HA_ENTITY_KEYS = {
   switch: [
     "acclimatization",
     "auto_mode",
+    "co2_manual",
     "fan_eco_mode",
     "heater_automatic_power",
     "heater_backlight",

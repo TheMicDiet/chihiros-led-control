@@ -2,7 +2,7 @@ import { html, nothing, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
 import type { EntityId, HeaterLayout } from '../ha';
 import { icon, minutes, num, type HeaterPeriodDraft, type View } from '../ui';
-import { withUnit } from './shared';
+import { weekdayGrid, withUnit } from './shared';
 
 const MAX_HEATER_PERIODS = 5;
 const MIN_TEMP_C = 10;
@@ -166,6 +166,174 @@ function renderSchedulePage(view: View, p: HeaterLayout['parts']): TemplateResul
     ${pending ? html`<p class="note" role="status">${t.updating}</p>` : view.feedback('heater_schedule')}`;
 }
 
+function renderManualPower(view: View, p: HeaterLayout['parts']): TemplateResult | typeof nothing {
+  if (!p.heater_power) return nothing;
+  const { t } = view;
+  const id = p.heater_power;
+  const configured = view.numberValue(id);
+  const available = view.available(id);
+  const level = Math.max(0, Math.min(100, (configured ?? 0) / 20));
+  return html`<div class="settings-section">
+    <div class="lightrow">
+      <label for="heater-power-slider">${t.heaterConfiguredPower}</label>
+      <input id="heater-power-slider" type="range" min="0" max="2000" step="10"
+        aria-label=${t.heaterConfiguredPower} .value=${live(String(configured ?? 0))}
+        style=${`--level:${level}%`} ?disabled=${!available}
+        @input=${(ev: Event) => view.previewNumber(id, Number((ev.currentTarget as HTMLInputElement).value))}
+        @change=${() => view.commitNumber(id)}>
+      <output>${view.fmt(configured, 0)} W</output>
+    </div>
+    <div class="power-presets" role="group" aria-label=${t.heaterConfiguredPower}>
+      ${[200, 400, 800, 1200, 1600, 2000].map((watts) => {
+        const current = configured === watts;
+        return html`<button type="button" class="opt ${current ? 'sel' : ''}" aria-pressed=${current}
+          ?disabled=${!available || view.actionState('heater_power_preset') === 'pending'}
+          @click=${() => {
+            if (!current) view.run(id, 'number.set_value', { value: watts }, { feedbackKey: 'heater_power_preset' });
+          }}>${watts} W</button>`;
+      })}
+    </div>
+    ${view.feedback('heater_power_preset')}
+  </div>`;
+}
+
+function renderAutoDefaults(view: View, p: HeaterLayout['parts'], fahrenheit: boolean): TemplateResult | typeof nothing {
+  if (!p.heater_mode) return nothing;
+  const { t } = view;
+  const tempUnit = fahrenheit ? '°F' : '°C';
+  const minTemp = fahrenheit ? 50 : MIN_TEMP_C;
+  const maxTemp = fahrenheit ? 95 : MAX_TEMP_C;
+  const currentTemp = view.value(p.heater_temperature);
+  const currentPower = view.value(p.heater_power);
+  const draft = view.heaterAutoDefaultsDraft ?? {
+    temperature: currentTemp ?? (fahrenheit ? '77' : '25'),
+    power: currentPower !== null ? String(Math.round(Number(currentPower))) : '200',
+  };
+  const tempNum = Number(draft.temperature);
+  const tempOk = draft.temperature.trim() !== '' && Number.isFinite(tempNum) && tempNum >= minTemp && tempNum <= maxTemp;
+  const powerNum = Number(draft.power);
+  const powerOk = draft.power.trim() !== '' && Number.isInteger(powerNum)
+    && powerNum >= 0 && powerNum <= 2000 && powerNum % 10 === 0;
+  const pending = view.actionState('heater_auto_defaults') === 'pending';
+  const apply = () => {
+    if (!tempOk || !powerOk) return;
+    view.run(p.heater_mode, 'chihiros.set_heater_auto_defaults', {
+      temperature_c: toCelsius(tempNum, fahrenheit),
+      power_watts: powerNum,
+    }, {
+      success: t.heaterAutoDefaultsSaved,
+      feedbackKey: 'heater_auto_defaults',
+      onSuccess: () => view.setHeaterAutoDefaultsDraft(undefined),
+    });
+  };
+  return html`<section class="settings-section">
+    <div><h3>${t.heaterAutoDefaults}</h3><p class="hint">${t.heaterAutoDefaultsHint}</p></div>
+    <div class="grid2">
+      <label>${t.target} (${tempUnit})<input type="number" min=${minTemp} max=${maxTemp} step="0.1"
+        aria-label=${`${t.heaterAutoDefaults} · ${t.target}`} .value=${live(draft.temperature)}
+        aria-invalid=${tempOk ? 'false' : 'true'} ?disabled=${pending}
+        @input=${(ev: Event) => view.setHeaterAutoDefaultsDraft({
+          ...draft, temperature: (ev.currentTarget as HTMLInputElement).value,
+        })}></label>
+      <label>${t.heaterConfiguredPower} (W)<input type="number" min="0" max="2000" step="10"
+        aria-label=${`${t.heaterAutoDefaults} · ${t.heaterConfiguredPower}`} .value=${live(draft.power)}
+        aria-invalid=${powerOk ? 'false' : 'true'} ?disabled=${pending}
+        @input=${(ev: Event) => view.setHeaterAutoDefaultsDraft({
+          ...draft, power: (ev.currentTarget as HTMLInputElement).value,
+        })}></label>
+    </div>
+    <div class="actions">
+      <button type="button" class="primary" ?disabled=${!view.available(p.heater_mode) || pending || !tempOk || !powerOk}
+        @click=${apply}>${pending ? t.saving : t.heaterAutoDefaultsApply}</button>
+    </div>
+    ${view.feedback('heater_auto_defaults')}
+  </section>`;
+}
+
+function renderBacklightSection(view: View, p: HeaterLayout['parts']): TemplateResult | typeof nothing {
+  if (!p.heater_backlight) return nothing;
+  const { t } = view;
+  const id = p.heater_backlight;
+  const available = view.available(id);
+  const rawState = view.value(id);
+  const saved = view.state(id)?.attributes.backlight_schedule ?? null;
+  const draft = view.heaterBacklightDraft;
+  const showSchedule = Boolean(draft?.editing) || saved !== null;
+  const selectedMode = showSchedule ? 'schedule' : rawState === 'on' ? 'on' : rawState === 'off' ? 'off' : null;
+  const modePending = view.actionState('heater_backlight_mode') === 'pending';
+  const schedulePending = view.actionState('heater_backlight_schedule') === 'pending';
+  const scheduleDraft = draft ?? {
+    start: saved?.start ?? '08:00',
+    end: saved?.end ?? '22:00',
+    weekdays: saved?.weekdays ?? 127,
+  };
+  const startOk = /^\d{2}:\d{2}$/.test(scheduleDraft.start);
+  const endOk = /^\d{2}:\d{2}$/.test(scheduleDraft.end) && scheduleDraft.end !== scheduleDraft.start;
+  const valid = startOk && endOk && scheduleDraft.weekdays > 0;
+  const saveSchedule = () => {
+    if (!valid) return;
+    view.run(id, 'chihiros.set_heater_backlight_schedule', {
+      start: scheduleDraft.start,
+      end: scheduleDraft.end,
+      frequency: scheduleDraft.weekdays,
+    }, {
+      success: t.heaterBacklightSaved,
+      feedbackKey: 'heater_backlight_schedule',
+      onSuccess: () => view.setHeaterBacklightDraft(undefined),
+    });
+  };
+  return html`<div class="settings-section">
+    <fieldset><legend>${t.backlight}</legend>
+      <div class="seg" role="group" aria-label=${t.backlight}>
+        <button type="button" class=${`opt ${selectedMode === 'off' ? 'sel' : ''}`}
+          aria-pressed=${selectedMode === 'off'} ?disabled=${!available || modePending || schedulePending}
+          @click=${() => {
+            view.setHeaterBacklightDraft(undefined);
+            view.run(id, 'switch.turn_off', {}, { feedbackKey: 'heater_backlight_mode' });
+          }}>${t.heaterBacklightOff}</button>
+        <button type="button" class=${`opt ${selectedMode === 'on' ? 'sel' : ''}`}
+          aria-pressed=${selectedMode === 'on'} ?disabled=${!available || modePending || schedulePending}
+          @click=${() => {
+            view.setHeaterBacklightDraft(undefined);
+            view.run(id, 'switch.turn_on', {}, { feedbackKey: 'heater_backlight_mode' });
+          }}>${t.heaterBacklightOn}</button>
+        <button type="button" class=${`opt ${selectedMode === 'schedule' ? 'sel' : ''}`}
+          aria-pressed=${selectedMode === 'schedule'} ?disabled=${!available || modePending || schedulePending}
+          @click=${() => view.setHeaterBacklightDraft({
+            start: saved?.start ?? '08:00',
+            end: saved?.end ?? '22:00',
+            weekdays: saved?.weekdays ?? 127,
+            editing: true,
+          })}>${t.heaterBacklightSchedule}</button>
+      </div>
+    </fieldset>
+    ${view.feedback('heater_backlight_mode')}
+    ${showSchedule ? html`<div class="stack">
+      <p class="hint">${t.heaterBacklightHint}</p>
+      <div class="grid2">
+        <label>${t.start}<input type="time" aria-label=${`${t.backlight} · ${t.start}`}
+          .value=${live(scheduleDraft.start)} aria-invalid=${startOk ? 'false' : 'true'} ?disabled=${schedulePending}
+          @input=${(ev: Event) => view.setHeaterBacklightDraft({
+            ...scheduleDraft, editing: true, start: (ev.currentTarget as HTMLInputElement).value,
+          })}></label>
+        <label>${t.end}<input type="time" aria-label=${`${t.backlight} · ${t.end}`}
+          .value=${live(scheduleDraft.end)} aria-invalid=${endOk ? 'false' : 'true'} ?disabled=${schedulePending}
+          @input=${(ev: Event) => view.setHeaterBacklightDraft({
+            ...scheduleDraft, editing: true, end: (ev.currentTarget as HTMLInputElement).value,
+          })}></label>
+      </div>
+      ${weekdayGrid(view, scheduleDraft.weekdays, (weekdays) => view.setHeaterBacklightDraft({
+        ...scheduleDraft, editing: true, weekdays,
+      }))}
+      <div class="actions">
+        <button type="button" class="primary" ?disabled=${!available || schedulePending || !valid}
+          @click=${saveSchedule}>${schedulePending ? t.saving : t.heaterBacklightSave}</button>
+      </div>
+      ${view.feedback('heater_backlight_schedule')}
+    </div>` : nothing}
+  </div>`;
+}
+
 export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' | 'schedule' | 'settings'): TemplateResult {
   const t = view.t;
   const p = layout.parts;
@@ -206,16 +374,6 @@ export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' 
           ${view.field(unitLabel(t.heaterConfiguredPower, p.heater_power), p.heater_power, 'number')}
           ${view.field(unitLabel(t.protection, p.heater_protector_temperature), p.heater_protector_temperature, 'number')}
         </div>
-        ${p.heater_power ? html`<div class="power-presets" role="group" aria-label=${t.heaterConfiguredPower}>
-          ${[200, 400, 800, 1200, 1600, 2000].map((watts) => {
-            const current = num(view.value(p.heater_power)) === watts;
-            return html`<button type="button" class="opt ${current ? 'sel' : ''}" aria-pressed=${current}
-              ?disabled=${!view.available(p.heater_power) || view.actionState('heater_power_preset') === 'pending'}
-              @click=${() => {
-                if (!current) view.run(p.heater_power, 'number.set_value', { value: watts }, { feedbackKey: 'heater_power_preset' });
-              }}>${watts} W</button>`;
-          })}
-        </div>${view.feedback('heater_power_preset')}` : nothing}
         ${view.switchControl(t.autoPower, p.heater_auto_heating, t.heaterPowerHint)}
       </div>
       <div class="settings-section">
@@ -223,9 +381,9 @@ export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' 
           confirm: (value) => t.heaterCalibrationConfirm(`${value}${view.unit(p.heater_calibration_temperature) ? ` ${view.unit(p.heater_calibration_temperature)}` : ''}`),
         })}
         <p class="hint">${t.heaterCalibrationHint}</p>
-        ${view.switchControl(t.backlight, p.heater_backlight)}
         ${p.heater_temperature_unit ? html`<fieldset><legend>${t.heaterDisplayUnit}</legend>${view.options(p.heater_temperature_unit, 'chips')}</fieldset>` : nothing}
-      </div>`;
+      </div>
+      ${renderBacklightSection(view, p)}`;
   }
 
   const tempId = p.heater_current_temperature_celsius || p.heater_current_temperature_fahrenheit;
@@ -264,6 +422,7 @@ export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' 
       </div>` : nothing}
     </div>
     ${view.feedback(targetId)}
+    ${mode === 'manual' ? renderManualPower(view, p) : nothing}
     ${mode === 'manual' || mode === 'auto' ? nothing : html`<p class="hint">${t.heaterUnknownMode}</p>`}
     ${power !== null && power > 0 ? html`<div class="meter">
       <div class="meterhead"><span>${t.currentPower}</span><strong>${view.fmt(power, 0)} W${max !== null ? ` / ${view.fmt(max, 0)} W` : ''}</strong></div>
@@ -273,5 +432,6 @@ export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' 
     ${draftNotice}
     ${p.heater_mode && (mode === 'auto' || draftNotice !== nothing) ? html`<div class="actions">
       <button data-settings-trigger="schedule" @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button>
-    </div>` : nothing}`;
+    </div>` : nothing}
+    ${mode === 'auto' ? renderAutoDefaults(view, p, fahrenheit) : nothing}`;
 }

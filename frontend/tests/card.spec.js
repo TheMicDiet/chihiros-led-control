@@ -1324,6 +1324,8 @@ test('APRO override countdown uses period attributes when the override sensor is
 test('APRO CO₂ override works even with zero periods configured', async ({ page }) => {
   const apro = await card(page, 'Test apro');
   const override = apro.getByRole('region', { name: 'Temporary override (APRO)' });
+  await override.getByRole('button', { name: '60 min', exact: true }).click();
+  await expect(override.getByRole('spinbutton', { name: 'Duration (1–180 min)' })).toHaveValue('60');
   await override.getByRole('button', { name: 'Turn off' }).click();
   await expect(override.getByText(/Override active \(OFF\)/)).toBeVisible();
   await override.getByRole('button', { name: 'Cancel' }).click();
@@ -1358,6 +1360,12 @@ test('DYNCO2 linked-light card manages linking, offset validation, live sync, an
   await expect(co2.getByRole('switch', { name: /Period \d+/ })).toHaveCount(0);
   await expect(co2.getByRole('button', { name: 'Save schedule' })).toHaveCount(0);
   await expect(co2.getByRole('region', { name: 'Temporary override (APRO)' })).toHaveCount(0);
+  const manualToggle = co2.getByRole('switch', { name: /CO2 manual/ });
+  await expect(manualToggle).toBeVisible();
+  await manualToggle.click();
+  await expect.poll(async () => (await state(p.co2_manual)).state).toBe('on');
+  await manualToggle.click();
+  await expect.poll(async () => (await state(p.co2_manual)).state).toBe('off');
 
   await service('chihiros', 'set_schedule', {
     device_id: devices.fan.id,
@@ -1490,8 +1498,10 @@ test('dosing pump renders SVG progress ring and exposes volume alert and interru
   const isSvgCircle = await ringFill.evaluate((el) => el.namespaceURI === 'http://www.w3.org/2000/svg');
   expect(isSvgCircle).toBe(true);
   await expect(pump.getByRole('button', { name: 'Pump 1 settings' })).toHaveAccessibleDescription(/^60% /);
+  await expect(pump.locator('article').first()).toContainText(/(?:Today|Est\. today):/);
   await pump.getByText('60%', { exact: true }).click();
   await expect(pump.getByRole('button', { name: 'Back', exact: true })).toBeFocused();
+  await expect(pump.getByText('Not calibrated yet.')).toBeVisible();
   const alertSwitch = pump.getByRole('switch', { name: /Low-container alert/ });
   await alertSwitch.click();
   await expect(alertSwitch).toHaveAttribute('aria-checked', 'false');
@@ -1500,4 +1510,38 @@ test('dosing pump renders SVG progress ring and exposes volume alert and interru
   await expect(compSwitch).toHaveAttribute('aria-checked', 'true');
   await compSwitch.click();
   await expect(compSwitch).toHaveAttribute('aria-checked', 'false');
+});
+
+test('heater exposes manual power presets, auto defaults, and scheduled backlight', async ({ page }) => {
+  const heater = await card(page, 'Test heater');
+  const p = devices.heater.layout.parts;
+  await heater.getByRole('button', { name: 'Manual', exact: true }).click();
+  const preset400 = heater.getByRole('button', { name: '400 W', exact: true });
+  await expect(preset400).toBeVisible();
+  await preset400.click();
+  await expect.poll(async () => Number((await state(p.heater_power)).state)).toBe(400);
+
+  await heater.getByRole('button', { name: 'Auto', exact: true }).click();
+  const autoPowerInput = heater.getByLabel('Auto defaults · Configured power');
+  await expect(autoPowerInput).toBeVisible();
+  await autoPowerInput.fill('800');
+  await heater.getByRole('button', { name: 'Apply defaults', exact: true }).click();
+  await expect(heater.getByText('Auto defaults saved.')).toBeVisible();
+  expect((await state(p.heater_mode)).state).toBe('auto');
+  await expect.poll(async () => Number((await state(p.heater_power)).state)).toBe(800);
+
+  await heater.getByRole('button', { name: 'Settings · Test heater' }).click();
+  const backlight = heater.getByRole('group', { name: 'Backlight' });
+  await backlight.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await heater.getByLabel('Backlight · Start').fill('07:30');
+  await heater.getByLabel('Backlight · End').fill('21:30');
+  await heater.getByRole('button', { name: 'Save backlight schedule', exact: true }).click();
+  await expect(heater.getByText('Backlight schedule saved.')).toBeVisible();
+  await expect.poll(async () => (await state(p.heater_backlight)).state).toBe('unknown');
+  expect((await state(p.heater_backlight)).attributes.backlight_schedule).toEqual({
+    start: '07:30', end: '21:30', weekdays: 127,
+  });
+  await backlight.getByRole('button', { name: 'Off', exact: true }).click();
+  await expect.poll(async () => (await state(p.heater_backlight)).state).toBe('off');
+  expect((await state(p.heater_backlight)).attributes.backlight_schedule).toBeNull();
 });

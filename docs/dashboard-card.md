@@ -37,10 +37,10 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 
 <img src="images/dashboard/pump-settings.png" width="408" alt="Pump schedule editor showing three doses at 08:00, 14:00 and 20:00. The pump rounds a requested 5 mL down to three 1.6 mL doses.">
 
-- **Container ring:** Shows estimated liquid left. Use **Refilled** (with confirmation) for a full refill or edit **In the container now** for a partial refill.
+- **Container ring:** Shows estimated liquid left, today's dosed volume, and refill estimate. Use **Refilled** (with confirmation) for a full refill or edit **In the container now** for a partial refill.
 - **Dose now:** Confirms liquid and exact amount before sending a single non-retried manual dose. If HA can't confirm the result, check the pump before dosing again.
 - **Schedule editor:** Pick **Once daily**, **Hourly**, **Fixed times** (≤4 doses), or **Windows** (≤2 windows). Review the computed times, daily total, and rounding warning above **Save schedule**. Saving keeps a paused channel paused.
-- **Independent controls:** **Container**, **Manual dose**, **Liquid** (clear to reset name), and **Calibrate pump** take effect separately from **Save schedule**.
+- **Independent controls:** **Container**, **Manual dose** (with last calibration date), **Liquid** (clear to reset name), **Lifetime total**, and **Calibrate pump** take effect separately from **Save schedule**.
 - **Channel color (`DYTDOSE`):** Shows the last color sent by HA (dashboard overrides and low-container warnings take precedence). Reselect the same swatch to retry saving locally without re-sending BLE.
 - See [dosing pumps](devices.md#dosing-pumps) for validation limits, counters, and legacy pump rules.
 
@@ -57,9 +57,9 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 
 <img src="images/dashboard/heater.png" width="408" alt="Heater in Auto with the water temperature and the last schedule sent by Home Assistant.">
 
-- **Overview:** Live **Water temperature** and **Current power**; highlighted mode is the last one HA selected. **Manual** shows **−**/**+** target buttons (leaves the stored schedule intact).
+- **Overview:** Live **Water temperature** and **Current power**; highlighted mode is the last one HA selected. **Manual** shows **−**/**+** target buttons plus a configured power slider and preset buttons (leaves the stored schedule intact). **Auto** shows the saved schedule plus **Auto defaults** to update the shared target and power (`chihiros.set_heater_auto_defaults`) without leaving Auto.
 - **Edit schedule:** Compare saved vs draft periods (up to 5 non-overlapping; overnight allowed, midnight end encodes as `23:59`). **Save and enable Auto** replaces the program. To clear, remove all periods and choose **More actions → Clear schedule and select Auto**.
-- **Settings:** **Configured power** (switches to Manual), **Protection temperature**, **Automatic power increase**, **Backlight**, display unit, thermometer calibration, and **More actions → Reset runtime counter**. See [heaters](devices.md#heaters).
+- **Settings:** **Configured power** (switches to Manual), **Protection temperature**, **Automatic power increase**, **Backlight** (**Off**, **On**, or daily **Schedule** via `chihiros.set_heater_backlight_schedule`), display unit, thermometer calibration, and **More actions → Reset runtime counter**. See [heaters](devices.md#heaters).
 
 ## CO2 controller
 
@@ -67,7 +67,7 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 
 - **Overview:** Saved daily periods, total time, next start/end, and **Now** marker in HA's time zone. The controller does not report valve position or CO₂ concentration.
 - **Settings (classic):** Edit 24-hour times without stopping active periods; new periods start disabled. **Save schedule** applies the full list (confirms when clearing all). Turning off a saved period updates the draft too; **Discard changes** reloads if another client changed the schedule. After an interrupted update, use **Finish clearing all periods**.
-- **APRO (`DYAPRCO2`) & linked (`DYNCO2` / `DYNSCO2`):** APRO shows **Temporary override** (1–180 min) and remaining time. Linked controllers show the master light, delay offset, and shifted timeline with link/unlink and **Sync now** in **Settings**.
+- **APRO (`DYAPRCO2`) & linked (`DYNCO2` / `DYNSCO2`):** APRO shows **Temporary override** (1–180 min with quick presets) and remaining time. Linked controllers show a manual valve toggle, the master light, delay offset, and shifted timeline with link/unlink and **Sync now** in **Settings**.
 - See [CO₂ schedule recovery](devices.md#schedule-recovery).
 
 ## Magnetic stirrer

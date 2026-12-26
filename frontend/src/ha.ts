@@ -53,6 +53,7 @@ export interface EntityState {
       readonly weekdays: number;
     }[];
     readonly saved_heater_schedule?: readonly { start: string; end: string; temperature_c: number }[] | null;
+    readonly backlight_schedule?: { readonly start: string; readonly end: string; readonly weekdays: number } | null;
     readonly saved_point_count?: number | null;
     readonly saved_curve?: LightCurve | null;
     readonly saved_periods?: readonly LightPeriod[] | null;
@@ -156,7 +157,7 @@ interface Layout<Kind extends string> {
 
 type PumpPart =
   | "liquid" | "schedule" | "container_size" | "container_remaining" | "container_refilled" | "days_left"
-  | "dose" | "dose_volume" | "dosed_today";
+  | "dose" | "dose_volume" | "dosed_today" | "total_dosed" | "last_calibration";
 
 type Channel<Part extends string> = {
   readonly channel: number;

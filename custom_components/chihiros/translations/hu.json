@@ -501,6 +501,50 @@
                     "description": "Legfeljebb öt {start, end, temperature_c} bejegyzés (10–35 °C). Üres lista törli az összes időszakot."
                 }
             }
+        },
+        "set_heater_auto_defaults": {
+            "name": "Fűtő automata alapértékeinek beállítása",
+            "description": "Beállítja a közös célhőmérsékletet és teljesítményt (0x5A/0x2B flag 1) az aktív mód megváltoztatása nélkül.",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                },
+                "temperature_c": {
+                    "name": "Célhőmérséklet",
+                    "description": "Közös célhőmérséklet Celsius-fokban (10–35 °C)."
+                },
+                "power_watts": {
+                    "name": "Teljesítmény",
+                    "description": "Beállított fűtési teljesítmény wattban (0–2000 W, 10 W-os lépések)."
+                }
+            }
+        },
+        "set_heater_backlight_schedule": {
+            "name": "Háttérvilágítás ütemezésének beállítása",
+            "description": "Beállítja, mikor kapcsoljon be és ki a fűtő kijelzőjének háttérvilágítása (0xA5/0x38).",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                },
+                "start": {
+                    "name": "Kezdés",
+                    "description": "Kezdési idő HH:MM formátumban."
+                },
+                "end": {
+                    "name": "Befejezés",
+                    "description": "Befejezési idő HH:MM formátumban."
+                },
+                "weekdays": {
+                    "name": "Hétköznapok",
+                    "description": "Napok, amikor az ütemezés érvényes."
+                },
+                "frequency": {
+                    "name": "Hétköznap-bitmaszk",
+                    "description": "Bitmaszk 1–127 (hétfő első bit). A weekdays helyett használható."
+                }
+            }
         }
     },
     "options": {

@@ -196,6 +196,11 @@ class ChihirosHeater(BaseChihirosDevice):
         commands.encode_heater_power_watts(power_watts)
         self._power_watts = power_watts
 
+    def restore_backlight_schedule(self, schedule: commands.HeaterBacklightSchedule) -> None:
+        """Restore the tracked backlight schedule without writing to the device."""
+        self._backlight = None
+        self._backlight_schedule = schedule
+
     async def set_auto_mode(self) -> None:
         """Select the stored auto schedule without changing setpoints or deleting scenes."""
         async with self._state_lock:
