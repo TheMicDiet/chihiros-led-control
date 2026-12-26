@@ -116,7 +116,7 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
     ${programStatus}
     ${showOverviewSchedule ? html`<div class="actions"><button data-settings-trigger="schedule"
       @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button></div>` : nothing}
-    ${temporaryControl(view, layout)}
+    ${!showFan ? temporaryControl(view, layout) : nothing}
     ${!manualFan ? fanSwitch(view, layout) : nothing}`;
 }
 

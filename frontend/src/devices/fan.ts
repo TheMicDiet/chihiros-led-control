@@ -201,7 +201,9 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
     const segments = daySegments(minutes(period.start), minutes(period.end), period.weekdays || 127,
       view.weekdayIndex, periodLabel(period));
     const active = timed && segments.some((segment) => nowMin >= segment.start && nowMin < segment.end);
-    return segments.map((segment) => ({ ...segment, opacity: active ? 1 : 0.65 }));
+    return segments.map((segment, index) => ({
+      ...segment, title: index === 0 ? segment.title : undefined, opacity: active ? 1 : 0.65,
+    }));
   });
   return html`
     ${view.head(bits.join(' · '), available)}

@@ -128,6 +128,11 @@ test('Chihiros appears once in the card picker with or without a legacy resource
   }
 });
 
+async function openPumpSchedule(pump, channel) {
+  await pump.getByRole('button', { name: `Pump ${channel} settings`, exact: true }).click();
+  await pump.getByRole('button', { name: 'Edit schedule', exact: true }).click();
+}
+
 // Channel 2 is reserved for these journeys; reset its saved schedule so each
 // case starts independently of the schedule left by the preceding case.
 async function pumpScheduleEditor(page) {
@@ -136,7 +141,7 @@ async function pumpScheduleEditor(page) {
   if ((await state(e.schedule)).state === 'on') await service('switch', 'turn_off', { entity_id: e.schedule });
   await service('chihiros', 'reset_dosing_channel', { device_id: devices.pump.id, channel: 2 });
   await expect.poll(async () => (await state(e.schedule)).attributes.saved_schedule).toBeNull();
-  await pump.getByRole('button', { name: 'Pump 2 settings' }).click();
+  await openPumpSchedule(pump, 2);
   await expect(pump.getByRole('button', { name: 'Monday' })).toHaveAttribute('aria-pressed', 'true');
   for (const name of ['Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']) {
     await pump.getByRole('button', { name }).click();
@@ -184,7 +189,7 @@ test('pump 2 once daily saves its selected weekdays while paused', async ({ page
   expect(saved.points).toHaveLength(1);
   expect(saved.points[0]).toMatchObject({ start_hour: 7, start_minute: 35, volume_ml: 2.5 });
   await pump.getByRole('button', { name: 'Back' }).click();
-  await pump.getByRole('button', { name: 'Pump 2 settings' }).click();
+  await pump.getByRole('button', { name: 'Edit schedule', exact: true }).click();
   await expect(pump.getByRole('button', { name: 'Monday' })).toHaveAttribute('aria-pressed', 'true');
   await expect(pump.getByRole('button', { name: 'Tuesday' })).toHaveAttribute('aria-pressed', 'true');
 });
@@ -298,7 +303,7 @@ test('pump 2 windows validate dose times and limits, and remove windows', async 
 
 test('generic pump keeps estimated window timing without DYDOSE rounding', async ({ page }) => {
   const pump = await card(page, 'Test generic');
-  await pump.getByRole('button', { name: 'Pump 1 settings' }).click();
+  await openPumpSchedule(pump, 1);
   await selectScheduleMode(pump, 'Windows');
   await setScheduleField(pump, 'Daily dose (mL)', '5');
   await setScheduleField(pump, 'Window 1 · Start', '08:00');
@@ -314,7 +319,7 @@ test('invalid schedule draft cannot save or enable the previous values', async (
   const pump = await card(page, 'Test pump');
   const channel = devices.pump.layout.channels[0].entities;
   await expect(pump.getByRole('switch', { name: /Pump 1 schedule/ })).toBeDisabled();
-  await pump.getByRole('button', { name: 'Pump 1 settings' }).click();
+  await openPumpSchedule(pump, 1);
   const draft = pump.getByLabel('Daily dose (mL)', { exact: true });
   await expect(draft).toBeVisible();
   await draft.fill('4');
@@ -322,9 +327,11 @@ test('invalid schedule draft cannot save or enable the previous values', async (
   await draft.fill('999999');
   await expect(pump.getByRole('button', { name: 'Save schedule' })).toBeDisabled();
   await pump.getByRole('button', { name: 'Back' }).click();
+  await pump.getByRole('button', { name: 'Back' }).click();
   await expect(pump.getByRole('switch', { name: /Pump 1 schedule/ })).toBeDisabled();
   expect((await state(channel.schedule)).state).toBe('off');
-  await pump.getByRole('button', { name: 'Pump 1 settings' }).click();
+  await openPumpSchedule(pump, 1);
+  await expect(draft).toHaveValue('999999');
   await draft.fill('5');
   await pump.getByRole('button', { name: 'Save schedule' }).click();
   await expect(pump.getByText('Schedule saved · still paused.')).toBeVisible();
@@ -333,6 +340,7 @@ test('invalid schedule draft cannot save or enable the previous values', async (
   expect(saved.state).toBe('off');
   expect(saved.attributes.saved_schedule.daily_ml).toBe(5);
   await pump.getByRole('button', { name: 'Monday' }).click();
+  await pump.getByRole('button', { name: 'Back' }).click();
   await pump.getByRole('button', { name: 'Back' }).click();
   await expect(pump.getByText(/Draft changed/)).toBeVisible();
   await expect(pump.getByRole('switch', { name: /Pump 1 schedule/ })).toBeEnabled();
@@ -540,7 +548,8 @@ test('heater Auto uses the last saved program, not the draft or automatic power 
   await expect(dirty).toHaveCount(0);
 });
 
-test('confirmation doses the displayed amount even if another client changes the volume', async ({ page }) => {
+test('confirmation fits a narrow screen and doses the displayed amount even if another client changes it', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
   const pump = await card(page, 'Test pump');
   const channel = devices.pump.layout.channels[0].entities;
   await service('number', 'set_value', { entity_id: channel.dose_volume, value: 2.5 });
@@ -551,6 +560,12 @@ test('confirmation doses the displayed amount even if another client changes the
   const dialog = pump.getByRole('dialog', { name: 'Dose now · 2.5 mL' });
   await expect(dialog).toBeVisible();
   await expect(dialog).toHaveAccessibleDescription(/2\.5 mL/);
+  const box = await dialog.boundingBox();
+  expect(box.x).toBeGreaterThanOrEqual(16);
+  expect(box.x + box.width).toBeLessThanOrEqual(304);
+  const cancel = await dialog.getByRole('button', { name: 'Cancel' }).boundingBox();
+  const send = await dialog.getByRole('button', { name: /^Dose now/ }).boundingBox();
+  expect(send.y).toBeGreaterThanOrEqual(cancel.y + cancel.height);
   await service('number', 'set_value', { entity_id: channel.dose_volume, value: 8 });
   await dialog.locator('.actions button').nth(1).click();
   await expect(dialog).toBeHidden();
@@ -638,6 +653,7 @@ test('stirrer controls follow an entity registry rename without reloading the pa
 test('stirrer keeps its layout across an entry reload', async ({ page }) => {
   const stirrer = await card(page, 'Test stirrer');
   await stirrer.getByRole('button', { name: 'Settings · Test stirrer' }).click();
+  await stirrer.getByText('Pump linking', { exact: true }).click();
   const picker = stirrer.getByRole('combobox', { name: 'Master pump' });
   await expect(picker.locator('option[value="FA:CE:C0:00:00:04"]')).toHaveCount(1);
   await stirrer.evaluate((element) => {
@@ -666,15 +682,19 @@ test('linking a pump replaces standalone stirrer controls without a page reload'
   await expect(timeline).toBeVisible();
   await settings.click();
   const start = stirrer.getByLabel('Start time');
-  await expect(start).toHaveValue('08:15');
+  const editTimers = stirrer.getByRole('button', { name: 'Edit channel timers', exact: true });
   const preRun = devices.stirrer.layout.channels[0].entities.pre_run;
   await expect(field(stirrer, preRun)).toBeVisible();
-  await stirrer.getByRole('combobox', { name: 'Master pump' }).selectOption('FA:CE:C0:00:00:04');
+  await expect(editTimers).toBeVisible();
+  const masterPump = stirrer.getByRole('combobox', { name: 'Master pump' });
+  await expect(masterPump).toBeHidden();
+  await stirrer.getByText('Pump linking', { exact: true }).click();
+  await masterPump.selectOption('FA:CE:C0:00:00:04');
   await stirrer.getByRole('button', { name: 'Link pump', exact: true }).click();
   try {
     await expect(stirrer.getByText(/Edit the schedule on the linked pump\./)).toBeVisible();
     await expect.poll(async () => (await ws({ type: 'chihiros/device_entities', device_id })).linked).toBe(true);
-    await expect(start).toHaveCount(0);
+    await expect(editTimers).toHaveCount(0);
     await service('chihiros', 'set_dosing_schedule', {
       device_id: devices.pump.id, channel: 2, mode: 'timer', daily_ml: 1, active: false,
       points: [{ start: '10:15', ml: 1 }],
@@ -691,7 +711,10 @@ test('linking a pump replaces standalone stirrer controls without a page reload'
     await settings.click();
     await stirrer.getByRole('button', { name: 'Unlink pump', exact: true }).click();
     await confirmDialog(stirrer, true);
+    await editTimers.click();
     await expect(start).toHaveValue('08:15');
+    await back.click();
+    await expect(editTimers).toBeFocused();
     await back.click();
     await expect(timeline).toBeVisible();
   } finally {
@@ -774,13 +797,42 @@ async function lightField(lamp, name, value, period = 1) {
   await input.blur();
 }
 
-test('keyboard Settings focus returns to the selected pump channel', async ({ page }) => {
+test('pump draft stays separate from channel settings and keyboard focus returns to each entry point', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
   const pump = await card(page, 'Test pump');
   const settings = pump.getByRole('button', { name: 'Pump 2 settings' });
   const back = pump.getByRole('button', { name: 'Back', exact: true });
+  const edit = pump.getByRole('button', { name: 'Edit schedule', exact: true });
+  const discard = pump.getByRole('button', { name: 'Discard draft', exact: true });
+  const monday = pump.getByRole('button', { name: 'Monday', exact: true });
+  const tuesday = pump.getByRole('button', { name: 'Tuesday', exact: true });
+  const draft = pump.getByRole('status').filter({ hasText: /Unsaved schedule changes/ });
+  const maintenance = pump.getByRole('heading', { name: 'Maintenance', exact: true });
+  const before = (await state(devices.pump.layout.channels[1].entities.schedule)).attributes.saved_schedule;
   await settings.press('Enter');
   await expect(back).toBeFocused();
-  await page.keyboard.press('Enter');
+  await expect(pump.getByRole('button', { name: 'Save schedule', exact: true })).toHaveCount(0);
+  await pump.getByRole('button', { name: 'Maintenance', exact: true }).press('Enter');
+  await expect(maintenance).toBeFocused();
+  await edit.press('Enter');
+  await expect(back).toBeFocused();
+  await expect(maintenance).toHaveCount(0);
+  expect((await monday.boundingBox()).width).toBeGreaterThanOrEqual(44);
+  await expect(discard).toBeDisabled();
+  const day = await monday.getAttribute('aria-pressed') === 'false' ? monday : tuesday;
+  const wasSelected = await day.getAttribute('aria-pressed');
+  await day.click();
+  await expect(day).not.toHaveAttribute('aria-pressed', wasSelected);
+  await expect(draft).toBeInViewport();
+  await back.press('Enter');
+  await expect(edit).toBeFocused();
+  await edit.press('Enter');
+  await expect(day).not.toHaveAttribute('aria-pressed', wasSelected);
+  await discard.click();
+  await expect(day).toHaveAttribute('aria-pressed', wasSelected);
+  expect((await state(devices.pump.layout.channels[1].entities.schedule)).attributes.saved_schedule).toEqual(before);
+  await back.press('Enter');
+  await back.press('Enter');
   await expect(settings).toBeFocused();
 });
 
@@ -830,13 +882,17 @@ test('light editor rejects overnight drafts and keeps keyboard focus in the card
 test('VIVID III manual fan panel preserves lamp controls and displays Fahrenheit telemetry', async ({ page }) => {
   const fan = await card(page, 'Test fan');
   await service('switch', 'turn_off', { entity_id: devices.fan.layout.parts.auto_mode });
+  await service('light', 'turn_on', { entity_id: devices.fan.layout.lights[0], brightness: 127 });
   await service('fan', 'set_percentage', { entity_id: devices.fan.layout.parts.fan, percentage: 50 });
   const panels = fan.getByRole('group', { name: 'Manual controls' });
   await expect(fan.getByRole('slider', { name: 'Master brightness' })).toBeVisible();
   await expect(fan.getByRole('button', { name: 'Nature', exact: true })).toBeVisible();
   await expect(fan.getByText('Estimated light power', { exact: false })).toHaveCount(0);
+  const temporary = fan.getByRole('button', { name: /^Temporary light/ });
+  await expect(temporary).toBeVisible();
   await panels.getByRole('button', { name: 'Fan', exact: true }).click();
   await expect(fan.getByRole('slider', { name: 'Master brightness' })).toHaveCount(0);
+  await expect(temporary).toHaveCount(0);
   await expect.poll(async () => (await state(devices.fan.layout.parts.fan_temperature_celsius)).state).not.toBe('unknown');
   const temperature = await state(devices.fan.layout.parts.fan_temperature_celsius);
   expect(temperature.attributes.unit_of_measurement).toBe('°F');
@@ -853,7 +909,13 @@ test('VIVID III manual fan panel preserves lamp controls and displays Fahrenheit
   await expect.poll(async () => (await state(devices.fan.layout.parts.fan)).attributes.percentage).toBe(100);
   await panels.getByRole('button', { name: 'Light', exact: true }).click();
   await expect(speed).toHaveCount(0);
-  await expect(fan.getByRole('slider', { name: 'Master brightness' })).toBeVisible();
+  const master = fan.getByRole('slider', { name: 'Master brightness' });
+  await expect(master).toBeVisible();
+  await expect(temporary).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 720 });
+  const label = await fan.getByText('Master brightness', { exact: true }).boundingBox();
+  const slider = await master.boundingBox();
+  expect(label.y + label.height).toBeLessThanOrEqual(slider.y);
 });
 
 test('temporary light distinguishes manual settings from current output', async ({ page }) => {
@@ -914,7 +976,10 @@ test('light schedule separates weekday RGBW levels, active schedule and later dr
   await expect(save).toBeDisabled();
   const saturday = lamp.getByRole('button', { name: 'Period 2 · Saturday' });
   await expect(saturday).toHaveAccessibleDescription('Assigned to Period 1');
+  await page.setViewportSize({ width: 320, height: 844 });
+  expect((await saturday.boundingBox()).width).toBeGreaterThanOrEqual(44);
   await saturday.click();
+  await expect(lamp.getByRole('button', { name: 'Period 1 · Saturday' })).toHaveAccessibleDescription('Assigned to Period 2');
   await expect(lamp.getByRole('status').filter({ hasText: 'Saturday moved from Period 1 to Period 2.' })).toBeVisible();
   await lamp.getByRole('button', { name: 'Period 2 · Sunday' }).click();
   await expect(lamp.getByRole('button', { name: 'Period 1 · Sunday' })).toHaveAttribute('aria-pressed', 'false');
@@ -1197,6 +1262,7 @@ test('standalone cooling fan opens Timed setup, saves weekdays, and confirms cle
   await page.setViewportSize({ width: 360, height: 840 });
   const fan = await card(page, 'Test coolingFan');
   const p = devices.coolingFan.layout.parts;
+  await page.clock.setFixedTime(new Date('2026-12-21T11:00:00Z')); // Monday in the test server's UTC zone.
   const calState = await state(p.fan_calibrate_temp);
   const refTemp = calState.attributes.unit_of_measurement === '°F' ? '79' : '26.2';
   await fan.getByRole('button', { name: 'Settings · Test coolingFan' }).click();
@@ -1259,6 +1325,16 @@ test('standalone cooling fan opens Timed setup, saves weekdays, and confirms cle
   await expect(fan.getByRole('button', { name: 'Tuesday', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await back.click();
   await expect(fan.getByRole('button', { name: 'Manual', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await service('chihiros', 'set_fan_schedule', {
+    device_id: devices.coolingFan.id, periods: [{ start: '22:00', end: '06:00', speed: 30, weekdays: 127 }],
+  });
+  const timeline = fan.getByRole('img', { name: /22:00–06:00/ });
+  await expect(timeline).toHaveAccessibleName(/^22:00–06:00 · 30%[^,]*, Now:/);
+  await expect(timeline.locator('.seg-on')).toHaveCount(2);
+  await edit.click();
+  await clear.click();
+  await confirmDialog(fan, true);
+  await expect.poll(async () => (await state(p.fan)).attributes.saved_fan_schedule?.length).toBe(0);
 });
 
 test('standalone cooling fan displays water, ambient temperature, and humidity telemetry', async ({ page }) => {
@@ -1412,7 +1488,7 @@ test('APRO override countdown uses period attributes when the override sensor is
     await expect(apro.getByText(/Override active \(ON\) · ~\d+ min left\./)).toBeVisible();
     await page.reload();
     await expect(apro.getByText(/Override active \(ON\) · ~\d+ min left\./)).toBeVisible();
-    await apro.getByRole('button', { name: 'Cancel' }).click();
+    await apro.getByRole('button', { name: 'Cancel override', exact: true }).click();
     await expect(apro.getByText(/Override active/)).toHaveCount(0);
   } finally {
     await ws({ type: 'config/entity_registry/update', entity_id: id, disabled_by: null });
@@ -1423,12 +1499,15 @@ test('APRO override countdown uses period attributes when the override sensor is
 test('APRO CO₂ override works even with zero periods configured', async ({ page }) => {
   const apro = await card(page, 'Test apro');
   const override = apro.getByRole('region', { name: 'Temporary override (APRO)' });
+  const cancel = override.getByRole('button', { name: 'Cancel override', exact: true });
+  await expect(cancel).toHaveCount(0);
   await override.getByRole('button', { name: '60 min', exact: true }).click();
   await expect(override.getByRole('spinbutton', { name: 'Duration (1–180 min)' })).toHaveValue('60');
   await override.getByRole('button', { name: 'Turn off' }).click();
   await expect(override.getByText(/Override active \(OFF\)/)).toBeVisible();
-  await override.getByRole('button', { name: 'Cancel' }).click();
+  await cancel.click();
   await expect(apro.getByText('Temporary override cancelled.')).toBeVisible();
+  await expect(cancel).toHaveCount(0);
 
   await apro.getByRole('button', { name: 'Settings · Test apro' }).click();
   await apro.getByRole('button', { name: 'Remove Period 1' }).click();
@@ -1442,8 +1521,9 @@ test('APRO CO₂ override works even with zero periods configured', async ({ pag
   await page.reload();
   await expect(apro.getByText('No periods configured')).toBeVisible();
   await expect(apro.getByText(/Override active \(ON\) · ~\d+ min left\./)).toBeVisible();
-  await apro.getByRole('button', { name: 'Cancel' }).click();
+  await cancel.click();
   await expect(apro.getByText('Temporary override cancelled.')).toBeVisible();
+  await expect(cancel).toHaveCount(0);
   await expect(apro.getByText(/Override active/)).toHaveCount(0);
 });
 
@@ -1482,6 +1562,7 @@ test('DYNCO2 linked-light card manages linking, offset validation, live sync, an
   const delay = co2.getByLabel('Delay offset (min)', { exact: true });
   const save = co2.getByRole('button', { name: 'Save & sync', exact: true });
   const delayError = co2.getByText('Enter a whole number between −720 and 720 minutes.');
+  await expect(delay).toHaveAccessibleDescription(/\+15 min starts and ends 15 minutes after the light/);
   await expect(select).toHaveValue('');
   await expect(delay).toBeDisabled();
 
@@ -1545,6 +1626,7 @@ test('stirrer Channel 1 draft seeds from saved schedule and uses Monday-MSB bitm
   await field(stirrer, ch1Name).fill('Macro Mix');
   await field(stirrer, ch1Name).blur();
   await expect.poll(async () => (await state(ch1Name)).state).toBe('Macro Mix');
+  await stirrer.getByRole('button', { name: 'Edit channel timers', exact: true }).click();
   await expect(stirrer.getByLabel('Start time')).toHaveValue('09:15');
   await expect(stirrer.getByLabel('Duration (s)')).toHaveValue('60');
   await expect(stirrer.getByRole('button', { name: 'Monday', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -1555,20 +1637,34 @@ test('stirrer Channel 1 draft seeds from saved schedule and uses Monday-MSB bitm
   await confirmDialog(stirrer, true);
   await expect.poll(async () => (await state(ch1)).attributes.saved_stir_schedule).toBeNull();
   await stirrer.getByRole('button', { name: 'Back', exact: true }).click();
+  await stirrer.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(stirrer.getByText('Macro Mix')).toBeVisible();
 });
 
 test('stirrer keeps the selected channel after saving its timer', async ({ page }) => {
   const stirrer = await card(page, 'Test stirrer');
   const ch2 = devices.stirrer.layout.channels[1].entities.switch;
-  await stirrer.getByRole('button', { name: 'Settings · Test stirrer' }).click();
+  const edit = stirrer.getByRole('button', { name: 'Channel 2 · Edit channel timers', exact: true });
+  await edit.press('Enter');
   const channel = stirrer.getByRole('combobox', { name: 'Channel', exact: true });
-  await channel.selectOption('2');
+  await expect(channel).toHaveValue('2');
   await stirrer.getByLabel('Start time').first().fill('10:15');
   await stirrer.getByRole('button', { name: 'Save timer schedule' }).click();
   await expect.poll(async () => (await state(ch2)).attributes.saved_stir_schedule?.points?.[0]?.start).toBe('10:15');
   await expect(channel).toHaveValue('2');
-  await expect(stirrer.getByLabel('Start time').first()).toHaveValue('10:15');
+  const start = stirrer.getByLabel('Start time').first();
+  await expect(start).toHaveValue('10:15');
+  await start.fill('11:30');
+  await stirrer.getByRole('button', { name: 'Back', exact: true }).press('Enter');
+  await expect(edit).toBeFocused();
+  const channel1 = stirrer.getByRole('button', { name: /(?:Macro Mix|Channel 1) · Edit channel timers/ });
+  await channel1.click();
+  await stirrer.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click();
+  await edit.press('Enter');
+  await expect(start).toHaveValue('11:30');
+  await stirrer.getByRole('button', { name: 'Discard draft', exact: true }).click();
+  await expect(start).toHaveValue('10:15');
+  expect((await state(ch2)).attributes.saved_stir_schedule?.points?.[0]?.start).toBe('10:15');
 });
 
 test('stirrer pump picker follows entry disable, removal and addition while open', async ({ page }) => {
@@ -1667,8 +1763,15 @@ test('heater exposes manual power presets, auto defaults, and scheduled backligh
 
   await heater.getByRole('button', { name: 'Auto', exact: true }).click();
   const autoPowerInput = heater.getByLabel('Auto defaults · Configured power');
-  await expect(autoPowerInput).toBeVisible();
+  const defaults = heater.getByText('Auto defaults', { exact: true });
+  await expect(defaults).toBeVisible();
+  await expect(autoPowerInput).toBeHidden();
+  await defaults.press('Enter');
   await autoPowerInput.fill('800');
+  await defaults.press('Enter');
+  await expect(autoPowerInput).toBeHidden();
+  await defaults.press('Enter');
+  await expect(autoPowerInput).toHaveValue('800');
   await heater.getByRole('button', { name: 'Apply defaults', exact: true }).click();
   await expect(heater.getByText('Auto defaults saved.')).toBeVisible();
   expect((await state(p.heater_mode)).state).toBe('auto');

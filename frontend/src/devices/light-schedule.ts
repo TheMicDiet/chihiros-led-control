@@ -158,10 +158,12 @@ function periodEditor(view: View, layout: LightLayout, periods: readonly LightPe
           const day = DAYS[i];
           const owner = owners[i];
           const elsewhere = owner >= 0 && owner !== index;
+          const descriptionId = `light-day-owner-${index}-${i}`;
           return html`<button aria-label=${`${title} · ${name}`} aria-pressed=${owner === index}
-            aria-description=${elsewhere ? t.lightDayOwner(t.period(owner + 1)) : nothing}
+            aria-describedby=${elsewhere ? descriptionId : nothing}
             @click=${() => moveDay(view, periods, index, day, name, owner)}>${short}
-            ${elsewhere ? html`<span class="day-owner" aria-hidden="true">${view.fmt(owner + 1, 0)}</span>` : nothing}</button>`;
+            ${elsewhere ? html`<span class="day-owner" aria-hidden="true">${view.fmt(owner + 1, 0)}</span>
+              <span id=${descriptionId} hidden>${t.lightDayOwner(t.period(owner + 1))}</span>` : nothing}</button>`;
         })}
       </div>` : html`<div class="period-head"><strong>${t.lightDaily}</strong>${remove}</div>`}
     <div class="grid3">${timeField('start', t.start)}${timeField('end', t.end)}

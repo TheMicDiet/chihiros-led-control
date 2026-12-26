@@ -64,7 +64,7 @@ function masterBrightness(view: View, lights: readonly ManualLight[], available:
   if (lights.length === 1 && lights[0].keys.length === 1) return nothing;
   const label = view.t.lightMasterBrightness;
   const current = peak(lights, false);
-  return html`<div class="lightrow">
+  return html`<div class="lightrow master-lightrow">
     <label for="light-master-brightness">${label}</label>
     <input id="light-master-brightness" type="range" min="0" max="100" .value=${live(String(value))}
       style=${`--level:${value}%`} ?disabled=${!available || current === 0}

@@ -226,28 +226,31 @@ function renderAutoDefaults(view: View, p: HeaterLayout['parts'], fahrenheit: bo
       onSuccess: () => view.setHeaterAutoDefaultsDraft(undefined),
     });
   };
-  return html`<section class="settings-section">
-    <div><h3>${t.heaterAutoDefaults}</h3><p class="hint">${t.heaterAutoDefaultsHint}</p></div>
-    <div class="grid2">
-      <label>${t.target} (${tempUnit})<input type="number" min=${minTemp} max=${maxTemp} step="0.1"
-        aria-label=${`${t.heaterAutoDefaults} · ${t.target}`} .value=${live(draft.temperature)}
-        aria-invalid=${tempOk ? 'false' : 'true'} ?disabled=${pending}
-        @input=${(ev: Event) => view.setHeaterAutoDefaultsDraft({
-          ...draft, temperature: (ev.currentTarget as HTMLInputElement).value,
-        })}></label>
-      <label>${t.heaterConfiguredPower} (W)<input type="number" min="0" max="2000" step="10"
-        aria-label=${`${t.heaterAutoDefaults} · ${t.heaterConfiguredPower}`} .value=${live(draft.power)}
-        aria-invalid=${powerOk ? 'false' : 'true'} ?disabled=${pending}
-        @input=${(ev: Event) => view.setHeaterAutoDefaultsDraft({
-          ...draft, power: (ev.currentTarget as HTMLInputElement).value,
-        })}></label>
+  return html`<details class="disclosure settings-section">
+    <summary>${t.heaterAutoDefaults}</summary>
+    <div class="stack">
+      <p class="hint">${t.heaterAutoDefaultsHint}</p>
+      <div class="grid2">
+        <label>${t.target} (${tempUnit})<input type="number" min=${minTemp} max=${maxTemp} step="0.1"
+          aria-label=${`${t.heaterAutoDefaults} · ${t.target}`} .value=${live(draft.temperature)}
+          aria-invalid=${tempOk ? 'false' : 'true'} ?disabled=${pending}
+          @input=${(ev: Event) => view.setHeaterAutoDefaultsDraft({
+            ...draft, temperature: (ev.currentTarget as HTMLInputElement).value,
+          })}></label>
+        <label>${t.heaterConfiguredPower} (W)<input type="number" min="0" max="2000" step="10"
+          aria-label=${`${t.heaterAutoDefaults} · ${t.heaterConfiguredPower}`} .value=${live(draft.power)}
+          aria-invalid=${powerOk ? 'false' : 'true'} ?disabled=${pending}
+          @input=${(ev: Event) => view.setHeaterAutoDefaultsDraft({
+            ...draft, power: (ev.currentTarget as HTMLInputElement).value,
+          })}></label>
+      </div>
+      <div class="actions">
+        <button type="button" class="primary" ?disabled=${!view.available(p.heater_mode) || pending || !tempOk || !powerOk}
+          @click=${apply}>${pending ? t.saving : t.heaterAutoDefaultsApply}</button>
+      </div>
+      ${view.feedback('heater_auto_defaults')}
     </div>
-    <div class="actions">
-      <button type="button" class="primary" ?disabled=${!view.available(p.heater_mode) || pending || !tempOk || !powerOk}
-        @click=${apply}>${pending ? t.saving : t.heaterAutoDefaultsApply}</button>
-    </div>
-    ${view.feedback('heater_auto_defaults')}
-  </section>`;
+  </details>`;
 }
 
 function renderBacklightSection(view: View, p: HeaterLayout['parts']): TemplateResult | typeof nothing {

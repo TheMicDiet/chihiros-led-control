@@ -73,6 +73,38 @@ function channelDisplayName(view: View, ch: StirrerLayout['channels'][number]): 
   return custom || view.t.channel(ch.channel);
 }
 
+function scheduleDirty(view: View, layout: StirrerLayout): boolean {
+  const draft = view.stirScheduleDraft;
+  if (!draft) return false;
+  const channel = layout.channels.find((ch) => ch.channel === draft.channel);
+  const base = draftFromSaved(draft.channel, view.state(channel?.entities.switch)?.attributes.saved_stir_schedule);
+  return draft.active !== base.active || draft.frequency !== base.frequency
+    || draft.points.length !== base.points.length
+    || draft.points.some((point, index) => point.start !== base.points[index].start || point.seconds !== base.points[index].seconds);
+}
+
+function changeTimerChannel(view: View, layout: StirrerLayout, channel: number, done?: () => void, select?: HTMLSelectElement) {
+  const selected = view.stirScheduleChannel ?? layout.channels[0].channel;
+  if (channel === selected) {
+    done?.();
+    return;
+  }
+  const apply = () => {
+    const ch = layout.channels.find((item) => item.channel === channel);
+    const saved = view.state(ch?.entities.switch)?.attributes.saved_stir_schedule;
+    view.setStirScheduleDraft(draftFromSaved(channel, saved));
+    done?.();
+  };
+  if (!scheduleDirty(view, layout)) {
+    apply();
+    return;
+  }
+  void view.confirm(view.t.stirScheduleDiscard, view.t.discardDraft, true).then((ok) => {
+    if (ok) apply();
+    else if (select) select.value = String(selected);
+  });
+}
+
 function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResult | typeof nothing {
   const { t } = view;
   const channels = layout.channels || [];
@@ -94,28 +126,7 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
       points: draft.points.map((point, i) => (i === index ? { ...point, ...patch } : point)),
     });
   };
-  const isDirty = (): boolean => {
-    const base = draftFromSaved(selectedChannel.channel, saved);
-    return draft.active !== base.active
-      || draft.frequency !== base.frequency
-      || JSON.stringify(draft.points) !== JSON.stringify(base.points);
-  };
-  const selectChannel = (channel: number, selectEl?: HTMLSelectElement) => {
-    if (channel === selectedChannel.channel) return;
-    const apply = () => {
-      const ch = channels.find((item) => item.channel === channel);
-      const chSaved = view.state(ch?.entities.switch)?.attributes.saved_stir_schedule;
-      view.setStirScheduleDraft(draftFromSaved(channel, chSaved));
-    };
-    if (!isDirty()) {
-      apply();
-      return;
-    }
-    void view.confirm(t.stirScheduleDiscard, t.stirDiscard, true).then((ok) => {
-      if (ok) apply();
-      else if (selectEl) selectEl.value = String(selectedChannel.channel);
-    });
-  };
+  const dirty = scheduleDirty(view, layout);
   const sendSchedule = () => {
     if (!canSave) return;
     view.run(
@@ -137,13 +148,13 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
       ].join(' · ')
     : null;
   return html`<section class="settings-section">
-    <div><h3>${t.stirSchedule}</h3><p class="hint">${t.stirScheduleHint}</p></div>
+    <p class="hint">${t.stirScheduleHint} ${t.scheduleHint}</p>
     ${savedText ? html`<p class="hint">${savedText}</p>` : nothing}
     <label>${t.stirScheduleChannel}
-      <select aria-label=${t.stirScheduleChannel} .value=${live(String(selectedChannel.channel))}
+      <select aria-label=${t.stirScheduleChannel} .value=${live(String(selectedChannel.channel))} ?disabled=${saving}
         @change=${(event: Event) => {
           const el = event.currentTarget as HTMLSelectElement;
-          selectChannel(Number(el.value), el);
+          changeTimerChannel(view, layout, Number(el.value), undefined, el);
         }}>
         ${channels.map((ch) => {
           const custom = view.value(ch.entities.name)?.trim();
@@ -188,10 +199,6 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
     ${draft.points.length < MAX_STIR_POINTS ? html`<div class="actions">
       <button @click=${() => updateDraft({ points: [...draft.points, { start: nextFreeStart(draft.points, preSeconds), seconds: '60' }] })}>${t.stirScheduleAdd}</button>
     </div>` : nothing}
-    <div class="actions">
-      <button class="primary" ?disabled=${!canSave} @click=${sendSchedule}>${saving ? t.saving : t.stirScheduleSave}</button>
-    </div>
-    ${view.feedback('stir_schedule')}
     ${view.command(t.resetChannel, selectedChannel.entities.switch ?? firstSwitch, 'chihiros.reset_stir_channel',
       { channel: selectedChannel.channel }, {
         confirm: t.stirResetChannelConfirm(selectedChannel.channel),
@@ -201,6 +208,14 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
         feedbackKey: 'stir_reset',
         onSuccess: () => view.setStirScheduleDraft(undefined),
       })}
+    <footer class="draft-actions">
+      <p class="hint" role="status">${dirty ? t.draftPending : t.draftClean}</p>
+      <div class="actions">
+        <button ?disabled=${!dirty || saving} @click=${() => view.setStirScheduleDraft(undefined)}>${t.discardDraft}</button>
+        <button class="primary" ?disabled=${!canSave} @click=${sendSchedule}>${saving ? t.saving : t.stirScheduleSave}</button>
+      </div>
+      ${view.feedback('stir_schedule')}
+    </footer>
   </section>`;
 }
 
@@ -219,9 +234,9 @@ function masterSection(view: View, layout: StirrerLayout, linked: boolean, maste
       });
     }
   };
-  return html`<section class="settings-section">
+  if (linked) return html`<section class="settings-section">
     <h3>${t.stirMasterPump}</h3>
-    ${linked ? html`<p class="hint">${master ? html`${t.master(masterName ?? master)} · ` : nothing}${t.stirScheduleFromPump}</p>
+    <p class="hint">${master ? html`${t.master(masterName ?? master)} · ` : nothing}${t.stirScheduleFromPump}</p>
       <div class="actions">
         <button ?disabled=${disabled} @click=${() => view.runDevice(feedback, 'chihiros.mirror_stirrer', {}, {
           success: t.stirMirrorDone,
@@ -229,7 +244,13 @@ function masterSection(view: View, layout: StirrerLayout, linked: boolean, maste
         <button ?disabled=${disabled} @click=${() => view.runDevice(feedback, 'chihiros.set_stirrer_master', {}, {
           confirm: t.stirMasterUnlinkConfirm, confirmLabel: t.stirMasterUnlink, success: t.stirMasterUnlinked,
         })}>${t.stirMasterUnlink}</button>
-      </div>` : pumps.length ? html`<p class="hint">${t.linkPump}</p>
+      </div>
+    ${view.feedback(feedback)}
+  </section>`;
+  return html`<details class="disclosure settings-section">
+    <summary>${t.stirLinkOptions}</summary>
+    <div class="stack">
+      ${pumps.length ? html`<p class="hint">${t.linkPump}</p>
       <form class="stack" @submit=${link}>
         <label>${t.stirMasterPump}
           <select name="master_address" required ?disabled=${disabled}>
@@ -239,11 +260,12 @@ function masterSection(view: View, layout: StirrerLayout, linked: boolean, maste
         </label>
         <div class="actions"><button type="submit" class="primary" ?disabled=${disabled}>${t.stirMasterLink}</button></div>
       </form>` : html`<p class="hint">${t.stirNoPumps}</p>`}
-    ${view.feedback(feedback)}
-  </section>`;
+      ${view.feedback(feedback)}
+    </div>
+  </details>`;
 }
 
-export function renderStirrer(view: View, layout: StirrerLayout, settings: boolean): TemplateResult {
+export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview' | 'schedule' | 'settings'): TemplateResult {
   const { t } = view;
   const channels = layout.channels || [];
   let master = layout.master;
@@ -255,11 +277,15 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
   }
   const linked = master === undefined ? !!layout.linked : !!master;
   const masterName = master ? layout.available_pumps?.find((pump) => pump.address === master)?.name : undefined;
-  if (settings) {
+  if (page === 'schedule') return html`${view.settingsHead(view.heading, t.stirSchedule)}
+    ${linked ? html`<p class="hint">${t.stirScheduleFromPump}</p>` : renderScheduleSection(view, layout)}`;
+  if (page === 'settings') {
     const preRunChannels = channels.filter((ch) => view.state(ch.entities.pre_run));
     const nameChannels = channels.filter((ch) => view.state(ch.entities.name));
     return html`${view.settingsHead()}
-      ${masterSection(view, layout, linked, master, masterName)}
+      ${linked ? masterSection(view, layout, linked, master, masterName) : html`
+        <div class="actions"><button data-settings-trigger="schedule"
+          @click=${() => view.open(undefined, 'schedule')}>${t.stirEditTimers}</button></div>`}
       ${nameChannels.length ? html`<section class="settings-section">
         <h3>${t.stirChannelName}</h3>
         <p class="hint">${t.immediateHint}</p>
@@ -279,7 +305,7 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
         ${channels.some((ch) => !view.state(ch.entities.pre_run))
           ? html`<p class="hint">${t.enablePreRun}</p>` : nothing}
       </section>
-      ${linked ? nothing : renderScheduleSection(view, layout)}`;
+      ${linked ? nothing : masterSection(view, layout, linked, master, masterName)}`;
   }
   const states = channels.map((ch) => view.state(ch.entities.switch)?.state);
   const known = states.every((state) => state === 'on' || state === 'off');
@@ -318,7 +344,7 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
               view.weekdayIndex, `${point.start} · ${point.seconds} s`);
           })
         : [];
-      return html`${view.switchControl(title, ch.entities.switch, status)}
+      return html`<article>${view.switchControl(title, ch.entities.switch, status)}
         <div class=${state === 'off' ? 'lightrow muted' : 'lightrow'}>
           <label for=${`${id}-speed`}>${label}</label>
           ${speedObj && speed !== null ? html`<input id=${`${id}-speed`} type="range"
@@ -331,6 +357,15 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
           <output>${speed === null ? '—' : view.fmt(speed, 0)}</output>
         </div>
         ${timelineSegments.length ? view.timeline(timelineSegments, '#7c3aed') : nothing}
-        ${view.feedback(id)}`;
+        ${view.feedback(id)}
+        ${!linked && view.stirScheduleDraft?.channel === ch.channel && scheduleDirty(view, layout)
+          ? html`<p class="warn">${t.draftPending}</p>` : nothing}
+        ${!linked && ch.entities.switch ? html`<div class="actions"><button
+          data-settings-trigger=${`schedule-${ch.channel}`}
+          aria-label=${`${title} · ${t.stirEditTimers}`}
+          ?disabled=${view.actionState('stir_schedule') === 'pending'}
+          @click=${() => changeTimerChannel(view, layout, ch.channel,
+            () => view.open(undefined, `schedule-${ch.channel}`))}>${t.stirEditTimers}</button></div>` : nothing}
+      </article>`;
     })}`;
 }

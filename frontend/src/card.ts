@@ -526,12 +526,12 @@ class ChihirosCard extends LitElement implements View {
     if (layout === undefined) return html`<p class="note" role="status">${this.t.loading}</p>`;
     if (layout === null) return html`<p class="note" role="status">${this.t.notFound}</p>
       <div class="actions"><button @click=${() => this.loadLayout(true)}>${this.t.retryDiscovery}</button></div>`;
+    const page = !this.settings ? "overview"
+      : this.settingsTrigger === "schedule" || this.settingsTrigger.startsWith("schedule-") ? "schedule" : "settings";
     switch (layout.kind) {
-      case "pump": return renderPump(this, layout, this.pumpChannel);
-      case "heater": return renderHeater(this, layout, !this.settings ? "overview"
-        : this.settingsTrigger === "schedule" ? "schedule" : "settings");
-      case "light": return renderLight(this, layout, !this.settings ? "overview"
-        : this.settingsTrigger === "schedule" ? "schedule" : "settings");
+      case "pump": return renderPump(this, layout, this.pumpChannel, page);
+      case "heater": return renderHeater(this, layout, page);
+      case "light": return renderLight(this, layout, page);
       case "co2":
         this.co2 ??= new Co2Editor(() => this.requestUpdate(), async (expected, periods) => {
           const status: ActionStatus = { pending: true };
@@ -541,9 +541,8 @@ class ChihirosCard extends LitElement implements View {
           if (!ok) return status.message ?? this.t.saveFailed;
         });
         return this.co2.render(this, layout, this.settings);
-      case "stirrer": return renderStirrer(this, layout, this.settings);
-      case "fan": return renderFan(this, layout, !this.settings ? "overview"
-        : this.settingsTrigger === "schedule" ? "schedule" : "settings");
+      case "stirrer": return renderStirrer(this, layout, page);
+      case "fan": return renderFan(this, layout, page);
       case "other": return html`<p class="note">${this.t.unsupported}</p>`;
     }
   }
@@ -596,7 +595,7 @@ class ChihirosCard extends LitElement implements View {
     this.lightCurveDemo = false;
     if (this.returnToSettings) {
       this.returnToSettings = false;
-      this.settingsTrigger = "device";
+      this.settingsTrigger = this.pumpChannel === null ? "device" : String(this.pumpChannel);
       this.settings = true;
       this.lightDayNotice = "";
       this.requestUpdate();

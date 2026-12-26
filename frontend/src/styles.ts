@@ -91,6 +91,11 @@ export const styles = css`
     border: 0; border-radius: 9px; background: transparent; font-size: 13px;
     text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
   .stack { display: flex; flex-direction: column; gap: 12px; }
+  .disclosure summary { min-height: 44px; align-content: center; cursor: pointer; font-weight: 600; }
+  .disclosure .stack { padding-bottom: 4px; }
+  .draft-actions { position: sticky; bottom: 0; z-index: 1;
+    display: flex; flex-direction: column; gap: 8px; padding: 8px 0;
+    border-top: 1px solid var(--divider-color); background: var(--card-background-color); }
   @media (hover: hover) {
     button:not(.switch, .channel-settings, :disabled):hover {
       box-shadow: inset 0 0 0 24px color-mix(in srgb, currentColor 7%, transparent);
@@ -118,6 +123,9 @@ export const styles = css`
   .channel-colors button[aria-pressed=true] { border-color: var(--primary-text-color);
     box-shadow: inset 0 0 0 1px var(--primary-text-color); }
   .weekdays { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  @container (width < 332px) {
+    .weekdays { grid-template-columns: repeat(auto-fit, minmax(min(100%, max(44px, 22%)), 1fr)); }
+  }
   .opt, .weekdays button { min-height: 44px; padding: 0; border: 1px solid var(--divider-color);
     border-radius: 9px; background: var(--card-background-color); font-size: 13px; }
   .chips .opt { padding: 0 16px; }
@@ -128,8 +136,8 @@ export const styles = css`
     background: var(--warning-color, #d97706); vertical-align: middle; }
   .power-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
   .power-presets .opt { padding: 6px 8px; text-align: center; }
-  .override-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-  .override-actions button { white-space: nowrap; }
+  .override-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .override-actions .primary { grid-column: 1 / -1; }
   .light-plan { display: grid; gap: 10px; font-size: 14px; }
   .scene-levels { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; align-items: end; }
   @container (max-width: 355px) {
@@ -216,6 +224,10 @@ export const styles = css`
   .lightrow + .lightrow, .switchrow + .lightrow { margin-top: -12px; }
   .lightrow label { color: inherit; font-size: 14px; font-weight: 500; }
   .lightrow output { text-align: end; font-weight: 600; white-space: nowrap; }
+  @container (max-width: 300px) {
+    .master-lightrow { grid-template-columns: minmax(0, 1fr) 4ch; column-gap: 12px; row-gap: 0; }
+    .master-lightrow label { grid-column: 1 / -1; }
+  }
   .lightrow input[type=range] {
     --fill: var(--tone, var(--primary-color));
     --track: linear-gradient(to right, var(--fill) var(--level), var(--divider-color) var(--level));
@@ -230,12 +242,15 @@ export const styles = css`
   @media (forced-colors: active) {
     .lightrow input[type=range] { --fill: Highlight; --track: CanvasText; forced-color-adjust: none; }
   }
-  :is(.confirm-dialog, .calibration-dialog) { width: min(360px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--divider-color);
+  :is(.confirm-dialog, .calibration-dialog) { box-sizing: border-box; width: min(360px, calc(100vw - 32px));
+    max-height: calc(100dvh - 32px); padding: 20px; border: 1px solid var(--divider-color);
     border-radius: 14px; background: var(--card-background-color); color: var(--primary-text-color);
-    box-shadow: 0 12px 32px rgb(0 0 0 / 28%); }
+    overflow-wrap: anywhere; box-shadow: 0 12px 32px rgb(0 0 0 / 28%); }
   :is(.confirm-dialog, .calibration-dialog)::backdrop { background: rgb(0 0 0 / 45%); }
-  .calibration-dialog { box-sizing: border-box; width: min(400px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
-    line-height: 1.45; }
+  .calibration-dialog { width: min(400px, calc(100vw - 32px)); line-height: 1.45; }
+  @media (max-width: 360px) {
+    .confirm-dialog .actions { flex-direction: column; }
+  }
   .calibration-dialog p { margin: 0; }
   .confirm-dialog p { margin: 0 0 16px; font-size: 14px; line-height: 1.45; }
   .confirm-dialog .danger { color: #fff; background: var(--error-color, #b91c1c); border-color: transparent; }

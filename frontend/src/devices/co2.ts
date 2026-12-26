@@ -308,7 +308,7 @@ export class Co2Editor {
       <div class="actions override-actions">
         <button ?disabled=${disabled || !valid} @click=${() => startOverride(true)}>${t.co2OverrideOn}</button>
         <button ?disabled=${disabled || !valid} @click=${() => startOverride(false)}>${t.co2OverrideOff}</button>
-        <button class=${active ? 'primary' : nothing} ?disabled=${disabled} @click=${cancelOverride}>${t.co2OverrideCancel}</button>
+        ${active ? html`<button class="primary" ?disabled=${disabled} @click=${cancelOverride}>${t.co2OverrideCancel}</button>` : nothing}
       </div>
       ${view.feedback('co2_override')}
     </section>`;
@@ -368,10 +368,13 @@ export class Co2Editor {
       </label>
       <label>${t.co2SceneOffset}
         <input type="number" min="-720" max="720" step="1" .value=${live(draft.delay)}
-          aria-invalid=${delayError ? 'true' : 'false'} ?disabled=${disabled || !draft.address}
+          aria-invalid=${delayError ? 'true' : 'false'}
+          aria-describedby=${delayError ? 'co2-offset-hint co2-offset-error' : 'co2-offset-hint'}
+          ?disabled=${disabled || !draft.address}
           @input=${(ev: Event) => patch({ delay: (ev.currentTarget as HTMLInputElement).value })}>
       </label>
-      ${delayError ? html`<p class="field-error" role="alert">${t.co2SceneOffsetRange}</p>` : nothing}
+      <p class="hint" id="co2-offset-hint">${t.co2LinkedDelayHint}</p>
+      ${delayError ? html`<p class="field-error" role="alert" id="co2-offset-error">${t.co2SceneOffsetRange}</p>` : nothing}
       <div class="actions">
         <button class="primary" ?disabled=${!canSave} @click=${saveMaster}>${t.co2MasterSave}</button>
         ${savedAddress ? html`<button ?disabled=${disabled} @click=${syncNow}>${t.co2MasterSyncNow}</button>

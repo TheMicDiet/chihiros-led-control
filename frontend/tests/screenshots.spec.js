@@ -122,6 +122,7 @@ test('capture dashboard documentation', async ({ page }) => {
   }
   await card('pump').getByRole('button', { name: 'Pump 1 settings' }).first().click();
   const editor = allCards.filter({ has: page.getByRole('heading', { name: 'Macronutrients · Pump 1', exact: true }) });
+  await editor.getByRole('button', { name: 'Edit schedule', exact: true }).click();
   await expect(editor.getByText(/5 mL requested/)).toBeVisible();
   await expect(editor.locator('.dose-times')).toContainText('14:00');
   // Fit the tall editor in one viewport so the sticky HA toolbar cannot cover its heading.
