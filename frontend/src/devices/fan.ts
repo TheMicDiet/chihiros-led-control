@@ -6,29 +6,62 @@ import { icon, minutes, num, type FanPeriodDraft, type View } from '../ui';
 import { daySegments, weekdayGrid, withUnit } from './shared';
 
 const MAX_FAN_PERIODS = 5;
+const DEFAULT_FAN_TEMP_C = 25;
+const MIN_FAN_TEMP_C = 0;
+const MAX_FAN_TEMP_C = 100;
 
-function validPeriod(p: FanPeriodDraft): boolean {
+function toDisplayTemp(tempC: number, fahrenheit: boolean): string {
+  const value = fahrenheit ? tempC * 9 / 5 + 32 : tempC;
+  return String(Math.round(value));
+}
+
+function toCelsiusInt(value: number, fahrenheit: boolean): number {
+  const celsius = fahrenheit ? (value - 32) * 5 / 9 : value;
+  return Math.max(MIN_FAN_TEMP_C, Math.min(MAX_FAN_TEMP_C, Math.round(celsius)));
+}
+
+function tempBounds(fahrenheit: boolean): [number, number] {
+  return fahrenheit ? [32, 212] : [MIN_FAN_TEMP_C, MAX_FAN_TEMP_C];
+}
+
+function validPeriod(p: FanPeriodDraft, fahrenheit: boolean): boolean {
   const speed = Number(p.speed);
+  const temp = Number(p.temperature);
+  const [minTemp, maxTemp] = tempBounds(fahrenheit);
   return /^\d{2}:\d{2}$/.test(p.start) && /^\d{2}:\d{2}$/.test(p.end) && p.start !== p.end
-    && p.speed.trim() !== '' && Number.isInteger(speed) && speed >= 0 && speed <= 100 && p.weekdays > 0;
+    && p.speed.trim() !== '' && Number.isInteger(speed) && speed >= 0 && speed <= 100
+    && p.temperature.trim() !== '' && Number.isInteger(temp) && temp >= minTemp && temp <= maxTemp
+    && p.weekdays > 0;
 }
 
 function renderScheduleSection(
   view: View,
   id: EntityId,
-  ecoId: EntityId,
+  fahrenheit: boolean,
+  unit: string,
   available: boolean,
 ): TemplateResult | typeof nothing {
   if (!id) return nothing;
   const { t } = view;
+  const [minTemp, maxTemp] = tempBounds(fahrenheit);
+  const defaultTemp = toDisplayTemp(DEFAULT_FAN_TEMP_C, fahrenheit);
   const pending = view.actionState('fan_schedule') === 'pending';
   const saved = view.state(id)?.attributes.saved_fan_schedule ?? [];
   const draft: readonly FanPeriodDraft[] = view.fanScheduleDraft ?? (saved.length
-    ? saved.map((p) => ({ start: p.start, end: p.end, speed: String(p.speed), weekdays: p.weekdays || 127 }))
-    : [{ start: '09:00', end: '21:00', speed: '60', weekdays: 127 }]);
-  const allValid = draft.length > 0 && draft.every(validPeriod);
+    ? saved.map((p) => ({
+      start: p.start,
+      end: p.end,
+      speed: String(p.speed),
+      temperature: toDisplayTemp(p.temperature_c ?? DEFAULT_FAN_TEMP_C, fahrenheit),
+      weekdays: p.weekdays || 127,
+    }))
+    : [{ start: '09:00', end: '21:00', speed: '60', temperature: defaultTemp, weekdays: 127 }]);
+  const allValid = draft.length > 0 && draft.every((p) => validPeriod(p, fahrenheit));
   const savedText = saved.length
-    ? saved.map((p) => `${p.start}–${p.end} · ${p.speed}%`).join(' · ')
+    ? saved.map((p) => {
+      const displayTemp = toDisplayTemp(p.temperature_c ?? DEFAULT_FAN_TEMP_C, fahrenheit);
+      return `${p.start}–${p.end} · ${p.speed}% · ${displayTemp} ${unit}`;
+    }).join(' · ')
     : null;
   const updatePeriod = (index: number, patch: Partial<FanPeriodDraft>) => {
     view.setFanScheduleDraft(draft.map((p, i) => (i === index ? { ...p, ...patch } : p)));
@@ -36,7 +69,13 @@ function renderScheduleSection(
   const save = () => {
     if (!allValid) return;
     view.run(id, 'chihiros.set_fan_schedule', {
-      periods: draft.map((p) => ({ start: p.start, end: p.end, speed: Number(p.speed), weekdays: p.weekdays })),
+      periods: draft.map((p) => ({
+        start: p.start,
+        end: p.end,
+        speed: Number(p.speed),
+        temperature_c: toCelsiusInt(Number(p.temperature), fahrenheit),
+        weekdays: p.weekdays,
+      })),
     }, {
       success: t.fanScheduleSaved,
       schedule: true,
@@ -60,39 +99,50 @@ function renderScheduleSection(
     ${savedText ? html`<p class="hint">${savedText}</p>` : nothing}
     <fieldset class="stack" ?disabled=${pending}>
     ${draft.map((period, index) => {
+      const context = t.period(index + 1);
       const startOk = /^\d{2}:\d{2}$/.test(period.start);
       const endOk = /^\d{2}:\d{2}$/.test(period.end) && period.end !== period.start;
       const speed = Number(period.speed);
       const speedOk = period.speed.trim() !== '' && Number.isInteger(speed) && speed >= 0 && speed <= 100;
+      const temp = Number(period.temperature);
+      const tempOk = period.temperature.trim() !== '' && Number.isInteger(temp) && temp >= minTemp && temp <= maxTemp;
       return html`<article class="stack">
-        <div class="period-head"><strong>${t.period(index + 1)}</strong>
+        <div class="period-head"><strong>${context}</strong>
           ${draft.length > 1 ? html`<button class="icon" aria-label=${t.fanScheduleRemove(index + 1)}
             @click=${() => view.setFanScheduleDraft(draft.filter((_, i) => i !== index))}>${icon('minus')}</button>` : nothing}
         </div>
         <div class="grid2">
-          <label>${t.start}<input type="time" .value=${live(period.start)} aria-invalid=${startOk ? 'false' : 'true'}
+          <label>${t.start}<input type="time" aria-label=${`${context} · ${t.start}`} .value=${live(period.start)}
+            aria-invalid=${startOk ? 'false' : 'true'}
             @input=${(ev: Event) => updatePeriod(index, { start: (ev.currentTarget as HTMLInputElement).value })}></label>
-          <label>${t.end}<input type="time" .value=${live(period.end)} aria-invalid=${endOk ? 'false' : 'true'}
+          <label>${t.end}<input type="time" aria-label=${`${context} · ${t.end}`} .value=${live(period.end)}
+            aria-invalid=${endOk ? 'false' : 'true'}
             @input=${(ev: Event) => updatePeriod(index, { end: (ev.currentTarget as HTMLInputElement).value })}></label>
         </div>
-        <label>${t.fanScheduleSpeed} (%)
-          <input type="number" min="0" max="100" step="1" .value=${live(period.speed)}
-            aria-invalid=${speedOk ? 'false' : 'true'}
-            @input=${(ev: Event) => updatePeriod(index, { speed: (ev.currentTarget as HTMLInputElement).value })}>
-        </label>
+        <div class="grid2">
+          <label>${t.fanScheduleSpeed} (%)
+            <input type="number" min="0" max="100" step="1" aria-label=${`${context} · ${t.fanScheduleSpeed}`}
+              .value=${live(period.speed)} aria-invalid=${speedOk ? 'false' : 'true'}
+              @input=${(ev: Event) => updatePeriod(index, { speed: (ev.currentTarget as HTMLInputElement).value })}>
+          </label>
+          <label>${t.temp} (${unit})
+            <input type="number" min=${minTemp} max=${maxTemp} step="1" aria-label=${`${context} · ${t.temp}`}
+              .value=${live(period.temperature)} aria-invalid=${tempOk ? 'false' : 'true'}
+              @input=${(ev: Event) => updatePeriod(index, { temperature: (ev.currentTarget as HTMLInputElement).value })}>
+          </label>
+        </div>
         ${weekdayGrid(view, period.weekdays, (weekdays) => updatePeriod(index, { weekdays }))}
       </article>`;
     })}
     ${!allValid ? html`<p class="field-error" role="alert">${t.fixFields}</p>` : nothing}
     ${draft.length < MAX_FAN_PERIODS ? html`<div class="actions">
-      <button @click=${() => view.setFanScheduleDraft([...draft, { start: '12:00', end: '18:00', speed: '60', weekdays: 127 }])}>${t.fanScheduleAdd}</button>
+      <button @click=${() => view.setFanScheduleDraft([...draft, { start: '12:00', end: '18:00', speed: '60', temperature: defaultTemp, weekdays: 127 }])}>${t.fanScheduleAdd}</button>
     </div>` : nothing}
     <div class="actions">
       <button class="primary" ?disabled=${!available || !allValid} @click=${save}>${t.fanScheduleSave}</button>
       ${saved.length ? html`<button ?disabled=${!available} @click=${clear}>${t.fanScheduleClear}</button>` : nothing}
     </div>
     </fieldset>
-    ${view.switchControl(t.fanEco, ecoId)}
     ${pending ? html`<p class="note" role="status">${t.updating}</p>` : view.feedback('fan_schedule')}
   </section>`;
 }
@@ -125,9 +175,10 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
   const highTemp = num(view.value(p.fan_high_temp));
   const hysteresisBad = lowTemp !== null && highTemp !== null && lowTemp >= highTemp;
   const unitLabel = (label: string, entity: EntityId) => withUnit(view, label, entity);
+  const fahrenheit = unit === '°F';
   if (page === 'schedule') {
     return html`${view.settingsHead(view.heading, t.fanSchedule)}
-      ${renderScheduleSection(view, id, p.fan_eco_mode, available)}`;
+      ${renderScheduleSection(view, id, fahrenheit, unit, available)}`;
   }
   if (page === 'settings') {
     return html`${view.settingsHead()}
@@ -143,11 +194,12 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
     auto ? t.fanModeAuto : timed ? t.fanTimed : presetMode === 'Manual' ? t.fanModeManual : '',
     !auto && !timed && percentage != null ? `${view.fmt(percentage, 0)}%` : '',
   ].filter(Boolean);
-  const ecoOn = view.value(p.fan_eco_mode) === 'on';
   const nowMin = view.minuteOfDay;
+  const periodLabel = (period: (typeof saved)[number]) =>
+    `${period.start}–${period.end} · ${period.speed}% · ${toDisplayTemp(period.temperature_c ?? DEFAULT_FAN_TEMP_C, fahrenheit)} ${unit}`;
   const timelineSegments = saved.flatMap((period) => {
     const segments = daySegments(minutes(period.start), minutes(period.end), period.weekdays || 127,
-      view.weekdayIndex, `${period.start}–${period.end} · ${period.speed}%`);
+      view.weekdayIndex, periodLabel(period));
     const active = timed && segments.some((segment) => nowMin >= segment.start && nowMin < segment.end);
     return segments.map((segment) => ({ ...segment, opacity: active ? 1 : 0.65 }));
   });
@@ -190,10 +242,10 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
         ${p.fan_high_temp ? view.field(unitLabel(t.fanStart, p.fan_high_temp), p.fan_high_temp, 'number') : nothing}
       </div>
       ${hysteresisBad ? html`<p class="warn" role="alert">${t.fanHysteresisWarn}</p>` : nothing}
+      ${view.switchControl(t.fanEco, p.fan_eco_mode)}
     </section>` : nothing}
     ${timed ? html`<section class="light-plan">
-      ${ecoOn ? html`<p class="hint">${t.fanEco}</p>` : nothing}
-      ${saved.map((period) => html`<p class="hint">${period.start}–${period.end} · ${period.speed}%</p>`)}
+      ${saved.map((period) => html`<p class="hint">${periodLabel(period)}</p>`)}
       ${timelineSegments.length ? view.timeline(timelineSegments, '#0284c7') : nothing}
     </section>` : nothing}
     ${!auto && !timed ? html`

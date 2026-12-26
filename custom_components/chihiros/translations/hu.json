@@ -171,7 +171,7 @@
                 },
                 "points": {
                     "name": "Keverési időpontok",
-                    "description": "Bejegyzésenként: start (HH:MM) és minutes (futási idő, 1–999 perc)."
+                    "description": "Bejegyzésenként: start (HH:MM) és seconds (futási idő, 1–999 másodperc)."
                 },
                 "weekdays": {
                     "name": "Hét napjai",
@@ -187,6 +187,20 @@
                 },
                 "active": {
                     "name": "Csatorna engedélyezése mentés után"
+                }
+            }
+        },
+        "reset_stir_channel": {
+            "name": "Keverőcsatorna visszaállítása",
+            "description": "Visszaállítja egy önálló keverőcsatorna programozását az eszközön, és törli a mentett időzítéseket a Home Assistantból.",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                },
+                "channel": {
+                    "name": "Keverőcsatorna",
+                    "description": "Keverőcsatorna száma (1–8)."
                 }
             }
         },
@@ -462,7 +476,7 @@
         },
         "set_fan_schedule": {
             "name": "Ventilátor-ütemezés beállítása",
-            "description": "Lecseréli vagy törli az önálló hűtőventilátor (DYFAN / DYNFAN) időzített sebesség-időszakait.",
+            "description": "Lecseréli vagy törli az önálló hűtőventilátor (DYFAN / DYNFAN) időzített sebesség- és célhőmérséklet-időszakait.",
             "fields": {
                 "device_id": {
                     "name": "Eszköz",
@@ -470,7 +484,7 @@
                 },
                 "periods": {
                     "name": "Időszakok",
-                    "description": "{start, end, speed, weekdays} bejegyzések listája. Üres lista törli az ütemezést."
+                    "description": "{start, end, speed, temperature_c, weekdays} bejegyzések listája (temperature_c 0–100 °C, alapértelmezett 25). Üres lista törli az ütemezést."
                 }
             }
         },
@@ -753,6 +767,9 @@
         "text": {
             "pump_liquid": {
                 "name": "{pump}. pumpa"
+            },
+            "stir_channel_name": {
+                "name": "{channel}. csatorna neve"
             }
         }
     }

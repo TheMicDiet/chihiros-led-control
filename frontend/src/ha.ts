@@ -35,6 +35,7 @@ export interface LinkedCo2State {
 export interface EntityState {
   readonly state: string;
   readonly attributes: LinkedCo2State & {
+    readonly assumed_state?: boolean;
     readonly options?: readonly string[];
     readonly schedule_type?: string | null;
     readonly saved_schedule?: SavedSchedule | null;
@@ -42,12 +43,13 @@ export interface EntityState {
     readonly saved_stir_schedule?: {
       readonly active: boolean;
       readonly frequency: number;
-      readonly points: readonly { readonly start: string; readonly minutes: number }[];
+      readonly points: readonly { readonly start: string; readonly seconds: number }[];
     } | null;
     readonly saved_fan_schedule?: readonly {
       readonly start: string;
       readonly end: string;
       readonly speed: number;
+      readonly temperature_c?: number;
       readonly weekdays: number;
     }[];
     readonly saved_heater_schedule?: readonly { start: string; end: string; temperature_c: number }[] | null;
@@ -168,7 +170,7 @@ export type PumpLayout = Layout<"pump"> & {
   readonly channels: readonly PumpChannel[];
 };
 export type StirrerLayout = Layout<"stirrer"> & {
-  readonly channels: readonly Channel<"switch" | "speed" | "pre_run">[];
+  readonly channels: readonly Channel<"switch" | "speed" | "pre_run" | "name">[];
   readonly master?: string | null;
   readonly linked?: boolean;
   readonly available_pumps?: readonly { readonly address: string; readonly name: string }[];

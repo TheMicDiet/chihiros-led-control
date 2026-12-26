@@ -74,14 +74,14 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 
 <img src="images/dashboard/stirrer.png" width="408" alt="Two stirrer channels with speeds of 14 and 20 and timelines showing three timers and one timer, respectively.">
 
-- **Overview:** Per-channel switch and speed (0–20). **Last command: On/Off** reflects HA's last request, not motor state.
-- **Settings → Master pump:** Link a dosing pump (copies its saved schedule), **Sync now**, or **Unlink pump** (restores saved [standalone timers](devices.md#timer-schedules)). Allow ~30 s after linking for **Pre-run** (0–999 s before a scheduled dose) to appear.
+- **Overview:** Per-channel switch and speed (0–20) with optional custom channel name. **Last command: On/Off** reflects HA's last request, not motor state.
+- **Settings:** Rename channels, set **Pre-run** (0–999 s before a scheduled dose or timer point), and manage **Master pump** (link a dosing pump to copy its saved schedule, **Sync now**, or **Unlink pump** to restore saved [standalone timers](devices.md#timer-schedules)). On unlinked stirrers, **Timer schedule** sets run durations in **seconds** (1–999 s) and provides **Reset channel**.
 
 ## Cooling fan
 
 <img src="images/dashboard/fan.png" width="408" alt="Cooling fan in Timed mode showing water and ambient temperatures, humidity, and a timeline with daytime and overnight periods.">
 
-- **Modes:** **Manual** (on/off + 0–100% speed), **Auto** (stop/start temperature thresholds), and **Timed** (daily/overnight speed periods + **Eco mode**).
+- **Modes:** **Manual** (on/off + 0–100% speed), **Auto** (stop/start temperature thresholds + **Eco mode**), and **Timed** (daily/overnight speed and target temperature periods).
 - **Overview & charts:** Shows live water temperature (plus ambient temperature and humidity when reported) and the last 24 completed hourly Recorder readings (low/high/average).
 - **Schedules & settings:** Select **Timed** or **Edit schedule** to edit periods; **Save and enable Timed** activates them, **Clear schedule** confirms and returns to Manual. **Alert** and **Calibration temperature** live in **Settings**.
 

@@ -657,16 +657,16 @@ test('linking a pump replaces standalone stirrer controls without a page reload'
   expect((await ws({ type: 'chihiros/device_entities', device_id })).linked).toBe(false);
   const settings = stirrer.getByRole('button', { name: 'Settings · Test stirrer' });
   const back = stirrer.getByRole('button', { name: 'Back', exact: true });
-  const timeline = stirrer.getByRole('img', { name: /08:15 · 12 min/ });
+  const timeline = stirrer.getByRole('img', { name: /08:15 · 60 s/ });
   await service('chihiros', 'set_stir_schedule', {
-    device_id, channel: 1, active: true, points: [{ start: '08:15', minutes: 12 }],
+    device_id, channel: 1, active: true, points: [{ start: '08:15', seconds: 60 }],
   });
   await expect(timeline).toBeVisible();
   await settings.click();
   const start = stirrer.getByLabel('Start time');
   await expect(start).toHaveValue('08:15');
   const preRun = devices.stirrer.layout.channels[0].entities.pre_run;
-  await expect(field(stirrer, preRun)).toHaveCount(0);
+  await expect(field(stirrer, preRun)).toBeVisible();
   await stirrer.getByRole('combobox', { name: 'Master pump' }).selectOption('FA:CE:C0:00:00:04');
   await stirrer.getByRole('button', { name: 'Link pump', exact: true }).click();
   try {
@@ -1116,9 +1116,16 @@ test('standalone cooling fan opens Timed setup, saves weekdays, and confirms cle
   for (const day of ['Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']) {
     await fan.getByRole('button', { name: day, exact: true }).click();
   }
+  const periodTemp = fan.getByLabel('Period 1 · Temperature');
+  await expect(periodTemp).toBeVisible();
+  const targetTemp = (await state(p.fan_temperature_celsius)).attributes.unit_of_measurement === '°F' ? '81' : '27';
+  await periodTemp.fill(targetTemp);
   await fan.getByRole('button', { name: 'Save and enable Timed' }).click();
   await expect(fan.getByText('Fan schedule saved.')).toBeVisible();
-  expect((await state(p.fan)).attributes.saved_fan_schedule?.[0]?.weekdays).toBe(64);
+  const savedPeriod = (await state(p.fan)).attributes.saved_fan_schedule?.[0];
+  expect(savedPeriod?.weekdays).toBe(64);
+  expect(savedPeriod?.temperature_c).toBe(27);
+  await expect(fan.getByRole('switch', { name: /Eco mode/ })).toHaveCount(0);
   await back.click();
   await expect(timed).toHaveAttribute('aria-pressed', 'true');
   const edit = fan.getByRole('button', { name: 'Edit schedule', exact: true });
@@ -1126,6 +1133,17 @@ test('standalone cooling fan opens Timed setup, saves weekdays, and confirms cle
   const auto = fan.getByRole('button', { name: 'Auto', exact: true });
   await auto.click();
   await expect(auto).toHaveAttribute('aria-pressed', 'true');
+  expect((await state(p.fan_eco_mode)).state).toBe('unknown');
+  const eco = fan.getByRole('switch', { name: /Eco mode/ });
+  await expect(eco).toBeVisible();
+  await expect(eco).toBeEnabled();
+  await expect(eco).toHaveAttribute('aria-checked', 'false');
+  await eco.click();
+  await expect.poll(async () => (await state(p.fan_eco_mode)).state).toBe('on');
+  await expect(eco).toHaveAttribute('aria-checked', 'true');
+  await eco.click();
+  await expect.poll(async () => (await state(p.fan_eco_mode)).state).toBe('off');
+  await expect(eco).toHaveAttribute('aria-checked', 'false');
   await expect(edit).toHaveCount(0);
   await timed.click();
   await expect(timed).toHaveAttribute('aria-pressed', 'true');
@@ -1407,28 +1425,37 @@ test('DYNCO2 linked-light card manages linking, offset validation, live sync, an
 test('stirrer Channel 1 draft seeds from saved schedule and uses Monday-MSB bitmask', async ({ page }) => {
   const stirrer = await card(page, 'Test stirrer');
   const ch1 = devices.stirrer.layout.channels[0].entities.switch;
+  const ch1Name = devices.stirrer.layout.channels[0].entities.name;
   await service('chihiros', 'set_stir_schedule', {
     device_id: devices.stirrer.id,
     channel: 1,
     active: true,
     frequency: 64,
-    points: [{ start: '09:15', minutes: 12 }],
+    points: [{ start: '09:15', seconds: 60 }],
   });
   await expect(stirrer.getByText(/1 timer/)).toBeVisible();
   await stirrer.getByRole('button', { name: 'Settings · Test stirrer' }).click();
+  await field(stirrer, ch1Name).fill('Macro Mix');
+  await field(stirrer, ch1Name).blur();
+  await expect.poll(async () => (await state(ch1Name)).state).toBe('Macro Mix');
   await expect(stirrer.getByLabel('Start time')).toHaveValue('09:15');
-  await expect(stirrer.getByLabel('Duration (min)')).toHaveValue('12');
+  await expect(stirrer.getByLabel('Duration (s)')).toHaveValue('60');
   await expect(stirrer.getByRole('button', { name: 'Monday', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(stirrer.getByRole('button', { name: 'Sunday', exact: true })).toHaveAttribute('aria-pressed', 'false');
   await stirrer.getByRole('button', { name: 'Save timer schedule' }).click();
   await expect.poll(async () => (await state(ch1)).attributes.saved_stir_schedule?.frequency).toBe(64);
+  await stirrer.getByRole('button', { name: 'Reset channel', exact: true }).click();
+  await confirmDialog(stirrer, true);
+  await expect.poll(async () => (await state(ch1)).attributes.saved_stir_schedule).toBeNull();
+  await stirrer.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(stirrer.getByText('Macro Mix')).toBeVisible();
 });
 
 test('stirrer keeps the selected channel after saving its timer', async ({ page }) => {
   const stirrer = await card(page, 'Test stirrer');
   const ch2 = devices.stirrer.layout.channels[1].entities.switch;
   await stirrer.getByRole('button', { name: 'Settings · Test stirrer' }).click();
-  const channel = stirrer.getByLabel('Channel');
+  const channel = stirrer.getByRole('combobox', { name: 'Channel', exact: true });
   await channel.selectOption('2');
   await stirrer.getByLabel('Start time').first().fill('10:15');
   await stirrer.getByRole('button', { name: 'Save timer schedule' }).click();

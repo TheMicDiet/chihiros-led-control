@@ -199,7 +199,7 @@
                 },
                 "points": {
                     "name": "Rührzeiten",
-                    "description": "Pro Eintrag: start (HH:MM) und minutes (Laufzeit von 1 bis 999 Minuten)."
+                    "description": "Pro Eintrag: start (HH:MM) und seconds (Laufzeit von 1 bis 999 Sekunden)."
                 },
                 "weekdays": {
                     "name": "Wochentage",
@@ -215,6 +215,20 @@
                 },
                 "active": {
                     "name": "Kanal nach dem Speichern aktivieren"
+                }
+            }
+        },
+        "reset_stir_channel": {
+            "name": "Rührkanal zurücksetzen",
+            "description": "Setzt die Programmierung eines eigenständigen Rührkanals auf dem Gerät zurück und löscht seine gespeicherten Timer in Home Assistant.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
+                "channel": {
+                    "name": "Rührkanal",
+                    "description": "Nummer des Rührkanals (1–8)."
                 }
             }
         },
@@ -490,7 +504,7 @@
         },
         "set_fan_schedule": {
             "name": "Lüfterzeitplan einstellen",
-            "description": "Ersetzt oder löscht zeitgesteuerte Lüftergeschwindigkeiten eines eigenständigen Kühlungslüfters (DYFAN / DYNFAN).",
+            "description": "Ersetzt oder löscht zeitgesteuerte Lüftergeschwindigkeiten und Zieltemperaturen eines eigenständigen Kühlungslüfters (DYFAN / DYNFAN).",
             "fields": {
                 "device_id": {
                     "name": "Gerät",
@@ -498,7 +512,7 @@
                 },
                 "periods": {
                     "name": "Zeiträume",
-                    "description": "Liste von {start, end, speed, weekdays}-Einträgen. Eine leere Liste löscht den Zeitplan."
+                    "description": "Liste von {start, end, speed, temperature_c, weekdays}-Einträgen (temperature_c 0–100 °C, Standard 25). Eine leere Liste löscht den Zeitplan."
                 }
             }
         },
@@ -753,6 +767,9 @@
         "text": {
             "pump_liquid": {
                 "name": "Pumpe {pump}"
+            },
+            "stir_channel_name": {
+                "name": "Kanal {channel} Name"
             }
         }
     }

@@ -15,17 +15,19 @@ from typing import Any, cast
 
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.components.switch import SwitchEntity
+from homeassistant.components.text import TextEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .entity import ChihirosCoordinatorEntity, chihiros_unique_id
 from .lib.chihiros_led_control.models import DeviceKind
-from .lib.chihiros_led_control.protocol.stirrer import STIRRER_MAX_SPEED, stirrer_minutes_for_dosage
+from .lib.chihiros_led_control.protocol.stirrer import STIRRER_MAX_SPEED, stirrer_seconds_for_dosage
 from .models import StirrerChannelState, StirrerChihirosData
 from .runtime import StirrerChihirosClient
 
@@ -147,7 +149,7 @@ class ChihirosStirSwitch(
         points = [
             {
                 "start": f"{int(point['start_hour']):02d}:{int(point['start_minute']):02d}",
-                "minutes": max(1, round(stirrer_minutes_for_dosage(float(point["volume_ml"])))),
+                "seconds": max(1, round(stirrer_seconds_for_dosage(float(point["volume_ml"])))),
             }
             for point in raw_points
             if "start_hour" in point and "start_minute" in point and "volume_ml" in point
@@ -281,14 +283,13 @@ class ChihirosStirSpeedNumber(ChihirosStirNumberBase):
 class ChihirosStirPreRunNumber(ChihirosStirNumberBase):
     """Number entity for one channel's pre-stir time (0-999 s, app bound).
 
-    The pre-stir time only takes effect while the stirrer runs as a slave of
-    a linked dosing pump (stir before each dose), so the entity is disabled
-    by default to keep the per-channel entity list focused on manual use.
+    Matches the vendor app's channel detail screen, which exposes pre-run in
+    both standalone and linked modes.
     """
 
     _attr_native_max_value = 999
     _attr_native_unit_of_measurement = UnitOfTime.SECONDS
-    _attr_entity_registry_enabled_default = False
+    _attr_entity_registry_enabled_default = True
     _unique_id_suffix = "pre_run"
     _attr_translation_key = "stir_pre_run"
 
@@ -303,3 +304,41 @@ class ChihirosStirPreRunNumber(ChihirosStirNumberBase):
     def _paired_values(self, value: int) -> tuple[int, int]:
         """Pair the requested pre-run duration with the committed speed."""
         return value, self._state.speed
+
+
+class ChihirosStirChannelNameText(ChihirosCoordinatorEntity, TextEntity, RestoreEntity):
+    """Local custom label for one magnetic-stirrer channel (app's ``changeChannelLabel``)."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_native_max = 40
+    _attr_translation_key = "stir_channel_name"
+
+    def __init__(self, chihiros_data: StirrerChihirosData, channel: int) -> None:
+        """Initialize the channel name entity."""
+        super().__init__(chihiros_data, f"stir_channel_{channel + 1}_name")
+        self._state = _channel_states(chihiros_data)[channel]
+        self._attr_translation_placeholders = {"channel": str(channel + 1)}
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the last saved channel label."""
+        await super().async_added_to_hass()
+        if last_state := await self.async_get_last_state():
+            if last_state.state not in ("unknown", "unavailable"):
+                self._state.name = last_state.state.strip()[:40]
+
+    @property
+    def native_value(self) -> str:
+        """Return the custom label, or empty string for default."""
+        return self._state.name
+
+    async def async_set_value(self, value: str) -> None:
+        """Store the trimmed channel label locally."""
+        self._state.name = value.strip()[:40]
+        self.async_write_ha_state()
+
+
+def stirrer_text_entities(data: object) -> list[Any]:
+    """Return stirrer channel name text entities when ``data`` is a stirrer entry."""
+    if not isinstance(data, StirrerChihirosData):
+        return []
+    return [ChihirosStirChannelNameText(data, channel) for channel in range(len(data.stirrer_states))]

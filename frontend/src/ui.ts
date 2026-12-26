@@ -35,13 +35,14 @@ export interface ActionOptions {
 
 export interface StirPointDraft {
   readonly start: string;
-  readonly minutes: string;
+  readonly seconds: string;
 }
 
 export interface FanPeriodDraft {
   readonly start: string;
   readonly end: string;
   readonly speed: string;
+  readonly temperature: string;
   readonly weekdays: number;
 }
 

@@ -341,6 +341,27 @@ async def test_standalone_fan_end_to_end_lifecycle(ha: HomeAssistant, proxy: Per
     )
     assert ha.states.get(fan_id).attributes["preset_mode"] == "Timed"
     assert ha.states.get(fan_id).attributes["saved_fan_schedule"][0]["weekdays"] == 64
+    assert ha.states.get(fan_id).attributes["saved_fan_schedule"][0]["temperature_c"] == 25
+    assert [f[6:14] for f in ble.writes if f[0] == 0xA5 and f[5] == 25][-1] == bytes([9, 0, 18, 0, 0, 64, 70, 25])
+
+    await _call(
+        ha,
+        DOMAIN,
+        "set_fan_schedule",
+        entry_id=entry.entry_id,
+        periods=[{"start": "09:00", "end": "18:00", "speed": 70, "temperature_c": 27, "weekdays": 64}],
+    )
+    assert ha.states.get(fan_id).attributes["saved_fan_schedule"][0]["temperature_c"] == 27
+    assert [f[6:14] for f in ble.writes if f[0] == 0xA5 and f[5] == 25][-1] == bytes([9, 0, 18, 0, 0, 64, 70, 27])
+
+    with pytest.raises(vol.Invalid):
+        await _call(
+            ha,
+            DOMAIN,
+            "set_fan_schedule",
+            entry_id=entry.entry_id,
+            periods=[{"start": "09:00", "end": "18:00", "speed": 50, "temperature_c": 101}],
+        )
 
     with pytest.raises(vol.Invalid):
         await _call(

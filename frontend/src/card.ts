@@ -731,15 +731,21 @@ class ChihirosCard extends LitElement implements View {
       ?disabled=${disabled} @click=${onClick}><i></i></button>`;
   }
 
+  private assumedUnknown(id: EntityId): boolean {
+    const entity = this.state(id);
+    return entity?.state === "unknown" && Boolean(entity.attributes.assumed_state);
+  }
+
   switchControl(label: string, id: EntityId, sub?: string, options: ActionOptions = {}): TemplateResult | typeof nothing {
     if (!id) return nothing;
     const state = this.value(id);
+    const actionable = state !== null || this.assumedUnknown(id);
     const pending = this.actions.get(id)?.pending;
-    const detail = pending ? this.t.updating : state === null ? this.t.unavailable : sub;
-    const disabled = !!pending || !!options.disabled || (state === "off" && this.blocked(options.depends ?? []));
+    const detail = pending ? this.t.updating : !actionable ? this.t.unavailable : sub;
+    const disabled = !!pending || !!options.disabled || (state !== "on" && this.blocked(options.depends ?? []));
     return html`<div class="switchrow">
       <div class="grow"><strong>${label}</strong>${detail ? html`<span>${detail}</span>` : nothing}</div>
-      ${state === null ? nothing : this.switchButton(label, state === "on", disabled, () => this.toggle(id, options))}
+      ${!actionable ? nothing : this.switchButton(label, state === "on", disabled, () => this.toggle(id, options))}
     </div>${this.feedback(id)}`;
   }
 
@@ -890,9 +896,11 @@ class ChihirosCard extends LitElement implements View {
   }
 
   toggle(id: EntityId, options: ActionOptions = {}): void {
-    if (!id || this.value(id) === null) return;
+    if (!id) return;
+    const state = this.value(id);
+    if (state === null && !this.assumedUnknown(id)) return;
     this.clearSaved();
-    const on = this.value(id) === "on";
+    const on = state === "on";
     this.run(id, `${id.split(".", 1)[0]}.${on ? "turn_off" : "turn_on"}`, {}, on ? { ...options, depends: [] } : options);
   }
 

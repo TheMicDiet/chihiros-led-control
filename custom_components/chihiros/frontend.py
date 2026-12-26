@@ -212,6 +212,7 @@ def device_entities(hass: HomeAssistant, device_id: str) -> dict[str, Any] | Non
                     "switch": parts.get(f"stir_channel_{number}"),
                     "speed": parts.get(f"stir_channel_{number}_speed"),
                     "pre_run": parts.get(f"stir_channel_{number}_pre_run"),
+                    "name": parts.get(f"stir_channel_{number}_name"),
                 },
             }
             for number in range(1, len(data.stirrer_states) + 1)

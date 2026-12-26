@@ -101,11 +101,11 @@ data:
 
 ## Magnetic stirrers
 
-- **Controls (`DYMIXR`):** 2, 4, or 8 channels (set under **Configure**), each with a stir switch, unitless speed (0–20, default 20), and pre-run (0–999 s, disabled until linked to a pump). No status readback exists, so switch state is optimistic (last command sent, not actual motion).
+- **Controls (`DYMIXR`):** 2, 4, or 8 channels (set under **Configure**), each with a stir switch, unitless speed (0–20, default 20), custom channel name, and pre-run (0–999 s). No status readback exists, so switch state is optimistic (last command sent, not actual motion).
 
 ### Timer schedules
 
-On an unlinked stirrer, use **Settings → Timer schedule** or `chihiros.set_stir_schedule`. Run times are in minutes, ≥2 min apart, and always use `first_setting: true` (rejects `false`).
+On an unlinked stirrer, use **Settings → Timer schedule** or `chihiros.set_stir_schedule`. Run times are in seconds (1–999 s, encoded with the vendor app's 0.6 mL/s equivalence), validated against the app's 1-minute buffer overlap rule (including pre-run seconds), and always use `first_setting: true` (rejects `false`). Use `chihiros.reset_stir_channel` to clear a channel's programming on the device and in Home Assistant.
 
 ```yaml
 action: chihiros.set_stir_schedule
@@ -114,8 +114,8 @@ data:
   channel: 1
   weekdays: [everyday]
   points:
-    - {start: "08:00", minutes: 30}
-    - {start: "20:00", minutes: 15}
+    - {start: "08:00", seconds: 60}
+    - {start: "20:00", seconds: 30}
 ```
 
 ### Link a stirrer to a pump
@@ -233,7 +233,7 @@ Follow a linked master Chihiros light instead of classic daily windows:
 Standalone Chihiros cooling fans (`DYFAN`, `DYNFAN`) support three modes:
 
 - **Manual:** On/off switch and speed slider (0–100%).
-- **Auto:** Temperature hysteresis using **Fan stop temperature** and **Fan start temperature**.
-- **Timed:** Saved daily or overnight speed periods with **Eco mode** (edit in the card or via `chihiros.set_fan_schedule`).
+- **Auto:** Temperature hysteresis using **Fan stop temperature** and **Fan start temperature**, plus **Eco mode**.
+- **Timed:** Saved daily or overnight speed and target temperature periods (edit in the card or via `chihiros.set_fan_schedule`; `temperature_c` defaults to 25 °C).
 
 Also exposes **Alert temperature**, **Calibration temperature**, and live water temperature, ambient temperature, and humidity sensors (when reported).

@@ -37,8 +37,8 @@ async function configureStirrer(device) {
     await service('number', 'set_value', { entity_id: device.layout.channels[i].entities.speed, value: speed });
     await service('chihiros', 'set_stir_schedule', {
       device_id: device.id, channel: i + 1,
-      points: i === 0 ? [{ start: '07:55', minutes: 5 }, { start: '13:55', minutes: 5 }, { start: '19:55', minutes: 5 }]
-        : [{ start: '11:55', minutes: 5 }],
+      points: i === 0 ? [{ start: '07:55', seconds: 300 }, { start: '13:55', seconds: 300 }, { start: '19:55', seconds: 300 }]
+        : [{ start: '11:55', seconds: 300 }],
     });
   }
 }

@@ -128,7 +128,7 @@ class ChihirosMagStirrer(BaseChihirosDevice):
         workload from the timer points alone), then — only when the channel
         is active — the timer-mode schedule frames (§6.2 sends
         ``dosingWorkNew`` only ``if is_active != 0``). Point volumes should
-        come from :func:`commands.stirrer_dosage_for_minutes`. Standalone
+        come from :func:`commands.stirrer_dosage_for_seconds`. Standalone
         schedules always use ``is_first_setting=True`` like the app; linked
         pump programming can forward either flag via :meth:`program_channel`.
         """
@@ -146,6 +146,11 @@ class ChihirosMagStirrer(BaseChihirosDevice):
                 dosing.create_dosing_schedule_command(self.get_next_msg_id, channel, dosing.DosingMode.TIMER, points)
             )
         await self._send_command(commands_to_send, 3)
+
+    async def reset_channel(self, channel: int) -> None:
+        """Reset one stirrer channel (app's ``MagStirrerInfo.resetChannel``, ``0xA5, 5, [ch+25, 255, 255]``)."""
+        cmd = dosing.create_reset_dosing_channel_command(self.get_next_msg_id(), channel)
+        await self._send_command(cmd, 3)
 
 
 __all__ = ["ChihirosMagStirrer"]

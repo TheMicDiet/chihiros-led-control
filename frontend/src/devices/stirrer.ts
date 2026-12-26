@@ -6,24 +6,27 @@ import { icon, minutes, type StirPointDraft, type View } from '../ui';
 import { clock, daySegments, weekdayGrid } from './shared';
 
 const MAX_STIR_POINTS = 16;
+const MAX_STIR_SECONDS = 999;
 
-function validPoint(point: StirPointDraft): boolean {
-  if (!/^\d{2}:\d{2}$/.test(point.start) || point.minutes.trim() === '') return false;
-  const mins = Number(point.minutes);
-  return Number.isInteger(mins) && mins >= 1 && mins <= 999;
+function validPoint(point: StirPointDraft, preSeconds = 0): boolean {
+  if (!/^\d{2}:\d{2}$/.test(point.start) || point.seconds.trim() === '') return false;
+  const secs = Number(point.seconds);
+  return Number.isInteger(secs) && secs >= 1 && secs <= MAX_STIR_SECONDS && secs + preSeconds <= MAX_STIR_SECONDS;
 }
 
-function hasOverlap(points: readonly StirPointDraft[]): boolean {
+function hasOverlap(points: readonly StirPointDraft[], preSeconds = 0): boolean {
   const intervals = points
-    .filter(validPoint)
+    .filter((point) => validPoint(point, preSeconds))
     .map((point) => {
       const start = minutes(point.start);
-      return [start, start + Number(point.minutes)] as const;
+      const effStart = preSeconds > 0 ? start - 1 : start;
+      const end = start + Math.ceil(Number(point.seconds) / 60) + 1;
+      return [effStart, end] as const;
     })
     .sort((a, b) => a[0] - b[0]);
   for (let i = 0; i < intervals.length; i += 1) {
     for (let j = i + 1; j < intervals.length; j += 1) {
-      if (intervals[j][0] <= intervals[i][1] || intervals[j][0] - intervals[i][0] < 2) {
+      if (intervals[j][0] <= intervals[i][1]) {
         return true;
       }
     }
@@ -31,15 +34,15 @@ function hasOverlap(points: readonly StirPointDraft[]): boolean {
   return false;
 }
 
-function nextFreeStart(points: readonly StirPointDraft[]): string {
-  const valid = points.filter(validPoint);
+function nextFreeStart(points: readonly StirPointDraft[], preSeconds = 0): string {
+  const valid = points.filter((point) => validPoint(point, preSeconds));
   if (!valid.length) return '08:00';
   for (let candidate = 8 * 60; candidate <= 23 * 60 + 45; candidate += 15) {
     const start = clock(candidate);
-    if (!hasOverlap([...valid, { start, minutes: '10' }])) return start;
+    if (!hasOverlap([...valid, { start, seconds: '60' }], preSeconds)) return start;
   }
-  const latestEnd = Math.max(...valid.map((p) => minutes(p.start) + Number(p.minutes)));
-  const fallback = Math.min(23 * 60 + 50, latestEnd + 5);
+  const latestEnd = Math.max(...valid.map((p) => minutes(p.start) + Math.ceil(Number(p.seconds) / 60) + 1));
+  const fallback = Math.min(23 * 60 + 50, latestEnd + 2);
   return clock(fallback);
 }
 
@@ -53,16 +56,21 @@ function formatFrequency(view: View, mask: number): string {
 
 function draftFromSaved(
   channel: number,
-  saved?: { readonly active: boolean; readonly frequency: number; readonly points: readonly { readonly start: string; readonly minutes: number }[] } | null,
+  saved?: { readonly active: boolean; readonly frequency: number; readonly points: readonly { readonly start: string; readonly seconds: number }[] } | null,
 ) {
   return saved && saved.points.length
     ? {
         channel,
         active: saved.active,
         frequency: saved.frequency || 127,
-        points: saved.points.map((point) => ({ start: point.start, minutes: String(point.minutes) })),
+        points: saved.points.map((point) => ({ start: point.start, seconds: String(point.seconds) })),
       }
-    : { channel, active: true, frequency: 127, points: [{ start: '08:00', minutes: '10' }] };
+    : { channel, active: true, frequency: 127, points: [{ start: '08:00', seconds: '60' }] };
+}
+
+function channelDisplayName(view: View, ch: StirrerLayout['channels'][number]): string {
+  const custom = view.value(ch.entities.name)?.trim();
+  return custom || view.t.channel(ch.channel);
 }
 
 function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResult | typeof nothing {
@@ -75,9 +83,10 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
   const draft = view.stirScheduleDraft ?? draftFromSaved(initialChannel.channel, initialSaved);
   const selectedChannel = channels.find((ch) => ch.channel === draft.channel) ?? channels[0];
   const saved = view.state(selectedChannel.entities.switch)?.attributes.saved_stir_schedule;
+  const preSeconds = Math.max(0, Math.round(view.numberValue(selectedChannel.entities.pre_run) ?? 0));
   const saving = view.actionState('stir_schedule') === 'pending';
-  const allValid = draft.points.length > 0 && draft.points.every(validPoint);
-  const overlap = hasOverlap(draft.points);
+  const allValid = draft.points.length > 0 && draft.points.every((point) => validPoint(point, preSeconds));
+  const overlap = hasOverlap(draft.points, preSeconds);
   const canSave = !saving && view.available(selectedChannel.entities.switch ?? firstSwitch) && allValid && !overlap && draft.frequency > 0;
   const updateDraft = (patch: Partial<typeof draft>) => view.setStirScheduleDraft({ ...draft, ...patch });
   const updatePoint = (index: number, patch: Partial<StirPointDraft>) => {
@@ -116,7 +125,7 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
         channel: selectedChannel.channel,
         active: draft.active,
         frequency: draft.frequency,
-        points: draft.points.map((point) => ({ start: point.start, minutes: Number(point.minutes) })),
+        points: draft.points.map((point) => ({ start: point.start, seconds: Number(point.seconds) })),
       },
       { success: t.stirScheduleSaved, schedule: true, feedbackKey: 'stir_schedule', onSuccess: () => view.setStirScheduleDraft(undefined) },
     );
@@ -124,19 +133,23 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
   const savedText = saved && saved.points.length
     ? [
         saved.active ? formatFrequency(view, saved.frequency) : t.stirSchedulePaused,
-        ...saved.points.map((point) => `${point.start} · ${point.minutes} min`),
+        ...saved.points.map((point) => `${point.start} · ${point.seconds} s`),
       ].join(' · ')
     : null;
   return html`<section class="settings-section">
     <div><h3>${t.stirSchedule}</h3><p class="hint">${t.stirScheduleHint}</p></div>
     ${savedText ? html`<p class="hint">${savedText}</p>` : nothing}
     <label>${t.stirScheduleChannel}
-      <select .value=${live(String(selectedChannel.channel))}
+      <select aria-label=${t.stirScheduleChannel} .value=${live(String(selectedChannel.channel))}
         @change=${(event: Event) => {
           const el = event.currentTarget as HTMLSelectElement;
           selectChannel(Number(el.value), el);
         }}>
-        ${channels.map((ch) => html`<option value=${ch.channel}>${t.channel(ch.channel)}</option>`)}
+        ${channels.map((ch) => {
+          const custom = view.value(ch.entities.name)?.trim();
+          const label = custom ? `${t.channel(ch.channel)} · ${custom}` : t.channel(ch.channel);
+          return html`<option value=${ch.channel}>${label}</option>`;
+        })}
       </select>
     </label>
     <div class="switchrow">
@@ -151,18 +164,19 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
     </fieldset>
     ${draft.points.map((point, index) => {
       const startOk = /^\d{2}:\d{2}$/.test(point.start);
-      const mins = Number(point.minutes);
-      const minsOk = point.minutes.trim() !== '' && Number.isInteger(mins) && mins >= 1 && mins <= 999;
+      const secs = Number(point.seconds);
+      const secsOk = point.seconds.trim() !== '' && Number.isInteger(secs) && secs >= 1 && secs <= MAX_STIR_SECONDS
+        && secs + preSeconds <= MAX_STIR_SECONDS;
       return html`<div class="grid2">
         <label>${t.stirScheduleStart}
           <input type="time" .value=${live(point.start)} aria-invalid=${startOk ? 'false' : 'true'}
             @input=${(event: Event) => updatePoint(index, { start: (event.currentTarget as HTMLInputElement).value })}>
         </label>
         <div class="row" style="align-items:end">
-          <label class="grow">${t.stirScheduleMinutes}
-            <input type="number" min="1" max="999" step="1" .value=${live(point.minutes)}
-              aria-invalid=${minsOk ? 'false' : 'true'}
-              @input=${(event: Event) => updatePoint(index, { minutes: (event.currentTarget as HTMLInputElement).value })}>
+          <label class="grow">${t.stirScheduleSeconds}
+            <input type="number" min="1" max=${Math.max(1, MAX_STIR_SECONDS - preSeconds)} step="1"
+              .value=${live(point.seconds)} aria-invalid=${secsOk ? 'false' : 'true'}
+              @input=${(event: Event) => updatePoint(index, { seconds: (event.currentTarget as HTMLInputElement).value })}>
           </label>
           ${draft.points.length > 1 ? html`<button class="icon" aria-label=${t.stirScheduleRemove(index + 1)}
             @click=${() => updateDraft({ points: draft.points.filter((_, i) => i !== index) })}>${icon('minus')}</button>` : nothing}
@@ -172,12 +186,21 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
     ${!allValid ? html`<p class="field-error" role="alert">${t.fixFields}</p>` : nothing}
     ${overlap ? html`<p class="field-error" role="alert">${t.stirScheduleOverlap}</p>` : nothing}
     ${draft.points.length < MAX_STIR_POINTS ? html`<div class="actions">
-      <button @click=${() => updateDraft({ points: [...draft.points, { start: nextFreeStart(draft.points), minutes: '10' }] })}>${t.stirScheduleAdd}</button>
+      <button @click=${() => updateDraft({ points: [...draft.points, { start: nextFreeStart(draft.points, preSeconds), seconds: '60' }] })}>${t.stirScheduleAdd}</button>
     </div>` : nothing}
     <div class="actions">
       <button class="primary" ?disabled=${!canSave} @click=${sendSchedule}>${saving ? t.saving : t.stirScheduleSave}</button>
     </div>
     ${view.feedback('stir_schedule')}
+    ${view.command(t.resetChannel, selectedChannel.entities.switch ?? firstSwitch, 'chihiros.reset_stir_channel',
+      { channel: selectedChannel.channel }, {
+        confirm: t.stirResetChannelConfirm(selectedChannel.channel),
+        confirmLabel: t.resetChannel,
+        destructive: true,
+        success: t.resetChannelDone,
+        feedbackKey: 'stir_reset',
+        onSuccess: () => view.setStirScheduleDraft(undefined),
+      })}
   </section>`;
 }
 
@@ -233,20 +256,30 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
   const linked = master === undefined ? !!layout.linked : !!master;
   const masterName = master ? layout.available_pumps?.find((pump) => pump.address === master)?.name : undefined;
   if (settings) {
-    const preRunChannels = linked ? channels.filter((ch) => view.state(ch.entities.pre_run)) : [];
+    const preRunChannels = channels.filter((ch) => view.state(ch.entities.pre_run));
+    const nameChannels = channels.filter((ch) => view.state(ch.entities.name));
     return html`${view.settingsHead()}
       ${masterSection(view, layout, linked, master, masterName)}
-      ${linked ? html`<section class="settings-section">
+      ${nameChannels.length ? html`<section class="settings-section">
+        <h3>${t.stirChannelName}</h3>
+        <p class="hint">${t.immediateHint}</p>
+        <div class="grid2">${repeat(nameChannels, (ch) => ch.channel, (ch) => {
+          const context = t.channel(ch.channel);
+          return view.field(`${context} · ${t.stirChannelName}`, ch.entities.name, 'text');
+        })}</div>
+      </section>` : nothing}
+      <section class="settings-section">
         <h3>${t.beforeDose}</h3>
         <p class="hint">${t.preRunHint}</p>
         ${preRunChannels.length ? html`<p class="hint">${t.immediateHint}</p>
           <div class="grid2">${repeat(preRunChannels, (ch) => ch.channel, (ch) => {
             const context = t.channel(ch.channel);
-            return view.field(`${context} · ${t.preRun}`, ch.entities.pre_run, 'number', { context });
+            return view.field(`${context} · ${t.preRun}`, ch.entities.pre_run, 'number');
           })}</div>` : nothing}
         ${channels.some((ch) => !view.state(ch.entities.pre_run))
           ? html`<p class="hint">${t.enablePreRun}</p>` : nothing}
-      </section>` : renderScheduleSection(view, layout)}`;
+      </section>
+      ${linked ? nothing : renderScheduleSection(view, layout)}`;
   }
   const states = channels.map((ch) => view.state(ch.entities.switch)?.state);
   const known = states.every((state) => state === 'on' || state === 'off');
@@ -263,7 +296,10 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
       const switchObj = view.state(ch.entities.switch);
       const state = switchObj?.state;
       const saved = linked ? undefined : switchObj?.attributes.saved_stir_schedule;
+      const customName = view.value(ch.entities.name)?.trim();
+      const title = channelDisplayName(view, ch);
       const parts = [
+        customName ? t.channel(ch.channel) : '',
         state === 'on' || state === 'off' ? t.lastCommand(state === 'on') : '',
         saved && saved.points.length
           ? (saved.active ? t.stirScheduleCount(saved.points.length) : t.stirSchedulePaused)
@@ -276,19 +312,20 @@ export function renderStirrer(view: View, layout: StirrerLayout, settings: boole
       const timelineSegments = saved?.active && saved.points.length
         ? saved.points.flatMap((point) => {
             const start = minutes(point.start);
-            const end = start + point.minutes;
+            const spanMinutes = Math.max(1, Math.ceil(point.seconds / 60));
+            const end = start + spanMinutes;
             return daySegments(start, end <= 1440 ? end : end % 1440, saved.frequency || 127,
-              view.weekdayIndex, `${point.start} · ${point.minutes} min`);
+              view.weekdayIndex, `${point.start} · ${point.seconds} s`);
           })
         : [];
-      return html`${view.switchControl(t.channel(ch.channel), ch.entities.switch, status)}
+      return html`${view.switchControl(title, ch.entities.switch, status)}
         <div class=${state === 'off' ? 'lightrow muted' : 'lightrow'}>
           <label for=${`${id}-speed`}>${label}</label>
           ${speedObj && speed !== null ? html`<input id=${`${id}-speed`} type="range"
             min=${min} max=${max} style=${`--level:${max > min ? 100 * (speed - min) / (max - min) : 0}%`}
             step=${speedObj.attributes.step ?? 1} .value=${live(String(speed))}
             ?disabled=${!view.available(id) || !view.available(ch.entities.switch)}
-            aria-label=${`${t.channel(ch.channel)} ${label}`}
+            aria-label=${`${title} ${label}`}
             @input=${(event: Event) => view.previewNumber(id, Number((event.currentTarget as HTMLInputElement).value))}
             @change=${() => view.commitNumber(id)}>` : html`<span></span>`}
           <output>${speed === null ? '—' : view.fmt(speed, 0)}</output>
