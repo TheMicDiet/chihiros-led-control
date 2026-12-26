@@ -45,9 +45,11 @@ English service text comes from `services.yaml`.
 
 Dashboard card-only strings live in `frontend/locales/` (`en.json`, `de.json`,
 `hu.json`), while shared labels are imported directly from the Home Assistant
-translation JSON files at build time (`npm --prefix frontend run build`). Run
-`tests/test_translations.py` to check key parity, list lengths, placeholders,
-and service alignment across both sets of files.
+translation JSON files at build time (`npm --prefix frontend run build`).
+Partial translations for new languages fall back per key to English, while
+`de.json` and `hu.json` are kept complete. Run `tests/test_translations.py` to
+check key parity, list lengths, placeholders, and service alignment across both
+sets of files.
 
 ## Dashboard card
 

@@ -36,20 +36,25 @@ const haTranslationsPlugin = {
   setup(build) {
     build.onLoad({ filter: /custom_components[/\\]chihiros[/\\]translations[/\\][^/\\]+\.json$/ }, async (args) => {
       const data = JSON.parse(await readFile(args.path, "utf8"));
-      const entity = Object.fromEntries(
-        Object.entries(HA_ENTITY_KEYS).map(([domain, keys]) => [
-          domain,
-          Object.fromEntries(keys.map((key) => [key, data.entity[domain][key]])),
-        ]),
-      );
-      return {
-        contents: JSON.stringify({
-          exceptions: data.exceptions,
-          options: { step: { init: { data: { master_address: data.options.step.init.data.master_address } } } },
-          entity,
-        }),
-        loader: "json",
-      };
+      const subset = {};
+      if (data.exceptions?.pump_color_not_saved) {
+        subset.exceptions = { pump_color_not_saved: data.exceptions.pump_color_not_saved };
+      }
+      const masterAddress = data.options?.step?.init?.data?.master_address;
+      if (masterAddress) {
+        subset.options = { step: { init: { data: { master_address: masterAddress } } } };
+      }
+      const entity = {};
+      for (const [domain, keys] of Object.entries(HA_ENTITY_KEYS)) {
+        const picked = {};
+        for (const key of keys) {
+          const entry = data.entity?.[domain]?.[key];
+          if (entry !== undefined) picked[key] = entry;
+        }
+        if (Object.keys(picked).length) entity[domain] = picked;
+      }
+      if (Object.keys(entity).length) subset.entity = entity;
+      return { contents: JSON.stringify(subset), loader: "json" };
     });
   },
 };

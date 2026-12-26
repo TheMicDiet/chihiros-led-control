@@ -15,6 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = REPO_ROOT / "custom_components" / "chihiros"
 TRANSLATIONS = COMPONENT / "translations"
 FRONTEND_LOCALES = REPO_ROOT / "frontend" / "locales"
+COMPLETE_LANGUAGES = {"de.json", "hu.json"}
 PLACEHOLDER_RE = re.compile(r"\{[a-z0-9_]+\}")
 
 
@@ -89,32 +90,49 @@ def test_service_translations_match_services_yaml() -> None:
         assert set(translated) == set(defined), language
 
 
+def _check_locale_subset(
+    name: str,
+    localized: dict[str, str],
+    english: dict[str, str],
+    *,
+    require_complete: bool,
+) -> None:
+    """Assert no unknown keys, matching placeholders, and completeness for maintained locales."""
+    assert set(localized) <= set(english), name
+    if require_complete:
+        assert set(localized) == set(english), name
+    for key, text in localized.items():
+        assert set(PLACEHOLDER_RE.findall(text)) == set(PLACEHOLDER_RE.findall(english[key])), (name, key)
+
+
 def test_translation_files_match_english_keys() -> None:
-    """Every translation matches ``en.json`` keys and format placeholders."""
+    """Maintained HA locales match ``en.json``; partial locales use valid subsets and placeholders."""
     english = _leaf_strings(_load_translation(TRANSLATIONS / "en.json"))
     for path in sorted(TRANSLATIONS.glob("*.json")):
         if path.name == "en.json":
             continue
         data = {key: value for key, value in _load_translation(path).items() if key != "services"}
         localized = _leaf_strings(data)
-        assert set(localized) == set(english), path.name
-        for key, en_text in english.items():
-            assert set(PLACEHOLDER_RE.findall(localized[key])) == set(PLACEHOLDER_RE.findall(en_text)), (path.name, key)
+        _check_locale_subset(path.name, localized, english, require_complete=path.name in COMPLETE_LANGUAGES)
 
 
 def test_frontend_locales_match_ha_languages_and_english_keys() -> None:
-    """Card locale files cover the same languages, keys, list lengths, and placeholders."""
+    """Maintained card locales match ``en.json``; partial locales fall back cleanly per key."""
     ha_languages = {path.name for path in TRANSLATIONS.glob("*.json")}
-    assert {path.name for path in FRONTEND_LOCALES.glob("*.json")} == ha_languages
+    frontend_languages = {path.name for path in FRONTEND_LOCALES.glob("*.json")}
+    assert {"en.json", *COMPLETE_LANGUAGES} <= frontend_languages <= ha_languages
     en_strings, en_lengths = _collect_strings(_load_translation(FRONTEND_LOCALES / "en.json"))
     for path in sorted(FRONTEND_LOCALES.glob("*.json")):
         if path.name == "en.json":
             continue
         strings, lengths = _collect_strings(_load_translation(path))
-        assert lengths == en_lengths, path.name
-        assert set(strings) == set(en_strings), path.name
-        for key, en_text in en_strings.items():
-            assert set(PLACEHOLDER_RE.findall(strings[key])) == set(PLACEHOLDER_RE.findall(en_text)), (path.name, key)
+        complete = path.name in COMPLETE_LANGUAGES
+        if complete:
+            assert lengths == en_lengths, path.name
+        else:
+            for list_key, length in lengths.items():
+                assert length == en_lengths.get(list_key), (path.name, list_key)
+        _check_locale_subset(path.name, strings, en_strings, require_complete=complete)
 
 
 def test_container_size_and_override_translations() -> None:

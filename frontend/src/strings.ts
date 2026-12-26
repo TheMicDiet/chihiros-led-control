@@ -12,7 +12,31 @@ function fmt(template: string, values: Record<string, string | number>): string 
   return template.replace(/\{([a-z0-9_]+)\}/g, (_, key: string) => String(values[key] ?? `{${key}}`));
 }
 
-function buildMessages(card: CardLocale, ha: HaTranslations) {
+function mergeLocale<T>(base: T, override: unknown): T {
+  if (typeof base === "string") {
+    return (typeof override === "string" && override.trim() ? override : base) as T;
+  }
+  if (Array.isArray(base)) {
+    if (Array.isArray(override) && override.length === base.length) {
+      return base.map((item, i) => mergeLocale(item, override[i])) as T;
+    }
+    return base;
+  }
+  if (base && typeof base === "object") {
+    if (override && typeof override === "object" && !Array.isArray(override)) {
+      const record = override as Record<string, unknown>;
+      return Object.fromEntries(
+        Object.entries(base).map(([key, value]) => [key, mergeLocale(value, record[key])]),
+      ) as T;
+    }
+    return base;
+  }
+  return base;
+}
+
+export function buildMessages(card?: unknown, ha?: unknown) {
+  const resolvedCard: CardLocale = card ? mergeLocale(enCard, card) : enCard;
+  const resolvedHa: HaTranslations = ha ? mergeLocale(enHa, ha) : enHa;
   const {
     stirScheduleCountOne,
     stirScheduleCountMany,
@@ -88,9 +112,9 @@ function buildMessages(card: CardLocale, ha: HaTranslations) {
     co2Remove,
     co2Conflict,
     ...plain
-  } = card;
+  } = resolvedCard;
 
-  const entity = ha.entity;
+  const entity = resolvedHa.entity;
   const manualLabel = entity.select.heater_mode.state.manual;
   const modeLabel = entity.select.heater_mode.name;
 
@@ -100,7 +124,7 @@ function buildMessages(card: CardLocale, ha: HaTranslations) {
     heaterAlarmTips: heaterAlarmTips as Record<string, string>,
     // Shared labels reused from custom_components/chihiros/translations/*.json at build time.
     calibrate: entity.button.calibrate_pump.name,
-    channelColorNotSaved: ha.exceptions.pump_color_not_saved.message,
+    channelColorNotSaved: resolvedHa.exceptions.pump_color_not_saved.message,
     lampAuto: entity.switch.auto_mode.name,
     warmWhite: entity.light.warm.name,
     temperatureProtection: entity.switch.temperature_protection.name,
@@ -125,7 +149,7 @@ function buildMessages(card: CardLocale, ha: HaTranslations) {
     temp: entity.sensor.fan_temperature.name,
     acclimatization: entity.switch.acclimatization.name,
     fan: entity.fan.fan.name,
-    stirMasterPump: ha.options.step.init.data.master_address,
+    stirMasterPump: resolvedHa.options.step.init.data.master_address,
     colors: {
       R: entity.light.red.name,
       G: entity.light.green.name,
@@ -207,7 +231,7 @@ function buildMessages(card: CardLocale, ha: HaTranslations) {
 export type Messages = ReturnType<typeof buildMessages>;
 
 const LOCALES: Record<"en" | "de" | "hu", Messages> = {
-  en: buildMessages(enCard, enHa),
+  en: buildMessages(),
   de: buildMessages(deCard, deHa),
   hu: buildMessages(huCard, huHa),
 };
