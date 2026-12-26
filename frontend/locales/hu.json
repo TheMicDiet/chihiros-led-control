@@ -272,13 +272,7 @@
         "nature": "Természetes",
         "gorgeous": "Élénk",
         "bucephalandra": "Bucephalandra",
-        "rgb": "RGB",
-        "all": "Összes csatorna",
-        "standard": "Alapértelmezett",
-        "white": "Fehér",
-        "cool_white": "Hideg fehér",
-        "warm_white": "Meleg fehér",
-        "overclock": "Túlhajtás"
+        "rgb": "RGB"
     },
     "lightPreview": "Görbe előnézete",
     "lightPreviewHelp": "Az előnézet csak ezen a kártyán fut. A lámpa és az ütemezés nem változik.",

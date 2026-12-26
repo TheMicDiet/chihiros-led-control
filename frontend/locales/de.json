@@ -272,13 +272,7 @@
         "nature": "Natürlich",
         "gorgeous": "Prächtig",
         "bucephalandra": "Bucephalandra",
-        "rgb": "RGB",
-        "all": "Alle Kanäle",
-        "standard": "Standard",
-        "white": "Weiß",
-        "cool_white": "Kaltweiß",
-        "warm_white": "Warmweiß",
-        "overclock": "Übertaktet"
+        "rgb": "RGB"
     },
     "lightPreview": "Kurvenvorschau",
     "lightPreviewHelp": "Die Vorschau läuft nur in dieser Karte. Lampe und Zeitplan bleiben unverändert.",

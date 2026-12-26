@@ -27,6 +27,7 @@ test.beforeAll(async () => {
     fan: await addDevice('05'),
     wrgb: await addDevice('02'),
     rgb: await addDevice('01'),
+    x300: await addDevice('0D'),
     coolingFan: await addDevice('15'),
     generic: await addDevice('14', { pump_count: 2 }),
     newCo2: await addDevice('16'),
@@ -711,9 +712,7 @@ test('lamp master dimmer preserves the RGBW mix and only RGB offers color temper
   await expect.poll(async () => (await state(wrgbLight)).attributes.brightness).toBe(255);
   expect((await state(wrgbLight)).attributes.rgbw_color).toEqual([255, 128, 64, 32]);
   await expect(wrgb.getByRole('slider', { name: 'Color temperature' })).toHaveCount(0);
-  await wrgb.getByRole('button', { name: 'Shrimp', exact: true }).click();
-  await expect.poll(async () => (await state(wrgbLight)).attributes.rgbw_color).toEqual([222, 163, 255, 125]);
-  await wrgb.getByRole('button', { name: 'All channels', exact: true }).click();
+  await service('light', 'turn_on', { entity_id: wrgbLight, brightness: 255, rgbw_color: [255, 255, 255, 255] });
   await expect(wrgb.getByText('Estimated light power · 68 W', { exact: true })).toBeVisible();
   await expect(master).toBeEnabled();
   await master.press('Home');
@@ -732,6 +731,41 @@ test('lamp master dimmer preserves the RGBW mix and only RGB offers color temper
   await expect(cct).toHaveAttribute('aria-valuetext', '13000 K');
   await expect.poll(async () => (await state(rgbLight)).attributes.rgb_color[2]).toBe(255);
   expect((await state(rgbLight)).attributes.brightness).toBe(128);
+});
+
+test('lamp color presets preserve brightness and only appear on profiled lamps', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const wrgb = await card(page, 'Test wrgb');
+  const rgb = await card(page, 'Test rgb');
+  const x300 = await card(page, 'Test x300');
+  const [entity_id] = devices.wrgb.layout.lights;
+  await service('switch', 'turn_off', { entity_id: devices.wrgb.layout.parts.auto_mode });
+  await service('switch', 'turn_off', { entity_id: devices.rgb.layout.parts.auto_mode });
+  await service('switch', 'turn_off', { entity_id: devices.x300.layout.parts.auto_mode });
+
+  for (const lamp of [rgb, x300]) {
+    await expect(lamp.getByRole('slider', { name: 'Master brightness' })).toBeVisible();
+    await expect(lamp.getByRole('heading', { name: 'Color presets' })).toHaveCount(0);
+  }
+  const shrimp = wrgb.getByRole('button', { name: 'Shrimp', exact: true });
+  const master = wrgb.getByRole('slider', { name: 'Master brightness' });
+  await service('light', 'turn_off', { entity_id });
+  await expect(shrimp).toBeDisabled();
+  await expect(wrgb.getByRole('button', { name: 'All channels', exact: true })).toHaveCount(0);
+
+  for (const [brightness, rgbw_color, expected, percent] of [
+    [127, [255, 128, 64, 32], 127, '50'],
+    [1, [255, 128, 64, 32], 1, '0'],
+    [200, [128, 64, 32, 16], 100, '39'],
+  ]) {
+    await service('light', 'turn_on', { entity_id, brightness, rgbw_color });
+    await expect(master).toHaveValue(percent);
+    await shrimp.click();
+    await expect.poll(async () => (await state(entity_id)).attributes).toMatchObject({
+      brightness: expected, rgbw_color: [222, 163, 255, 125],
+    });
+    await expect(master).toHaveValue(percent);
+  }
 });
 
 async function lightField(lamp, name, value, period = 1) {
@@ -799,6 +833,7 @@ test('VIVID III manual fan panel preserves lamp controls and displays Fahrenheit
   await service('fan', 'set_percentage', { entity_id: devices.fan.layout.parts.fan, percentage: 50 });
   const panels = fan.getByRole('group', { name: 'Manual controls' });
   await expect(fan.getByRole('slider', { name: 'Master brightness' })).toBeVisible();
+  await expect(fan.getByRole('button', { name: 'Nature', exact: true })).toBeVisible();
   await expect(fan.getByText('Estimated light power', { exact: false })).toHaveCount(0);
   await panels.getByRole('button', { name: 'Fan', exact: true }).click();
   await expect(fan.getByRole('slider', { name: 'Master brightness' })).toHaveCount(0);

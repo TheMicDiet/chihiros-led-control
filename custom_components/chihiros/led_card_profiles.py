@@ -1,9 +1,7 @@
 """App-derived lamp card profiles in the integration's channel names.
 
-My Chihiros 2.8.59 SceneSetting and DefaultLedSliderSetting select an
-advertised-prefix override first, then a channel-count default. Where a preset
-exceeds verified channel maxima, all channels are scaled uniformly to preserve
-the mix as closely as integer percentages permit.
+Color recipes come from the model-specific entries in My Chihiros 2.8.59
+SceneSetting.extraScene. The card uses them as mixes, not brightness targets.
 """
 
 from __future__ import annotations
@@ -12,47 +10,13 @@ from collections.abc import Mapping
 
 from .lib.chihiros_led_control.models import DeviceModel, LedSpec
 
-# SceneSetting.normalScene; tuples are in device channel order.
-_DEFAULTS: dict[int, dict[str, tuple[int, ...]]] = {
-    2: {
-        "red": (80, 100),
-        "green": (100, 0),
-        "purple": (100, 100),
-        "fish": (60, 100),
-        "shrimp": (60, 100),
-        "all": (100, 100),
-    },
-    3: {
-        "red": (100, 60, 60),
-        "green": (80, 100, 100),
-        "purple": (81, 65, 100),
-        "fish": (80, 40, 61),
-        "shrimp": (100, 84, 79),
-        "all": (100, 100, 100),
-    },
-    4: {
-        "red": (100, 20, 88, 90),
-        "green": (10, 100, 10, 100),
-        "purple": (50, 64, 100, 32),
-        "fish": (100, 100, 100, 0),
-        "shrimp": (80, 100, 100, 0),
-        "all": (100, 100, 100, 100),
-    },
-}
-
-_WHITE_WARM = {
-    "white": (100, 30),
-    "cool_white": (100, 0),
-    "warm_white": (0, 100),
-    "overclock": (100, 100),
-}
+# Tuples are in hardware channel order: red, green, blue, white.
 _UNIVERSAL = {
     "flesh": (80, 110, 101, 100),
     "nature": (108, 88, 120, 90),
     "gorgeous": (122, 85, 108, 78),
     "bucephalandra": (50, 64, 100, 32),
     "rgb": (119, 109, 112, 0),
-    "all": (100, 100, 100, 100),
 }
 _VIVID3 = {
     "flesh": (82, 111, 102, 100),
@@ -60,7 +24,6 @@ _VIVID3 = {
     "gorgeous": (115, 76, 115, 102),
     "bucephalandra": (115, 90, 137, 50),
     "rgb": (115, 114, 119, 0),
-    "all": (100, 100, 100, 100),
 }
 _PRO = {
     "DYWPRO30": ((137, 88, 112, 38), (75, 133, 102, 85), (120, 113, 116, 0), (120, 86, 119, 57), (120, 80, 120, 73)),
@@ -70,16 +33,10 @@ _PRO = {
     "DYWPRO90": ((136, 88, 114, 63), (75, 133, 102, 85), (120, 113, 116, 0), (133, 84, 129, 65), (121, 88, 138, 65)),
     "DYWPR120": ((136, 88, 110, 55), (76, 127, 103, 65), (120, 113, 121, 0), (130, 88, 126, 50), (127, 88, 136, 46)),
 }
-_OVERRIDES = {
-    "DYSSD": _WHITE_WARM,
-    "DYZSD": _WHITE_WARM,
-    "DYDD": {"standard": (100, 100), "flesh": (100, 125), "gorgeous": (120, 50), "overclock": (125, 125)},
+_COLOR_PRESETS = {
     "DYVVD3": _VIVID3,
     **{
-        code: {
-            **dict(zip(("red", "green", "purple", "fish", "shrimp"), values, strict=True)),
-            "all": (100, 100, 100, 100),
-        }
+        code: dict(zip(("red", "green", "purple", "fish", "shrimp"), values, strict=True))
         for code, values in _PRO.items()
     },
     **{
@@ -212,30 +169,27 @@ _CCT_RGB = (
 def lamp_card_options(name: str, model: DeviceModel, channels: Mapping[str, int]) -> dict[str, object]:
     """Return optional card metadata for a positively identified lamp.
 
-    ``color_presets`` maps stable app IDs to channel percentages. RGB CCT
-    anchors describe app-generated channel levels, not lamp telemetry.
+    ``color_presets`` maps app IDs to mixes with the strongest channel at 100%.
+    RGB CCT anchors describe app-generated channel levels, not lamp telemetry.
     """
     if not isinstance(model.spec, LedSpec) or not model.advertised_codes:
         return {}
     code = next((code for code in sorted(model.advertised_codes, key=len, reverse=True) if name.startswith(code)), None)
     if code is None:
         return {}
-    presets = _OVERRIDES.get(code, _DEFAULTS.get(len(channels), {}))
     ordered = sorted(channels, key=channels.__getitem__)
-    available = {}
-    for key, values in presets.items():
-        if len(values) != len(ordered):
-            continue
-        fractions = [
-            value / model.spec.max_level(channels[channel]) for channel, value in zip(ordered, values, strict=True)
-        ]
-        scale = max(1.0, *fractions)
-        available[key] = {
-            channel: round(100 * fraction / scale) for channel, fraction in zip(ordered, fractions, strict=True)
-        }
     options: dict[str, object] = {}
-    if available:
-        options["color_presets"] = available
+    if presets := _COLOR_PRESETS.get(code):
+        mixes = {}
+        for key, values in presets.items():
+            fractions = [
+                value / model.spec.max_level(channels[channel]) for channel, value in zip(ordered, values, strict=True)
+            ]
+            peak = max(fractions)
+            mixes[key] = {
+                channel: round(100 * fraction / peak) for channel, fraction in zip(ordered, fractions, strict=True)
+            }
+        options["color_presets"] = mixes
     if dict(channels) == {"red": 0, "green": 1, "blue": 2} and all(
         model.spec.max_level(index) == 100 for index in channels.values()
     ):

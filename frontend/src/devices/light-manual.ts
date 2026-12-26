@@ -1,6 +1,6 @@
 import { html, nothing } from 'lit';
 import { live } from 'lit/directives/live.js';
-import type { LightLayout, LightLevels } from '../ha';
+import type { LightLayout } from '../ha';
 import type { View } from '../ui';
 import { channelName } from './light-schedule';
 
@@ -79,11 +79,21 @@ function masterBrightness(view: View, lights: readonly ManualLight[], available:
   </div>`;
 }
 
-function applyLevels(view: View, lights: readonly ManualLight[], levels: LightLevels, scale = 1, commit = false) {
-  for (const { id, keys } of lights) {
-    view.previewLightLevels(id, keys.map((key) => (levels[key] ?? 0) * scale));
-    if (commit) view.commitLight(id);
-  }
+function colorPresets(view: View, light: ManualLight, presets: LightLayout['color_presets'], enabled: boolean) {
+  const { id, keys, levels } = light;
+  const colorMode = keys === RGBW ? 'rgbw_color' : keys === RGB ? 'rgb_color' : undefined;
+  if (!presets || !colorMode) return nothing;
+  const level = levels && Math.max(...levels);
+  const brightness = level ? Math.max(1, Math.round(level * 255 / 100)) : 0;
+  return html`<section class="settings-section">
+    <h3>${view.t.lightColorPresets}</h3>
+    <div class="chips">${Object.entries(presets).map(([name, mix]) => html`<button class="opt"
+      ?disabled=${!enabled || !brightness}
+      @click=${() => {
+        view.selectLightKelvin(undefined);
+        view.run(id, 'light.turn_on', { brightness, [colorMode]: keys.map((key) => Math.round(mix[key] * 255 / 100)) });
+      }}>${view.t.lightPresetNames[name] ?? name}</button>`)}</div>
+  </section>`;
 }
 
 function colorTemperature(view: View, lights: readonly ManualLight[], layout: LightLayout, enabled: boolean, value: number) {
@@ -115,7 +125,7 @@ function colorTemperature(view: View, lights: readonly ManualLight[], layout: Li
       @input=${(event: Event) => {
         const { kelvin, levels } = anchors[readSlider(event)];
         view.selectLightKelvin(kelvin);
-        applyLevels(view, lights, levels, scale);
+        for (const { id, keys } of lights) view.previewLightLevels(id, keys.map((key) => (levels[key] ?? 0) * scale));
       }}
       @change=${() => { for (const { id } of lights) view.commitLight(id); }}>
   </div>`;
@@ -145,18 +155,10 @@ export function renderManualLight(view: View, layout: LightLayout, ids: readonly
   const lights = ids.map((id) => manualLight(view, id));
   const canAdjust = lights.every(({ id, levels }) => view.available(id) && levels !== undefined && view.actionState(id) !== 'pending');
   const value = Math.round(peak(lights, true));
-  const presets = layout.color_presets && Object.entries(layout.color_presets);
   return html`
     ${masterBrightness(view, lights, canAdjust, value)}
     ${lights.map((light) => channelSliders(view, layout, light, anyOn))}
     ${estimatedPower(view, lights, layout.power_profile)}
     ${colorTemperature(view, lights, layout, canAdjust, value)}
-    ${presets?.length ? html`<section class="settings-section">
-      <h3>${view.t.lightColorPresets}</h3>
-      <div class="chips">${presets.map(([name, levels]) => html`<button class="opt" ?disabled=${!canAdjust}
-        @click=${() => {
-          view.selectLightKelvin(undefined);
-          applyLevels(view, lights, levels, 1, true);
-        }}>${view.t.lightPresetNames[name] ?? name}</button>`)}</div>
-    </section>` : nothing}`;
+    ${colorPresets(view, lights[0], layout.color_presets, canAdjust)}`;
 }

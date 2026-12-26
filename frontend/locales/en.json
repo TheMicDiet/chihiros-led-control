@@ -279,13 +279,7 @@
         "nature": "Nature",
         "gorgeous": "Gorgeous",
         "bucephalandra": "Bucephalandra",
-        "rgb": "RGB",
-        "all": "All channels",
-        "standard": "Standard",
-        "white": "White",
-        "cool_white": "Cool white",
-        "warm_white": "Warm white",
-        "overclock": "Overclock"
+        "rgb": "RGB"
     },
     "lightPreview": "Preview curve",
     "lightPreviewHelp": "Preview runs in this card. It does not change the lamp or its schedule.",
