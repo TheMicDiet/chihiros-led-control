@@ -223,6 +223,8 @@ class ChihirosCard extends LitElement implements View {
       this.clock = undefined;
     }
     this.config = config;
+    if (config.device) this.dataset.device = config.device;
+    else delete this.dataset.device;
     if (deviceChanged) this.indexDeviceEntities();
     this.loadLayout();
     this.requestUpdate();

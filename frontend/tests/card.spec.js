@@ -4,11 +4,13 @@ import { addDevice, login, onboard, origin, request, service, state, ws } from '
 let devices;
 
 async function card(page, title) {
-  // Pump settings replace the device heading with the channel name.
-  const cards = page.locator('chihiros-card');
-  const index = (await cards.locator('h2').allTextContents()).indexOf(title);
-  expect(index).toBeGreaterThanOrEqual(0);
-  return cards.nth(index);
+  // Locate by device ID so Masonry column reflows and pump settings heading changes never shift the target card.
+  const name = title.replace(/^Test /, '');
+  const device = devices[name];
+  expect(device, `Unknown test device for card title ${title}`).toBeTruthy();
+  const locator = page.locator(`chihiros-card[data-device="${device.id}"]`);
+  await expect(locator.locator('h2')).toHaveText(title);
+  return locator;
 }
 function field(cardElement, id) { return cardElement.locator(`input[data-entity="${id}"]`); }
 
