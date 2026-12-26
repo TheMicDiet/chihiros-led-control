@@ -122,12 +122,14 @@ async def _async_set_stir_schedule(hass: HomeAssistant, call: ServiceCall) -> No
         raise HomeAssistantError("Standalone stirrer schedules require first_setting: true")
     channel = int(call.data[ATTR_CHANNEL]) - 1
     _validate_channel(data, channel)
-    points = validate_stir_points(call.data[ATTR_STIR_POINTS], pre_seconds=data.stirrer_states[channel].pre_seconds)
     frequency = frequency_from_service_data(call.data)
     active = bool(call.data[ATTR_ACTIVE])
     async with data.dosing_programming.channel_lock(-1):
         _require_standalone_stirrer(hass, data)
         async with data.dosing_programming.channel_lock(channel):
+            points = validate_stir_points(
+                call.data[ATTR_STIR_POINTS], pre_seconds=data.stirrer_states[channel].pre_seconds
+            )
             try:
                 await stirrer_client(data.device).set_stir_schedule(channel, points, frequency=frequency, active=active)
             except ValueError as ex:

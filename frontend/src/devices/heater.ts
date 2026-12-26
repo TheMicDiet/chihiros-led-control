@@ -209,23 +209,21 @@ function renderAutoDefaults(view: View, p: HeaterLayout['parts'], fahrenheit: bo
   const tempUnit = fahrenheit ? '°F' : '°C';
   const minTemp = fahrenheit ? 50 : MIN_TEMP_C;
   const maxTemp = fahrenheit ? 95 : MAX_TEMP_C;
-  const currentTemp = view.value(p.heater_temperature);
-  const currentPower = view.value(p.heater_power);
-  const draft = view.heaterAutoDefaultsDraft ?? {
-    temperature: currentTemp ?? (fahrenheit ? '77' : '25'),
-    power: currentPower !== null ? String(Math.round(Number(currentPower))) : '200',
-  };
-  const tempNum = Number(draft.temperature);
-  const tempOk = draft.temperature.trim() !== '' && Number.isFinite(tempNum) && tempNum >= minTemp && tempNum <= maxTemp;
-  const powerNum = Number(draft.power);
-  const powerOk = draft.power.trim() !== '' && Number.isInteger(powerNum)
-    && powerNum >= 0 && powerNum <= 2000 && powerNum % 10 === 0;
+  const draft = view.heaterAutoDefaultsDraft;
+  const temperature = draft?.temperature ?? view.value(p.heater_temperature) ?? '';
+  const power = draft?.power ?? view.value(p.heater_power) ?? '';
+  const tempNum = Number(temperature);
+  const tempOk = draft?.temperature === undefined || (temperature !== '' && tempNum >= minTemp && tempNum <= maxTemp);
+  const powerNum = Number(power);
+  const powerOk = draft?.power === undefined || (power !== '' && Number.isInteger(powerNum)
+    && powerNum >= 0 && powerNum <= 2000 && powerNum % 10 === 0);
   const pending = view.actionState('heater_auto_defaults') === 'pending';
+  const canApply = draft && view.available(p.heater_mode) && !pending && tempOk && powerOk;
   const apply = () => {
-    if (!tempOk || !powerOk) return;
+    if (!canApply) return;
     view.run(p.heater_mode, 'chihiros.set_heater_auto_defaults', {
-      temperature_c: toCelsius(tempNum, fahrenheit),
-      power_watts: powerNum,
+      ...(draft.temperature !== undefined && { temperature_c: toCelsius(tempNum, fahrenheit) }),
+      ...(draft.power !== undefined && { power_watts: powerNum }),
     }, {
       success: t.heaterAutoDefaultsSaved,
       feedbackKey: 'heater_auto_defaults',
@@ -238,20 +236,20 @@ function renderAutoDefaults(view: View, p: HeaterLayout['parts'], fahrenheit: bo
       <p class="hint">${t.heaterAutoDefaultsHint}</p>
       <div class="grid2">
         <label>${t.target} (${tempUnit})<input type="number" min=${minTemp} max=${maxTemp} step="0.1"
-          aria-label=${`${t.heaterAutoDefaults} · ${t.target}`} .value=${live(draft.temperature)}
+          aria-label=${`${t.heaterAutoDefaults} · ${t.target}`} .value=${live(temperature)}
           aria-invalid=${tempOk ? 'false' : 'true'} ?disabled=${pending}
           @input=${(ev: Event) => view.setHeaterAutoDefaultsDraft({
             ...draft, temperature: (ev.currentTarget as HTMLInputElement).value,
           })}></label>
         <label>${t.heaterConfiguredPower} (W)<input type="number" min="0" max="2000" step="10"
-          aria-label=${`${t.heaterAutoDefaults} · ${t.heaterConfiguredPower}`} .value=${live(draft.power)}
+          aria-label=${`${t.heaterAutoDefaults} · ${t.heaterConfiguredPower}`} .value=${live(power)}
           aria-invalid=${powerOk ? 'false' : 'true'} ?disabled=${pending}
           @input=${(ev: Event) => view.setHeaterAutoDefaultsDraft({
             ...draft, power: (ev.currentTarget as HTMLInputElement).value,
           })}></label>
       </div>
       <div class="actions">
-        <button type="button" class="primary" ?disabled=${!view.available(p.heater_mode) || pending || !tempOk || !powerOk}
+        <button type="button" class="primary" ?disabled=${!canApply}
           @click=${apply}>${pending ? t.saving : t.heaterAutoDefaultsApply}</button>
       </div>
       ${view.feedback('heater_auto_defaults')}

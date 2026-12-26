@@ -1789,9 +1789,22 @@ test('heater exposes manual power presets, auto defaults, and scheduled backligh
   await expect(autoPowerInput).toBeHidden();
   await defaults.press('Enter');
   await expect(autoPowerInput).toHaveValue('800');
+  // A concurrent automation changes the untouched target while the power draft is open.
+  await service('chihiros', 'set_heater_auto_defaults', { device_id: devices.heater.id, temperature_c: 26 });
+  const autoTarget = heater.getByLabel('Auto defaults · Target');
+  const fahrenheit = (await state(p.heater_temperature)).attributes.unit_of_measurement === '°F';
+  await expect(autoTarget).toHaveValue(fahrenheit ? '78.8' : '26');
   await heater.getByRole('button', { name: 'Apply defaults', exact: true }).click();
   await expect(heater.getByText('Auto defaults saved.')).toBeVisible();
   expect((await state(p.heater_mode)).state).toBe('auto');
+  await expect.poll(async () => Number((await state(p.heater_power)).state)).toBe(800);
+  expect(Number((await state(p.heater_temperature)).state)).toBeCloseTo(fahrenheit ? 78.8 : 26);
+
+  await request(`/api/states/${p.heater_power}`, { state: 'unavailable' });
+  await expect(autoPowerInput).toHaveValue('');
+  await autoTarget.fill(fahrenheit ? '77' : '25');
+  await heater.getByRole('button', { name: 'Apply defaults', exact: true }).click();
+  await expect.poll(async () => Number((await state(p.heater_temperature)).state)).toBe(fahrenheit ? 77 : 25);
   await expect.poll(async () => Number((await state(p.heater_power)).state)).toBe(800);
 
   await heater.getByRole('button', { name: 'Settings · Test heater' }).click();

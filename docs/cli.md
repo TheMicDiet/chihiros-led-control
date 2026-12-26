@@ -67,6 +67,8 @@ chihirosctl dosing today "$device"
 
 ## Magnetic stirrers
 
+**Breaking change:** `stirrer schedule` now describes points as `HH:MM:SECONDS`, not `HH:MM:MINUTES`. Existing commands send the same duration to the device: `08:00:5` runs for five seconds. For five minutes, use `08:00:300`. Check scripts against the 999-second limit including pre-run.
+
 ```bash
 chihirosctl stirrer on "$device" 1 --seconds 300
 chihirosctl stirrer off "$device" 1

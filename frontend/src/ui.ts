@@ -53,8 +53,8 @@ export interface HeaterPeriodDraft {
 }
 
 export interface HeaterAutoDefaultsDraft {
-  readonly temperature: string;
-  readonly power: string;
+  readonly temperature?: string;
+  readonly power?: string;
 }
 
 export interface HeaterBacklightDraft {

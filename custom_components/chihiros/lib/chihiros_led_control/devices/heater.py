@@ -168,12 +168,20 @@ class ChihirosHeater(BaseChihirosDevice):
                     self._setting_temperature, power_watts, boundary=self._mode_write_boundary(mark_submitted)
                 )
 
-    async def set_state(self, temperature_c: float, power_watts: int) -> None:
-        """Set the shared target and power while preserving the active mode."""
-        async with self._state_lock:
+    async def set_state(self, temperature_c: float | None = None, power_watts: int | None = None) -> None:
+        """Update shared settings without changing mode, preserving omitted values after readback."""
+        if temperature_c is None and power_watts is None:
+            raise ValueError("Provide a target temperature or power")
+        if temperature_c is not None:
             commands.split_heater_temperature(temperature_c)
+        if power_watts is not None:
             commands.encode_heater_power_watts(power_watts)
+        async with self._state_lock:
             await self.query_status()
+            if temperature_c is None:
+                temperature_c = self._setting_temperature
+            if power_watts is None:
+                power_watts = self._power_watts
             cmd = commands.create_heater_set_command(
                 self.get_next_msg_id(),
                 manual=False,

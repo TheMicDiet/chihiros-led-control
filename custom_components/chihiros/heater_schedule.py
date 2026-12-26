@@ -331,11 +331,9 @@ async def _handle_set_heater_schedule(call: ServiceCall) -> None:
 
 async def _handle_set_heater_auto_defaults(call: ServiceCall) -> None:
     data = _resolve_heater(call.hass, call.data)
-    temp_c = float(call.data.get("temperature_c", data.device.setting_temperature_celsius))
-    watts = int(call.data.get("power_watts", data.device.power_watts))
     try:
         async with data.coordinator.async_device_command():
-            await data.device.set_state(temp_c, watts)
+            await data.device.set_state(call.data.get("temperature_c"), call.data.get("power_watts"))
     except Exception as ex:
         raise HomeAssistantError(f"Could not set heater auto defaults for {data.device.name}: {ex}") from ex
     data.coordinator.async_update_listeners()

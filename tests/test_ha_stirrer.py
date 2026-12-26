@@ -371,6 +371,34 @@ async def test_stirrer_service_channels_cap_and_empty_master_delay(ha: HomeAssis
     assert _payloads(ble, 31) == ["01"]
 
 
+async def test_pre_run_preserves_stir_timer_limits(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Reject invalid combinations regardless of which setting was written first."""
+    ble = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", ble)
+    entry = await _add_device(ha, STIRRER, stirrer_channel_count=2)
+    pre_run = _entity(ha, entry, "number", "stir_channel_1_pre_run")
+    schedule = {"entry_id": entry.entry_id, "channel": 1}
+    long_run = [{"start": "08:00", "seconds": 990}]
+    close_runs = [{"start": "08:00", "seconds": 60}, {"start": "08:03", "seconds": 60}]
+    await _call(ha, DOMAIN, "set_stir_schedule", **schedule, points=long_run)
+    await _call(ha, "number", "set_value", entity_id=pre_run, value=9)
+    ble.writes.clear()
+    with pytest.raises(HomeAssistantError, match="999"):
+        await _call(ha, "number", "set_value", entity_id=pre_run, value=20)
+    with pytest.raises(HomeAssistantError, match="overlap"):
+        await _call(ha, DOMAIN, "set_stir_schedule", **schedule, points=close_runs)
+    assert not ble.writes
+    assert float(ha.states.get(pre_run).state) == 9
+
+    await _call(ha, "number", "set_value", entity_id=pre_run, value=0)
+    await _call(ha, DOMAIN, "set_stir_schedule", **schedule, points=close_runs)
+    ble.writes.clear()
+    with pytest.raises(HomeAssistantError, match="overlap"):
+        await _call(ha, "number", "set_value", entity_id=pre_run, value=1)
+    assert not ble.writes
+    assert float(ha.states.get(pre_run).state) == 0
+
+
 async def test_stirrer_saved_schedule(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
     """Stirrer exposes saved_stir_schedule in seconds, channel names, standalone pre-run, and reset."""
     ble = ScriptedResponder()

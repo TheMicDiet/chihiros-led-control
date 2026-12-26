@@ -25,9 +25,14 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import CONF_MASTER_ADDRESS, DOMAIN
+from .dosing import deserialize_points
 from .entity import ChihirosCoordinatorEntity, chihiros_unique_id
 from .lib.chihiros_led_control.models import DeviceKind
-from .lib.chihiros_led_control.protocol.stirrer import STIRRER_MAX_SPEED, stirrer_seconds_for_dosage
+from .lib.chihiros_led_control.protocol.stirrer import (
+    STIRRER_MAX_SPEED,
+    stirrer_seconds_for_dosage,
+    validate_stirrer_work_points,
+)
 from .models import StirrerChannelState, StirrerChihirosData
 from .runtime import StirrerChihirosClient
 
@@ -292,6 +297,22 @@ class ChihirosStirPreRunNumber(ChihirosStirNumberBase):
     _attr_entity_registry_enabled_default = True
     _unique_id_suffix = "pre_run"
     _attr_translation_key = "stir_pre_run"
+
+    def __init__(self, device: StirrerChihirosClient, chihiros_data: StirrerChihirosData, channel: int) -> None:
+        """Keep the saved timers available for pre-run validation."""
+        super().__init__(device, chihiros_data, channel)
+        self._programming = chihiros_data.dosing_programming
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Keep standalone timers valid, including those restored after unlinking."""
+        async with self._programming.channel_lock(self._channel):
+            record = self._programming.channel_record(self._channel)
+            if record:
+                try:
+                    validate_stirrer_work_points(deserialize_points(record["points"]), pre_seconds=int(value))
+                except (KeyError, TypeError, ValueError, OverflowError) as ex:
+                    raise HomeAssistantError(f"Cannot set pre-run for {self.name}: {ex}") from ex
+            await super().async_set_native_value(value)
 
     def _read_state(self) -> int:
         """Return the channel's pre-stir seconds."""

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, time
 
 import pytest
@@ -572,6 +573,14 @@ async def test_heater_auto_defaults_and_backlight_schedule_services(ha: HomeAssi
     assert ha.states.is_state(mode, "auto")
     assert float(ha.states.get(temp).state) == 27.5
     assert float(ha.states.get(power).state) == 800.0
+
+    await asyncio.gather(
+        _call(ha, DOMAIN, "set_heater_auto_defaults", entry_id=entry.entry_id, temperature_c=26.5),
+        _call(ha, DOMAIN, "set_heater_auto_defaults", entry_id=entry.entry_id, power_watts=400),
+    )
+    assert _payloads(ble, 43)[-1] == "01 1a 32 28"
+    assert float(ha.states.get(temp).state) == 26.5
+    assert float(ha.states.get(power).state) == 400.0
 
     with pytest.raises(vol.Invalid):
         await _call(ha, DOMAIN, "set_heater_auto_defaults", entry_id=entry.entry_id)
