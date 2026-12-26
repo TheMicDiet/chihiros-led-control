@@ -171,6 +171,16 @@
                 }
             }
         },
+        "reset_auto_curve": {
+            "name": "Lichtkurve zurücksetzen",
+            "description": "Löscht die eigene Lichtkurve, ohne Beleuchtungszeiträume oder den gewählten Modus zu ändern. Beende zuerst das temporäre Licht.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät. Nur erforderlich, wenn mehrere Chihiros-Geräte eingerichtet sind."
+                }
+            }
+        },
         "set_auto_curve": {
             "name": "Lichtkurve ersetzen",
             "description": "Löscht die bisherige Kurve und aktiviert den Kurvenmodus vor dem Schreiben. Lichtkurven sind auch ab Firmware 20 von Sonnenaufgangs- und Sonnenuntergangsszenen getrennt. Verwende den YAML-Modus.",

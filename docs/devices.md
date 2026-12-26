@@ -19,6 +19,7 @@ All `chihiros.*` services accept a `device_id` selector inside `data` (plus `ent
 
 - `chihiros.set_schedule`: Replaces the entire schedule (at most one period per weekday) and turns **Schedule** on. Pass `periods: []` to clear (`saved_kind: "cleared"`) without switching **Schedule** on (requires Temporary light to be off).
 - `chihiros.set_auto_curve`: Replaces the stored auto curve (`0x5A/0x06` format: channel ID → `[minutes, level]` percentage pairs; requires ≥1 point) and selects custom-curve mode.
+- `chihiros.reset_auto_curve`: Clears custom-curve points without clearing lighting periods or changing the active mode. End Temporary light before running this action.
 
 ```yaml
 action: chihiros.set_schedule
@@ -49,7 +50,7 @@ data:
 > **Upgrading a DYDOSE-8 previously programmed by HA or the CLI?** Disable its channels before connecting. See [Legacy DYDOSE / DYDOSED notes](#legacy-dydose--dydosed-notes).
 
 - **Channels & manual dosing:** Legacy `DYDOSE` / `DYDOSED` expose 2 or 4 channels; generic `DYTDOS` / `DYNDOS` expose 2, 4, or 8 (configurable under **Configure**). Each channel has a manual dose button and dose-volume setting that run even when the schedule is paused.
-- **Calibration:** Press **Calibrate pump** and open the repair under **Settings → System → Repairs**: 5 s timed run → enter measured mL (nearest 0.05 mL) → 4 mL verification dose (on legacy pumps this increments lifetime total only, not `dosed today`) → confirm (*No* restarts). Frames mirror verbatim to linked stirrers.
+- **Calibration:** Open a channel's settings in the [dosing pump card](dashboard-card.md#dosing-pump), then select **Calibrate pump**. Administrators can complete the 5 s timed run, enter the measured volume in mL (nearest 0.05 mL), and verify a 4 mL test dose in the card. The standalone **Calibrate pump** entity still creates a repair under **Settings → System → Repairs**. On legacy pumps the test dose increments lifetime total, not `dosed today`. Calibration frames mirror verbatim to linked stirrers.
 
 ```yaml
 action: chihiros.dose_ml

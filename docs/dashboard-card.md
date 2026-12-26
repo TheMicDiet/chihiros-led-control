@@ -40,7 +40,8 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 - **Container ring:** Shows estimated liquid left, today's dosed volume, and refill estimate. Use **Refilled** (with confirmation) for a full refill or edit **In the container now** for a partial refill.
 - **Dose now:** Confirms liquid and exact amount before sending a single non-retried manual dose. If HA can't confirm the result, check the pump before dosing again.
 - **Schedule editor:** Pick **Once daily**, **Hourly**, **Fixed times** (≤4 doses), or **Windows** (≤2 windows). Review the computed times, daily total, and rounding warning above **Save schedule**. Saving keeps a paused channel paused.
-- **Independent controls:** **Container**, **Manual dose** (with last calibration date), **Liquid** (clear to reset name), **Lifetime total**, and **Calibrate pump** take effect separately from **Save schedule**.
+- **Independent controls:** **Container**, **Manual dose** (with last calibration date), **Liquid** (clear to reset name), and **Lifetime total** take effect separately from **Save schedule**.
+- **Calibrate pump:** In a channel's settings, an administrator can run the pump for 5 seconds, enter the measured volume, and verify a 4 mL test dose without leaving the card. Place the tube in a measuring cylinder before running either dose.
 - **Channel color (`DYTDOSE`):** Shows the last color sent by HA (dashboard overrides and low-container warnings take precedence). Reselect the same swatch to retry saving locally without re-sending BLE.
 - See [dosing pumps](devices.md#dosing-pumps) for validation limits, counters, and legacy pump rules.
 
@@ -49,8 +50,9 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 <img src="images/dashboard/light.png" width="408" alt="WRGB II Pro with separate weekday and weekend lighting periods, channel levels and fade times.">
 
 - **Modes:** **Manual** shows power and channel sliders; **Schedule** runs the stored program (neither is highlighted until HA records a successful mode command). Switching modes does not send drafts.
+- **Manual:** **Master brightness** scales the current mix without changing channel ratios. **Color presets** fit the mix to the lamp's supported output range; compatible RGB lamps also offer **Color temperature** (3000–13000 K). **Estimated light power** is calculated from commanded levels on lamps with known power profiles, not measured at the outlet. VIVID III has separate **Light** and **Fan** controls on the Manual view.
 - **Edit schedule → Lighting periods:** Shown on overview in **Schedule** mode, when mode is unknown, or with unsaved edits (always in **Settings**). Assign days across periods (**Add period** on weekday-capable lamps). **Use saved schedule** resets the local draft without writing. **Save and enable schedule** confirms before overwriting a curve, temporary light, or acclimatization.
-- **Edit schedule → Custom curve:** Drag or enter time (`HH:MM`) and adjust sliders; **Add point** / **Remove point** manage all channels at that time. **Use last sent curve** resets the local draft.
+- **Edit schedule → Custom curve:** Drag or enter time (`HH:MM`) and adjust sliders; **Add point** / **Remove point** manage all channels at that time. **Preview curve** plays the draft on the card without writing to the lamp. **Reset Auto** clears the curve on the lamp without deleting lighting periods or the draft. **Use last sent curve** restores the local draft.
 - **Settings:** Houses **Temporary light**, **Acclimatization**, and VIVID III fan/protection/indicator controls (immediate writes). See [lights](devices.md#lights) for rules and recovery.
 
 ## Heater

@@ -19,10 +19,12 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
+from .calibration_flow import calibration_issue_id
 from .co2_linking import co2_linked_card_state
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .coordinator import ATTR_FIRMWARE_VERSION
 from .dosing import is_legacy_dosing_pump
+from .led_card_profiles import lamp_card_options
 from .lib.chihiros_led_control.models import LedProtocol, supports_weekdays
 from .models import (
     Co2ChihirosData,
@@ -126,6 +128,7 @@ def _light_options(data: LedChihirosData) -> dict[str, Any]:
         "supports_weekdays": data.device.model.supports_weekdays and supports_weekdays(data.device.name),
         "scene_supported": minimum is not None and (firmware is None or firmware >= minimum),
         "min_fan_speed": data.device.model.min_fan_speed,
+        **lamp_card_options(data.device.name, data.device.model, channels),
     }
 
 
@@ -186,6 +189,7 @@ def device_entities(hass: HomeAssistant, device_id: str) -> dict[str, Any] | Non
     result.update(_device_options(hass, entry_id, data))
     if result["kind"] == "pump":
         result["legacy_pump"] = is_legacy_dosing_pump(data.device)
+        result["calibration_issue"] = calibration_issue_id(entry_id)
         result["channels"] = [
             {
                 "channel": pump_number,

@@ -141,6 +141,9 @@ class ChihirosCard extends LitElement implements View {
   curveTimeDraft?: string;
   curveTab?: boolean;
   readonly curvePreview = new Map<number, number>();
+  lightCurveDemo = false;
+  lightKelvin?: number;
+  lightFanSelected = false;
   stirScheduleChannel?: number;
   stirScheduleDraft?: StirScheduleDraft;
   fanScheduleDraft?: readonly FanPeriodDraft[];
@@ -205,6 +208,9 @@ class ChihirosCard extends LitElement implements View {
       this.curveTimeDraft = undefined;
       this.curveTab = undefined;
       this.curvePreview.clear();
+      this.lightCurveDemo = false;
+      this.lightKelvin = undefined;
+      this.lightFanSelected = false;
       this.stirScheduleChannel = undefined;
       this.stirScheduleDraft = undefined;
       this.fanScheduleDraft = undefined;
@@ -576,7 +582,9 @@ class ChihirosCard extends LitElement implements View {
     this.settings = true;
     this.settingsTrigger = trigger;
     this.pumpChannel = channel ?? null;
-    if (trigger === "schedule") this.curveTab = undefined;
+    if (trigger === "schedule" && this.deviceLayout?.kind === "light") {
+      this.curveTab = this.state(this.deviceLayout.parts.auto_mode)?.attributes.saved_kind === "curve";
+    }
     if (this.deviceLayout?.kind === "stirrer" || this.deviceLayout?.kind === "co2") this.loadLayout(true);
     this.requestUpdate();
     void this.updateComplete.then(() => {
@@ -585,6 +593,7 @@ class ChihirosCard extends LitElement implements View {
   }
 
   private back(): void {
+    this.lightCurveDemo = false;
     if (this.returnToSettings) {
       this.returnToSettings = false;
       this.settingsTrigger = "device";
@@ -942,6 +951,17 @@ class ChihirosCard extends LitElement implements View {
 
   chooseCurveTab(curve: boolean): void {
     this.curveTab = curve;
+    this.lightCurveDemo = false;
+    this.requestUpdate();
+  }
+
+  showLightCurveDemo(show: boolean): void {
+    this.lightCurveDemo = show;
+    this.requestUpdate();
+  }
+
+  selectLightKelvin(kelvin?: number): void {
+    this.lightKelvin = kelvin;
     this.requestUpdate();
   }
 
@@ -994,6 +1014,11 @@ class ChihirosCard extends LitElement implements View {
 
   setLightCurveDraft(curve?: LightCurve): void {
     this.lightCurveDraft = curve;
+    this.requestUpdate();
+  }
+
+  selectLightFan(fan: boolean): void {
+    this.lightFanSelected = fan;
     this.requestUpdate();
   }
 
@@ -1069,19 +1094,25 @@ class ChihirosCard extends LitElement implements View {
     this.requestUpdate();
   }
 
+  previewLightLevels(id: string, values: number[]): void {
+    const components = values.length > 1 ? values.map((p) => Math.round(p * 255 / 100)) : undefined;
+    this.lightEdits.set(id, { value: values, components });
+    this.requestUpdate();
+  }
+
   commitLight(id: string): void {
     const edit = this.lightEdits.get(id);
     if (!edit || edit.submitted) return;
-    const pcts = edit.value;
-    if ((edit.components ?? pcts).every((p) => p === 0)) {
+    const values = edit.components ?? edit.value;
+    const maximum = Math.max(...values);
+    if (maximum === 0) {
       this.submitEdit(this.lightEdits, id, edit, "light", "turn_off", {});
       return;
     }
-    const modes = this.state(id)?.attributes.supported_color_modes;
-    const colorMode = modes?.includes("rgbw") ? "rgbw_color" : modes?.includes("rgb") ? "rgb_color" : null;
+    const colorMode = values.length === 4 ? "rgbw_color" : values.length === 3 ? "rgb_color" : null;
     const data: ServiceData = colorMode
-      ? { [colorMode]: edit.components ?? pcts.map((p) => Math.round(p * 255 / 100)), brightness: 255 }
-      : { brightness_pct: pcts[0] };
+      ? { [colorMode]: values.map((value) => Math.round(value * 255 / maximum)), brightness: maximum }
+      : { brightness_pct: Math.round(maximum) };
     this.submitEdit(this.lightEdits, id, edit, "light", "turn_on", data);
   }
 

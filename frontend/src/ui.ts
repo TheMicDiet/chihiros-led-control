@@ -109,6 +109,12 @@ export interface View {
   readonly curveTimeDraft?: string;
   readonly curveTab?: boolean;
   readonly curvePreview: Map<number, number>;
+  readonly lightCurveDemo: boolean;
+  showLightCurveDemo(show: boolean): void;
+  readonly lightKelvin?: number;
+  selectLightKelvin(kelvin?: number): void;
+  readonly lightFanSelected: boolean;
+  selectLightFan(fan: boolean): void;
   readonly stirScheduleChannel?: number;
   readonly stirScheduleDraft?: StirScheduleDraft;
   setStirScheduleDraft(draft?: StirScheduleDraft): void;
@@ -158,6 +164,7 @@ export interface View {
   commitNumber(id: EntityId): void;
   lightValues(id: string): readonly number[] | undefined;
   previewLight(id: string, values: readonly number[], index: number, value: number): void;
+  previewLightLevels(id: string, values: number[]): void;
   commitLight(id: string): void;
   lampPower(lights: readonly string[], on: boolean): void;
   moreInfo(id: EntityId): void;

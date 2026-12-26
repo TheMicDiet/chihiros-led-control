@@ -30,6 +30,7 @@ _LOGGER = logging.getLogger(__name__)
 
 SERVICE_SET_SCHEDULE = "set_schedule"
 SERVICE_SET_AUTO_CURVE = "set_auto_curve"
+SERVICE_RESET_AUTO_CURVE = "reset_auto_curve"
 
 ATTR_BRIGHTNESS = "brightness"
 ATTR_CURVE = "curve"
@@ -234,9 +235,58 @@ async def async_apply_auto_curve(data: LedChihirosData, curve: dict[int, list[li
     await async_refresh_status(data)
 
 
+async def _async_reset_auto_curve_service(call: ServiceCall) -> None:
+    """Clear only custom points, leaving scene programming and drafts intact."""
+    data = _resolve_light(call)
+    _validate_curve_channels(data, {})
+    store = data.light_schedule
+    async with data.coordinator.async_device_command():
+        if store.temporary.active:
+            raise HomeAssistantError("End Temporary light before clearing the auto curve")
+        previous = store.saved_kind
+        revision = data.device.schedule_revision
+        # A known scene remains authoritative: the custom reset does not touch it.
+        if previous != "scene":
+            store.saved_kind = "writing"
+            store.async_changed()
+            try:
+                await store.async_flush()
+            except BaseException:
+                store.saved_kind = previous
+                store.async_changed()
+                raise
+        completed = False
+        try:
+            await data.device.reset_auto_curve()
+            completed = True
+        except Exception as ex:
+            raise HomeAssistantError(
+                f"Failed to reset the auto curve for {data.device.name}; "
+                "if the reset was sent, the previous curve may be lost."
+            ) from ex
+        finally:
+            changed = data.device.schedule_revision != revision
+            if previous != "scene":
+                if changed:
+                    store.saved_kind = ("cleared" if previous == "curve" else previous) if completed else "partial"
+                else:
+                    store.saved_kind = previous
+                if changed:
+                    store.managed_periods = None
+                    store.auto_controller = LedControllerMode.CUSTOM_CURVE if completed else None
+                    store.acclimation.cancel()
+                if completed and changed:
+                    _record_write(data, SERVICE_RESET_AUTO_CURVE)
+                store.async_changed()
+                data.coordinator.async_update_listeners()
+                await store.async_flush()
+    await async_refresh_status(data)
+
+
 _SCHEDULE_SERVICE_REGISTRATIONS = (
     (SERVICE_SET_SCHEDULE, _async_set_schedule_service, SET_SCHEDULE_SCHEMA),
     (SERVICE_SET_AUTO_CURVE, _async_set_auto_curve_service, AUTO_CURVE_SCHEMA),
+    (SERVICE_RESET_AUTO_CURVE, _async_reset_auto_curve_service, vol.Schema(DEVICE_SELECTOR_SCHEMA)),
 )
 
 

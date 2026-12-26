@@ -1,5 +1,6 @@
 import { html, nothing, svg, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
+import { keyed } from 'lit/directives/keyed.js';
 import { repeat } from 'lit/directives/repeat.js';
 import type { DosingPoint, PumpLayout, SavedSchedule } from '../ha';
 import {
@@ -12,6 +13,7 @@ import {
   type PumpWindowRow,
   type View,
 } from '../ui';
+import './pump-calibration';
 import { calculate, preview } from './pump-plan';
 import { clock, weekdayGrid, withUnit } from './shared';
 
@@ -380,8 +382,10 @@ function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
         return calLabel ? html`<p class="hint">${t.lastCalibrated(calLabel)}</p>`
           : html`<p class="hint">${t.neverCalibrated}</p>`;
       })()}
-      ${layout.parts.dosing_pump_calibrate ? view.command(t.calibrate, layout.parts.dosing_pump_calibrate,
-        'button.press', {}, { confirm: t.calibrateConfirm, success: t.calibrateNext }) : nothing}
+      ${layout.parts.dosing_pump_calibrate && layout.calibration_issue ? keyed(ch.channel, html`
+        <chihiros-pump-calibration .hass=${view.hass} .labels=${t} .issue=${layout.calibration_issue}
+          .button=${layout.parts.dosing_pump_calibrate} .channel=${ch.channel}
+          .available=${view.available(layout.parts.dosing_pump_calibrate)}></chihiros-pump-calibration>`) : nothing}
     </section>
     <section class="settings-section">
       <div><h3>${t.pumpMaintenance}</h3><p class="hint">${t.immediateHint}</p></div>

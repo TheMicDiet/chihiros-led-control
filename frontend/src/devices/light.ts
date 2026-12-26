@@ -1,9 +1,9 @@
 import { html, nothing, type TemplateResult } from 'lit';
-import { repeat } from 'lit/directives/repeat.js';
 import { live } from 'lit/directives/live.js';
 import type { EntityId, LightLayout } from '../ha';
 import type { View } from '../ui';
 import { lightCurveEditor } from './light-curve';
+import { renderManualLight } from './light-manual';
 import { lightEditor, sceneDraftDirty, storedLight } from './light-schedule';
 
 export function renderLight(view: View, layout: LightLayout, page: 'overview' | 'schedule' | 'settings'): TemplateResult {
@@ -90,24 +90,25 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
   const sliderLights = combinedLight ? [combinedLight] : lights;
   const subtitle = temporaryOn ? t.temporaryActive : acclimOn ? t.acclimatization
     : manual && powerKnown ? (anyOn ? t.lampOn : t.lampOff) : '';
-  const fan = p.fan;
-  const fanState = view.state(fan);
-  const rpm = view.value(p.fan_rpm);
-  const fanTemp = view.value(p.fan_temperature_celsius);
-  const fanBits = [fanState?.attributes.preset_mode === 'Auto' ? t.fanAuto : fanState?.attributes.preset_mode === 'Manual' ? t.fanManual : '',
-    fanState?.attributes.preset_mode !== 'Auto' && fanState?.attributes.percentage != null ? `${fanState.attributes.percentage}%` : '',
-    rpm !== null ? `${view.fmt(rpm, 0)} ${view.unit(p.fan_rpm)}` : '',
-    fanTemp !== null ? `${view.fmt(fanTemp)} ${view.unit(p.fan_temperature_celsius)}` : ''].filter(Boolean);
+  const manualFan = Boolean(p.fan && manual && !temporaryOn);
+  const showFan = manualFan && view.lightFanSelected;
 
   const showOverviewSchedule = canEditSchedule && !temporaryOn
     && (!p.auto_mode || autoState !== 'off' || periodsDirty || curveDirty);
 
   return html`
-    ${view.head(subtitle, anyAvailable, powerKnown && manual && !temporaryOn
-      ? view.switchButton(t.lamp, anyOn, !anyAvailable, () => view.lampPower(lights, anyOn)) : undefined)}
+    ${view.head(showFan ? '' : subtitle, showFan ? view.available(p.fan) : anyAvailable,
+      powerKnown && manual && !temporaryOn && !showFan
+        ? view.switchButton(t.lamp, anyOn, !anyAvailable, () => view.lampPower(lights, anyOn)) : undefined)}
     ${mode}
+    ${manualFan ? html`<div class="chips" role="group" aria-label=${t.lightManualControls}>
+      <button class="opt ${showFan ? '' : 'sel'}" aria-pressed=${!showFan}
+        @click=${() => view.selectLightFan(false)}>${t.lightPanel}</button>
+      <button class="opt ${showFan ? 'sel' : ''}" aria-pressed=${showFan}
+        @click=${() => view.selectLightFan(true)}>${t.fan}</button>
+    </div>` : nothing}
     ${temporaryOn ? nothing : manual
-      ? repeat(sliderLights, (id) => id, (id) => lightSliders(view, layout, id, anyOn))
+      ? showFan ? html`${fanSwitch(view, layout)}${fanControls(view, layout)}` : renderManualLight(view, layout, sliderLights, anyOn)
       : autoState === 'on' ? storedLight(view, layout)
       : html`<p class="note">${t.lightModeUnknown}</p>`}
     ${lights.map((id) => view.feedback(id))}
@@ -116,7 +117,7 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
     ${showOverviewSchedule ? html`<div class="actions"><button data-settings-trigger="schedule"
       @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button></div>` : nothing}
     ${temporaryControl(view, layout)}
-    ${fan ? view.switchControl(t.fan, fan, fanBits.join(' · '), fanState?.attributes.preset_mode === 'Auto' ? { confirm: t.fanOffAutoConfirm } : undefined) : nothing}`;
+    ${!manualFan ? fanSwitch(view, layout) : nothing}`;
 }
 
 function scheduleEditor(view: View, layout: LightLayout): TemplateResult {
@@ -187,22 +188,29 @@ function temporaryControl(view: View, layout: LightLayout) {
   </div>${view.command(attrs?.error ? t.retryTemporary : t.stopTemporary, id, 'switch.turn_off')}`;
 }
 
-function fanSettings(view: View, layout: LightLayout): TemplateResult | typeof nothing {
-  const t = view.t;
+function fanSwitch(view: View, layout: LightLayout) {
+  const { t } = view;
   const p = layout.parts;
-  const id = p.fan;
-  if (!id) return nothing;
+  const fanState = view.state(p.fan);
+  const rpm = view.value(p.fan_rpm);
+  const fanTemp = view.value(p.fan_temperature_celsius);
+  const auto = fanState?.attributes.preset_mode === 'Auto';
+  const fanBits = [auto ? t.fanAuto : fanState?.attributes.preset_mode === 'Manual' ? t.fanManual : '',
+    !auto && fanState?.attributes.percentage != null ? `${fanState.attributes.percentage}%` : '',
+    rpm !== null ? `${view.fmt(rpm, 0)} ${view.unit(p.fan_rpm)}` : '',
+    fanTemp !== null ? `${view.fmt(fanTemp)} ${view.unit(p.fan_temperature_celsius)}` : ''].filter(Boolean);
+  return view.switchControl(t.fan, p.fan, fanBits.join(' · '), auto ? { confirm: t.fanOffAutoConfirm } : undefined);
+}
+
+function fanControls(view: View, layout: LightLayout) {
+  const { t } = view;
+  const id = layout.parts.fan;
   const state = view.state(id);
   const auto = state?.attributes.preset_mode === 'Auto';
   const percentage = view.numberValue(id);
   const presets = state?.attributes.preset_modes ?? [];
-  const unitLabel = (label: string, entity: EntityId): string => {
-    const unit = view.unit(entity);
-    return unit ? `${label} (${unit})` : label;
-  };
-  return html`<section class="settings-section">
-    <div><h3>${t.fan}</h3><p class="hint">${t.fanImmediate}</p><p class="hint">${t.fanAutoHint}</p></div>
-    <div class="chips">${presets.map((preset) => {
+  return html`<div class="chips" role="group" aria-label=${t.fan}>
+    ${presets.map((preset) => {
       const current = state?.attributes.preset_mode === preset;
       return html`<button class="opt ${current ? 'sel' : ''}" aria-pressed=${current}
         ?disabled=${!view.available(id)} @click=${() => {
@@ -217,8 +225,21 @@ function fanSettings(view: View, layout: LightLayout): TemplateResult | typeof n
         @input=${(event: Event) => view.previewNumber(id, Number((event.currentTarget as HTMLInputElement).value))}
         @change=${() => view.commitNumber(id)}>
       <output>${percentage}%</output></div>` : nothing}
-    ${view.feedback(id)}
-    ${layout.min_fan_speed ? html`<p class="hint">${t.fanMinimum(layout.min_fan_speed)}</p>` : nothing}
+    ${layout.min_fan_speed ? html`<p class="hint">${t.fanMinimum(layout.min_fan_speed)}</p>` : nothing}`;
+}
+
+function fanSettings(view: View, layout: LightLayout): TemplateResult | typeof nothing {
+  const { t } = view;
+  const p = layout.parts;
+  if (!p.fan) return nothing;
+  const unitLabel = (label: string, entity: EntityId): string => {
+    const unit = view.unit(entity);
+    return unit ? `${label} (${unit})` : label;
+  };
+  return html`<section class="settings-section">
+    <div><h3>${t.fan}</h3><p class="hint">${t.fanImmediate}</p><p class="hint">${t.fanAutoHint}</p></div>
+    ${fanControls(view, layout)}
+    ${view.feedback(p.fan)}
     <div class="grid2">
       ${p.fan_start_temp ? view.field(unitLabel(t.fanStart, p.fan_start_temp), p.fan_start_temp, 'number') : nothing}
       ${p.fan_stop_temp ? view.field(unitLabel(t.fanStop, p.fan_stop_temp), p.fan_stop_temp, 'number') : nothing}
@@ -226,34 +247,4 @@ function fanSettings(view: View, layout: LightLayout): TemplateResult | typeof n
     ${view.switchControl(t.temperatureProtection, p.temp_protect)}
     ${view.switchControl(t.indicatorLed, p.bluetooth_led)}
   </section>`;
-}
-
-function lightSliders(view: View, layout: LightLayout, id: string, enabled: boolean): TemplateResult | typeof nothing {
-  const state = view.state(id);
-  if (!state) return nothing;
-  const modes = state.attributes.supported_color_modes || [];
-  const on = state.state === 'on';
-  const pending = view.lightValues(id);
-  const white = modes.includes('rgbw');
-  const rgb = white || modes.includes('rgb');
-  const components = white ? state.attributes.rgbw_color : state.attributes.rgb_color;
-  const brightness = state.attributes.brightness;
-  const labels = rgb
-    ? (white ? ['R', 'G', 'B', 'W'] as const : ['R', 'G', 'B'] as const).map((color) => view.t.colors[color])
-    : [state.attributes.friendly_name?.replace(layout.name ?? '', '').trim() || id];
-  const pcts = pending ?? (on && brightness != null && (!rgb || (components && components.length >= labels.length))
-    ? rgb
-      ? components!.slice(0, labels.length).map((component) => Math.round(component / 255 * brightness / 255 * 100))
-      : [Math.round(brightness / 255 * 100)]
-    : state.state === 'off' ? labels.map(() => 0) : undefined);
-  const tones = ['#d94b49', '#219462', '#4285dc', '#8893a1'];
-  return html`${labels.map((label, index) => html`<div class="lightrow">
-    <label for=${`${id}-${index}`}>${label}</label>
-    ${pcts && pcts[index] != null ? html`<input id=${`${id}-${index}`} type="range" min="0" max="100"
-      style=${`--level:${pcts[index]}%;${rgb ? `--tone:${tones[index]}` : ''}`} .value=${live(String(pcts[index]))} ?disabled=${!enabled || !view.available(id)}
-      aria-label=${`${view.heading} · ${view.t.brightness(label)}`}
-      @input=${(event: Event) => view.previewLight(id, pcts, index, Number((event.currentTarget as HTMLInputElement).value))}
-      @change=${() => view.commitLight(id)}>` : html`<span></span>`}
-    <output>${pcts?.[index] != null ? `${pcts[index]}%` : '—'}</output>
-  </div>`)}`;
 }

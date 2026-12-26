@@ -117,6 +117,18 @@ set_auto_curve:
       selector:
         object:
 
+reset_auto_curve:
+  name: Reset auto curve
+  description: Clear custom auto-curve points without clearing scenes or changing the selected mode. End Temporary light first.
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+
 set_stir_schedule:
   name: Set stir schedule
   description: >

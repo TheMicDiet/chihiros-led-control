@@ -143,6 +143,16 @@
                 }
             }
         },
+        "reset_auto_curve": {
+            "name": "Fénygörbe visszaállítása",
+            "description": "Törli az egyéni fénygörbét a világítási időszakok és a kiválasztott mód módosítása nélkül. Előbb kapcsold ki az ideiglenes világítást.",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz. Csak akkor szükséges, ha több Chihiros eszköz van beállítva."
+                }
+            }
+        },
         "set_auto_curve": {
             "name": "Fénygörbe cseréje",
             "description": "Törli az előző görbét, és írás előtt görbe módra vált. A fénygörbék a 20-as firmware-től is külön kezelendők a jelenetektől. Használd a YAML módot.",

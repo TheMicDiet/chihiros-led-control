@@ -75,7 +75,8 @@ export function storedLight(view: View, layout: LightLayout, compact = false): T
         </section>`;
       }
     }
-    const note = kind === 'curve' ? t.lightCurve : kind === 'cleared' ? t.lightCleared
+    const note = kind === 'curve' ? t.lightCurve
+      : kind === 'cleared' ? history?.operation === 'reset_auto_curve' ? t.lightCurveCleared : t.lightCleared
       : kind === 'partial' ? t.lightPartial : t.lightUnknown;
     return html`<p class="note">${note}${kind === 'curve' && attrs?.saved_point_count != null
       ? ` ${t.curvePointCount(view.fmt(attrs.saved_point_count, 0), attrs.saved_point_count)}` : nothing}</p>`;

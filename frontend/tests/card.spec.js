@@ -26,6 +26,7 @@ test.beforeAll(async () => {
     stirrer: await addDevice('0F', { stirrer_channel_count: 2 }),
     fan: await addDevice('05'),
     wrgb: await addDevice('02'),
+    rgb: await addDevice('01'),
     coolingFan: await addDevice('15'),
     generic: await addDevice('14', { pump_count: 2 }),
     newCo2: await addDevice('16'),
@@ -697,24 +698,40 @@ test('linking a pump replaces standalone stirrer controls without a page reload'
   }
 });
 
-test('fan temperature uses the Home Assistant Fahrenheit unit', async ({ page }) => {
-  const fan = await card(page, 'Test fan');
-  await service('fan', 'set_percentage', { entity_id: devices.fan.layout.parts.fan, percentage: 50 });
-  await expect.poll(async () => (await state(devices.fan.layout.parts.fan_temperature_celsius)).state).not.toBe('unknown');
-  const temperature = await state(devices.fan.layout.parts.fan_temperature_celsius);
-  expect(temperature.attributes.unit_of_measurement).toBe('°F');
-  const displayed = new Intl.NumberFormat('en', { maximumFractionDigits: 1 }).format(Number(temperature.state));
-  await expect(fan.getByText(`${displayed} °F`, { exact: false })).toBeVisible();
-  await fan.getByRole('button', { name: 'Settings · Test fan' }).click();
-  await fan.getByRole('button', { name: 'Fan Auto', exact: true }).click();
-  await expect.poll(async () => (await state(devices.fan.layout.parts.fan)).attributes.preset_mode).toBe('Auto');
-  await fan.getByRole('button', { name: 'Fan Manual', exact: true }).click();
-  await expect.poll(async () => (await state(devices.fan.layout.parts.fan)).attributes.preset_mode).toBe('Manual');
-  const speed = fan.getByRole('slider', { name: 'Manual fan speed' });
-  await speed.press('Home');
-  await expect.poll(async () => (await state(devices.fan.layout.parts.fan)).attributes.percentage).toBe(0);
-  await speed.press('End');
-  await expect.poll(async () => (await state(devices.fan.layout.parts.fan)).attributes.percentage).toBe(100);
+test('lamp master dimmer preserves the RGBW mix and only RGB offers color temperature', async ({ page }) => {
+  const wrgb = await card(page, 'Test wrgb');
+  const rgb = await card(page, 'Test rgb');
+  const [wrgbLight] = devices.wrgb.layout.lights;
+  const [rgbLight] = devices.rgb.layout.lights;
+  await service('light', 'turn_on', { entity_id: wrgbLight, brightness: 128, rgbw_color: [255, 128, 64, 32] });
+
+  const master = wrgb.getByRole('slider', { name: 'Master brightness' });
+  await expect(master).toHaveValue('50');
+  await master.press('End');
+  await expect.poll(async () => (await state(wrgbLight)).attributes.brightness).toBe(255);
+  expect((await state(wrgbLight)).attributes.rgbw_color).toEqual([255, 128, 64, 32]);
+  await expect(wrgb.getByRole('slider', { name: 'Color temperature' })).toHaveCount(0);
+  await wrgb.getByRole('button', { name: 'Shrimp', exact: true }).click();
+  await expect.poll(async () => (await state(wrgbLight)).attributes.rgbw_color).toEqual([222, 163, 255, 125]);
+  await wrgb.getByRole('button', { name: 'All channels', exact: true }).click();
+  await expect(wrgb.getByText('Estimated light power · 68 W', { exact: true })).toBeVisible();
+  await expect(master).toBeEnabled();
+  await master.press('Home');
+  await expect.poll(async () => (await state(wrgbLight)).state).toBe('off');
+  await expect(wrgb.getByText('Estimated light power · 0 W', { exact: true })).toBeVisible();
+
+  await service('light', 'turn_on', { entity_id: rgbLight, brightness: 128, rgb_color: [10, 255, 40] });
+  const cct = rgb.getByRole('slider', { name: 'Color temperature' });
+  await expect(cct).toHaveAttribute('aria-valuetext', 'Custom mix');
+  await cct.press('Home');
+  await expect(cct).toHaveAttribute('aria-valuetext', '3000 K');
+  await expect.poll(async () => (await state(rgbLight)).attributes.rgb_color[0]).toBe(255);
+  expect((await state(rgbLight)).attributes.brightness).toBe(128);
+  await expect(cct).toBeEnabled();
+  await cct.press('End');
+  await expect(cct).toHaveAttribute('aria-valuetext', '13000 K');
+  await expect.poll(async () => (await state(rgbLight)).attributes.rgb_color[2]).toBe(255);
+  expect((await state(rgbLight)).attributes.brightness).toBe(128);
 });
 
 async function lightField(lamp, name, value, period = 1) {
@@ -774,6 +791,34 @@ test('light editor rejects overnight drafts and keeps keyboard focus in the card
   await expect(settings).toBeFocused();
   await expect(edit).toBeVisible();
   expect((await state(parts.auto_mode)).state).toBe('off');
+});
+
+test('VIVID III manual fan panel preserves lamp controls and displays Fahrenheit telemetry', async ({ page }) => {
+  const fan = await card(page, 'Test fan');
+  await service('switch', 'turn_off', { entity_id: devices.fan.layout.parts.auto_mode });
+  await service('fan', 'set_percentage', { entity_id: devices.fan.layout.parts.fan, percentage: 50 });
+  const panels = fan.getByRole('group', { name: 'Manual controls' });
+  await expect(fan.getByRole('slider', { name: 'Master brightness' })).toBeVisible();
+  await expect(fan.getByText('Estimated light power', { exact: false })).toHaveCount(0);
+  await panels.getByRole('button', { name: 'Fan', exact: true }).click();
+  await expect(fan.getByRole('slider', { name: 'Master brightness' })).toHaveCount(0);
+  await expect.poll(async () => (await state(devices.fan.layout.parts.fan_temperature_celsius)).state).not.toBe('unknown');
+  const temperature = await state(devices.fan.layout.parts.fan_temperature_celsius);
+  expect(temperature.attributes.unit_of_measurement).toBe('°F');
+  const displayed = new Intl.NumberFormat('en', { maximumFractionDigits: 1 }).format(Number(temperature.state));
+  await expect(fan.getByText(`${displayed} °F`, { exact: false })).toBeVisible();
+  await fan.getByRole('button', { name: 'Fan Auto', exact: true }).click();
+  await expect.poll(async () => (await state(devices.fan.layout.parts.fan)).attributes.preset_mode).toBe('Auto');
+  await fan.getByRole('button', { name: 'Fan Manual', exact: true }).click();
+  await expect.poll(async () => (await state(devices.fan.layout.parts.fan)).attributes.preset_mode).toBe('Manual');
+  const speed = fan.getByRole('slider', { name: 'Manual fan speed' });
+  await speed.press('Home');
+  await expect.poll(async () => (await state(devices.fan.layout.parts.fan)).attributes.percentage).toBe(0);
+  await speed.press('End');
+  await expect.poll(async () => (await state(devices.fan.layout.parts.fan)).attributes.percentage).toBe(100);
+  await panels.getByRole('button', { name: 'Light', exact: true }).click();
+  await expect(speed).toHaveCount(0);
+  await expect(fan.getByRole('slider', { name: 'Master brightness' })).toBeVisible();
 });
 
 test('temporary light distinguishes manual settings from current output', async ({ page }) => {
@@ -869,7 +914,8 @@ test('light schedule separates weekday RGBW levels, active schedule and later dr
   await expect(lamp.getByText('Red 75% · Green 40% · Blue 90% · White 30%', { exact: true })).toBeVisible();
   await expect(lamp.getByRole('slider')).toHaveCount(0);
   await manual.click();
-  await expect(lamp.getByRole('slider')).toHaveCount(4);
+  await expect(lamp.getByRole('slider', { name: 'Master brightness' })).toBeVisible();
+  await expect(lamp.getByRole('slider', { name: 'Test fan · Red brightness', exact: true })).toBeVisible();
   await schedule.click();
   await expect(lamp.getByText('Red 75% · Green 40% · Blue 90% · White 30%', { exact: true })).toBeVisible();
   await lamp.getByRole('button', { name: /Temporary light · 15 min · 50%/ }).click();
@@ -937,7 +983,12 @@ test('lamp schedule tabs separate modes and edit the curve locally', async ({ pa
   await add.click();
   await expect(chart.getByText('48:00', { exact: true })).toBeVisible();
   await remove.click();
+  const preview = lamp.getByRole('img', { name: 'Preview curve', exact: true });
+  await lamp.getByRole('button', { name: 'Preview curve', exact: true }).click();
+  await expect(preview).toBeVisible();
   expect((await state(p.last_schedule_sent)).state).toBe(last.state);
+  await lamp.getByRole('button', { name: 'Stop preview', exact: true }).click();
+  await expect(preview).toHaveCount(0);
 
   await save.click();
   await confirmDialog(lamp, false);
@@ -960,12 +1011,25 @@ test('lamp schedule tabs separate modes and edit the curve locally', async ({ pa
   await expect(lamp.getByText(/unsaved draft changes/)).toHaveCount(0);
   await edit.click();
   await expect(curveTab).toHaveAttribute('aria-selected', 'true');
+  await red.press('Home');
+  const reset = lamp.getByRole('button', { name: 'Reset Auto', exact: true });
+  await reset.click();
+  await confirmDialog(lamp, false);
+  expect((await state(p.auto_mode)).attributes.saved_kind).toBe('curve');
+  await reset.click();
+  await confirmDialog(lamp, true);
+  await expect.poll(async () => (await state(p.auto_mode)).attributes.saved_kind).toBe('cleared');
+  await expect(lamp.getByText('Home Assistant cleared the custom curve.', { exact: true })).toBeVisible();
+  await expect(red).toHaveValue('0');
+  await expect(lamp.getByRole('button', { name: 'Discard draft', exact: true })).toBeVisible();
+  await lamp.getByRole('button', { name: 'Discard draft', exact: true }).click();
+  await confirmDialog(lamp, true);
   await curveTab.press('Home');
   await expect(periods).toBeFocused();
   await lightField(lamp, 'Start', '08:00');
   await lightField(lamp, 'End', '17:00');
   await lamp.getByRole('button', { name: 'Save and enable schedule' }).click();
-  await confirmDialog(lamp, true);
+  await expect.poll(async () => (await state(p.auto_mode)).attributes.saved_kind).toBe('scene');
   await expect(lamp.locator('.light-plan')).toBeVisible();
 });
 
@@ -1511,6 +1575,41 @@ test('dosing pump renders SVG progress ring and exposes volume alert and interru
   await compSwitch.click();
   await expect(compSwitch).toHaveAttribute('aria-checked', 'false');
 });
+
+for (const name of ['pump', 'generic']) {
+  test(`Doser calibration for ${name} runs in the selected channel card`, async ({ page }) => {
+    const pump = await card(page, `Test ${name}`);
+    const [first, second] = devices[name].layout.channels.map(({ entities }) => entities.last_calibration);
+    const firstBefore = (await state(first)).state;
+    const secondBefore = (await state(second)).state;
+    await pump.getByRole('button', { name: 'Pump 2 settings', exact: true }).click();
+    const wizard = pump.locator('chihiros-pump-calibration');
+    const start = wizard.getByRole('button', { name: 'Calibrate pump', exact: true });
+    const run = wizard.getByRole('button', { name: 'Run pump for 5 seconds', exact: true });
+    await start.click();
+    await expect(wizard.getByText('Calibrate pump · Pump 2')).toBeFocused();
+    await wizard.getByRole('button', { name: 'Cancel', exact: true }).click();
+    expect((await state(second)).state).toBe(secondBefore);
+    await start.click();
+    await run.click();
+    const measure = wizard.getByRole('spinbutton', { name: 'Measured volume (mL)' });
+    const save = wizard.getByRole('button', { name: 'Save measured volume' });
+    const testDose = wizard.getByRole('button', { name: 'Dose 4 mL', exact: true });
+    await measure.fill('0.04');
+    await save.click();
+    await expect(measure).toBeVisible();
+    await expect(testDose).toHaveCount(0);
+    await measure.fill('4.00');
+    await save.click();
+    await expect(testDose).toBeVisible();
+    await testDose.click();
+    await wizard.getByRole('button', { name: 'Yes, finish calibration' }).click();
+    await expect(wizard.getByRole('status')).toHaveText('Calibration complete. The test dose was confirmed accurate.');
+    await expect(pump.getByText(/^Last calibrated:/)).toBeVisible();
+    expect((await state(second)).state).not.toBe(secondBefore);
+    expect((await state(first)).state).toBe(firstBefore);
+  });
+}
 
 test('heater exposes manual power presets, auto defaults, and scheduled backlight', async ({ page }) => {
   const heater = await card(page, 'Test heater');
