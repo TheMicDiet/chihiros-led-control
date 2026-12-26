@@ -12,7 +12,7 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .co2 import async_setup_co2_entities, co2_manual_switch, co2_switches
+from .co2 import ChihirosCo2ScheduleSwitch, co2_manual_switch
 from .const import DOMAIN
 from .container import container_entities
 from .entity import ChihirosCoordinatorEntity
@@ -22,22 +22,20 @@ from .heater import (
 )
 from .led_controls import light_control_entities
 from .led_schedule import ChihirosAutoManualSwitch
+from .lib.chihiros_led_control.models import LedFeature
 from .models import ChihirosData, Co2ChihirosData, HeaterChihirosData, LedChihirosData, StirrerChihirosData
 from .runtime import has_led_feature
 from .standalone_fan import standalone_fan_entities
 from .stirrer import ChihirosStirSwitch
-from .vendor.chihiros_led_control.models import LedFeature
 
 _LOGGER = logging.getLogger(__name__)
 
 
-def _setup_co2_switches(
-    chihiros_data: Co2ChihirosData, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
-) -> None:
+def _setup_co2_switches(chihiros_data: Co2ChihirosData, async_add_entities: AddEntitiesCallback) -> None:
     if chihiros_data.device.supports_linked_co2:
         async_add_entities(co2_manual_switch(chihiros_data))
     else:
-        async_setup_co2_entities(chihiros_data, entry, async_add_entities, co2_switches)
+        async_add_entities([ChihirosCo2ScheduleSwitch(chihiros_data)])
 
 
 async def async_setup_entry(
@@ -48,7 +46,7 @@ async def async_setup_entry(
     """Set up the switch platform for Chihiros LED Control."""
     chihiros_data: ChihirosData = hass.data[DOMAIN][entry.entry_id]
     if isinstance(chihiros_data, Co2ChihirosData):
-        _setup_co2_switches(chihiros_data, entry, async_add_entities)
+        _setup_co2_switches(chihiros_data, async_add_entities)
         return
     entities = _accessory_switches(chihiros_data)
     entities.extend(container_entities(chihiros_data, "switch"))

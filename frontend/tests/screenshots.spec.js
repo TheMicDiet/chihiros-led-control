@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { test, expect } from '@playwright/test';
-import { addDevice, login, onboard, service, state, ws } from './home-assistant.js';
+import { addDevice, login, onboard, service, ws } from './home-assistant.js';
 
 const output = process.env.CHIHIROS_SCREENSHOT_DIR;
 const dashboard = 'chihiros-cards';
@@ -19,7 +19,7 @@ async function configurePump(device) {
     const e = device.layout.channels[i].entities;
     await service('text', 'set_value', { entity_id: e.liquid, value: liquid });
     await service('number', 'set_value', { entity_id: e.container_size, value: 500 });
-    await service('chihiros', 'set_container_remaining', { device_id: device.id, pump: i + 1, ml: remaining });
+    await service('number', 'set_value', { entity_id: e.container_remaining, value: remaining });
     await service('chihiros', 'set_dosing_schedule', { device_id: device.id, channel: i + 1, ...schedule });
   }
 }
@@ -30,7 +30,6 @@ async function configureLamp(device) {
     { start: '10:00', end: '19:30', brightness: { red: 80, green: 45, blue: 70, white: 35 }, ramp_up_minutes: 60, weekdays: weekend },
   ] };
   await service('chihiros', 'set_schedule', schedule);
-  await service('chihiros', 'update_light_draft', schedule);
 }
 
 async function configureStirrer(device) {
@@ -44,21 +43,14 @@ async function configureStirrer(device) {
   }
 }
 
-async function configureHeater(card, { layout: { parts: p } }) {
+async function configureHeater(card) {
   await card.getByRole('button', { name: 'Settings · Heater' }).click();
   await card.getByRole('button', { name: 'Edit schedule', exact: true }).click();
   for (const [i, start, end, temperature] of [[1, '08:00', '22:00', '25'], [2, '22:00', '08:00', '24']]) {
     await card.getByRole('button', { name: 'Add period' }).click();
-    for (const [key, value] of Object.entries({ start, end, temperature })) {
-      const id = p[`heater_scene_${i}_${key}`];
-      const field = card.locator(`input[data-entity="${id}"]`);
-      await field.fill(value);
-      await field.blur();
-      await expect.poll(async () => {
-        const current = (await state(id)).state;
-        return key === 'temperature' ? Number(current) : current.slice(0, 5);
-      }).toBe(key === 'temperature' ? Number(value) : value);
-    }
+    await card.getByLabel(`Period ${i} · Start`).fill(start);
+    await card.getByLabel(`Period ${i} · End`).fill(end);
+    await card.getByLabel(`Period ${i} · Temp`).fill(temperature);
   }
   await card.getByRole('button', { name: 'Save and enable Auto' }).click();
   await expect(card.getByText('08:00–22:00 · 25 °C', { exact: true })).toBeVisible();
@@ -106,7 +98,7 @@ test('capture dashboard documentation', async ({ page }) => {
   await login(page, `/${dashboard}/overview`, Object.keys(devices).length);
   const allCards = page.locator('chihiros-card');
   const card = (key) => allCards.filter({ has: page.getByRole('heading', { name: devices[key].title, exact: true }) });
-  await configureHeater(card('heater'), devices.heater);
+  await configureHeater(card('heater'));
   await configureCo2(card('co2'));
   await page.reload(); // Return to the overview with no focused controls or transient success messages.
 

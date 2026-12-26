@@ -9,10 +9,7 @@ import pytest
 
 pytest.importorskip("homeassistant")
 
-from ha_peripheral import PeripheralProxy  # noqa: E402
-from homeassistant.core import HomeAssistant  # noqa: E402
-from homeassistant.exceptions import HomeAssistantError  # noqa: E402
-from test_ha_boundary import (  # noqa: E402
+from ha_harness import (  # noqa: E402
     CO2,
     DOMAIN,
     LIGHT,
@@ -20,8 +17,11 @@ from test_ha_boundary import (  # noqa: E402
     _call,
     _entity,
 )
-from test_ha_boundary import ha as ha
-from test_ha_boundary import proxy as proxy
+from ha_harness import ha as ha  # noqa: E402
+from ha_harness import proxy as proxy  # noqa: E402
+from ha_peripheral import PeripheralProxy  # noqa: E402
+from homeassistant.core import HomeAssistant  # noqa: E402
+from homeassistant.exceptions import HomeAssistantError  # noqa: E402
 
 from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 
@@ -64,12 +64,12 @@ async def test_override_storage_failure_still_publishes_timed_command(
     path.mkdir()
     try:
         with pytest.raises(HomeAssistantError, match="Could not save"):
-            await _call(ha, DOMAIN, "co2_temporary_override", entry_id=entry.entry_id, minutes=1, on=True)
+            await _call(ha, DOMAIN, "co2_override", entry_id=entry.entry_id, mode="on", minutes=1)
         assert ha.states.is_state(sensor, "on")
         assert "override_until" in ha.states.get(sensor).attributes
     finally:
         path.rmdir()
-    await _call(ha, DOMAIN, "co2_cancel_override", entry_id=entry.entry_id)
+    await _call(ha, DOMAIN, "co2_override", entry_id=entry.entry_id, mode="cancel")
     assert ha.states.is_state(sensor, "inactive")
 
 

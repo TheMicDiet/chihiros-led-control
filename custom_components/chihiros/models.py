@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from .coordinator import ChihirosDataUpdateCoordinator
 from .dosing import DosingCalibrationTracker, DosingDailyTotals, DosingProgrammingTracker
+from .lib.chihiros_led_control.protocol.stirrer import STIRRER_SPEED_DEFAULT
 from .runtime import (
     BaseChihirosClient,
     Co2ChihirosClient,
@@ -17,7 +18,6 @@ from .runtime import (
     LedChihirosClient,
     StirrerChihirosClient,
 )
-from .vendor.chihiros_led_control.protocol.stirrer import STIRRER_SPEED_DEFAULT
 
 if TYPE_CHECKING:
     from .co2 import Co2Schedule

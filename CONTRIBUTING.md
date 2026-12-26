@@ -1,9 +1,9 @@
 # Contributing to Chihiros LED Control
 
-Reusable library and CLI code lives in `src/chihiros_led_control/`. The Home
-Assistant integration lives in `custom_components/chihiros/` and imports the
-vendored runtime copy from `custom_components/chihiros/vendor/` so HACS installs
-do not require the top-level package.
+Reusable library, CLI, and scripted BLE test harness code lives in
+`custom_components/chihiros/lib/chihiros_led_control/`. The Home Assistant
+integration lives in `custom_components/chihiros/` and imports that canonical
+package directly so HACS installs stay self-contained without a duplicate copy.
 
 See [docs/architecture.md](docs/architecture.md) for the package layout.
 
@@ -34,28 +34,22 @@ uv --cache-dir .uv-cache run --group ha-test pytest -m homeassistant
 
 Test observable behavior at a boundary: BLE frames, CLI arguments and output,
 or Home Assistant services and state. Use literal inline expectations and
-simulate hardware without mocking the code under test. See
-[Testing Without Chihiros Hardware](docs/testing-without-hardware.md#test-boundaries)
-for examples and test placement.
-
-For local Home Assistant testing with Docker Compose, see [the Docker guide](docs/home-assistant-docker.md).
-For testing without any Chihiros hardware (fake devices and a scripted BLE transport), see [the hardware-free testing guide](docs/testing-without-hardware.md).
-
-## Updating the vendored library
-
-After changing library code, refresh the vendored copy:
-
-```bash
-uv --cache-dir .uv-cache run python scripts/sync_vendor.py
-uv --cache-dir .uv-cache run python scripts/sync_vendor.py --check
-```
+simulate hardware without mocking the code under test. See [Testing Without Chihiros Hardware](docs/testing-without-hardware.md) for
+boundary rules, fake devices, the scripted BLE transport, and [Docker Compose setup](docs/testing-without-hardware.md#docker-test-environment).
 
 ## Home Assistant translations
 
-Entity names are available in English, German and Hungarian. Entities declare the
-Home Assistant translation key and any placeholders directly. Edit
-`scripts/translation_names.py` for entity labels or `scripts/sync_translations.py`
-for weekday choice labels, then run `scripts/sync_translations.py`.
+Entity names, config flows, options, issues, and exceptions live directly in
+`custom_components/chihiros/translations/` (`en.json`, `de.json`, `hu.json`).
+English service text comes from `services.yaml`.
+
+Dashboard card-only strings live in `frontend/locales/` (`en.json`, `de.json`,
+`hu.json`), while shared labels are imported directly from the Home Assistant
+translation JSON files at build time (`npm --prefix frontend run build`).
+Partial translations for new languages fall back per key to English, while
+`de.json` and `hu.json` are kept complete. Run `tests/test_translations.py` to
+check key parity, list lengths, placeholders, and service alignment across both
+sets of files.
 
 ## Dashboard card
 

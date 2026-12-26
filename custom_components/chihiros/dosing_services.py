@@ -10,15 +10,13 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.file import WriteError
 
 from .const import DOMAIN
-from .container import CONTAINER_MAX_ML
+from .lib.chihiros_led_control.protocol.dosing import MANUAL_DOSE_VOLUME_MAX_ML, MANUAL_DOSE_VOLUME_MIN_ML
 from .models import DosingChihirosData
 from .service_utils import DEVICE_SELECTOR_SCHEMA, finite_float, pump_channel, resolve_service_device
-from .vendor.chihiros_led_control.protocol.dosing import MANUAL_DOSE_VOLUME_MAX_ML, MANUAL_DOSE_VOLUME_MIN_ML
 
 _LOGGER = logging.getLogger(__name__)
 
 SERVICE_DOSE_ML = "dose_ml"
-SERVICE_SET_CONTAINER_REMAINING = "set_container_remaining"
 ATTR_ML = "ml"
 ATTR_PUMP = "pump"
 
@@ -34,15 +32,6 @@ DOSE_ML_SCHEMA = vol.Schema(
         vol.Required(ATTR_ML): vol.All(
             finite_float, vol.Range(min=MANUAL_DOSE_VOLUME_MIN_ML, max=MANUAL_DOSE_VOLUME_MAX_ML)
         ),
-    }
-)
-
-
-SET_CONTAINER_REMAINING_SCHEMA = vol.Schema(
-    {
-        **DEVICE_SELECTOR_SCHEMA,
-        vol.Required(ATTR_PUMP): vol.All(pump_channel, vol.Range(min=1, max=8)),
-        vol.Required(ATTR_ML): vol.All(finite_float, vol.Range(min=0, max=CONTAINER_MAX_ML)),
     }
 )
 
@@ -67,25 +56,13 @@ def async_register_dosing_service(hass: HomeAssistant) -> None:
         data, pump_idx = _dosing_target(hass, call)
         await async_trigger_dose_ml(hass, data, pump_idx, float(call.data[ATTR_ML]))
 
-    async def async_set_container_remaining(call: ServiceCall) -> None:
-        data, pump_idx = _dosing_target(hass, call)
-        await data.containers.async_set_remaining(pump_idx, float(call.data[ATTR_ML]))
-        data.coordinator.async_update_listeners()
-
     hass.services.async_register(DOMAIN, SERVICE_DOSE_ML, async_dose_ml, schema=DOSE_ML_SCHEMA)
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_SET_CONTAINER_REMAINING,
-        async_set_container_remaining,
-        schema=SET_CONTAINER_REMAINING_SCHEMA,
-    )
 
 
 def async_remove_dosing_service(hass: HomeAssistant) -> None:
     """Remove the dosing service if registered."""
-    for service in (SERVICE_DOSE_ML, SERVICE_SET_CONTAINER_REMAINING):
-        if hass.services.has_service(DOMAIN, service):
-            hass.services.async_remove(DOMAIN, service)
+    if hass.services.has_service(DOMAIN, SERVICE_DOSE_ML):
+        hass.services.async_remove(DOMAIN, SERVICE_DOSE_ML)
 
 
 async def async_trigger_dose_ml(

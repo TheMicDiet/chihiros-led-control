@@ -1,6 +1,6 @@
 import { html, nothing, svg } from "lit";
 import type { TemplateResult } from "lit";
-import type { EntityId, EntityState, HomeAssistant, LightPeriod, ServiceData } from "./ha";
+import type { EntityId, EntityState, HomeAssistant, LightCurve, LightPeriod, ServiceData } from "./ha";
 import type { Messages } from "./strings";
 
 export interface Segment {
@@ -45,6 +45,35 @@ export interface FanPeriodDraft {
   readonly weekdays: number;
 }
 
+export interface HeaterPeriodDraft {
+  readonly start: string;
+  readonly end: string;
+  readonly temperature: string;
+}
+
+export type PumpMode = "single" | "auto" | "timer" | "free";
+
+export interface PumpTimerRow {
+  readonly time: string;
+  readonly ml: string;
+}
+
+export interface PumpWindowRow {
+  readonly start: string;
+  readonly end: string;
+  readonly count: string;
+}
+
+export interface PumpScheduleDraft {
+  readonly type: PumpMode;
+  readonly frequency: number;
+  readonly doseTime: string;
+  readonly dailyMl: string;
+  readonly hourlyMinute: string;
+  readonly timer: readonly PumpTimerRow[];
+  readonly windows: readonly PumpWindowRow[];
+}
+
 export interface StirScheduleDraft {
   readonly channel: number;
   readonly active: boolean;
@@ -58,7 +87,10 @@ export interface View {
   readonly heading: string;
   readonly minuteOfDay: number;
   readonly weekdayIndex: number;
-  readonly lightEdit?: { readonly periods: readonly LightPeriod[]; readonly pending?: boolean; readonly error?: string };
+  readonly lightSceneDraft?: readonly LightPeriod[];
+  setLightSceneDraft(periods?: readonly LightPeriod[], dayNotice?: string): void;
+  readonly lightCurveDraft?: LightCurve;
+  setLightCurveDraft(curve?: LightCurve): void;
   readonly lightDayNotice: string;
   readonly curveMinute: number;
   readonly curveTimeDraft?: string;
@@ -69,12 +101,15 @@ export interface View {
   setStirScheduleDraft(draft?: StirScheduleDraft): void;
   readonly fanScheduleDraft?: readonly FanPeriodDraft[];
   setFanScheduleDraft(periods?: readonly FanPeriodDraft[]): void;
+  readonly heaterScheduleDraft?: readonly HeaterPeriodDraft[];
+  setHeaterScheduleDraft(periods?: readonly HeaterPeriodDraft[]): void;
+  readonly pumpScheduleDrafts: ReadonlyMap<number, PumpScheduleDraft>;
+  setPumpScheduleDraft(channel: number, draft?: PumpScheduleDraft): void;
   chooseCurveMinute(minute: number): void;
   setCurveTimeDraft(draft?: string): void;
   chooseCurveTab(curve: boolean): void;
   confirm(message: string, confirmLabel?: string, destructive?: boolean): Promise<boolean>;
   actionState(id: EntityId): 'pending' | 'failed' | undefined;
-  stageLight(periods: readonly LightPeriod[], complete: boolean, dayNotice?: string): void;
   readonly colors?: readonly string[];
   state(id: EntityId): EntityState | undefined;
   value(id: EntityId): string | null;
@@ -87,13 +122,9 @@ export interface View {
   run(id: EntityId, service: string, data?: ServiceData, options?: ActionOptions): void;
   runDevice(feedbackKey: string, service: string, data?: ServiceData, options?: ActionOptions): void;
   switchControl(label: string, id: EntityId, sub?: string, options?: ActionOptions): TemplateResult | typeof nothing;
-  pressButton(label: string, id: EntityId, pausedId?: EntityId, options?: ActionOptions): TemplateResult | typeof nothing;
   doseButton(id: EntityId, volumeId: EntityId, name: string, channel: number): TemplateResult;
   feedback(id: EntityId): TemplateResult | typeof nothing;
   options(id: EntityId, cls: "seg" | "chips", labels?: Readonly<Record<string, string>>): TemplateResult;
-  readonly openRows: ReadonlySet<string>;
-  setRow(id: string, open: boolean, times?: readonly EntityId[]): void;
-  clearHeaterRow(key: string, startId: EntityId, endId: EntityId, tempId: EntityId): void;
   selectOption(id: EntityId, option: string): void;
   fmt(value: unknown, digits?: number): string;
   formatTime(timestamp: number): string;
@@ -111,6 +142,7 @@ export interface View {
   previewLight(id: string, values: readonly number[], index: number, value: number): void;
   commitLight(id: string): void;
   lampPower(lights: readonly string[], on: boolean): void;
+  moreInfo(id: EntityId): void;
 }
 
 export function num(value: unknown): number | null {

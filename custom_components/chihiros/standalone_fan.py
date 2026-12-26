@@ -34,10 +34,10 @@ from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
 from .entity import ChihirosCoordinatorEntity, chihiros_unique_id
+from .lib.chihiros_led_control.exceptions import CharacteristicMissingError
+from .lib.chihiros_led_control.protocol.fan import FanSchedulePeriod
 from .models import ChihirosData, FanChihirosData
 from .service_utils import DEVICE_SELECTOR_SCHEMA, parse_start_minutes, resolve_service_device
-from .vendor.chihiros_led_control.exceptions import CharacteristicMissingError
-from .vendor.chihiros_led_control.protocol.fan import FanSchedulePeriod
 
 SERVICE_SET_FAN_SCHEDULE = "set_fan_schedule"
 FAN_PRESET_MANUAL = "Manual"

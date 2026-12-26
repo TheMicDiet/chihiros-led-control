@@ -14,9 +14,6 @@ from .container import container_entities
 from .dosing_services import async_trigger_dose_ml
 from .entity import ChihirosCoordinatorEntity, chihiros_device_info, chihiros_unique_id
 from .heater import ChihirosHeaterResetWorkTimeButton
-from .heater_schedule import heater_schedule_entities
-from .led_controls import light_control_entities
-from .led_curve import light_curve_entities
 from .models import ChihirosData, DosingChihirosData, HeaterChihirosData
 
 
@@ -36,9 +33,6 @@ async def async_setup_entry(
         entities.extend(container_entities(chihiros_data, "button"))
     if isinstance(chihiros_data, HeaterChihirosData):
         entities.append(ChihirosHeaterResetWorkTimeButton(chihiros_data))
-    entities.extend(heater_schedule_entities(chihiros_data, "button"))
-    entities.extend(light_control_entities(chihiros_data, "button"))
-    entities.extend(light_curve_entities(chihiros_data, "button"))
     entities.extend(co2_linked_entities(chihiros_data, entry, "button"))
     if entities:
         async_add_entities(entities)

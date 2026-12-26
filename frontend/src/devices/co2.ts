@@ -17,35 +17,29 @@ function label(view: View, period: Co2Period, index: number): string {
   return period.row_id ? view.t.period(index + 1) : view.t.co2New(index + 1);
 }
 
-const CO2_SCHEDULE_PART = /^co2_schedule(?:_(\d+))?$/;
-
 function overrideAttributes(view: View, layout: Co2Layout) {
   const sensor = view.state(layout.parts.co2_override);
   if (sensor && sensor.state !== 'unavailable' && sensor.state !== 'unknown') return sensor.attributes;
-  for (const [part, id] of Object.entries(layout.parts)) {
-    if (!CO2_SCHEDULE_PART.test(part)) continue;
-    const attrs = view.state(id)?.attributes;
-    if (attrs?.override_until) return attrs;
-  }
-  return undefined;
+  const attrs = view.state(layout.parts.co2_schedule)?.attributes;
+  return attrs?.override_until ? attrs : undefined;
 }
 
-// The switch carries both times in the same HA state update, even if a time entity is disabled.
+// The single schedule switch carries all saved periods and the recovery flag.
 function savedProgram(view: View, layout: Co2Layout) {
-  const periods: Required<Co2Period>[] = [];
-  let unavailable = false;
-  let recovery: string | undefined;
-  for (const [key, id] of Object.entries(layout.parts)) {
-    const match = CO2_SCHEDULE_PART.exec(key);
-    if (!match) continue;
-    const state = view.state(id);
-    const start = state?.attributes.on_time, end = state?.attributes.off_time;
-    if (state?.state === 'unknown') recovery ??= id;
-    else if (!start || !end || (state?.state !== 'off' && state?.state !== 'on')) unavailable = true;
-    else periods.push({ row_id: Number(match[1] ?? 1), start, end, enabled: state.state === 'on' });
+  const id = layout.parts.co2_schedule;
+  const state = view.state(id);
+  if (!id || !state || state.state === 'unavailable') {
+    return { periods: [] as Required<Co2Period>[], unavailable: true, recovery: undefined };
   }
-  periods.sort((a, b) => a.row_id - b.row_id);
-  return { periods, unavailable, recovery };
+  if (state.state === 'unknown' || state.attributes.needs_recovery) {
+    return { periods: [] as Required<Co2Period>[], unavailable: false, recovery: id };
+  }
+  const raw = state.attributes.periods;
+  if (!Array.isArray(raw)) {
+    return { periods: [] as Required<Co2Period>[], unavailable: true, recovery: undefined };
+  }
+  const periods = [...raw].sort((a, b) => a.row_id - b.row_id);
+  return { periods, unavailable: false, recovery: undefined };
 }
 
 function linkedState(view: View, layout: Co2Layout) {
@@ -282,11 +276,11 @@ export class Co2Editor {
     const disabled = unavailable || overridePending;
     const startOverride = (on: boolean) => {
       if (!valid || disabled) return;
-      view.runDevice('co2_override', 'chihiros.co2_temporary_override', { minutes: parsed, on });
+      view.runDevice('co2_override', 'chihiros.co2_override', { mode: on ? 'on' : 'off', minutes: parsed });
     };
     const cancelOverride = () => {
       if (disabled) return;
-      view.runDevice('co2_override', 'chihiros.co2_cancel_override', {}, {
+      view.runDevice('co2_override', 'chihiros.co2_override', { mode: 'cancel' }, {
         success: t.co2OverrideCancelled,
       });
     };

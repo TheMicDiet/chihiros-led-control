@@ -15,7 +15,7 @@ from __future__ import annotations
 import datetime
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from itertools import islice
 from typing import TYPE_CHECKING, Any, cast
 
@@ -24,7 +24,7 @@ from homeassistant.components.number import NumberDeviceClass, NumberEntity, Num
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.components.text import TextEntity
 from homeassistant.const import UnitOfTime, UnitOfVolume
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import EntityCategory
@@ -32,7 +32,6 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .entity import ChihirosCoordinatorEntity
-from .pump_weekdays import PUMP_DAY_OPTIONS
 
 if TYPE_CHECKING:
     from .dosing import DosingDailyTotals
@@ -45,66 +44,6 @@ CONTAINER_MAX_ML = 10000
 MIN_RATE_PERIOD = datetime.timedelta(days=1)
 ATTR_PERCENT = "percent"
 ATTR_REFILLED = "refilled"
-
-
-PUMP_TIMER_SLOTS = 4
-PUMP_FREE_WINDOWS = 2
-PUMP_SCHEDULE_TYPES = ("single", "auto", "timer", "free")
-
-
-@dataclass
-class PumpScheduleConfig:
-    """Schedule settings of one channel beyond the dose time and daily volume."""
-
-    type: str = "single"
-    minute: int = 0
-    # Timer mode: (time, mL); a slot with 0 mL is unused.
-    timer: list[list[Any]] = field(
-        default_factory=lambda: [[f"{8 + 4 * i:02d}:00", 0.0] for i in range(PUMP_TIMER_SLOTS)]
-    )
-    # Free ("custom") mode: (start, end, doses); a window with 0 doses is unused.
-    windows: list[list[Any]] = field(default_factory=lambda: [["08:00", "12:00", 0], ["14:00", "20:00", 0]])
-    days: str = "everyday"
-
-    def as_dict(self) -> dict[str, Any]:
-        """Return the stored form."""
-        return {
-            "type": self.type,
-            "minute": self.minute,
-            "timer": self.timer,
-            "windows": self.windows,
-            "days": self.days,
-        }
-
-    @classmethod
-    def from_dict(cls, data: object) -> PumpScheduleConfig:
-        """Load known settings, ignoring anything else."""
-        config = cls()
-        if not isinstance(data, dict):
-            return config
-        if data.get("type") in PUMP_SCHEDULE_TYPES:
-            config.type = data["type"]
-        if data.get("days") in PUMP_DAY_OPTIONS:
-            config.days = data["days"]
-        minute = data.get("minute")
-        config.minute = minute if type(minute) is int and 0 <= minute <= 59 else 0
-        config.timer = _load_rows(data.get("timer"), config.timer, (str, float))
-        config.windows = _load_rows(data.get("windows"), config.windows, (str, str, int))
-        return config
-
-
-def _load_rows(rows: object, defaults: list[list[Any]], types: tuple[type, ...]) -> list[list[Any]]:
-    """Return stored rows of the expected shape, falling back to the defaults row by row."""
-    loaded = [list(row) for row in defaults]
-    if not isinstance(rows, list):
-        return loaded
-    for index, row in enumerate(rows[: len(loaded)]):
-        if isinstance(row, list) and len(row) == len(types):
-            try:
-                loaded[index] = [kind(value) for kind, value in zip(types, row, strict=True)]
-            except (TypeError, ValueError):
-                continue
-    return loaded
 
 
 @dataclass
@@ -169,43 +108,9 @@ def _int_or_none(value: object) -> int | None:
     return int(number) if number is not None else None
 
 
-@dataclass
-class PumpScheduleDraft:
-    """Independently persisted schedule draft."""
-
-    dose_time: str = "09:00"
-    daily_ml: float = 1.0
-    schedule: PumpScheduleConfig = field(default_factory=PumpScheduleConfig)
-    initialized: bool = False
-    unsupported: bool = False
-
-    @classmethod
-    def from_dict(cls, data: object) -> PumpScheduleDraft:
-        """Load a persisted draft, including the former per-container format."""
-        if not isinstance(data, dict):
-            return cls()
-        dose_time = data.get("dose_time")
-        try:
-            datetime.time.fromisoformat(dose_time)
-        except (TypeError, ValueError):
-            dose_time = "09:00"
-        return cls(
-            dose_time=dose_time,
-            daily_ml=_float_or_none(data.get("daily_ml")) or 1.0,
-            schedule=PumpScheduleConfig.from_dict(data.get("schedule")),
-            initialized=bool(data.get("initialized", False)),
-            unsupported=bool(data.get("unsupported", False)),
-        )
-
-    def as_dict(self) -> dict[str, Any]:
-        """Serialize the draft independently of the container."""
-        return {
-            "dose_time": self.dose_time,
-            "daily_ml": self.daily_ml,
-            "schedule": self.schedule.as_dict(),
-            "initialized": self.initialized,
-            "unsupported": self.unsupported,
-        }
+def legacy_dosing_containers_store(hass: HomeAssistant, address: str) -> Store[dict[str, Any]]:
+    """Return the legacy per-address dosing containers store."""
+    return Store(hass, STORAGE_VERSION, f"{STORAGE_KEY}_{address.lower().replace(':', '_')}")
 
 
 class DosingContainerTracker:
@@ -216,7 +121,6 @@ class DosingContainerTracker:
         self._totals = totals
         self._pump_count = totals.pump_count
         self._containers = [_Container() for _ in range(self._pump_count)]
-        self._drafts = [PumpScheduleDraft() for _ in range(self._pump_count)]
 
     @property
     def pump_count(self) -> int:
@@ -227,13 +131,10 @@ class DosingContainerTracker:
         """Load container levels, importing the old separate store on upgrade."""
         stored = totals.get("containers")
         if stored is None:
-            address = self._totals.address.lower().replace(":", "_")
-            stored = await Store(self._totals.hass, STORAGE_VERSION, f"{STORAGE_KEY}_{address}").async_load()
+            stored = await legacy_dosing_containers_store(self._totals.hass, self._totals.address).async_load()
         if not isinstance(stored, dict):
             return
         channels = stored.get("channels")
-        # Older versions stored the draft alongside the container.
-        drafts = stored.get("drafts", channels)
         # A smaller configured count hides channels, but must not delete their records.
         if isinstance(channels, list):
             raw_estimates = totals.get("container_estimated_ul")
@@ -242,25 +143,10 @@ class DosingContainerTracker:
                 _Container.from_dict(channel, (_float_or_none(estimates[i]) or 0.0) if i < len(estimates) else 0.0)
                 for i, channel in enumerate(channels)
             ]
-        if isinstance(drafts, list):
-            self._drafts[: len(drafts)] = map(PumpScheduleDraft.from_dict, drafts)
 
     def as_dict(self) -> dict[str, Any]:
-        """Serialize levels and drafts alongside the dose checkpoint."""
-        return {
-            "channels": [container.as_dict() for container in self._containers],
-            "drafts": [draft.as_dict() for draft in self._drafts],
-        }
-
-    def draft(self, pump_idx: int) -> PumpScheduleDraft:
-        """Return the editable draft for one channel."""
-        return self._drafts[pump_idx]
-
-    @callback
-    def async_reset_draft(self, pump_idx: int) -> None:
-        """Forget the local draft after an explicit service replacement or reset."""
-        self._drafts[pump_idx] = PumpScheduleDraft()
-        self._totals.async_delay_save()
+        """Serialize levels alongside the dose checkpoint."""
+        return {"channels": [container.as_dict() for container in self._containers]}
 
     @callback
     def async_observe(self, counters_ul: Sequence[int] | None) -> None:
@@ -326,7 +212,7 @@ class DosingContainerTracker:
 
     @callback
     def async_update_channel(self, pump_idx: int, **changes: Any) -> None:
-        """Persist a channel's liquid name or schedule draft."""
+        """Persist a channel's liquid name."""
         for key, value in changes.items():
             setattr(self._containers[pump_idx], key, value)
         self._totals.async_delay_save()
@@ -378,7 +264,6 @@ class ChihirosContainerEntity(ChihirosCoordinatorEntity):
     """Shared naming for one pump channel."""
 
     _key = ""
-    _row_placeholders: dict[str, str] = {}
 
     def __init__(self, data: DosingChihirosData, tracker: DosingContainerTracker, pump_idx: int) -> None:
         """Initialize the pump channel entity."""
@@ -387,7 +272,7 @@ class ChihirosContainerEntity(ChihirosCoordinatorEntity):
         self._data = data
         self._tracker = tracker
         self._pump_idx = pump_idx
-        self._attr_translation_placeholders = {"pump": str(pump_number), **self._row_placeholders}
+        self._attr_translation_placeholders = {"pump": str(pump_number)}
 
     async def async_added_to_hass(self) -> None:
         """Refresh local levels when scheduled doses are counted."""
@@ -513,11 +398,14 @@ def container_entities(data: object, platform: str) -> list[Any]:
     from .pump_schedule import pump_schedule_entities  # noqa: PLC0415 - schedule entities build on this module
 
     dosing_data = cast("DosingChihirosData", data)
-    return [
+    entities = [
         entity_class(dosing_data, tracker, pump_idx)
         for pump_idx in range(tracker.pump_count)
         for entity_class in PUMP_CHANNEL_ENTITIES.get(platform, ())
-    ] + pump_schedule_entities(dosing_data, tracker, platform)
+    ]
+    if platform == "switch":
+        entities.extend(pump_schedule_entities(dosing_data, tracker, platform))
+    return entities
 
 
 class ChihirosPumpLiquidText(ChihirosContainerEntity, TextEntity):

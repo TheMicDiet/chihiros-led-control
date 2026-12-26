@@ -28,15 +28,13 @@ from .heater import (
     ChihirosHeaterProtectorNumber,
     ChihirosHeaterTemperatureNumber,
 )
-from .heater_schedule import heater_schedule_entities
 from .led_controls import light_control_entities
-from .led_curve import light_curve_entities
+from .lib.chihiros_led_control.models import LedFeature
+from .lib.chihiros_led_control.protocol.dosing import MANUAL_DOSE_VOLUME_MAX_ML, MANUAL_DOSE_VOLUME_MIN_ML
 from .models import ChihirosData, DosingChihirosData, HeaterChihirosData, StirrerChihirosData
 from .runtime import DosingChihirosClient, LedChihirosClient, has_led_feature
 from .standalone_fan import standalone_fan_entities
 from .stirrer import ChihirosStirPreRunNumber, ChihirosStirSpeedNumber
-from .vendor.chihiros_led_control.models import LedFeature
-from .vendor.chihiros_led_control.protocol.dosing import MANUAL_DOSE_VOLUME_MAX_ML, MANUAL_DOSE_VOLUME_MIN_ML
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -77,8 +75,6 @@ async def async_setup_entry(
     entities.extend(_stirrer_numbers(chihiros_data))
     entities.extend(_heater_numbers(chihiros_data))
     entities.extend(light_control_entities(chihiros_data, "number"))
-    entities.extend(light_curve_entities(chihiros_data, "number"))
-    entities.extend(heater_schedule_entities(chihiros_data, "number"))
     entities.extend(standalone_fan_entities(chihiros_data, "number"))
     entities.extend(co2_linked_entities(chihiros_data, entry, "number"))
     if entities:

@@ -21,7 +21,7 @@ from homeassistant.util import dt as dt_util
 
 from .dose_history import MAX_DOSE_CATCH_UP, DosingSchedulePeriod, effective_monday_first_frequency
 from .dosing import ScheduledDose, deserialize_points
-from .vendor.chihiros_led_control.protocol.dosing import DosingWorkPoint
+from .lib.chihiros_led_control.protocol.dosing import DosingWorkPoint
 
 if TYPE_CHECKING:
     from .models import DosingChihirosData

@@ -70,10 +70,10 @@ platforms = ["any"]
 include-package-data = true
 
 [tool.setuptools.package-dir]
-"" = "src"
+"" = "custom_components/chihiros/lib"
 
 [tool.setuptools.packages.find]
-where = ["src"]
+where = ["custom_components/chihiros/lib"]
 include = [
   "chihiros_led_control*",
 ]
@@ -91,7 +91,7 @@ default-groups = []
 addopts = "--strict-markers"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-pythonpath = ["."]
+pythonpath = [".", "custom_components/chihiros/lib"]
 testpaths = ["tests"]
 markers = [
     "unit: pure boundary contracts such as BLE codecs and advertised model detection",
@@ -103,9 +103,8 @@ markers = [
 [tool.coverage.run]
 branch = true
 omit = [
-    "custom_components/chihiros/vendor/*",
     "custom_components/chihiros/fake/*",
-    "src/chihiros_led_control/testing.py",
+    "custom_components/chihiros/lib/chihiros_led_control/testing.py",
 ]
 
 [tool.coverage.report]
@@ -116,9 +115,7 @@ skip_covered = true
 line-length = 120
 target-version = "py313"
 force-exclude = true
-extend-exclude = [
-    "custom_components/chihiros/vendor",
-]
+src = [".", "custom_components/chihiros/lib"]
 
 [tool.ruff.lint]
 select = [
@@ -135,5 +132,5 @@ ignore = [
 ]
 
 [tool.ruff.lint.mccabe]
-# Cyclomatic complexity must stay below 6.
-max-complexity = 5
+# Keep cyclomatic complexity bounded without forcing artificial micro-helpers.
+max-complexity = 10

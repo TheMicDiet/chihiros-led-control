@@ -27,13 +27,6 @@ repos:
     language: system
     types_or: [python, pyi]
     require_serial: true
-  - id: sync-vendor-check
-    name: sync vendor check
-    entry: uv --cache-dir .uv-cache run python scripts/sync_vendor.py --check
-    language: system
-    pass_filenames: false
-    always_run: true
-    require_serial: true
 - repo: https://github.com/PyCQA/doc8
   rev: v2.0.0
   hooks:

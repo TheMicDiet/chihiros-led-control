@@ -7,11 +7,11 @@ import { renderHeater } from "./devices/heater";
 import { renderLight } from "./devices/light";
 import { renderPump } from "./devices/pump";
 import { renderStirrer } from "./devices/stirrer";
-import type { DeviceLayout, EntityId, EntityState, HomeAssistant, LightPeriod, ServiceData } from "./ha";
+import type { DeviceLayout, EntityId, EntityState, HomeAssistant, LightCurve, LightPeriod, ServiceData } from "./ha";
 import { messages } from "./strings";
 import { styles } from "./styles";
 import { hhmm, icon, num } from "./ui";
-import type { ActionOptions, FanPeriodDraft, FieldOptions, Segment, StirScheduleDraft, View } from "./ui";
+import type { ActionOptions, FanPeriodDraft, FieldOptions, HeaterPeriodDraft, PumpScheduleDraft, Segment, StirScheduleDraft, View } from "./ui";
 
 interface CardConfig {
   readonly device?: string;
@@ -64,11 +64,39 @@ class ChihirosCard extends LitElement implements View {
         { name: "device", required: true, selector: { device: { integration: "chihiros" } } },
         { name: "title", selector: { text: {} } },
       ],
+      assertConfig(config: CardConfig): void {
+        if (config.colors !== undefined) {
+          throw new Error("Custom channel colors must be edited in YAML.");
+        }
+        if (config.device !== undefined && typeof config.device !== "string") {
+          throw new Error("The device option must be a string.");
+        }
+        if (config.title !== undefined && typeof config.title !== "string") {
+          throw new Error("The title option must be a string.");
+        }
+      },
+      computeLabel(schema: { name: string }, localize: (key: string) => string): string | undefined {
+        if (schema.name === "device") {
+          return localize("ui.panel.lovelace.editor.card.generic.device")
+            || localize("ui.components.device-picker.device")
+            || undefined;
+        }
+        if (schema.name === "title") {
+          return localize("ui.panel.lovelace.editor.card.generic.title") || undefined;
+        }
+        return undefined;
+      },
     };
   }
 
-  static getStubConfig(): CardConfig {
-    return { device: "" };
+  static getStubConfig(hass?: HomeAssistant): CardConfig {
+    const fromEntity = Object.values(hass?.entities ?? {}).find(
+      (entity) => entity.platform === "chihiros" && entity.device_id,
+    )?.device_id;
+    const fromDevice = Object.entries(hass?.devices ?? {}).find(
+      ([, device]) => device.manufacturer === "Chihiros",
+    )?.[0];
+    return { device: fromEntity || fromDevice || "" };
   }
 
   private config?: CardConfig;
@@ -99,13 +127,14 @@ class ChihirosCard extends LitElement implements View {
   private stepId?: string;
   private fieldFocus?: { input: HTMLInputElement; original: string };
   private readonly fieldEdits = new Map<string, string>();
-  readonly openRows = new Set<string>();
+  readonly pumpScheduleDrafts = new Map<number, PumpScheduleDraft>();
   private readonly errors = new Map<string, string>();
   private readonly rejectedWrites = new Set<string>();
   private readonly numberEdits = new Map<string, Edit<number>>();
   private co2?: Co2Editor;
   private readonly lightEdits = new Map<string, Edit<number[]> & { components?: number[] }>();
-  lightEdit?: { periods: readonly LightPeriod[]; pending?: boolean; error?: string; ackTimer?: number };
+  lightSceneDraft?: readonly LightPeriod[];
+  lightCurveDraft?: LightCurve;
   lightDayNotice = "";
   curveMinute = 480;
   curveTimeDraft?: string;
@@ -114,6 +143,7 @@ class ChihirosCard extends LitElement implements View {
   stirScheduleChannel?: number;
   stirScheduleDraft?: StirScheduleDraft;
   fanScheduleDraft?: readonly FanPeriodDraft[];
+  heaterScheduleDraft?: readonly HeaterPeriodDraft[];
   private confirmState?: { message: string; confirmLabel?: string; destructive?: boolean; resolve: (ok: boolean) => void };
   private readonly selectEdits = new Map<string, SelectEdit>();
   private readonly actionTimers = new Set<number>();
@@ -135,7 +165,6 @@ class ChihirosCard extends LitElement implements View {
     this.resolveConfirm(false);
     window.clearTimeout(this.refreshTimer);
     this.refreshAfterLoad = false;
-    window.clearTimeout(this.lightEdit?.ackTimer);
     this.clearTransientTimers();
     const subscription = this.entrySubscription;
     this.entrySubscription = undefined;
@@ -176,23 +205,26 @@ class ChihirosCard extends LitElement implements View {
       this.stirScheduleChannel = undefined;
       this.stirScheduleDraft = undefined;
       this.fanScheduleDraft = undefined;
+      this.heaterScheduleDraft = undefined;
       this.resolveConfirm(false);
       this.fieldFocus = undefined;
       this.fieldEdits.clear();
-      this.openRows.clear();
+      this.pumpScheduleDrafts.clear();
       this.errors.clear();
       this.rejectedWrites.clear();
       window.clearTimeout(this.refreshTimer);
       this.actions.clear();
       this.numberEdits.clear();
       this.lightEdits.clear();
-      window.clearTimeout(this.lightEdit?.ackTimer);
-      this.lightEdit = undefined;
+      this.lightSceneDraft = undefined;
+      this.lightCurveDraft = undefined;
       this.co2 = undefined;
       window.clearTimeout(this.clock);
       this.clock = undefined;
     }
     this.config = config;
+    if (config.device) this.dataset.device = config.device;
+    else delete this.dataset.device;
     if (deviceChanged) this.indexDeviceEntities();
     this.loadLayout();
     this.requestUpdate();
@@ -221,14 +253,6 @@ class ChihirosCard extends LitElement implements View {
     if (languageChanged) this.strings = messages(language);
     for (const [id, edit] of this.selectEdits) {
       if (edit.ackTimer !== undefined && home.states[id]?.state === edit.value) this.finishSelect(id, edit);
-    }
-    if (this.lightEdit?.ackTimer !== undefined) {
-      const applyId = this.deviceLayout?.parts.light_schedule_apply;
-      const savedDraft = applyId ? home.states[applyId]?.attributes.draft_periods : undefined;
-      if (JSON.stringify(savedDraft) === JSON.stringify(this.lightEdit.periods)) {
-        window.clearTimeout(this.lightEdit.ackTimer);
-        this.lightEdit = undefined;
-      }
     }
     const device = this.config?.device;
     const firmware = this.deviceLayout?.parts.firmware_version;
@@ -268,7 +292,18 @@ class ChihirosCard extends LitElement implements View {
   }
 
   get heading(): string {
-    return this.config?.title || this.deviceLayout?.name || "Chihiros";
+    const device = this.config?.device;
+    const deviceEntry = device ? this.home?.devices?.[device] : undefined;
+    return this.config?.title || this.deviceLayout?.name || deviceEntry?.name_by_user || deviceEntry?.name || "Chihiros";
+  }
+
+  moreInfo(id: EntityId): void {
+    if (!id) return;
+    this.dispatchEvent(new CustomEvent("hass-more-info", {
+      bubbles: true,
+      composed: true,
+      detail: { entityId: id },
+    }));
   }
 
   get colors(): readonly string[] | undefined {
@@ -490,7 +525,6 @@ class ChihirosCard extends LitElement implements View {
             status, failure: this.t.saveFailed,
           });
           if (!ok) return status.message ?? this.t.saveFailed;
-          if (device === this.config?.device && periods.length !== expected.length) this.loadLayout(true);
         });
         return this.co2.render(this, layout, this.settings);
       case "stirrer": return renderStirrer(this, layout, this.settings);
@@ -507,8 +541,6 @@ class ChihirosCard extends LitElement implements View {
   value(id: EntityId): string | null {
     const state = this.state(id)?.state;
     if (state === undefined || state === "unavailable") return null;
-    const input = this.fieldFocus?.input;
-    if (this.pumpChannel && input && id === input.dataset.entity) return input.validity.valid ? input.value : null;
     const pending = id && !this.errors.has(id) ? this.fieldEdits.get(id) ?? this.selectEdits.get(id)?.value : undefined;
     return pending ?? (state === "unknown" ? null : state);
   }
@@ -550,7 +582,6 @@ class ChihirosCard extends LitElement implements View {
       this.settingsTrigger = "device";
       this.settings = true;
       this.lightDayNotice = "";
-      this.openRows.clear();
       this.requestUpdate();
       void this.updateComplete.then(() => {
         if (!this.settings || this.settingsTrigger === "schedule") return;
@@ -564,7 +595,6 @@ class ChihirosCard extends LitElement implements View {
     this.settings = false;
     this.pumpChannel = null;
     this.lightDayNotice = "";
-    this.openRows.clear();
     this.requestUpdate();
     void this.updateComplete.then(() => {
       if (this.settings) return;
@@ -638,52 +668,10 @@ class ChihirosCard extends LitElement implements View {
       maxlength=${kind === "text" ? attr?.max ?? nothing : nothing}
       step=${numeric ? attr?.step ?? options.step ?? "any" : nothing} ?required=${kind !== "text"}
       .value=${focused ? noChange : live(value)} ?disabled=${options.disabled || !this.available(id)}
-      @focus=${this.focusField} @input=${this.pumpChannel ? this.updatePreview : nothing}
+      @focus=${this.focusField}
       @blur=${(event: FocusEvent) => this.blurField(event, options)}>
       ${error ? html`<span id="${id}-error" class="field-error" role="alert">${error}</span>` : nothing}
     </label>`;
-  }
-
-  private updatePreview(): void {
-    this.clearSaved();
-    this.requestUpdate();
-  }
-
-  setRow(id: string, open: boolean, times: readonly EntityId[] = []): void {
-    this.clearSaved();
-    if (open) {
-      this.openRows.add(id);
-    } else {
-      this.openRows.delete(id);
-      // Removing a row discards invalid local time edits, never the other rows.
-      for (const time of times) {
-        if (time && this.errors.has(time)) {
-          this.fieldEdits.delete(time);
-          this.errors.delete(time);
-          this.rejectedWrites.delete(time);
-        }
-      }
-      if (num(this.value(id)) !== 0 || this.blocked([id])) this.writeField(id, "number", "0", { value: 0 });
-    }
-    this.requestUpdate();
-  }
-
-  clearHeaterRow(key: string, startId: EntityId, endId: EntityId, tempId: EntityId): void {
-    this.clearSaved();
-    this.openRows.delete(key);
-    for (const id of [startId, endId, tempId]) {
-      if (id && (this.errors.has(id) || this.fieldEdits.has(id))) {
-        this.fieldEdits.delete(id);
-        this.errors.delete(id);
-        this.rejectedWrites.delete(id);
-      }
-    }
-    const start = hhmm(this.value(startId)) || "00:00";
-    const end = hhmm(this.value(endId));
-    if (endId && (start !== end || this.blocked([endId]))) {
-      this.writeField(endId, "time", start, { time: `${start}:00` });
-    }
-    this.requestUpdate();
   }
 
   private focusField(event: FocusEvent): void {
@@ -823,17 +811,6 @@ class ChihirosCard extends LitElement implements View {
       ${this.feedback(statusKey)}`;
   }
 
-  pressButton(label: string, id: EntityId, pausedId?: EntityId, options: ActionOptions = {}): TemplateResult | typeof nothing {
-    if (!id) return nothing;
-    const statusKey = options.feedbackKey ?? id;
-    const pending = this.actions.get(statusKey)?.pending;
-    return html`<div class="actions"><button class="primary"
-      ?disabled=${pending || options.disabled || !this.available(id) || this.blocked(options.depends ?? [])}
-      @click=${() => this.sendAction(id, "button.press", {}, { ...options, schedule: true },
-        () => options.success ?? (this.value(pausedId) === "off" ? this.t.savedPaused : this.t.scheduleSaved))}>
-      ${pending ? this.t.saving : label}</button></div>${this.feedback(statusKey)}`;
-  }
-
   doseButton(id: EntityId, volumeId: EntityId, name: string, channel: number): TemplateResult {
     const amount = num(this.state(volumeId)?.state);
     const ml = this.fmt(amount, 2);
@@ -950,42 +927,35 @@ class ChihirosCard extends LitElement implements View {
     this.requestUpdate();
   }
 
+  setHeaterScheduleDraft(periods?: readonly HeaterPeriodDraft[]): void {
+    this.heaterScheduleDraft = periods;
+    this.requestUpdate();
+  }
+
+  setPumpScheduleDraft(channel: number, draft?: PumpScheduleDraft): void {
+    if (draft) {
+      this.clearSaved();
+      this.pumpScheduleDrafts.set(channel, draft);
+    } else {
+      this.pumpScheduleDrafts.delete(channel);
+    }
+    this.requestUpdate();
+  }
+
   actionState(id: EntityId): "pending" | "failed" | undefined {
     const action = id ? this.actions.get(id) : undefined;
     return action?.pending ? "pending" : action?.failed ? "failed" : undefined;
   }
 
-  stageLight(periods: readonly LightPeriod[], complete: boolean, dayNotice = ""): void {
-    const id = this.deviceLayout?.parts.light_schedule_apply;
-    if (!id) return;
+  setLightSceneDraft(periods?: readonly LightPeriod[], dayNotice = ""): void {
     this.lightDayNotice = dayNotice;
-    this.clearSaved();
-    window.clearTimeout(this.lightEdit?.ackTimer);
-    const edit: NonNullable<ChihirosCard["lightEdit"]> = { periods, pending: complete };
-    this.lightEdit = edit;
+    this.lightSceneDraft = periods;
     this.requestUpdate();
-    if (!complete) return;
-    const status: ActionStatus = { pending: true };
-    void this.call("chihiros", "update_light_draft", id, { periods }, { status, failure: this.t.draftFailed }).then((ok) => {
-      if (this.lightEdit !== edit) return;
-      edit.pending = false;
-      if (ok) {
-        const savedDraft = this.state(id)?.attributes.draft_periods;
-        if (JSON.stringify(savedDraft) === JSON.stringify(periods)) {
-          this.lightEdit = undefined;
-        } else {
-          // Wait briefly for HA's state_changed event so the editor does not flicker back.
-          edit.ackTimer = window.setTimeout(() => {
-            if (this.lightEdit !== edit) return;
-            this.lightEdit = undefined;
-            this.requestUpdate();
-          }, 1500);
-        }
-      } else {
-        edit.error = status.message ?? this.t.draftFailed;
-      }
-      this.requestUpdate();
-    });
+  }
+
+  setLightCurveDraft(curve?: LightCurve): void {
+    this.lightCurveDraft = curve;
+    this.requestUpdate();
   }
 
   lampPower(lights: readonly string[], on: boolean): void {
@@ -1130,7 +1100,7 @@ class ChihirosCard extends LitElement implements View {
 
 declare global {
   interface Window {
-    customCards?: { type: string; name: string; description: string; documentationURL: string }[];
+    customCards?: { type: string; name: string; description: string; documentationURL: string; preview?: boolean }[];
   }
 }
 
@@ -1141,6 +1111,7 @@ if (!customElements.get("chihiros-card")) {
     name: "Chihiros",
     description: "Dosing pump, lamp, heater, CO2 controller, cooling fan or stirrer: levels, schedules and settings in one card.",
     documentationURL: "https://github.com/TheMicDiet/chihiros-led-control",
+    preview: true,
   });
 }
 if (!customElements.get("chihiros-pump-card")) {

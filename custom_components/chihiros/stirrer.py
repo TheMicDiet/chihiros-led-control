@@ -24,10 +24,10 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .entity import ChihirosCoordinatorEntity, chihiros_unique_id
+from .lib.chihiros_led_control.models import DeviceKind
+from .lib.chihiros_led_control.protocol.stirrer import STIRRER_MAX_SPEED, stirrer_minutes_for_dosage
 from .models import StirrerChannelState, StirrerChihirosData
 from .runtime import StirrerChihirosClient
-from .vendor.chihiros_led_control.models import DeviceKind
-from .vendor.chihiros_led_control.protocol.stirrer import STIRRER_MAX_SPEED, stirrer_minutes_for_dosage
 
 _LOGGER = logging.getLogger(__name__)
 

@@ -4,6 +4,96 @@
             "message": "A pumpa elfogadta a színt, de a Home Assistant nem tudta menteni. A mentés megismétléséhez válaszd ki újra ugyanazt a színt."
         }
     },
+    "config": {
+        "abort": {
+            "already_configured": "Az eszköz már be van állítva.",
+            "already_in_progress": "A beállítás már folyamatban van.",
+            "no_devices_found": "Nem található eszköz a hálózaton.",
+            "not_supported": "Nem támogatott eszköz."
+        },
+        "error": {
+            "cannot_connect": "Nem sikerült csatlakozni.",
+            "invalid_auth": "Érvénytelen hitelesítés.",
+            "unknown": "Váratlan hiba történt."
+        },
+        "flow_title": "{name}",
+        "step": {
+            "bluetooth_confirm": {
+                "description": "Be szeretnéd állítani ezt az eszközt: {name}?"
+            },
+            "fallback_config": {
+                "data": {
+                    "device_type": "Eszköztípus",
+                    "name": "Név"
+                },
+                "description": "Válaszd ki, hogyan vezérelje a rendszer ezt a Chihiros-kompatibilis eszközt."
+            },
+            "dosing_config": {
+                "data": {
+                    "pump_count": "Pumpacsatornák"
+                },
+                "description": "Hány pumpacsatornája van ennek az adagolópumpának?"
+            },
+            "stirrer_config": {
+                "data": {
+                    "stirrer_channel_count": "Keverőcsatornák"
+                },
+                "description": "Hány keverőcsatornát jelenítsen meg ez a mágneses keverő?"
+            },
+            "user": {
+                "data": {
+                    "device": "Eszköz"
+                },
+                "description": "Válaszd ki a csatlakoztatni kívánt Chihiros eszközt."
+            }
+        }
+    },
+    "issues": {
+        "calibrate_pump": {
+            "title": "Pumpacsatorna kalibrálása: {name}",
+            "fix_flow": {
+                "step": {
+                    "calibrate_pump": {
+                        "description": "Válaszd ki a kalibrálni kívánt pumpacsatornát.",
+                        "data": {
+                            "pump": "Pumpa"
+                        }
+                    },
+                    "calibrate_run": {
+                        "description": "Helyezd a mérőhengert a cső kimenete alá, majd indítsd el a kalibrálási adagot. A pumpa legfeljebb 5 másodperc alatt 2–4 ml-t adagol."
+                    },
+                    "calibrate_measure": {
+                        "description": "Helyezd a mérőhengert vízszintes felületre, olvasd le a folyadékfelszín alsó pontját 0,05 ml pontossággal, és add meg a mért térfogatot.",
+                        "data": {
+                            "volume_ml": "Mért térfogat (ml)"
+                        }
+                    },
+                    "calibrate_test": {
+                        "description": "Győződj meg róla, hogy a mérőhenger üres és teljesen száraz, majd adagolj ki egy ismert, 4 ml-es tesztmennyiséget."
+                    },
+                    "calibrate_accuracy": {
+                        "description": "Pontos volt a 4 ml-es tesztadag (3,95–4,05 ml között)? A „Nem” választása újraindítja a kalibrálást.",
+                        "data": {
+                            "accurate": "Pontos volt a 4 ml-es tesztadag?"
+                        }
+                    },
+                    "calibrate_dose_unclear": {
+                        "description": "A kapcsolat megszakadt, mielőtt a pumpa megerősítette volna a parancsot ({dose}). Lehet, hogy már adagolt. Újrapróbáláskor dupla adag történhet; a Folytatás újabb adagolás nélkül lép tovább.",
+                        "data": {
+                            "dose_choice": "Adagolás újrapróbálása vagy folytatás"
+                        }
+                    }
+                },
+                "error": {
+                    "cannot_connect": "Nem sikerült csatlakozni."
+                },
+                "abort": {
+                    "not_dosing_pump": "Ez az eszköz nem adagolópumpa.",
+                    "calibration_complete": "A(z) {pump}. pumpa kalibrálása befejeződött: a 4 ml-es tesztadag pontos volt."
+                }
+            }
+        }
+    },
     "services": {
         "set_co2_schedule": {
             "name": "CO₂-ütemezés beállítása",
@@ -12,12 +102,6 @@
                 "device_id": {
                     "name": "Eszköz",
                     "description": "Chihiros eszköz."
-                },
-                "entry_id": {
-                    "name": "Konfigurációs bejegyzés azonosítója"
-                },
-                "address": {
-                    "name": "Bluetooth-cím"
                 },
                 "expected": {
                     "name": "Várt ütemezés",
@@ -29,28 +113,390 @@
                 }
             }
         },
-        "update_light_draft": {
-            "name": "Világítási ütemterv piszkozatának frissítése",
-            "description": "A helyi világítási piszkozat cseréje az eszköz módosítása nélkül.",
+        "dose_ml": {
+            "name": "Kézi adagolás",
+            "description": "Egyszeri adagolást indít, és hozzáadja a napi mennyiséghez a Home Assistantban.",
             "fields": {
                 "device_id": {
                     "name": "Eszköz",
                     "description": "Chihiros eszköz."
                 },
-                "entry_id": {
-                    "name": "Konfigurációs bejegyzés azonosítója"
+                "pump": {
+                    "name": "Pumpa"
                 },
-                "address": {
-                    "name": "Bluetooth-cím"
+                "ml": {
+                    "name": "Térfogat"
+                }
+            }
+        },
+        "set_schedule": {
+            "name": "Világítási ütemezés cseréje",
+            "description": "Lecseréli a mentett világítási ütemezést (hétköznaponként legfeljebb egy időszak). Üres lista törli az ütemezést.",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
                 },
                 "periods": {
                     "name": "Időszakok",
-                    "description": "Legfeljebb hét piszkozat-időszak. Az üres naplista egyetlen napot sem jelent; elhagyva minden nap érvényes."
+                    "description": "Add meg a fényerőt és a csatornaértékeket százalékban (0–100) YAML módban. Üres lista törli az ütemezést."
+                }
+            }
+        },
+        "set_auto_curve": {
+            "name": "Fénygörbe cseréje",
+            "description": "Törli az előző görbét, és írás előtt görbe módra vált. A fénygörbék a 20-as firmware-től is külön kezelendők a jelenetektől. Használd a YAML módot.",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                },
+                "curve": {
+                    "name": "Fénygörbe",
+                    "description": "Csatornaazonosítónkénti lista: [[éjfél óta eltelt perc, százalék], …]. Perc: 0–1439 (éjszakán átnyúló görbéknél 2880-ig). Fényerő: 0–100%."
+                }
+            }
+        },
+        "set_stir_schedule": {
+            "name": "Keverési ütemezés cseréje",
+            "description": "Lecseréli egy keverőcsatorna (DYMIXR) ütemezését. Az átfedő vagy ismétlődő időpontok nem engedélyezettek. Használd a YAML módot.",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                },
+                "channel": {
+                    "name": "Keverőcsatorna",
+                    "description": "Keverőcsatorna száma (1–8)."
+                },
+                "points": {
+                    "name": "Keverési időpontok",
+                    "description": "Bejegyzésenként: start (HH:MM) és minutes (futási idő, 1–999 perc)."
+                },
+                "weekdays": {
+                    "name": "Hét napjai",
+                    "description": "Hagyd üresen minden naphoz, vagy használj helyette gyakorisági maszkot."
+                },
+                "frequency": {
+                    "name": "Gyakorisági maszk",
+                    "description": "Hétköznap-bitmaszk (0–255). A weekdays helyett használandó."
+                },
+                "first_setting": {
+                    "name": "Első beállítás",
+                    "description": "Felülbírálja a first_setting jelzőt régebbi DYDOSE pumpák esetén."
+                },
+                "active": {
+                    "name": "Csatorna engedélyezése mentés után"
+                }
+            }
+        },
+        "set_dosing_schedule": {
+            "name": "Adagolási ütemezés cseréje",
+            "description": "Lecseréli egy pumpacsatorna ütemezését, és tükrözi a társított mágneses keverőre. Régebbi DYDOSE pumpáknál a Home Assistant az inaktív ütemezéseket csak helyileg tárolja. Használd a YAML módot.",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                },
+                "channel": {
+                    "name": "Pumpacsatorna",
+                    "description": "Pumpacsatorna száma (1–8)."
+                },
+                "mode": {
+                    "name": "Adagolási mód"
+                },
+                "points": {
+                    "name": "Adagolási időpontok",
+                    "description": "single, auto és timer esetén: start (HH:MM) és ml. free esetén: start és end (HH:MM), valamint count (adagszám)."
+                },
+                "weekdays": {
+                    "name": "Hét napjai",
+                    "description": "Napi adag szükséges. Napi adaggal az üres lista minden napot jelent. Napi adag nélkül hagyd el a meglévő ismétlés megtartásához."
+                },
+                "active": {
+                    "name": "Csatorna engedélyezése"
+                },
+                "daily_ml": {
+                    "name": "Napi adag",
+                    "description": "Napi adagolt mennyiség ml-ben. A hét napjainak kiválasztásához szükséges."
+                },
+                "frequency": {
+                    "name": "Gyakorisági maszk",
+                    "description": "Hétköznap-bitmaszk (0–255). A weekdays helyett használandó."
+                },
+                "first_setting": {
+                    "name": "Első beállítás",
+                    "description": "Felülbírálja a first_setting jelzőt napi beállítások mentésekor régebbi DYDOSE pumpáknál."
+                }
+            }
+        },
+        "set_channel_active": {
+            "name": "Pumpacsatorna kapcsolása",
+            "description": "Be- vagy kikapcsolja a pumpacsatornát és a társított keverőcsatornát. Régebbi DYDOSE pumpákon az aktiváláshoz hétfő-első maszkú ütemezés szükséges.",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                },
+                "channel": {
+                    "name": "Pumpacsatorna",
+                    "description": "Pumpacsatorna száma (1–8)."
+                },
+                "enable": {
+                    "name": "Engedélyezés"
+                },
+                "compensate": {
+                    "name": "Kimaradások pótlása",
+                    "description": "A kimaradt adagok utólagos pótlása."
+                },
+                "first_setting": {
+                    "name": "Első beállítás",
+                    "description": "Felülbírálja a first_setting jelzőt régebbi DYDOSE csatorna aktiválásakor."
+                }
+            }
+        },
+        "set_stirrer_master": {
+            "name": "Mágneses keverő társítása",
+            "description": "Társítja a mágneses keverőt egy fő adagolópumpához. A későbbi változtatások automatikusan tükröződnek. A leválasztáshoz hagyd el a fő pumpa mezőit.",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                },
+                "master_device_id": {
+                    "name": "Fő adagolópumpa"
+                },
+                "master_address": {
+                    "name": "Fő pumpa Bluetooth-címe"
+                },
+                "master_entry_id": {
+                    "name": "Fő pumpa konfigurációs azonosítója"
+                },
+                "mirror": {
+                    "name": "Beállítások azonnali tükrözése"
+                },
+                "delay": {
+                    "name": "Adagolási késleltetés",
+                    "description": "Hagyd üresen a pumpa mentett beállításának használatához."
+                }
+            }
+        },
+        "mirror_stirrer": {
+            "name": "Beállítások tükrözése a keverőre",
+            "description": "Újra elküldi a társított fő pumpa mentett csatornabeállításait a mágneses keverőre, beleértve a késleltetést is.",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                },
+                "delay": {
+                    "name": "Adagolási késleltetés",
+                    "description": "Hagyd üresen a pumpa mentett beállításának használatához."
+                }
+            }
+        },
+        "set_dose_delay": {
+            "name": "Adagolási késleltetés beállítása",
+            "description": "A pumpa minden adag előtt 30 másodpercet vár, hogy a társított keverő előbb elindulhasson. A keverőre is tükröződik.",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                },
+                "enabled": {
+                    "name": "Késleltetés engedélyezése"
+                }
+            }
+        },
+        "reset_dosing_channel": {
+            "name": "Pumpacsatorna nullázása",
+            "description": "Törli a pumpacsatorna programozását és a Home Assistantban mentett ütemezést. A társított keverőcsatornák is nullázódnak.",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                },
+                "channel": {
+                    "name": "Pumpacsatorna",
+                    "description": "Pumpacsatorna száma (1–8)."
+                }
+            }
+        },
+        "reset_total_dosed": {
+            "name": "Összes adagolt mennyiség nullázása",
+            "description": "Nullára állítja egy pumpacsatorna összesített élettartam-számlálóját.",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                },
+                "channel": {
+                    "name": "Pumpacsatorna",
+                    "description": "Pumpacsatorna száma (1–8)."
+                }
+            }
+        },
+        "set_dosing_channel_color": {
+            "name": "Pumpacsatorna színének beállítása",
+            "description": "Beállítja egy DYTDOSE pumpacsatorna színindexét (0–255).",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                },
+                "channel": {
+                    "name": "Pumpacsatorna",
+                    "description": "Pumpacsatorna száma (1–8)."
+                },
+                "color": {
+                    "name": "Színindex",
+                    "description": "Színindex (0–255)."
+                }
+            }
+        },
+        "set_volume_alert": {
+            "name": "Töltöttségi riasztás beállítása",
+            "description": "Engedélyezi vagy letiltja az alacsony tartályszint-figyelmeztetést a Home Assistantban egy pumpacsatornához.",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                },
+                "channel": {
+                    "name": "Pumpacsatorna",
+                    "description": "Pumpacsatorna száma (1–8)."
+                },
+                "enabled": {
+                    "name": "Engedélyezve",
+                    "description": "Igaz érték esetén figyelmeztetést jelenít meg alacsony tartályszintnél."
+                }
+            }
+        },
+        "co2_override": {
+            "name": "Ideiglenes CO₂-felülbírálás (APRO)",
+            "description": "Ideiglenes be- vagy kikapcsolást (1–180 perc) indít vagy töröl APRO CO₂-vezérlőkön.",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                },
+                "mode": {
+                    "name": "Mód",
+                    "description": "Bekapcsolás, kikapcsolás vagy az aktív felülbírálás törlése."
+                },
+                "minutes": {
+                    "name": "Időtartam (perc)",
+                    "description": "Kötelező, ha a mód on vagy off."
+                },
+                "seconds": {
+                    "name": "További másodpercek"
+                }
+            }
+        },
+        "co2_set_linked_scene": {
+            "name": "Társított CO₂-jelenet beállítása (New/Smart CO₂)",
+            "description": "Társított mester jelenet mentése vagy törlése New/Smart CO₂-vezérlőn (DYNCO2 / DYNSCO2).",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                },
+                "start": {
+                    "name": "Kezdési idő",
+                    "description": "A jelenet kezdési ideje HH:MM formátumban."
+                },
+                "end": {
+                    "name": "Befejezési idő",
+                    "description": "A jelenet befejezési ideje HH:MM formátumban (00:00 → 23:59)."
+                },
+                "weekdays": {
+                    "name": "Hétköznap-bitmaszk",
+                    "description": "Bitmaszk 1–127 (127 = minden nap)."
+                },
+                "offset_minutes": {
+                    "name": "Eltolás (perc)",
+                    "description": "Időeltolás a társított mester ütemezéséhez képest (-720–720)."
+                },
+                "cancel": {
+                    "name": "Jelenet törlése",
+                    "description": "Igaz érték esetén törli ezt a jelenetet."
+                }
+            }
+        },
+        "set_co2_master": {
+            "name": "CO₂ mester lámpa beállítása (New/Smart CO₂)",
+            "description": "Társít egy New/Smart CO₂-vezérlőt (DYNCO2 / DYNSCO2) egy Chihiros lámpához és beállítja a perceltolást. A mester mezők elhagyásával leválasztható.",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                },
+                "master_device_id": {
+                    "name": "Mester lámpa eszközazonosítója"
+                },
+                "master_entry_id": {
+                    "name": "Mester lámpa konfigurációs azonosítója"
+                },
+                "master_address": {
+                    "name": "Mester lámpa Bluetooth-címe"
+                },
+                "delay_minutes": {
+                    "name": "Eltolás (perc)",
+                    "description": "Hozzáadódik a világítás kezdési és befejezési idejéhez (-720–720)."
+                },
+                "sync_now": {
+                    "name": "Azonnali szinkronizálás",
+                    "description": "Társítás után azonnal elküldi a mentett világítási ütemezést."
+                }
+            }
+        },
+        "sync_co2_from_master": {
+            "name": "CO₂ szinkronizálása a mester lámpáról",
+            "description": "Újra elküldi a társított mester lámpa mentett ütemezését a New/Smart CO₂-vezérlőre (DYNCO2 / DYNSCO2).",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                }
+            }
+        },
+        "set_fan_schedule": {
+            "name": "Ventilátor-ütemezés beállítása",
+            "description": "Lecseréli vagy törli az önálló hűtőventilátor (DYFAN / DYNFAN) időzített sebesség-időszakait.",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                },
+                "periods": {
+                    "name": "Időszakok",
+                    "description": "{start, end, speed, weekdays} bejegyzések listája. Üres lista törli az ütemezést."
+                }
+            }
+        },
+        "set_heater_schedule": {
+            "name": "Fűtés-ütemezés beállítása",
+            "description": "Lecseréli vagy törli a fűtő (DYHET / DYH1T) időzített célhőmérséklet-időszakait, és automatikus módra vált. Üres lista törli az összes időszakot.",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                },
+                "periods": {
+                    "name": "Időszakok",
+                    "description": "Legfeljebb öt {start, end, temperature_c} bejegyzés (10–35 °C). Üres lista törli az összes időszakot."
                 }
             }
         }
     },
     "options": {
+        "error": {
+            "schedule_error": "{error}"
+        },
+        "abort": {
+            "no_options": "Ennek az eszköznek nincsenek beállítható opciói.",
+            "not_loaded": "Az eszköz még nincs betöltve."
+        },
         "step": {
             "co2_linked": {
                 "title": "Összekapcsolt CO₂-vezérlő",
@@ -58,6 +504,15 @@
                 "data": {
                     "master_address": "Mester lámpa",
                     "delay_minutes": "Jelenet eltolás (perc)"
+                }
+            },
+            "init": {
+                "title": "Chihiros beállítások",
+                "description": "Válaszd ki, hány csatornát jelenítsen meg ez az eszköz.",
+                "data": {
+                    "master_address": "Vezérlőpumpa",
+                    "pump_count": "Pumpacsatornák",
+                    "stirrer_channel_count": "Keverőcsatornák"
                 }
             }
         }
@@ -108,9 +563,6 @@
             "co2_schedule": {
                 "name": "CO2-ütemezés"
             },
-            "co2_schedule_row": {
-                "name": "Ütemezés {period}"
-            },
             "co2_manual": {
                 "name": "CO2 kézi"
             },
@@ -140,18 +592,6 @@
             "acclim_weeks": {
                 "name": "Hetek a teljes fényerőig"
             },
-            "curve_minutes": {
-                "name": "Görbepont: éjfél óta eltelt perc"
-            },
-            "curve_level": {
-                "name": "Görbepont fényereje"
-            },
-            "schedule_brightness": {
-                "name": "Ütemezés: fényerő"
-            },
-            "schedule_ramp": {
-                "name": "Ütemezés: felfutás"
-            },
             "fan_start_temperature": {
                 "name": "Ventilátor: indulási hőmérséklet"
             },
@@ -179,26 +619,11 @@
             "heater_calibration_temperature": {
                 "name": "Hőmérséklet-kalibráció"
             },
-            "heater_scene_temperature": {
-                "name": "Ütemezés {scene}: hőmérséklet"
-            },
             "pump_dose_volume": {
                 "name": "{pump}. pumpa: kézi adag"
             },
-            "pump_hourly_minute": {
-                "name": "{pump}. pumpa: d) 24 órás perc"
-            },
-            "pump_timer_volume": {
-                "name": "{pump}. pumpa: d) időpont {slot} mennyiség"
-            },
-            "pump_window_count": {
-                "name": "{pump}. pumpa: d) ablak {window} adagszám"
-            },
-            "pump_daily_dose": {
-                "name": "{pump}. pumpa: c) napi mennyiség"
-            },
             "pump_container_size": {
-                "name": "{pump}. pumpa: e) tartály mérete"
+                "name": "{pump}. pumpa: tartály mérete"
             },
             "pump_container_remaining": {
                 "name": "{pump}. pumpa: tartály maradék"
@@ -208,251 +633,6 @@
             },
             "stir_pre_run": {
                 "name": "{channel}. keverő: előfutás"
-            }
-        },
-        "button": {
-            "replace_light_schedule": {
-                "name": "Világítás átütemezése"
-            },
-            "curve_add": {
-                "name": "Görbepont hozzáadása"
-            },
-            "curve_remove": {
-                "name": "Görbepont eltávolítása"
-            },
-            "curve_restore": {
-                "name": "Az utoljára küldött görbe használata"
-            },
-            "curve_apply": {
-                "name": "Fénygörbe cseréje és bekapcsolása"
-            },
-            "co2_sync_master": {
-                "name": "Szinkron a mester lámpáról"
-            },
-            "heater_schedule_save": {
-                "name": "Fűtési ütemezés mentése"
-            },
-            "heater_reset_runtime": {
-                "name": "Üzemidő nullázása"
-            },
-            "calibrate_pump": {
-                "name": "Pumpa kalibrálása"
-            },
-            "pump_dose": {
-                "name": "{pump}. pumpa: adagolás most"
-            },
-            "pump_schedule_save": {
-                "name": "{pump}. pumpa: ütemezés mentése"
-            },
-            "pump_container_refilled": {
-                "name": "{pump}. pumpa: feltöltöttem"
-            }
-        },
-        "select": {
-            "curve_channel": {
-                "name": "Görbetervezet csatornája",
-                "state": {
-                    "white": "Fehér",
-                    "red": "Piros",
-                    "green": "Zöld",
-                    "blue": "Kék",
-                    "warm": "Meleg fehér"
-                }
-            },
-            "curve_point": {
-                "name": "Görbetervezet pontja"
-            },
-            "co2_master_light": {
-                "name": "Mester lámpa"
-            },
-            "heater_temperature_unit": {
-                "name": "Mértékegység"
-            },
-            "heater_mode": {
-                "name": "Mód",
-                "state": {
-                    "auto": "Automatikus",
-                    "manual": "Kézi"
-                }
-            },
-            "pump_schedule_type": {
-                "name": "{pump}. pumpa: a) ütemezés típusa",
-                "state": {
-                    "single": "Egyszeri",
-                    "auto": "24 órás",
-                    "timer": "Időzítő",
-                    "free": "Egyedi"
-                }
-            },
-            "pump_schedule_days": {
-                "name": "{pump}. pumpa: b) napok",
-                "state": {
-                    "everyday": "Minden nap",
-                    "weekdays": "Hétköznap",
-                    "weekend": "Hétvége",
-                    "mon_wed_fri": "H, Sze, P",
-                    "tue_thu_sat": "K, Cs, Szo",
-                    "monday": "Hétfő",
-                    "tuesday": "Kedd",
-                    "wednesday": "Szerda",
-                    "thursday": "Csütörtök",
-                    "friday": "Péntek",
-                    "saturday": "Szombat",
-                    "sunday": "Vasárnap",
-                    "monday_tuesday": "H, K",
-                    "monday_wednesday": "H, Sze",
-                    "monday_thursday": "H, Cs",
-                    "monday_friday": "H, P",
-                    "monday_saturday": "H, Szo",
-                    "monday_sunday": "H, V",
-                    "tuesday_wednesday": "K, Sze",
-                    "tuesday_thursday": "K, Cs",
-                    "tuesday_friday": "K, P",
-                    "tuesday_saturday": "K, Szo",
-                    "tuesday_sunday": "K, V",
-                    "wednesday_thursday": "Sze, Cs",
-                    "wednesday_friday": "Sze, P",
-                    "wednesday_saturday": "Sze, Szo",
-                    "wednesday_sunday": "Sze, V",
-                    "thursday_friday": "Cs, P",
-                    "thursday_saturday": "Cs, Szo",
-                    "thursday_sunday": "Cs, V",
-                    "friday_saturday": "P, Szo",
-                    "friday_sunday": "P, V",
-                    "monday_tuesday_wednesday": "H, K, Sze",
-                    "monday_tuesday_thursday": "H, K, Cs",
-                    "monday_tuesday_friday": "H, K, P",
-                    "monday_tuesday_saturday": "H, K, Szo",
-                    "monday_tuesday_sunday": "H, K, V",
-                    "monday_wednesday_thursday": "H, Sze, Cs",
-                    "monday_wednesday_saturday": "H, Sze, Szo",
-                    "monday_wednesday_sunday": "H, Sze, V",
-                    "monday_thursday_friday": "H, Cs, P",
-                    "monday_thursday_saturday": "H, Cs, Szo",
-                    "monday_thursday_sunday": "H, Cs, V",
-                    "monday_friday_saturday": "H, P, Szo",
-                    "monday_friday_sunday": "H, P, V",
-                    "monday_saturday_sunday": "H, Szo, V",
-                    "tuesday_wednesday_thursday": "K, Sze, Cs",
-                    "tuesday_wednesday_friday": "K, Sze, P",
-                    "tuesday_wednesday_saturday": "K, Sze, Szo",
-                    "tuesday_wednesday_sunday": "K, Sze, V",
-                    "tuesday_thursday_friday": "K, Cs, P",
-                    "tuesday_thursday_sunday": "K, Cs, V",
-                    "tuesday_friday_saturday": "K, P, Szo",
-                    "tuesday_friday_sunday": "K, P, V",
-                    "tuesday_saturday_sunday": "K, Szo, V",
-                    "wednesday_thursday_friday": "Sze, Cs, P",
-                    "wednesday_thursday_saturday": "Sze, Cs, Szo",
-                    "wednesday_thursday_sunday": "Sze, Cs, V",
-                    "wednesday_friday_saturday": "Sze, P, Szo",
-                    "wednesday_friday_sunday": "Sze, P, V",
-                    "wednesday_saturday_sunday": "Sze, Szo, V",
-                    "thursday_friday_saturday": "Cs, P, Szo",
-                    "thursday_friday_sunday": "Cs, P, V",
-                    "thursday_saturday_sunday": "Cs, Szo, V",
-                    "friday_saturday_sunday": "P, Szo, V",
-                    "monday_tuesday_wednesday_thursday": "H, K, Sze, Cs",
-                    "monday_tuesday_wednesday_friday": "H, K, Sze, P",
-                    "monday_tuesday_wednesday_saturday": "H, K, Sze, Szo",
-                    "monday_tuesday_wednesday_sunday": "H, K, Sze, V",
-                    "monday_tuesday_thursday_friday": "H, K, Cs, P",
-                    "monday_tuesday_thursday_saturday": "H, K, Cs, Szo",
-                    "monday_tuesday_thursday_sunday": "H, K, Cs, V",
-                    "monday_tuesday_friday_saturday": "H, K, P, Szo",
-                    "monday_tuesday_friday_sunday": "H, K, P, V",
-                    "monday_tuesday_saturday_sunday": "H, K, Szo, V",
-                    "monday_wednesday_thursday_friday": "H, Sze, Cs, P",
-                    "monday_wednesday_thursday_saturday": "H, Sze, Cs, Szo",
-                    "monday_wednesday_thursday_sunday": "H, Sze, Cs, V",
-                    "monday_wednesday_friday_saturday": "H, Sze, P, Szo",
-                    "monday_wednesday_friday_sunday": "H, Sze, P, V",
-                    "monday_wednesday_saturday_sunday": "H, Sze, Szo, V",
-                    "monday_thursday_friday_saturday": "H, Cs, P, Szo",
-                    "monday_thursday_friday_sunday": "H, Cs, P, V",
-                    "monday_thursday_saturday_sunday": "H, Cs, Szo, V",
-                    "monday_friday_saturday_sunday": "H, P, Szo, V",
-                    "tuesday_wednesday_thursday_friday": "K, Sze, Cs, P",
-                    "tuesday_wednesday_thursday_saturday": "K, Sze, Cs, Szo",
-                    "tuesday_wednesday_thursday_sunday": "K, Sze, Cs, V",
-                    "tuesday_wednesday_friday_saturday": "K, Sze, P, Szo",
-                    "tuesday_wednesday_friday_sunday": "K, Sze, P, V",
-                    "tuesday_wednesday_saturday_sunday": "K, Sze, Szo, V",
-                    "tuesday_thursday_friday_saturday": "K, Cs, P, Szo",
-                    "tuesday_thursday_friday_sunday": "K, Cs, P, V",
-                    "tuesday_thursday_saturday_sunday": "K, Cs, Szo, V",
-                    "tuesday_friday_saturday_sunday": "K, P, Szo, V",
-                    "wednesday_thursday_friday_saturday": "Sze, Cs, P, Szo",
-                    "wednesday_thursday_friday_sunday": "Sze, Cs, P, V",
-                    "wednesday_thursday_saturday_sunday": "Sze, Cs, Szo, V",
-                    "wednesday_friday_saturday_sunday": "Sze, P, Szo, V",
-                    "thursday_friday_saturday_sunday": "Cs, P, Szo, V",
-                    "monday_tuesday_wednesday_thursday_saturday": "H, K, Sze, Cs, Szo",
-                    "monday_tuesday_wednesday_thursday_sunday": "H, K, Sze, Cs, V",
-                    "monday_tuesday_wednesday_friday_saturday": "H, K, Sze, P, Szo",
-                    "monday_tuesday_wednesday_friday_sunday": "H, K, Sze, P, V",
-                    "monday_tuesday_wednesday_saturday_sunday": "H, K, Sze, Szo, V",
-                    "monday_tuesday_thursday_friday_saturday": "H, K, Cs, P, Szo",
-                    "monday_tuesday_thursday_friday_sunday": "H, K, Cs, P, V",
-                    "monday_tuesday_thursday_saturday_sunday": "H, K, Cs, Szo, V",
-                    "monday_tuesday_friday_saturday_sunday": "H, K, P, Szo, V",
-                    "monday_wednesday_thursday_friday_saturday": "H, Sze, Cs, P, Szo",
-                    "monday_wednesday_thursday_friday_sunday": "H, Sze, Cs, P, V",
-                    "monday_wednesday_thursday_saturday_sunday": "H, Sze, Cs, Szo, V",
-                    "monday_wednesday_friday_saturday_sunday": "H, Sze, P, Szo, V",
-                    "monday_thursday_friday_saturday_sunday": "H, Cs, P, Szo, V",
-                    "tuesday_wednesday_thursday_friday_saturday": "K, Sze, Cs, P, Szo",
-                    "tuesday_wednesday_thursday_friday_sunday": "K, Sze, Cs, P, V",
-                    "tuesday_wednesday_thursday_saturday_sunday": "K, Sze, Cs, Szo, V",
-                    "tuesday_wednesday_friday_saturday_sunday": "K, Sze, P, Szo, V",
-                    "tuesday_thursday_friday_saturday_sunday": "K, Cs, P, Szo, V",
-                    "wednesday_thursday_friday_saturday_sunday": "Sze, Cs, P, Szo, V",
-                    "monday_tuesday_wednesday_thursday_friday_saturday": "H, K, Sze, Cs, P, Szo",
-                    "monday_tuesday_wednesday_thursday_friday_sunday": "H, K, Sze, Cs, P, V",
-                    "monday_tuesday_wednesday_thursday_saturday_sunday": "H, K, Sze, Cs, Szo, V",
-                    "monday_tuesday_wednesday_friday_saturday_sunday": "H, K, Sze, P, Szo, V",
-                    "monday_tuesday_thursday_friday_saturday_sunday": "H, K, Cs, P, Szo, V",
-                    "monday_wednesday_thursday_friday_saturday_sunday": "H, Sze, Cs, P, Szo, V",
-                    "tuesday_wednesday_thursday_friday_saturday_sunday": "K, Sze, Cs, P, Szo, V"
-                }
-            }
-        },
-        "time": {
-            "schedule_on_time": {
-                "name": "Ütemezés: bekapcsolás"
-            },
-            "schedule_off_time": {
-                "name": "Ütemezés: kikapcsolás"
-            },
-            "co2_start": {
-                "name": "Kezdés"
-            },
-            "co2_end": {
-                "name": "Befejezés"
-            },
-            "co2_start_row": {
-                "name": "Ütemezés {period}: kezdés"
-            },
-            "co2_end_row": {
-                "name": "Ütemezés {period}: befejezés"
-            },
-            "heater_scene_on": {
-                "name": "Ütemezés {scene}: bekapcsolás"
-            },
-            "heater_scene_off": {
-                "name": "Ütemezés {scene}: kikapcsolás"
-            },
-            "pump_timer_time": {
-                "name": "{pump}. pumpa: d) időpont {slot}"
-            },
-            "pump_window_start": {
-                "name": "{pump}. pumpa: d) ablak {window} kezdete"
-            },
-            "pump_window_end": {
-                "name": "{pump}. pumpa: d) ablak {window} vége"
-            },
-            "pump_dose_time": {
-                "name": "{pump}. pumpa: d) adagolás ideje"
             }
         },
         "sensor": {
@@ -536,6 +716,38 @@
         "fan": {
             "fan": {
                 "name": "Ventilátor"
+            }
+        },
+        "select": {
+            "co2_master_light": {
+                "name": "Mester lámpa"
+            },
+            "heater_temperature_unit": {
+                "name": "Mértékegység"
+            },
+            "heater_mode": {
+                "name": "Mód",
+                "state": {
+                    "auto": "Automatikus",
+                    "manual": "Kézi"
+                }
+            }
+        },
+        "button": {
+            "co2_sync_master": {
+                "name": "Szinkron a mester lámpáról"
+            },
+            "heater_reset_runtime": {
+                "name": "Üzemidő nullázása"
+            },
+            "calibrate_pump": {
+                "name": "Pumpa kalibrálása"
+            },
+            "pump_dose": {
+                "name": "{pump}. pumpa: adagolás most"
+            },
+            "pump_container_refilled": {
+                "name": "{pump}. pumpa: feltöltöttem"
             }
         },
         "text": {

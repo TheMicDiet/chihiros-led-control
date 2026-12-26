@@ -30,8 +30,6 @@ jobs:
       - name: Install lint dependencies
         run: uv --cache-dir .uv-cache sync --frozen --group lint
       - name: Run pre-commit checks
-        env:
-          SKIP: sync-vendor-check
         run: uv --cache-dir .uv-cache run --frozen --group lint pre-commit run --all-files
 
   test-library:
@@ -53,20 +51,7 @@ jobs:
       - name: Install test dependencies
         run: uv --cache-dir .uv-cache sync --frozen --group test
       - name: Run library, CLI and BLE boundary tests
-        run: >-
-          uv --cache-dir .uv-cache run --frozen --group test pytest
-          -m "not homeassistant"
-          --cov=chihiros_led_control
-          --cov-report=term-missing
-          --cov-report=xml:coverage-library.xml
-          --cov-fail-under=68
-      - name: Upload library coverage
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-library-${{ matrix.python-version }}
-          path: coverage-library.xml
-          if-no-files-found: ignore
+        run: uv --cache-dir .uv-cache run --frozen --group test pytest -m "not homeassistant"
 
   test-home-assistant:
     name: Home Assistant tests
@@ -83,20 +68,19 @@ jobs:
         run: uv python install 3.14
       - name: Install Home Assistant test dependencies
         run: uv --cache-dir .uv-cache sync --frozen --group ha-test
-      - name: Run Home Assistant service and lifecycle journeys
+      - name: Run full test suite with coverage
         run: >-
           uv --cache-dir .uv-cache run --frozen --group ha-test pytest
-          -m homeassistant
           --cov=custom_components/chihiros
           --cov-report=term-missing
-          --cov-report=xml:coverage-home-assistant.xml
+          --cov-report=xml:coverage.xml
           --cov-fail-under=75
-      - name: Upload Home Assistant coverage
+      - name: Upload coverage
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage-home-assistant
-          path: coverage-home-assistant.xml
+          name: coverage
+          path: coverage.xml
           if-no-files-found: ignore
 
   check-card:
@@ -123,22 +107,6 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Exercise card against isolated Home Assistant
         run: npm run test:e2e
-
-  check-vendor-sync:
-    name: Vendored library is current
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-      - name: Set up Python
-        run: uv python install 3.14
-      - name: Check vendored library
-        run: uv --cache-dir .uv-cache run --no-project python scripts/sync_vendor.py --check
 
   validate-hacs:
     name: HACS and Hassfest validation

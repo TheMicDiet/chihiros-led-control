@@ -17,6 +17,7 @@ from homeassistant.components.sensor import SensorEntity
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_OFF, STATE_ON, UnitOfTemperature
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util.unit_conversion import TemperatureConverter
@@ -29,11 +30,11 @@ from .coordinator import (
     MODES,
 )
 from .entity import ChihirosCoordinatorEntity
-from .models import HeaterChihirosData
-from .vendor.chihiros_led_control.protocol.heater import (
+from .lib.chihiros_led_control.protocol.heater import (
     HEATER_MAX_POWER_WATTS,
     HEATER_MAX_TEMPERATURE_C,
 )
+from .models import HeaterChihirosData
 
 # The wire carries power as watts ÷ 10, so 10 W is the finest settable step.
 HEATER_POWER_STEP_WATTS = 10
@@ -325,11 +326,22 @@ class ChihirosHeaterModeSelect(ChihirosHeaterEntity, SelectEntity):
     def __init__(self, data: HeaterChihirosData) -> None:
         """Initialize the mode select."""
         super().__init__(data, "heater_mode", "heater_mode")
+        self._schedule = data.heater_schedule
+
+    async def async_added_to_hass(self) -> None:
+        """Track saved heater schedule updates published on this entity."""
+        await super().async_added_to_hass()
+        self.async_on_remove(async_dispatcher_connect(self.hass, self._schedule.signal, self.async_write_ha_state))
 
     @property
     def current_option(self) -> str | None:
         """Return the last commanded mode."""
         return self.coordinator.commanded_mode
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose the last daily program sent by Home Assistant."""
+        return {"saved_heater_schedule": self._schedule.saved_program()}
 
     async def async_select_option(self, option: str) -> None:
         """Select a mode without rewriting scenes or shared setpoints."""

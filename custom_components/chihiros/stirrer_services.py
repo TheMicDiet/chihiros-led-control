@@ -14,6 +14,11 @@ from homeassistant.util.file import WriteError
 
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .dosing import serialize_points
+from .lib.chihiros_led_control.protocol.dosing import DOSING_SCHEDULE_MAX_POINTS, DosingWorkPoint
+from .lib.chihiros_led_control.protocol.stirrer import (
+    stirrer_dosage_for_minutes,
+    validate_stirrer_work_points,
+)
 from .models import StirrerChihirosData
 from .service_utils import (
     ATTR_WEEKDAYS,
@@ -25,11 +30,6 @@ from .service_utils import (
     resolve_service_device,
 )
 from .stirrer import STIRRER_CHANNEL_MAX, stirrer_client
-from .vendor.chihiros_led_control.protocol.dosing import DOSING_SCHEDULE_MAX_POINTS, DosingWorkPoint
-from .vendor.chihiros_led_control.protocol.stirrer import (
-    stirrer_dosage_for_minutes,
-    validate_stirrer_work_points,
-)
 
 SERVICE_SET_STIR_SCHEDULE = "set_stir_schedule"
 ATTR_CHANNEL = "channel"

@@ -54,6 +54,8 @@ from .coordinator import (
 from .dosing import DosingDailyTotals, is_legacy_dosing_pump
 from .entity import ChihirosCoordinatorEntity, chihiros_unique_id
 from .heater import ChihirosHeaterAlarmSensor
+from .lib.chihiros_led_control.models import LedFeature
+from .lib.chihiros_led_control.protocol.dosing import DYDOSE_REPORTED_MODES
 from .models import (
     ChihirosData,
     Co2ChihirosData,
@@ -64,8 +66,6 @@ from .models import (
     StirrerChihirosData,
 )
 from .runtime import DosingChihirosClient, has_led_feature
-from .vendor.chihiros_led_control.models import LedFeature
-from .vendor.chihiros_led_control.protocol.dosing import DYDOSE_REPORTED_MODES
 
 _LOGGER = logging.getLogger(__name__)
 

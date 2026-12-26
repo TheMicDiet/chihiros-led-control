@@ -2,6 +2,7 @@ import { html, nothing, svg } from 'lit';
 import { live } from 'lit/directives/live.js';
 import type { LightCurve, LightLayout } from '../ha';
 import type { View } from '../ui';
+import { channelName } from './light-schedule';
 import { clock } from './shared';
 
 const DAY = 1440;
@@ -116,8 +117,8 @@ function addLevel(curve: LightCurve, id: number, minute: number, level: number):
 }
 
 export function savedCurveGraph(view: View, layout: LightLayout) {
-  const saved = view.state(layout.parts.light_curve_apply)?.attributes.saved_curve;
-  const channels = view.state(layout.parts.light_curve_channel)?.attributes.curve_channels;
+  const saved = view.state(layout.parts.auto_mode)?.attributes.saved_curve;
+  const channels = layout.curve_channels;
   if (!saved || !channels) return nothing;
   const series = Object.entries(channels)
     .sort((a, b) => a[1] - b[1])
@@ -139,43 +140,43 @@ export function savedCurveGraph(view: View, layout: LightLayout) {
 export function lightCurveEditor(view: View, layout: LightLayout) {
   const { t } = view;
   const p = layout.parts;
-  const editor = p.light_curve_channel;
-  const source = view.state(editor)?.attributes;
-  const attrs = view.state(p.light_curve_apply)?.attributes;
-  if (!source?.draft_curve || !source.curve_channels) return html`<p class="hint">${t.unavailable}</p>`;
-  const draft = source.draft_curve;
-  const status = view.actionState(editor);
-  const saving = view.actionState(p.light_curve_apply) === 'pending';
-  const busy = status === 'pending' || saving || view.actionState(p.light_curve_restore) === 'pending';
+  const apply = p.auto_mode;
+  const channels = layout.curve_channels;
+  const attrs = view.state(apply)?.attributes;
+  if (!apply || !channels) return html`<p class="hint">${t.unavailable}</p>`;
+  const saved = attrs?.saved_curve;
+  const draft = view.lightCurveDraft ?? saved ?? {};
+  const dirty = view.lightCurveDraft !== undefined;
+  const saving = view.actionState('light_curve') === 'pending';
+  const step = layout.curve_time_step ?? 1;
   const minute = view.curveMinute;
-  const series = Object.entries(source.curve_channels).sort((a, b) => a[1] - b[1]).map(([name, id]) => {
+  const series = Object.entries(channels).sort((a, b) => a[1] - b[1]).map(([name, id]) => {
     const points = [...(draft[id] ?? [])].sort(([a], [b]) => a - b);
     const has = points.some(([time]) => time === minute);
     return { id, name, points, has, canAdd: points.length < MAX_POINTS, level: view.curvePreview.get(id) ?? levelAt(points, minute) };
   });
   const missing = series.filter(({ has, canAdd }) => !has && canAdd);
-  const stage = (curve: LightCurve) => view.run(editor, 'chihiros.update_light_curve_draft', { curve }, {
-    disabled: busy, failure: t.draftFailed,
-  });
+  const stage = (curve: LightCurve) => view.setLightCurveDraft(curve);
   const remove = () => stage(Object.fromEntries(Object.entries(draft)
     .map(([id, points]) => [id, points.filter(([time]) => time !== minute)] as const).filter(([, points]) => points.length)));
   const pointCount = new Set(series.flatMap(({ points }) => points.map(([time]) => time))).size;
+  const totalPoints = series.reduce((sum, item) => sum + item.points.length, 0);
   const confirm = attrs?.saved_kind !== 'curve' || view.state(p.light_temporary_light)?.state === 'on'
     || view.state(p.light_acclimatization)?.state === 'on';
   return html`<section class="stack">
-    ${graph(view, series, minute, source.curve_time_step ?? 1)}
+    ${graph(view, series, minute, step)}
     <div class="curve-selection">
       ${clockField(view, minute)}
       <p class="hint">${t.curveDraftHelp}</p>
     </div>
     ${view.curveTimeDraft !== undefined ? html`<p class="field-error" id="curve-time-error" role="alert">${t.curveTimeHelp}</p>` : nothing}
-    ${source.curve_time_step === 30 ? html`<p class="hint">${t.curveTimeRounded}</p>` : nothing}
-    ${source.curve_time_step === 30 && pointCount > 14 ? html`<p class="warn" role="alert">${t.curvePointLimit(pointCount)}</p>` : nothing}
+    ${step === 30 ? html`<p class="hint">${t.curveTimeRounded}</p>` : nothing}
+    ${step === 30 && pointCount > 14 ? html`<p class="warn" role="alert">${t.curvePointLimit(pointCount)}</p>` : nothing}
     <div class="curve-sliders">
       ${series.map(({ id, name, level, has, canAdd }) => html`<label class="curve-slider" data-channel=${name}>
-        <span>${view.label(editor, name)}</span>
+        <span>${channelName(view, name)}</span>
         <input type="range" min="0" max="100" step="1" style=${live(`--level:${level}%`)} .value=${live(String(level))}
-          aria-label=${view.label(editor, name)} ?disabled=${busy || (!has && !canAdd)}
+          aria-label=${channelName(view, name)} ?disabled=${saving || (!has && !canAdd)}
           @input=${(ev: Event) => {
             const input = ev.currentTarget as HTMLInputElement;
             view.curvePreview.set(id, input.valueAsNumber);
@@ -192,22 +193,24 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
       </label>`)}
     </div>
     <div class="actions">
-      <button ?disabled=${busy || !missing.length} @click=${() => {
+      <button ?disabled=${saving || !missing.length} @click=${() => {
         stage(missing.reduce((curve, { id, level }) => addLevel(curve, id, minute, level), draft));
       }}>${t.addCurvePoint}</button>
-      <button ?disabled=${busy || !series.some(({ has }) => has)} @click=${remove}>${t.removeCurvePoint}</button>
+      <button ?disabled=${saving || !series.some(({ has }) => has)} @click=${remove}>${t.removeCurvePoint}</button>
     </div>
-    ${view.feedback(editor)}
-    ${attrs?.curve_dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing}
-    ${view.available(p.light_curve_restore) ? view.command(t.restoreCurve, p.light_curve_restore, 'button.press', {}, {
-      disabled: busy, confirm: t.discardCurveDraft,
-    }) : attrs?.curve_dirty ? html`<div class="actions"><button ?disabled=${busy} @click=${() => {
-      void view.confirm(t.discardUnsavedCurveDraft, t.discardDraft, true).then((ok) => {
-        if (ok) stage({});
+    ${dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing}
+    ${dirty ? html`<div class="actions"><button ?disabled=${saving} @click=${() => {
+      const msg = saved ? t.discardCurveDraft : t.discardUnsavedCurveDraft;
+      const label = saved ? t.restoreCurve : t.discardDraft;
+      void view.confirm(msg, label, true).then((ok) => {
+        if (ok) view.setLightCurveDraft(undefined);
       });
-    }}>${t.discardDraft}</button></div>` : nothing}
-    ${view.pressButton(t.applyCurve, p.light_curve_apply, undefined, {
-      disabled: busy || status === 'failed' || !attrs?.draft_point_count, confirm: confirm ? t.replaceConfirm : undefined,
+    }}>${saved ? t.restoreCurve : t.discardDraft}</button></div>` : nothing}
+    ${view.command(t.applyCurve, apply, 'chihiros.set_auto_curve', { curve: draft }, {
+      disabled: saving || !totalPoints, primary: true,
+      confirm: confirm ? t.replaceConfirm : undefined, success: t.scheduleSaved, schedule: true,
+      feedbackKey: 'light_curve',
+      onSuccess: () => view.setLightCurveDraft(undefined),
     })}
   </section>`;
 }

@@ -7,6 +7,7 @@ then uses those entities' own states and services.
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ from .co2_linking import co2_linked_card_state
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .coordinator import ATTR_FIRMWARE_VERSION
 from .dosing import is_legacy_dosing_pump
+from .lib.chihiros_led_control.models import LedProtocol, supports_weekdays
 from .models import (
     Co2ChihirosData,
     DosingChihirosData,
@@ -30,8 +32,7 @@ from .models import (
     LedChihirosData,
     StirrerChihirosData,
 )
-from .pump_weekdays import PUMP_DAY_OPTIONS
-from .vendor.chihiros_led_control.models import supports_weekdays
+from .service_utils import device_config_entry_ids
 
 CARD_URL = f"/{DOMAIN}_static"
 CARD_FILE = "chihiros-card.js"
@@ -39,29 +40,18 @@ CARD_DIR = Path(__file__).parent / "www"
 WS_DEVICE_ENTITIES = f"{DOMAIN}/device_entities"
 
 
-def _pump_day_options_by_mask() -> tuple[str | None, ...]:
-    """Index the existing select options by a Monday-first weekday mask."""
-    weekdays = PUMP_DAY_OPTIONS["weekdays"].days + PUMP_DAY_OPTIONS["weekend"].days
-    bits = {day: 1 << index for index, day in enumerate(weekdays)}
-    options: list[str | None] = [None] * (1 << len(bits))
-    for name, option in PUMP_DAY_OPTIONS.items():
-        mask = len(options) - 1 if name == "everyday" else sum(bits[day] for day in option.days)
-        options[mask] = name
-    return tuple(options)
+def _card_version(path: Path) -> str:
+    """Return a short content hash for cache-busting the registered module URL."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:12] if path.is_file() else ""
 
 
-_PUMP_DAY_OPTIONS_BY_MASK = _pump_day_options_by_mask()
+_CARD_VERSION = _card_version(CARD_DIR / CARD_FILE)
+CARD_MODULE_URL = f"{CARD_URL}/{CARD_FILE}?v={_CARD_VERSION}" if _CARD_VERSION else f"{CARD_URL}/{CARD_FILE}"
 
 # Part of a channel → (platform, unique ID suffix after ``dosing_pump_N_``).
 _CHANNEL_PARTS: dict[str, tuple[str, str]] = {
     "liquid": ("text", "liquid"),
     "schedule": ("switch", "schedule"),
-    "schedule_save": ("button", "schedule_save"),
-    "schedule_type": ("select", "schedule_type"),
-    "days": ("select", "schedule_days"),
-    "daily_dose": ("number", "daily_dose"),
-    "dose_time": ("time", "dose_time"),
-    "hourly_minute": ("number", "hourly_minute"),
     "container_size": ("number", "container_size"),
     "container_remaining": ("number", "container_remaining"),
     "container_refilled": ("button", "container_refilled"),
@@ -69,10 +59,6 @@ _CHANNEL_PARTS: dict[str, tuple[str, str]] = {
     "dose": ("button", "dose"),
     "dose_volume": ("number", "dose_volume"),
     "dosed_today": ("sensor", "dosing_daily_ul"),
-    **{f"timer_{n}_time": ("time", f"timer_{n}_time") for n in range(1, 5)},
-    **{f"timer_{n}_ml": ("number", f"timer_{n}_ml") for n in range(1, 5)},
-    **{f"window_{n}_{part}": ("time", f"window_{n}_{part}") for n in (1, 2) for part in ("start", "end")},
-    **{f"window_{n}_count": ("number", f"window_{n}_count") for n in (1, 2)},
 }
 
 
@@ -96,7 +82,7 @@ def async_register_card(hass: HomeAssistant) -> None:
     if hass.http is not None:
         hass.http.register_view(ChihirosCardAsset())
         if frontend.DOMAIN in hass.config.components:
-            frontend.add_extra_js_url(hass, ChihirosCardAsset.url)
+            frontend.add_extra_js_url(hass, CARD_MODULE_URL)
 
 
 def _device_data(hass: HomeAssistant, device_id: str) -> tuple[str, dr.DeviceEntry, Any] | None:
@@ -104,7 +90,7 @@ def _device_data(hass: HomeAssistant, device_id: str) -> tuple[str, dr.DeviceEnt
     if device is None:
         return None
     data_by_entry = hass.data.get(DOMAIN, {})
-    for entry_id in device.config_entries:
+    for entry_id in device_config_entry_ids(device):
         if entry_id in data_by_entry:
             return entry_id, device, data_by_entry[entry_id]
     return None
@@ -133,6 +119,8 @@ def _light_options(data: LedChihirosData) -> dict[str, Any]:
     return {
         "scene_channel": primary,
         "scene_channels": sorted(channels, key=channels.__getitem__),
+        "curve_channels": dict(channels),
+        "curve_time_step": 1 if data.device.model.spec.protocol is LedProtocol.SEA_LED else 30,
         "supports_weekdays": data.device.model.supports_weekdays and supports_weekdays(data.device.name),
         "scene_supported": minimum is not None and (firmware is None or firmware >= minimum),
         "min_fan_speed": data.device.model.min_fan_speed,
@@ -196,7 +184,6 @@ def device_entities(hass: HomeAssistant, device_id: str) -> dict[str, Any] | Non
     result.update(_device_options(hass, entry_id, data))
     if result["kind"] == "pump":
         result["legacy_pump"] = is_legacy_dosing_pump(data.device)
-        result["day_options"] = _PUMP_DAY_OPTIONS_BY_MASK
         result["channels"] = [
             {
                 "channel": pump_number,

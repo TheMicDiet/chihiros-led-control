@@ -3,19 +3,14 @@ import { addDevice, login, onboard, origin, request, service, state, ws } from '
 
 let devices;
 
-async function optionFlow(entry, step, data) {
-  let flow = await request('/api/config/config_entries/options/flow', { handler: entry });
-  const path = `/api/config/config_entries/options/flow/${flow.flow_id}`;
-  flow = await request(path, { next_step_id: step });
-  flow = await request(path, data);
-  if (flow.type !== 'create_entry') throw new Error(`Options failed: ${JSON.stringify(flow)}`);
-}
 async function card(page, title) {
-  // Pump settings replace the device heading with the channel name.
-  const cards = page.locator('chihiros-card');
-  const index = (await cards.locator('h2').allTextContents()).indexOf(title);
-  expect(index).toBeGreaterThanOrEqual(0);
-  return cards.nth(index);
+  // Locate by device ID so Masonry column reflows and pump settings heading changes never shift the target card.
+  const name = title.replace(/^Test /, '');
+  const device = devices[name];
+  expect(device, `Unknown test device for card title ${title}`).toBeTruthy();
+  const locator = page.locator(`chihiros-card[data-device="${device.id}"]`);
+  await expect(locator.locator('h2')).toHaveText(title);
+  return locator;
 }
 function field(cardElement, id) { return cardElement.locator(`input[data-entity="${id}"]`); }
 
@@ -131,45 +126,43 @@ test('Chihiros appears once in the card picker with or without a legacy resource
   }
 });
 
-// Channel 2 is reserved for these journeys; clear every optional row so each
+// Channel 2 is reserved for these journeys; reset its saved schedule so each
 // case starts independently of the schedule left by the preceding case.
 async function pumpScheduleEditor(page) {
   const pump = await card(page, 'Test pump');
   const e = devices.pump.layout.channels[1].entities;
   if ((await state(e.schedule)).state === 'on') await service('switch', 'turn_off', { entity_id: e.schedule });
-  for (let slot = 1; slot <= 4; slot++) {
-    await service('number', 'set_value', { entity_id: e[`timer_${slot}_ml`], value: 0 });
-  }
-  for (let window = 1; window <= 2; window++) {
-    await service('number', 'set_value', { entity_id: e[`window_${window}_count`], value: 0 });
-  }
-  await service('select', 'select_option', { entity_id: e.days, option: 'monday' });
+  await service('chihiros', 'reset_dosing_channel', { device_id: devices.pump.id, channel: 2 });
+  await expect.poll(async () => (await state(e.schedule)).attributes.saved_schedule).toBeNull();
   await pump.getByRole('button', { name: 'Pump 2 settings' }).click();
   await expect(pump.getByRole('button', { name: 'Monday' })).toHaveAttribute('aria-pressed', 'true');
+  for (const name of ['Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']) {
+    await pump.getByRole('button', { name }).click();
+  }
+  await expect(pump.getByRole('button', { name: 'Monday' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(pump.getByRole('button', { name: 'Tuesday' })).toHaveAttribute('aria-pressed', 'false');
   return { pump, e, save: pump.getByRole('button', { name: 'Save schedule' }) };
 }
 
-async function setScheduleField(pump, id, value) {
-  const input = field(pump, id);
+async function setScheduleField(pump, label, value) {
+  const input = pump.getByLabel(label, { exact: true });
   await input.fill(String(value));
-  await input.blur();
-  if (value.includes(':')) {
-    await expect.poll(async () => (await state(id)).state.slice(0, 5)).toBe(value);
-  } else {
-    await expect.poll(async () => Number((await state(id)).state)).toBe(Number(value));
-  }
 }
 
-async function selectScheduleMode(pump, e, label, mode) {
+async function selectScheduleMode(pump, label) {
   await pump.getByRole('button', { name: label, exact: true }).click();
-  await expect.poll(async () => (await state(e.schedule_type)).state).toBe(mode);
+  await expect(pump.getByRole('button', { name: label, exact: true })).toHaveAttribute('aria-pressed', 'true');
 }
 
-async function savePausedSchedule(pump, e, mode) {
-  await expect(pump.getByRole('button', { name: 'Save schedule' })).toBeEnabled();
-  await pump.getByRole('button', { name: 'Save schedule' }).click();
-  await expect.poll(async () => (await state(e.schedule)).attributes.schedule_dirty).toBe(false);
-  await expect.poll(async () => (await state(e.schedule)).attributes.saved_schedule?.type).toBe(mode);
+async function savePausedSchedule(pump, e, mode, expectedPoints) {
+  const save = pump.getByRole('button', { name: 'Save schedule' });
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(pump.getByText('Schedule saved · still paused.')).toBeVisible();
+  await expect.poll(async () => {
+    const savedSchedule = (await state(e.schedule)).attributes.saved_schedule;
+    return savedSchedule?.type === mode && (expectedPoints === undefined || savedSchedule.points?.length === expectedPoints);
+  }).toBe(true);
   const saved = await state(e.schedule);
   expect(saved.state).toBe('off');
   return saved.attributes.saved_schedule;
@@ -178,13 +171,13 @@ async function savePausedSchedule(pump, e, mode) {
 test('pump 2 once daily saves its selected weekdays while paused', async ({ page }) => {
   test.setTimeout(60_000);
   const { pump, e } = await pumpScheduleEditor(page);
-  await selectScheduleMode(pump, e, 'Once daily', 'single');
-  await setScheduleField(pump, e.dose_time, '07:35');
-  await setScheduleField(pump, e.daily_dose, '2.5');
+  await selectScheduleMode(pump, 'Once daily');
+  await setScheduleField(pump, 'Dose time', '07:35');
+  await setScheduleField(pump, 'Daily dose (mL)', '2.5');
   await pump.getByRole('button', { name: 'Tuesday' }).click();
   await expect(pump.getByRole('button', { name: 'Tuesday' })).toHaveAttribute('aria-pressed', 'true');
   const saved = await savePausedSchedule(pump, e, 'single');
-  expect(saved.days).toBe('monday_tuesday');
+  expect(saved.frequency).toBe(0x60);
   expect(saved.daily_ml).toBe(2.5);
   expect(saved.points).toHaveLength(1);
   expect(saved.points[0]).toMatchObject({ start_hour: 7, start_minute: 35, volume_ml: 2.5 });
@@ -197,11 +190,11 @@ test('pump 2 once daily saves its selected weekdays while paused', async ({ page
 test('pump 2 hourly validates and displays the quantized delivered volume', async ({ page }) => {
   test.setTimeout(60_000);
   const { pump, e, save } = await pumpScheduleEditor(page);
-  await selectScheduleMode(pump, e, 'Hourly', 'auto');
-  await setScheduleField(pump, e.hourly_minute, '17');
-  await setScheduleField(pump, e.daily_dose, '4.7');
+  await selectScheduleMode(pump, 'Hourly');
+  await setScheduleField(pump, 'Minute of each hour', '17');
+  await setScheduleField(pump, 'Daily dose (mL)', '4.7');
   await expect(save).toBeDisabled();
-  await setScheduleField(pump, e.daily_dose, '5');
+  await setScheduleField(pump, 'Daily dose (mL)', '5');
   await expect(pump.getByText('24 × 0.2 mL = 4.8 mL', { exact: false })).toBeVisible();
   await expect(pump.getByText(/5 mL requested/)).toBeVisible();
   await pump.locator('summary').click();
@@ -210,12 +203,12 @@ test('pump 2 hourly validates and displays the quantized delivered volume', asyn
   await expect(times.first()).toHaveText('00:17');
   await expect(times.last()).toHaveText('23:17');
   await expect(save).toBeEnabled();
-  await setScheduleField(pump, e.daily_dose, '4.8');
+  await setScheduleField(pump, 'Daily dose (mL)', '4.8');
   await expect(pump.getByText('24 × 0.2 mL = 4.8 mL', { exact: false })).toBeVisible();
   await expect(pump.getByText(/5 mL requested/)).toHaveCount(0);
   await expect(pump.getByText(/4.8 mL requested/)).toHaveCount(0);
   const saved = await savePausedSchedule(pump, e, 'auto');
-  expect(saved.days).toBe('monday');
+  expect(saved.frequency).toBe(0x40);
   expect(saved.daily_ml).toBe(4.8);
   expect(saved.points).toHaveLength(1);
   expect(saved.points[0]).toMatchObject({ start_hour: 0, start_minute: 17 });
@@ -224,31 +217,33 @@ test('pump 2 hourly validates and displays the quantized delivered volume', asyn
 test('pump 2 fixed times adds blank rows, rejects duplicates, and removes doses', async ({ page }) => {
   test.setTimeout(60_000);
   const { pump, e, save } = await pumpScheduleEditor(page);
-  await selectScheduleMode(pump, e, 'Fixed times', 'timer');
-  await expect(field(pump, e.timer_1_ml)).toHaveValue(/^0(?:\.0+)?$/);
-  await expect(field(pump, e.timer_2_ml)).toHaveCount(0);
+  await selectScheduleMode(pump, 'Fixed times');
+  await expect(pump.getByLabel('Dose 1 · Dose (mL)', { exact: true })).toHaveValue(/^0(?:\.0+)?$/);
+  await expect(pump.getByLabel('Dose 2 · Dose (mL)', { exact: true })).toHaveCount(0);
   await expect(save).toBeDisabled();
   await pump.getByRole('button', { name: 'Add dose', exact: true }).click();
-  await expect(field(pump, e.timer_2_ml)).toHaveValue(/^0(?:\.0+)?$/);
-  await expect(field(pump, e.timer_3_ml)).toHaveCount(0);
-  await setScheduleField(pump, e.timer_1_time, '08:15');
-  await setScheduleField(pump, e.timer_1_ml, '0.1');
+  await expect(pump.getByLabel('Dose 2 · Dose (mL)', { exact: true })).toHaveValue(/^0(?:\.0+)?$/);
+  await expect(pump.getByLabel('Dose 3 · Dose (mL)', { exact: true })).toHaveCount(0);
+  await setScheduleField(pump, 'Dose 1 · Time', '08:15');
+  await setScheduleField(pump, 'Dose 1 · Dose (mL)', '0.1');
   await expect(save).toBeDisabled();
-  await setScheduleField(pump, e.timer_1_ml, '1.2');
-  await setScheduleField(pump, e.timer_2_time, '08:15');
-  await setScheduleField(pump, e.timer_2_ml, '0.8');
+  await setScheduleField(pump, 'Dose 1 · Dose (mL)', '0.25');
+  await expect(pump.getByLabel('Dose 1 · Dose (mL)', { exact: true })).toHaveAttribute('aria-invalid', 'true');
   await expect(save).toBeDisabled();
-  await setScheduleField(pump, e.timer_2_time, '18:45');
-  const saved = await savePausedSchedule(pump, e, 'timer');
-  expect(saved.days).toBe('monday');
+  await setScheduleField(pump, 'Dose 1 · Dose (mL)', '1.2');
+  await setScheduleField(pump, 'Dose 2 · Time', '08:15');
+  await setScheduleField(pump, 'Dose 2 · Dose (mL)', '0.8');
+  await expect(save).toBeDisabled();
+  await setScheduleField(pump, 'Dose 2 · Time', '18:45');
+  const saved = await savePausedSchedule(pump, e, 'timer', 2);
+  expect(saved.frequency).toBe(0x40);
   expect(saved.daily_ml).toBe(2);
   expect(saved.points).toHaveLength(2);
   expect(saved.points[0]).toMatchObject({ start_hour: 8, start_minute: 15, volume_ml: 1.2 });
   expect(saved.points[1]).toMatchObject({ start_hour: 18, start_minute: 45, volume_ml: 0.8 });
   await pump.getByRole('button', { name: 'Remove dose 2' }).click();
-  await expect.poll(async () => Number((await state(e.timer_2_ml)).state)).toBe(0);
-  await expect(field(pump, e.timer_2_ml)).toHaveCount(0);
-  const afterRemoval = await savePausedSchedule(pump, e, 'timer');
+  await expect(pump.getByLabel('Dose 2 · Dose (mL)', { exact: true })).toHaveCount(0);
+  const afterRemoval = await savePausedSchedule(pump, e, 'timer', 1);
   expect(afterRemoval.points).toHaveLength(1);
   expect(afterRemoval.points[0]).toMatchObject({ start_hour: 8, start_minute: 15, volume_ml: 1.2 });
 });
@@ -256,59 +251,57 @@ test('pump 2 fixed times adds blank rows, rejects duplicates, and removes doses'
 test('pump 2 windows validate dose times and limits, and remove windows', async ({ page }) => {
   test.setTimeout(60_000);
   const { pump, e, save } = await pumpScheduleEditor(page);
-  await selectScheduleMode(pump, e, 'Windows', 'free');
-  await expect(field(pump, e.window_1_count)).toHaveValue(/^0(?:\.0+)?$/);
-  await expect(field(pump, e.window_2_count)).toHaveCount(0);
+  await selectScheduleMode(pump, 'Windows');
+  await expect(pump.getByLabel('Window 1 · Doses', { exact: true })).toHaveValue(/^0(?:\.0+)?$/);
+  await expect(pump.getByLabel('Window 2 · Doses', { exact: true })).toHaveCount(0);
   await expect(save).toBeDisabled();
-  await setScheduleField(pump, e.daily_dose, '5');
-  await setScheduleField(pump, e.window_1_start, '08:00');
-  await setScheduleField(pump, e.window_1_end, '08:20');
-  await setScheduleField(pump, e.window_1_count, '3');
+  await setScheduleField(pump, 'Daily dose (mL)', '5');
+  await setScheduleField(pump, 'Window 1 · Start', '08:00');
+  await setScheduleField(pump, 'Window 1 · End', '08:20');
+  await setScheduleField(pump, 'Window 1 · Doses', '3');
   await expect(save).toBeDisabled();
-  await setScheduleField(pump, e.window_1_end, '20:00');
+  await setScheduleField(pump, 'Window 1 · End', '20:00');
   await expect(pump.getByText('3 × 1.6 mL = 4.8 mL', { exact: false })).toBeVisible();
   const times = pump.locator('.dose-times');
   await expect(times).toContainText('08:00');
   await expect(times).toContainText('14:00');
   await expect(times).toContainText('20:00');
   await pump.getByRole('button', { name: 'Add window', exact: true }).click();
-  await expect(field(pump, e.window_2_count)).toHaveValue(/^0(?:\.0+)?$/);
-  await setScheduleField(pump, e.window_2_start, '14:00');
-  await setScheduleField(pump, e.window_2_end, '18:00');
-  await setScheduleField(pump, e.window_2_count, '2');
+  await expect(pump.getByLabel('Window 2 · Doses', { exact: true })).toHaveValue(/^0(?:\.0+)?$/);
+  await setScheduleField(pump, 'Window 2 · Start', '14:00');
+  await setScheduleField(pump, 'Window 2 · End', '18:00');
+  await setScheduleField(pump, 'Window 2 · Doses', '2');
   await expect(save).toBeDisabled();
-  await setScheduleField(pump, e.window_2_start, '21:00');
-  await setScheduleField(pump, e.window_2_end, '22:00');
-  await setScheduleField(pump, e.daily_dose, '0.9');
+  await setScheduleField(pump, 'Window 2 · Start', '21:00');
+  await setScheduleField(pump, 'Window 2 · End', '22:00');
+  await setScheduleField(pump, 'Daily dose (mL)', '0.9');
   await expect(save).toBeDisabled();
-  await setScheduleField(pump, e.daily_dose, '10');
-  await setScheduleField(pump, e.window_1_count, '24');
+  await setScheduleField(pump, 'Daily dose (mL)', '10');
+  await setScheduleField(pump, 'Window 1 · Doses', '24');
   await expect(save).toBeDisabled();
-  await setScheduleField(pump, e.window_1_count, '3');
-  await setScheduleField(pump, e.daily_dose, '5');
-  const saved = await savePausedSchedule(pump, e, 'free');
-  expect(saved.days).toBe('monday');
+  await setScheduleField(pump, 'Window 1 · Doses', '3');
+  await setScheduleField(pump, 'Daily dose (mL)', '5');
+  const saved = await savePausedSchedule(pump, e, 'free', 2);
+  expect(saved.frequency).toBe(0x40);
   expect(saved.daily_ml).toBe(5);
   expect(saved.points).toHaveLength(2);
   expect(saved.points[0]).toMatchObject({ start_hour: 8, start_minute: 0, duration_minutes: 720, number: 3 });
   expect(saved.points[1]).toMatchObject({ start_hour: 21, start_minute: 0, duration_minutes: 60, number: 2 });
   await pump.getByRole('button', { name: 'Remove window 2' }).click();
-  await expect.poll(async () => Number((await state(e.window_2_count)).state)).toBe(0);
-  await expect(field(pump, e.window_2_count)).toHaveCount(0);
-  const afterRemoval = await savePausedSchedule(pump, e, 'free');
+  await expect(pump.getByLabel('Window 2 · Doses', { exact: true })).toHaveCount(0);
+  const afterRemoval = await savePausedSchedule(pump, e, 'free', 1);
   expect(afterRemoval.points).toHaveLength(1);
   expect(afterRemoval.points[0]).toMatchObject({ start_hour: 8, start_minute: 0, duration_minutes: 720, number: 3 });
 });
 
 test('generic pump keeps estimated window timing without DYDOSE rounding', async ({ page }) => {
   const pump = await card(page, 'Test generic');
-  const e = devices.generic.layout.channels[0].entities;
   await pump.getByRole('button', { name: 'Pump 1 settings' }).click();
-  await selectScheduleMode(pump, e, 'Windows', 'free');
-  await setScheduleField(pump, e.daily_dose, '5');
-  await setScheduleField(pump, e.window_1_start, '08:00');
-  await setScheduleField(pump, e.window_1_end, '20:00');
-  await setScheduleField(pump, e.window_1_count, '3');
+  await selectScheduleMode(pump, 'Windows');
+  await setScheduleField(pump, 'Daily dose (mL)', '5');
+  await setScheduleField(pump, 'Window 1 · Start', '08:00');
+  await setScheduleField(pump, 'Window 1 · End', '20:00');
+  await setScheduleField(pump, 'Window 1 · Doses', '3');
   await expect(pump.getByText('Estimated schedule')).toBeVisible();
   await expect(pump.getByText('3 × 1.667 mL ≈ 5 mL')).toBeVisible();
   await expect(pump.locator('.dose-times span')).toHaveText(['08:00', '12:00', '16:00']);
@@ -318,24 +311,22 @@ test('generic pump keeps estimated window timing without DYDOSE rounding', async
 test('invalid schedule draft cannot save or enable the previous values', async ({ page }) => {
   const pump = await card(page, 'Test pump');
   const channel = devices.pump.layout.channels[0].entities;
-  await service('number', 'set_value', { entity_id: channel.daily_dose, value: 4 });
-  await expect.poll(async () => Number((await state(channel.daily_dose)).state)).toBe(4);
   await expect(pump.getByRole('switch', { name: /Pump 1 schedule/ })).toBeDisabled();
   await pump.getByRole('button', { name: 'Pump 1 settings' }).click();
-  const draft = field(pump, channel.daily_dose);
+  const draft = pump.getByLabel('Daily dose (mL)', { exact: true });
   await expect(draft).toBeVisible();
+  await draft.fill('4');
   await expect(pump.getByRole('button', { name: 'Save schedule' })).toBeEnabled();
   await draft.fill('999999');
-  await draft.blur();
   await expect(pump.getByRole('button', { name: 'Save schedule' })).toBeDisabled();
   await pump.getByRole('button', { name: 'Back' }).click();
   await expect(pump.getByRole('switch', { name: /Pump 1 schedule/ })).toBeDisabled();
   expect((await state(channel.schedule)).state).toBe('off');
   await pump.getByRole('button', { name: 'Pump 1 settings' }).click();
   await draft.fill('5');
-  await draft.blur();
   await pump.getByRole('button', { name: 'Save schedule' }).click();
   await expect(pump.getByText('Schedule saved · still paused.')).toBeVisible();
+  await expect.poll(async () => (await state(channel.schedule)).attributes.saved_schedule?.daily_ml).toBe(5);
   const saved = await state(channel.schedule);
   expect(saved.state).toBe('off');
   expect(saved.attributes.saved_schedule.daily_ml).toBe(5);
@@ -403,7 +394,7 @@ test('CO₂ can pause a saved period without applying or dropping an invalid dra
   await period.click();
   await expect(period).toHaveAttribute('aria-checked', 'false');
   await expect(period).toBeDisabled();
-  expect((await state(parts.co2_end)).state).toBe('17:00:00');
+  expect((await state(parts.co2_schedule)).attributes.periods[0].end).toBe('17:00');
 
   await co2.getByRole('button', { name: 'Settings · Test co2' }).click();
   await expect(end).toHaveValue('');
@@ -412,7 +403,7 @@ test('CO₂ can pause a saved period without applying or dropping an invalid dra
   await expect(save).toBeEnabled();
   await save.click();
   await expect(co2.getByText('Schedule saved.')).toBeVisible();
-  expect((await state(parts.co2_end)).state).toBe('17:15:00');
+  expect((await state(parts.co2_schedule)).attributes.periods[0].end).toBe('17:15');
   expect((await state(parts.co2_schedule)).state).toBe('off');
 });
 
@@ -478,7 +469,7 @@ test('heater Auto uses the last saved program, not the draft or automatic power 
   const back = heater.getByRole('button', { name: 'Back', exact: true });
   const auto = heater.getByRole('button', { name: 'Auto', exact: true });
   const manual = heater.getByRole('button', { name: 'Manual', exact: true });
-  const unit = (await state(p.heater_scene_1_temperature)).attributes.unit_of_measurement;
+  const unit = (await state(p.heater_temperature)).attributes.unit_of_measurement;
   const high = unit === '°F' ? '86' : '30';
   const low = unit === '°F' ? '68' : '20';
   const saved = heater.getByText(`22:00–08:00 · ${high} ${unit}`, { exact: true });
@@ -491,23 +482,28 @@ test('heater Auto uses the last saved program, not the draft or automatic power 
   // Cover a full day so the simulated heating state is independent of test time.
   for (const [n, start, end] of [[1, '22:00', '08:00'], [2, '08:00', '22:00']]) {
     await heater.getByRole('button', { name: 'Add period' }).click();
-    await setScheduleField(heater, p[`heater_scene_${n}_start`], start);
-    await setScheduleField(heater, p[`heater_scene_${n}_end`], end);
-    await setScheduleField(heater, p[`heater_scene_${n}_temperature`], high);
+    await heater.getByLabel(`Period ${n} · Start`).fill(start);
+    await heater.getByLabel(`Period ${n} · End`).fill(end);
+    await heater.getByLabel(`Period ${n} · Temp`).fill(high);
   }
   await expect(dirty).toBeVisible();
   const save = heater.getByRole('button', { name: 'Save and enable Auto' });
-  await setScheduleField(heater, p.heater_scene_2_end, '23:00');
+  await heater.getByLabel('Period 2 · End').fill('23:00');
   await save.click();
   await expect(heater.getByRole('alert')).toHaveText(/Schedule update not confirmed.*before saving again/);
   expect((await state(p.heater_mode)).state).toBe('manual');
-  expect((await state(p.heater_scene_2_end)).state.slice(0, 5)).toBe('23:00');
-  await setScheduleField(heater, p.heater_scene_2_end, '22:00');
+  await heater.getByLabel('Period 2 · End').fill('22:00');
   await save.click();
   await expect(saved).toBeVisible();
   await expect(dirty).toHaveCount(0);
-  await setScheduleField(heater, p.heater_scene_1_temperature, low);
-  await setScheduleField(heater, p.heater_scene_2_temperature, low);
+  await heater.getByLabel('Period 1 · Temp').fill(low);
+  await heater.getByLabel('Period 2 · Temp').fill(low);
+  await expect(dirty).toBeVisible();
+  await heater.getByRole('button', { name: 'Discard draft' }).click();
+  await expect(dirty).toHaveCount(0);
+  await expect(heater.getByLabel('Period 1 · Temp')).toHaveValue(high);
+  await heater.getByLabel('Period 1 · Temp').fill(low);
+  await heater.getByLabel('Period 2 · Temp').fill(low);
   await expect(dirty).toBeVisible();
   await back.click();
   const power = heater.getByRole('switch', { name: /Automatic power increase/ });
@@ -531,9 +527,7 @@ test('heater Auto uses the last saved program, not the draft or automatic power 
 
   await edit.click();
   await heater.getByRole('button', { name: 'Remove period 1' }).click();
-  await expect.poll(async () => (await state(p.heater_scene_1_end)).state.slice(0, 5)).toBe('22:00');
   await heater.getByRole('button', { name: 'Remove period 1' }).click();
-  await expect.poll(async () => (await state(p.heater_scene_2_end)).state.slice(0, 5)).toBe('08:00');
   await heater.getByText('More actions', { exact: true }).click();
   await heater.getByRole('button', { name: 'Clear schedule and select Auto' }).click();
   await confirmDialog(heater, true);
@@ -848,9 +842,10 @@ test('light schedule separates weekday RGBW levels, active schedule and later dr
   await lightField(lamp, 'Blue (%)', 90, 2);
   await expect(save).toBeEnabled();
   await save.click();
+  await expect(lamp.getByRole('status').filter({ hasText: 'Schedule saved.' })).toHaveCount(1);
   const savedLevels = lamp.getByText('Red 75% · Green 40% · Blue 90% · White 30%', { exact: true });
   await expect(savedLevels).toBeVisible();
-  const saved = (await state(p.light_schedule_apply)).attributes.saved_periods;
+  const saved = (await state(p.auto_mode)).attributes.saved_periods;
   expect(saved[0].brightness).toEqual({ red: 75, green: 40, blue: 62, white: 30 });
   expect(saved[1].weekdays).toEqual(['saturday', 'sunday']);
   expect(saved[1].brightness.blue).toBe(90);
@@ -869,7 +864,7 @@ test('light schedule separates weekday RGBW levels, active schedule and later dr
   const protectionBefore = (await state(p.temp_protect)).state;
   await protection.click();
   await expect.poll(async () => (await state(p.temp_protect)).state).toBe(protectionBefore === 'on' ? 'off' : 'on');
-  expect((await state(p.light_schedule_apply)).attributes.saved_periods).toEqual(saved);
+  expect((await state(p.auto_mode)).attributes.saved_periods).toEqual(saved);
   await back.click();
   await expect(lamp.getByText('Red 75% · Green 40% · Blue 90% · White 30%', { exact: true })).toBeVisible();
   await expect(lamp.getByRole('slider')).toHaveCount(0);
@@ -885,22 +880,19 @@ test('light schedule separates weekday RGBW levels, active schedule and later dr
   await expect(lamp.getByLabel('Period 2 · Blue (%)')).toHaveValue('10');
   await lamp.getByRole('button', { name: 'Remove period 2' }).click();
   await expect(lamp.getByLabel('Period 2 · Blue (%)')).toHaveCount(0);
-  await expect.poll(async () => (await state(p.light_schedule_apply)).attributes.draft_periods.length).toBe(1);
-  expect((await state(p.light_schedule_apply)).attributes.saved_periods).toEqual(saved);
+  expect((await state(p.auto_mode)).attributes.saved_periods).toEqual(saved);
   await lamp.getByRole('button', { name: 'Use saved schedule' }).click();
   await confirmDialog(lamp, true);
   await expect(lamp.getByLabel('Period 2 · Blue (%)')).toHaveValue('90');
   await expect(lamp.getByText(/unsaved draft changes/)).toHaveCount(0);
-  expect((await state(p.light_schedule_apply)).attributes.draft_periods).toEqual(saved);
 });
 
-test('lamp schedule tabs separate modes and share the curve draft with native controls', async ({ page }) => {
+test('lamp schedule tabs separate modes and edit the curve locally', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 840 });
   const lamp = await card(page, 'Test fan');
   const p = devices.fan.layout.parts;
   const scene = { device_id: devices.fan.id, periods: [{ start: '08:00', end: '17:00', brightness: 70 }] };
   await service('chihiros', 'set_schedule', scene);
-  await service('chihiros', 'update_light_draft', scene);
   const last = await state(p.last_schedule_sent);
   const mode = lamp.getByRole('group', { name: 'Mode', exact: true });
   await expect(mode.getByRole('button')).toHaveText(['Manual', 'Schedule']);
@@ -938,18 +930,13 @@ test('lamp schedule tabs separate modes and share the curve draft with native co
   await time.blur();
   await expect(time).toHaveValue('09:00');
   await red.press('End');
-  await expect.poll(async () => (await state(p.light_curve_channel)).attributes.draft_curve).toEqual({ 0: [[540, 100]] });
-  await service('select', 'select_option', { entity_id: p.light_curve_channel, option: 'red' });
-  await service('number', 'set_value', { entity_id: p.light_curve_level, value: 35 });
-  await expect(red).toHaveValue('35');
+  await expect(red).toHaveValue('100');
 
   await time.fill('25:30');
   await time.blur();
   await add.click();
   await expect(chart.getByText('48:00', { exact: true })).toBeVisible();
-  await expect.poll(async () => (await state(p.light_curve_apply)).attributes.draft_point_count).toBe(5);
   await remove.click();
-  await expect.poll(async () => (await state(p.light_curve_apply)).attributes.draft_point_count).toBe(1);
   expect((await state(p.last_schedule_sent)).state).toBe(last.state);
 
   await save.click();
@@ -957,8 +944,9 @@ test('lamp schedule tabs separate modes and share the curve draft with native co
   expect((await state(p.last_schedule_sent)).state).toBe(last.state);
   await save.click();
   await confirmDialog(lamp, true);
+  await expect(lamp.getByRole('status').filter({ hasText: 'Schedule saved.' })).toHaveCount(1);
   await expect(lamp.getByText('Home Assistant last sent a custom curve. 1 point.')).toBeVisible();
-  expect((await state(p.last_schedule_sent)).attributes.curve).toEqual({ 0: [[540, 35]] });
+  expect((await state(p.last_schedule_sent)).attributes.curve).toEqual({ 0: [[540, 100]] });
   await time.fill('09:00');
   await time.blur();
   await remove.click();
@@ -966,143 +954,54 @@ test('lamp schedule tabs separate modes and share the curve draft with native co
   const restore = lamp.getByRole('button', { name: 'Use last sent curve' });
   await restore.click();
   await confirmDialog(lamp, true);
-  await expect(red).toHaveValue('35');
+  await expect(red).toHaveValue('100');
   await expect(restore).toHaveCount(0);
   await back.click();
-  const dirty = lamp.getByText(/unsaved draft changes/);
-  await expect(dirty).toHaveCount(0);
-  await service('chihiros', 'update_light_draft', {
-    ...scene, periods: [{ ...scene.periods[0], end: '18:00' }],
-  });
-  await expect(dirty).toBeVisible();
-  await service('chihiros', 'update_light_draft', scene);
-  await expect(dirty).toHaveCount(0);
+  await expect(lamp.getByText(/unsaved draft changes/)).toHaveCount(0);
   await edit.click();
   await expect(curveTab).toHaveAttribute('aria-selected', 'true');
   await curveTab.press('Home');
   await expect(periods).toBeFocused();
+  await lightField(lamp, 'Start', '08:00');
+  await lightField(lamp, 'End', '17:00');
   await lamp.getByRole('button', { name: 'Save and enable schedule' }).click();
   await confirmDialog(lamp, true);
   await expect(lamp.locator('.light-plan')).toBeVisible();
-  expect((await state(p.light_curve_apply)).attributes.draft_point_count).toBe(1);
-  await page.goto(`${origin}/config/devices/device/${devices.fan.id}`);
-  await expect(page.getByText('Curve draft channel', { exact: true })).toBeVisible();
-  await expect(page.getByText('Replace and enable light curve', { exact: true })).toBeVisible();
-});
-
-test('lamp keeps the dirty notice when a revert never reaches Home Assistant', async ({ page }) => {
-  const device_id = devices.fan.id;
-  const scene = { device_id, periods: [{ start: '08:00', end: '17:00', brightness: 70 }] };
-  const draft = { device_id, periods: [{ ...scene.periods[0], end: '18:00' }] };
-  await service('chihiros', 'set_schedule', scene);
-  await service('chihiros', 'update_light_draft', draft);
-  let disconnect;
-  let intercepted = false;
-  let connections = 0;
-  await page.routeWebSocket('**/api/websocket', (client) => {
-    connections += 1;
-    const server = client.connectToServer();
-    client.onMessage((data) => {
-      const msg = JSON.parse(data.toString());
-      if (!intercepted && msg.type === 'call_service' && msg.domain === 'chihiros' &&
-          msg.service === 'update_light_draft') {
-        intercepted = true;
-        disconnect = () => client.close({ code: 1011, reason: 'Connection lost' });
-        return;
-      }
-      server.send(data);
-    });
-  });
-  await page.reload();
-  await expect(page.locator('chihiros-card h2')).toHaveCount(Object.keys(devices).length);
-  const lamp = await card(page, 'Test fan');
-  const dirty = lamp.getByText(/unsaved draft changes/);
-  const edit = lamp.getByRole('button', { name: 'Edit schedule', exact: true });
-  await edit.click();
-  await lamp.getByRole('button', { name: 'Use saved schedule' }).click();
-  await confirmDialog(lamp, true);
-  await expect.poll(() => intercepted).toBe(true);
-  await lamp.getByRole('button', { name: 'Back', exact: true }).click();
-  await expect(dirty).toBeVisible();
-
-  await disconnect();
-  await expect.poll(() => connections).toBeGreaterThan(1);
-  await expect(dirty).toBeVisible();
-  expect((await state(devices.fan.layout.parts.light_schedule_apply)).attributes.draft_periods[0].end).toBe('18:00');
-  await edit.click();
-  await expect(lamp.getByRole('button', { name: 'Back', exact: true })).toBeVisible();
-  await expect(dirty).toBeVisible();
-  await lamp.getByRole('button', { name: 'Use saved schedule' }).click();
-  await confirmDialog(lamp, true);
-  await expect(dirty).toHaveCount(0);
-});
-
-test('lamp keeps a queued revert marked unsaved before Home Assistant sees the edit', async ({ page }) => {
-  const scene = { device_id: devices.fan.id, periods: [{ start: '08:00', end: '17:00', brightness: 70 }] };
-  await service('chihiros', 'set_schedule', scene);
-  await service('chihiros', 'update_light_draft', scene);
-  let forwardEdit;
-  await page.routeWebSocket('**/api/websocket', (client) => {
-    const server = client.connectToServer();
-    client.onMessage((data) => {
-      const msg = JSON.parse(data.toString());
-      if (!forwardEdit && msg.type === 'call_service' && msg.domain === 'chihiros' &&
-          msg.service === 'update_light_draft') {
-        forwardEdit = () => server.send(data);
-        return;
-      }
-      server.send(data);
-    });
-  });
-  await page.reload();
-  await expect(page.locator('chihiros-card h2')).toHaveCount(Object.keys(devices).length);
-  const lamp = await card(page, 'Test fan');
-  const dirty = lamp.getByText(/unsaved draft changes/);
-  await lamp.getByRole('button', { name: 'Edit schedule', exact: true }).click();
-  await lightField(lamp, 'End', '18:00');
-  await expect.poll(() => !!forwardEdit).toBe(true);
-  await lamp.getByRole('button', { name: 'Use saved schedule' }).click();
-  await confirmDialog(lamp, true);
-  await lamp.getByRole('button', { name: 'Back', exact: true }).click();
-  expect((await state(devices.fan.layout.parts.light_schedule_apply)).attributes.schedule_dirty).toBe(false);
-  await expect(dirty).toBeVisible();
-  forwardEdit();
-  await expect(dirty).toHaveCount(0);
 });
 
 test('dual-mode lamp flags the dirty tab and offers Discard draft when no saved scene exists', async ({ page }) => {
   const device_id = devices.wrgb.id;
   const p = devices.wrgb.layout.parts;
   await service('chihiros', 'set_auto_curve', { device_id, curve: { 0: [[540, 50]] } });
-  await service('chihiros', 'update_light_curve_draft', { device_id, curve: { 0: [[540, 50]] } });
-  await service('chihiros', 'update_light_draft', {
-    device_id,
-    periods: [{ start: '00:00', end: '22:00', ramp_up_minutes: 0, weekdays: ['everyday'], brightness: 100 }],
-  });
   const lamp = await card(page, 'Test wrgb');
-  await expect(lamp.getByText(/Lighting periods.*unsaved draft changes/)).toBeVisible();
   await lamp.getByRole('button', { name: 'Edit schedule', exact: true }).click();
   const periodsTab = lamp.getByRole('tab', { name: 'Lighting periods', exact: true });
   const curveTab = lamp.getByRole('tab', { name: 'Custom curve', exact: true });
-  await expect(periodsTab).toHaveAttribute('data-dirty', 'true');
-  await expect(curveTab).not.toHaveAttribute('data-dirty');
   await expect(curveTab).toHaveAttribute('aria-selected', 'true');
   await periodsTab.click();
+  await lightField(lamp, 'End', '22:00');
+  await expect(periodsTab).toHaveAttribute('data-dirty', 'true');
+  await expect(curveTab).not.toHaveAttribute('data-dirty');
   await expect(lamp.getByRole('button', { name: 'Use saved schedule' })).toHaveCount(0);
   await lamp.getByRole('button', { name: 'Discard draft' }).click();
   await confirmDialog(lamp, true);
   await expect(periodsTab).not.toHaveAttribute('data-dirty');
   await lamp.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(lamp.getByText(/unsaved draft changes/)).toHaveCount(0);
-  expect((await state(p.light_curve_apply)).attributes.saved_curve).toEqual({ 0: [[540, 50]] });
+  expect((await state(p.auto_mode)).attributes.saved_curve).toEqual({ 0: [[540, 50]] });
 });
 
 test('CO₂ periods appear and disappear without reloading the dashboard', async ({ page }) => {
   const co2 = await card(page, 'Test co2');
+  const device_id = devices.co2.id;
   await expect(co2.getByRole('switch', { name: 'Period 1' })).toBeVisible();
-  await optionFlow(devices.co2.entry, 'co2_add_schedule', { start: '15:00:00', end: '20:00:00' });
+  const first = { row_id: 1, start: '09:00', end: '17:15', enabled: false };
+  await service('chihiros', 'set_co2_schedule', {
+    device_id, expected: [first], periods: [first, { start: '15:00', end: '20:00', enabled: false }],
+  });
   await expect(co2.getByRole('switch', { name: 'Period 2' })).toBeVisible();
-  await optionFlow(devices.co2.entry, 'co2_remove_schedule', { row_id: '2' });
+  const second = { row_id: 2, start: '15:00', end: '20:00', enabled: false };
+  await service('chihiros', 'set_co2_schedule', { device_id, expected: [first, second], periods: [first] });
   await expect(co2.getByRole('switch', { name: 'Period 2' })).toHaveCount(0);
   await expect(co2.getByRole('switch', { name: 'Period 1' })).toBeVisible();
 });
@@ -1147,7 +1046,11 @@ test('CO₂ confirms a complete draft, validates gaps and preserves concurrent e
   await expect(co2.getByText(/Scheduled daily: 5 h · 1 of 2 enabled/)).toBeVisible();
   await settings.click();
   await co2.getByLabel('Period 1 · Start').fill('07:30');
-  await service('time', 'set_value', { entity_id: p.co2_start, time: '07:45:00' });
+  await service('chihiros', 'set_co2_schedule', {
+    device_id: devices.co2.id,
+    expected: [{ row_id: 1, start: '08:00', end: '12:00', enabled: false }, { row_id: 3, start: '15:00', end: '20:00', enabled: true }],
+    periods: [{ row_id: 1, start: '07:45', end: '12:00', enabled: false }, { row_id: 3, start: '15:00', end: '20:00', enabled: true }],
+  });
   await expect(co2.getByText(/changed elsewhere/)).toBeVisible();
   await expect(save).toBeDisabled();
   await back.click();
@@ -1163,7 +1066,7 @@ test('CO₂ confirms a complete draft, validates gaps and preserves concurrent e
   await co2.getByLabel('Period 1 · Start').fill('07:15');
   await save.click();
   await expect(co2.getByText('Schedule saved.')).toBeVisible();
-  expect((await state(p.co2_start)).state).toBe('07:15:00');
+  expect((await state(p.co2_schedule)).attributes.periods[0].start).toBe('07:15');
   for (let i = 0; i < 3; i++) await add.click();
   await expect(add).toHaveCount(0);
   await expect(co2.getByText(/Maximum five periods/)).toBeVisible();
@@ -1261,6 +1164,11 @@ test('standalone cooling fan displays water, ambient temperature, and humidity t
     await expect(block.locator('.value')).toHaveText(formatted);
     await expect(block.locator('.unit')).toHaveText(unit);
   }
+  await metrics.filter({ hasText: 'Water temperature' }).locator('button.metric').click();
+  const dialog = page.getByRole('dialog', { name: 'Temperature' });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
 });
 
 test('standalone fan displays Recorder temperature statistics in dashboard units', async ({ page }) => {

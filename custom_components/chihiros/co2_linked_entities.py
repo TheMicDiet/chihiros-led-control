@@ -22,8 +22,8 @@ from .co2_linking import (
 )
 from .const import CONF_CO2_DELAY_MINUTES, CONF_CO2_MASTER_ADDRESS
 from .entity import ChihirosCoordinatorEntity
+from .lib.chihiros_led_control.exceptions import CharacteristicMissingError
 from .models import ChihirosData, Co2ChihirosData
-from .vendor.chihiros_led_control.exceptions import CharacteristicMissingError
 
 _UNLINKED_LABEL = "None"
 _CO2_LINKED_ERRORS = (*BLEAK_RETRY_EXCEPTIONS, CharacteristicMissingError, ValueError, HomeAssistantError)

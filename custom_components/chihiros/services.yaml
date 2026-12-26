@@ -9,14 +9,6 @@ set_co2_schedule:
         device:
           filter:
             - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      selector:
-        text:
     expected:
       name: Expected schedule
       description: Current rows, including their IDs, times and enabled states.
@@ -30,168 +22,6 @@ set_co2_schedule:
       selector:
         object:
 
-add_schedule:
-  name: Add schedule period
-  description: Add one schedule period to a Chihiros light.
-  fields:
-    device_id:
-      name: Device
-      description: Chihiros device. Required only when more than one Chihiros device is configured.
-      selector:
-        device:
-          filter:
-            - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      description: Chihiros config entry ID. Required only when more than one Chihiros device is configured.
-      example: 01HZX3Z7K8M7YY9Y8H1C4BM2QA
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      description: Chihiros Bluetooth address. Required only when more than one Chihiros device is configured.
-      example: AA:BB:CC:DD:EE:FF
-      selector:
-        text:
-    start:
-      name: Start
-      description: Schedule start time (HH:MM or HH:MM:00).
-      required: true
-      example: "08:00"
-      selector:
-        time:
-    end:
-      name: End
-      description: Schedule end time (HH:MM or HH:MM:00). Midnight is encoded as 23:59.
-      required: true
-      example: "18:30"
-      selector:
-        time:
-    brightness:
-      name: Brightness
-      description: Brightness percentage for the primary channel, or a channel map in YAML mode.
-      default: 100
-      example: 70
-      selector:
-        number:
-          min: 0
-          max: 100
-          mode: slider
-          unit_of_measurement: "%"
-    levels:
-      name: Channel levels
-      description: Optional per-channel percentages (0-100), converted to each channel's model maximum. Use YAML mode.
-      example:
-        red: 40
-        green: 60
-        blue: 80
-        white: 50
-      selector:
-        object:
-    ramp_up_minutes:
-      name: Ramp up
-      description: Ramp up duration in minutes.
-      default: 0
-      example: 30
-      selector:
-        number:
-          min: 0
-          max: 255
-          mode: box
-          unit_of_measurement: min
-    weekdays:
-      name: Weekdays
-      description: Days when the period applies. Leave empty for every day. Lite-class devices require every day.
-      selector:
-        select:
-          multiple: true
-          options:
-            - everyday
-            - monday
-            - tuesday
-            - wednesday
-            - thursday
-            - friday
-            - saturday
-            - sunday
-
-remove_schedule:
-  name: Remove schedule period
-  description: Remove one schedule period from a Chihiros light.
-  fields:
-    device_id:
-      name: Device
-      description: Chihiros device. Required only when more than one Chihiros device is configured.
-      selector:
-        device:
-          filter:
-            - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      selector:
-        text:
-    start:
-      name: Start
-      description: Schedule start time (HH:MM or HH:MM:00).
-      required: true
-      example: "08:00"
-      selector:
-        time:
-    end:
-      name: End
-      description: Schedule end time (HH:MM or HH:MM:00).
-      required: true
-      example: "18:30"
-      selector:
-        time:
-    ramp_up_minutes:
-      name: Ramp up
-      default: 0
-      selector:
-        number:
-          min: 0
-          max: 255
-          mode: box
-          unit_of_measurement: min
-    weekdays:
-      name: Weekdays
-      selector:
-        select:
-          multiple: true
-          options:
-            - everyday
-            - monday
-            - tuesday
-            - wednesday
-            - thursday
-            - friday
-            - saturday
-            - sunday
-
-reset_schedule:
-  name: Reset schedule
-  description: Remove all schedule periods from a Chihiros light.
-  fields:
-    device_id:
-      name: Device
-      description: Chihiros device. Required only when more than one Chihiros device is configured.
-      selector:
-        device:
-          filter:
-            - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      selector:
-        text:
-
 dose_ml:
   name: Manual dose
   description: Trigger a one-shot manual dose on a Chihiros dosing pump and add it to today's local total.
@@ -203,17 +33,6 @@ dose_ml:
         device:
           filter:
             - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      description: Chihiros config entry ID. Required only when more than one Chihiros device is configured.
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      description: Chihiros Bluetooth address. Required only when more than one Chihiros device is configured.
-      example: AA:BB:CC:DD:EE:FF
-      selector:
-        text:
     pump:
       name: Pump
       required: true
@@ -234,77 +53,9 @@ dose_ml:
           mode: box
           unit_of_measurement: mL
 
-set_container_remaining:
-  name: Set container remaining
-  description: Set how much is left in a dosing pump container (for example after a partial refill); Home Assistant counts down from there.
-  fields:
-    device_id:
-      name: Device
-      description: Chihiros device. Required only when more than one Chihiros device is configured.
-      selector:
-        device:
-          filter:
-            - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      description: Chihiros config entry ID. Required only when more than one Chihiros device is configured.
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      description: Chihiros Bluetooth address. Required only when more than one Chihiros device is configured.
-      example: AA:BB:CC:DD:EE:FF
-      selector:
-        text:
-    pump:
-      name: Pump
-      required: true
-      selector:
-        number:
-          min: 1
-          max: 8
-          step: 1
-          mode: box
-    ml:
-      name: Remaining
-      required: true
-      selector:
-        number:
-          min: 0
-          max: 10000
-          step: 1
-          mode: box
-          unit_of_measurement: mL
-
-update_light_draft:
-  name: Update light schedule draft
-  description: Replace the local light schedule draft without writing to the device.
-  fields:
-    device_id:
-      name: Device
-      description: Chihiros device. Required only when more than one Chihiros device is configured.
-      selector:
-        device:
-          filter:
-            - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      selector:
-        text:
-    periods:
-      name: Periods
-      description: Up to seven draft periods. Empty weekday lists mean no days; omitted weekdays mean every day.
-      required: true
-      selector:
-        object:
-
 set_schedule:
   name: Set schedule
-  description: Replace schedule periods on a Chihiros light. Only one period per weekday is supported.
+  description: Replace schedule periods on a Chihiros light (one period per weekday). Pass [] to clear the schedule.
   fields:
     device_id:
       name: Device
@@ -313,17 +64,9 @@ set_schedule:
         device:
           filter:
             - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      selector:
-        text:
     periods:
       name: Periods
-      description: Schedule periods to write. Brightness and channel levels are percentages (0-100). Use YAML mode.
+      description: Schedule periods to write (pass [] to clear). Brightness and channel levels are percentages (0-100). Use YAML mode.
       required: true
       example:
         - start: "08:00"
@@ -360,16 +103,6 @@ set_auto_curve:
         device:
           filter:
             - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      description: Chihiros config entry ID. Required only when more than one Chihiros device is configured.
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      description: Chihiros Bluetooth address. Required only when more than one Chihiros device is configured.
-      selector:
-        text:
     curve:
       name: Curve
       description: Per-channel point lists, channel id to [[minutes, percentage], ...].
@@ -381,31 +114,6 @@ set_auto_curve:
         1:
           - [480, 60]
           - [720, 0]
-      selector:
-        object:
-
-update_light_curve_draft:
-  name: Update light curve draft
-  description: Stage custom curve points in Home Assistant without programming the lamp. Use YAML mode.
-  fields:
-    device_id:
-      name: Device
-      selector:
-        device:
-          filter:
-            - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      selector:
-        text:
-    curve:
-      name: Curve
-      description: Channel ID to lists of [minutes from midnight, brightness percent] pairs. An empty mapping clears the draft.
-      required: true
       selector:
         object:
 
@@ -425,17 +133,6 @@ set_stir_schedule:
         device:
           filter:
             - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      description: Chihiros config entry ID. Required only when more than one Chihiros device is configured.
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      description: Chihiros Bluetooth address. Required only when more than one Chihiros device is configured.
-      example: AA:BB:CC:DD:EE:FF
-      selector:
-        text:
     channel:
       name: Channel
       description: Stirrer channel number (1-8).
@@ -463,8 +160,6 @@ set_stir_schedule:
     weekdays:
       name: Weekdays
       description: Days when the schedule applies. Omit for every day or to provide a frequency mask instead.
-      default:
-        - everyday
       selector:
         select:
           multiple: true
@@ -522,17 +217,6 @@ set_dosing_schedule:
         device:
           filter:
             - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      description: Chihiros config entry ID. Required only when more than one Chihiros device is configured.
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      description: Chihiros Bluetooth address. Required only when more than one Chihiros device is configured.
-      example: AA:BB:CC:DD:EE:FF
-      selector:
-        text:
     channel:
       name: Channel
       description: Pump channel number (1-8).
@@ -636,15 +320,6 @@ set_channel_active:
         device:
           filter:
             - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      example: AA:BB:CC:DD:EE:FF
-      selector:
-        text:
     channel:
       name: Channel
       description: Pump channel number (1-8).
@@ -684,23 +359,12 @@ set_stirrer_master:
     without master fields to unlink.
   fields:
     device_id:
-      name: Stirrer
-      description: The magnetic stirrer to control. Required only when more than one Chihiros device is configured.
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
       selector:
         device:
           filter:
             - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      description: The stirrer's config entry ID.
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      description: The stirrer's Bluetooth address.
-      example: AA:BB:CC:DD:EE:FF
-      selector:
-        text:
     master_device_id:
       name: Master dosing pump
       description: The master dosing pump. Omit all master fields (master_device_id / master_address / master_entry_id) to unlink.
@@ -710,7 +374,7 @@ set_stirrer_master:
             - integration: chihiros
     master_address:
       name: Master address
-      description: Bluetooth address of the master dosing pump. Omit (together with master_entry_id) to unlink.
+      description: Bluetooth address of the master dosing pump. Omit all master fields (master_device_id / master_address / master_entry_id) to unlink.
       example: AA:BB:CC:DD:EE:FF
       selector:
         text:
@@ -739,23 +403,12 @@ mirror_stirrer:
     delay frame).
   fields:
     device_id:
-      name: Stirrer
-      description: The magnetic stirrer to control. Required only when more than one Chihiros device is configured.
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
       selector:
         device:
           filter:
             - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      description: The stirrer's config entry ID.
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      description: The stirrer's Bluetooth address.
-      example: AA:BB:CC:DD:EE:FF
-      selector:
-        text:
     delay:
       name: Dose delay
       description: Value sent for the pump's dose-delay flag in the closing (0xA5, 31) frame. Leave unset to replay the pump's recorded flag.
@@ -778,15 +431,6 @@ set_dose_delay:
         device:
           filter:
             - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      example: AA:BB:CC:DD:EE:FF
-      selector:
-        text:
     enabled:
       name: Enabled
       description: Whether the pump waits before dosing each supplement.
@@ -808,15 +452,6 @@ reset_dosing_channel:
         device:
           filter:
             - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      example: AA:BB:CC:DD:EE:FF
-      selector:
-        text:
     channel:
       name: Channel
       description: Pump channel number (1-8).
@@ -842,15 +477,6 @@ reset_total_dosed:
         device:
           filter:
             - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      example: AA:BB:CC:DD:EE:FF
-      selector:
-        text:
     channel:
       name: Channel
       description: Pump channel number (1-8).
@@ -875,15 +501,6 @@ set_dosing_channel_color:
         device:
           filter:
             - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      example: AA:BB:CC:DD:EE:FF
-      selector:
-        text:
     channel:
       name: Channel
       description: Pump channel number (1-8).
@@ -907,10 +524,10 @@ set_dosing_channel_color:
           step: 1
           mode: box
 
-co2_temporary_override:
+co2_override:
   name: CO2 temporary override (APRO)
   description: >
-    Start a temporary on or off override for 1-180 minutes on APRO CO2
+    Start or cancel a temporary on/off override (1-180 minutes) on APRO CO2
     controllers (frame 0xA5, 0x14).
   fields:
     device_id:
@@ -920,18 +537,20 @@ co2_temporary_override:
         device:
           filter:
             - integration: chihiros
-    entry_id:
-      name: Config entry ID
+    mode:
+      name: Mode
+      description: Force output on, force output off, or cancel the active override.
+      required: true
+      example: "on"
       selector:
-        text:
-    address:
-      name: Bluetooth address
-      example: AA:BB:CC:DD:EE:FF
-      selector:
-        text:
+        select:
+          options:
+            - "on"
+            - "off"
+            - cancel
     minutes:
       name: Duration (minutes)
-      required: true
+      description: Required when mode is on or off.
       example: 30
       selector:
         number:
@@ -939,14 +558,9 @@ co2_temporary_override:
           max: 180
           step: 1
           mode: box
-    "on":
-      name: "On"
-      description: True to force output on, false to force output off.
-      required: true
-      selector:
-        boolean:
     seconds:
       name: Extra seconds
+      default: 0
       example: 0
       selector:
         number:
@@ -954,57 +568,6 @@ co2_temporary_override:
           max: 59
           step: 1
           mode: box
-
-co2_cancel_override:
-  name: Cancel CO2 temporary override
-  description: >
-    Cancel an active APRO CO2 temporary override (frame 0xA5, 0x14 [FF FF FF]).
-  fields:
-    device_id:
-      name: Device
-      description: Chihiros device. Required only when more than one Chihiros device is configured.
-      selector:
-        device:
-          filter:
-            - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      example: AA:BB:CC:DD:EE:FF
-      selector:
-        text:
-
-co2_set_manual:
-  name: Set CO2 manual state (New/Smart CO2)
-  description: >
-    Toggle a New/Smart CO2 controller (DYNCO2 / DYNSCO2) on or off using frame
-    0x5A, 0x27 ([0x64] on / [0x00] off).
-  fields:
-    device_id:
-      name: Device
-      description: Chihiros device. Required only when more than one Chihiros device is configured.
-      selector:
-        device:
-          filter:
-            - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      example: AA:BB:CC:DD:EE:FF
-      selector:
-        text:
-    "on":
-      name: "On"
-      description: True to turn CO2 output on, false to turn it off.
-      required: true
-      selector:
-        boolean:
 
 co2_set_linked_scene:
   name: Set CO2 linked scene (New/Smart CO2)
@@ -1019,15 +582,6 @@ co2_set_linked_scene:
         device:
           filter:
             - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      example: AA:BB:CC:DD:EE:FF
-      selector:
-        text:
     start:
       name: Start time
       description: Scene start time in HH:MM format.
@@ -1078,20 +632,11 @@ set_co2_master:
   fields:
     device_id:
       name: Device
-      description: Chihiros CO2 controller. Required only when more than one Chihiros device is configured.
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
       selector:
         device:
           filter:
             - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      example: AA:BB:CC:DD:EE:FF
-      selector:
-        text:
     master_device_id:
       name: Master light device ID
       selector:
@@ -1132,20 +677,11 @@ sync_co2_from_master:
   fields:
     device_id:
       name: Device
-      description: Chihiros CO2 controller. Required only when more than one Chihiros device is configured.
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
       selector:
         device:
           filter:
             - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      example: AA:BB:CC:DD:EE:FF
-      selector:
-        text:
 
 set_volume_alert:
   name: Set volume alert
@@ -1160,15 +696,6 @@ set_volume_alert:
         device:
           filter:
             - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      example: AA:BB:CC:DD:EE:FF
-      selector:
-        text:
     channel:
       name: Channel
       description: Pump channel number (1-8).
@@ -1193,22 +720,32 @@ set_fan_schedule:
   fields:
     device_id:
       name: Device
-      description: Chihiros fan device. Required only when more than one Chihiros device is configured.
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
       selector:
         device:
           filter:
             - integration: chihiros
-    entry_id:
-      name: Config entry ID
-      selector:
-        text:
-    address:
-      name: Bluetooth address
-      selector:
-        text:
     periods:
       name: Periods
       description: List of {start, end, speed, weekdays} dicts. Pass [] to clear all schedules.
+      required: true
+      selector:
+        object:
+
+set_heater_schedule:
+  name: Set heater schedule
+  description: Replace or clear timed heater target temperature scenes (DYHET / DYH1T) and select automatic mode. An empty periods list clears all scenes.
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    periods:
+      name: Periods
+      description: Up to five {start, end, temperature_c} dicts (10-35 °C). Pass [] to clear all scenes.
       required: true
       selector:
         object:

@@ -17,11 +17,11 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
   const temporaryOn = temporary?.state === 'on';
   const acclimOn = acclim?.state === 'on';
   const manual = !p.auto_mode || autoState === 'off';
-  const curve = view.state(p.light_curve_apply)?.attributes;
-  const canEditSchedule = p.light_curve_channel || (layout.scene_supported && p.light_schedule_apply);
-  const periodsDirty = sceneDraftDirty(view, layout);
-  const curveDirty = !!curve?.curve_dirty;
-  const dualSchedule = !!(p.light_curve_channel && layout.scene_supported);
+  const hasCurve = Boolean(p.auto_mode && layout.curve_channels && Object.keys(layout.curve_channels).length > 0);
+  const canEditSchedule = hasCurve || (layout.scene_supported && !!p.auto_mode);
+  const periodsDirty = sceneDraftDirty(view);
+  const curveDirty = view.lightCurveDraft !== undefined;
+  const dualSchedule = hasCurve && !!layout.scene_supported;
   const noticeText = periodsDirty && !curveDirty && dualSchedule
     ? t.lightDraftChangedIn(t.lightPeriods)
     : curveDirty && !periodsDirty && dualSchedule
@@ -121,13 +121,13 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
 
 function scheduleEditor(view: View, layout: LightLayout): TemplateResult {
   const { t } = view;
-  const hasCurve = !!layout.parts.light_curve_channel;
-  const hasPeriods = layout.scene_supported && !!layout.parts.light_schedule_apply;
-  const savedKind = view.state(layout.parts.light_curve_apply)?.attributes.saved_kind;
+  const hasCurve = Boolean(layout.parts.auto_mode && layout.curve_channels && Object.keys(layout.curve_channels).length > 0);
+  const hasPeriods = layout.scene_supported && !!layout.parts.auto_mode;
+  const savedKind = view.state(layout.parts.auto_mode)?.attributes.saved_kind;
   const showCurve = hasCurve && (!hasPeriods || (view.curveTab ?? savedKind === 'curve'));
   const both = hasCurve && hasPeriods;
-  const periodsDirty = sceneDraftDirty(view, layout);
-  const curveDirty = !!view.state(layout.parts.light_curve_apply)?.attributes.curve_dirty;
+  const periodsDirty = sceneDraftDirty(view);
+  const curveDirty = view.lightCurveDraft !== undefined;
   return html`
     ${view.settingsHead(view.heading, t.editLightSchedule)}
     ${both ? html`<div class="mode-picker"><div class="chips" role="tablist" aria-label=${t.lightScheduleType}

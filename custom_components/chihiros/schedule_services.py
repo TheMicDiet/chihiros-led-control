@@ -15,26 +15,21 @@ from homeassistant.exceptions import HomeAssistantError
 from .co2_linking import async_propagate_light_to_linked_co2
 from .const import DOMAIN
 from .coordinator import MODE_AUTO
-from .models import ChihirosData, LedChihirosData
-from .service_utils import DEVICE_SELECTOR_SCHEMA, resolve_service_device
-from .vendor.chihiros_led_control.devices.led import LedSchedule
-from .vendor.chihiros_led_control.models import LedControllerMode, LedSpec
-from .vendor.chihiros_led_control.protocol.led import AUTO_POINT_MAX_MINUTES
-from .vendor.chihiros_led_control.schedule_validation import (
+from .lib.chihiros_led_control.devices.led import LedSchedule
+from .lib.chihiros_led_control.models import LedControllerMode, LedSpec
+from .lib.chihiros_led_control.protocol.led import AUTO_POINT_MAX_MINUTES
+from .lib.chihiros_led_control.schedule_validation import (
     find_duplicate_schedule_weekdays,
     normalize_schedule_weekdays,
 )
-from .vendor.chihiros_led_control.weekday_encoding import WeekdaySelect
+from .lib.chihiros_led_control.weekday_encoding import WeekdaySelect
+from .models import ChihirosData, LedChihirosData
+from .service_utils import DEVICE_SELECTOR_SCHEMA, resolve_service_device
 
 _LOGGER = logging.getLogger(__name__)
 
-SERVICE_ADD_SCHEDULE = "add_schedule"
-SERVICE_REMOVE_SCHEDULE = "remove_schedule"
-SERVICE_RESET_SCHEDULE = "reset_schedule"
 SERVICE_SET_SCHEDULE = "set_schedule"
 SERVICE_SET_AUTO_CURVE = "set_auto_curve"
-SERVICE_UPDATE_LIGHT_DRAFT = "update_light_draft"
-SERVICE_UPDATE_LIGHT_CURVE_DRAFT = "update_light_curve_draft"
 
 ATTR_BRIGHTNESS = "brightness"
 ATTR_CURVE = "curve"
@@ -56,25 +51,8 @@ SCHEDULE_PERIOD_SCHEMA = {
     vol.Optional(ATTR_RAMP_UP_MINUTES, default=0): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
     vol.Optional(ATTR_WEEKDAYS): vol.All(list, [vol.In(WEEKDAY_VALUES)]),
 }
-ADD_SCHEDULE_SCHEMA = vol.Schema({**DEVICE_SELECTOR_SCHEMA, **SCHEDULE_PERIOD_SCHEMA})
-REMOVE_SCHEDULE_SCHEMA = vol.Schema(
-    {
-        **DEVICE_SELECTOR_SCHEMA,
-        vol.Required(ATTR_START): str,
-        vol.Required(ATTR_END): str,
-        vol.Optional(ATTR_RAMP_UP_MINUTES, default=0): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
-        vol.Optional(ATTR_WEEKDAYS): vol.All(list, [vol.In(WEEKDAY_VALUES)]),
-    }
-)
-RESET_SCHEDULE_SCHEMA = vol.Schema(DEVICE_SELECTOR_SCHEMA)
 SET_SCHEDULE_SCHEMA = vol.Schema(
     {**DEVICE_SELECTOR_SCHEMA, vol.Required(ATTR_PERIODS): vol.All(list, [vol.Schema(SCHEDULE_PERIOD_SCHEMA)])}
-)
-UPDATE_LIGHT_DRAFT_SCHEMA = vol.Schema(
-    {
-        **DEVICE_SELECTOR_SCHEMA,
-        vol.Required(ATTR_PERIODS): vol.All(list, vol.Length(min=1, max=7), [vol.Schema(SCHEDULE_PERIOD_SCHEMA)]),
-    }
 )
 # Auto-curve points are per-channel [minutes, level] pairs; minutes are since midnight.
 AUTO_CURVE_MAX_POINTS_PER_CHANNEL = 1440
@@ -129,7 +107,7 @@ async def _explicit_schedule(
     store = data.light_schedule
     async with data.coordinator.async_device_command():
         if not replacement and store.temporary.active:
-            raise HomeAssistantError("End Temporary light before editing individual scenes or resetting the schedule")
+            raise HomeAssistantError("End Temporary light before clearing the schedule")
         revision = data.device.schedule_revision
         previous = store.saved_kind
         completed = False
@@ -164,80 +142,32 @@ async def _explicit_schedule(
                 )
 
 
-async def _async_add_schedule_service(call: ServiceCall) -> None:
-    """Add one schedule period to the selected light."""
-    data = _resolve_light(call)
-    period = dict(call.data)
-    if period.get(ATTR_WEEKDAYS) == []:
-        period[ATTR_WEEKDAYS] = None
-    validate_schedule_period(data, period)
-    async with _explicit_schedule(data):
-        await data.device.add_setting(
-            parse_schedule_time(period[ATTR_START]),
-            parse_schedule_time(period[ATTR_END]),
-            max_brightness=model_brightness_from_service_data(data, period),
-            ramp_up_in_minutes=period[ATTR_RAMP_UP_MINUTES],
-            weekdays=parse_weekdays(period.get(ATTR_WEEKDAYS)),
-        )
-        _record_write(data, SERVICE_ADD_SCHEDULE, period=_period_details(period))
-    await async_refresh_status(data)
-
-
-async def _async_remove_schedule_service(call: ServiceCall) -> None:
-    """Remove one schedule period from the selected light."""
-    data = _resolve_light(call)
-    period = dict(call.data)
-    if period.get(ATTR_WEEKDAYS) == []:
-        period[ATTR_WEEKDAYS] = None
-    start = parse_schedule_time(period[ATTR_START])
-    end = parse_schedule_time(period[ATTR_END])
-    validate_time_range(start, end)
-    async with _explicit_schedule(data):
-        await data.device.remove_setting(
-            start,
-            end,
-            ramp_up_in_minutes=period[ATTR_RAMP_UP_MINUTES],
-            weekdays=parse_weekdays(period.get(ATTR_WEEKDAYS)),
-        )
-        _record_write(data, SERVICE_REMOVE_SCHEDULE, period=_period_details(period, include_brightness=False))
-    await async_refresh_status(data)
-
-
-async def _async_reset_schedule_service(call: ServiceCall) -> None:
-    """Remove all schedule periods from the selected light."""
-    data = _resolve_light(call)
-    async with _explicit_schedule(data, saved_kind="cleared"):
-        await data.device.reset_settings()
-        _record_write(data, SERVICE_RESET_SCHEDULE)
-    await async_refresh_status(data)
-
-
 async def _async_set_schedule_service(call: ServiceCall) -> None:
-    """Replace the full schedule of the selected light."""
+    """Replace or clear the full schedule of the selected light."""
     await async_apply_schedule(_resolve_light(call), call.data[ATTR_PERIODS])
 
 
-async def _async_update_light_draft_service(call: ServiceCall) -> None:
-    """Replace the local editor draft without sending any device command."""
-    data = _resolve_light(call)
-    periods = [_period_details(period) for period in call.data[ATTR_PERIODS]]
-    if not data.device.supports_weekdays:
-        if len(periods) != 1 or len(_validated_weekdays(periods[0][ATTR_WEEKDAYS])) != 7:
-            raise HomeAssistantError(f"{data.device.name} requires one daily period")
-    for period in periods:
-        validate_schedule_brightness(data, period)
-    primary = _primary_channel(data.device.colors)
-    data.light_schedule.set_draft_periods(periods, primary)
-    await data.light_schedule.async_flush()
-
-
 async def async_apply_schedule(data: LedChihirosData, periods: list[dict[str, Any]]) -> None:
-    """Validate and replace the schedule from an action or an explicit editor save."""
+    """Validate and replace the schedule from an action or card save; ``[]`` clears it."""
+    if not periods:
+        spec = data.device.model.spec
+        controller_mode = data.light_schedule.auto_controller or (
+            LedControllerMode.SCENE
+            if isinstance(spec, LedSpec) and spec.scene_min_firmware is not None
+            else LedControllerMode.CUSTOM_CURVE
+        )
+        async with _explicit_schedule(data, saved_kind="cleared"):
+            try:
+                await data.device.reset_settings(controller_mode=controller_mode)
+            except ValueError as ex:
+                raise HomeAssistantError(str(ex)) from ex
+            _record_write(data, SERVICE_SET_SCHEDULE, periods=[])
+        await async_refresh_status(data)
+        return
     validate_schedule_periods(data, periods)
     accepted = [_period_details(period) for period in periods]
     async with _explicit_schedule(data, replacement=True, baseline=accepted, saved_kind="scene"):
         await _async_replace_schedule(data, periods)
-        data.light_schedule.scene_baseline = accepted
         _record_write(data, SERVICE_SET_SCHEDULE, periods=accepted)
     await async_refresh_status(data)
 
@@ -289,19 +219,8 @@ async def _async_set_auto_curve_service(call: ServiceCall) -> None:
     await async_apply_auto_curve(_resolve_light(call), call.data[ATTR_CURVE])
 
 
-async def _async_update_light_curve_draft_service(call: ServiceCall) -> None:
-    """Stage custom points in Home Assistant without sending BLE commands."""
-    data = _resolve_light(call)
-    curve = call.data[ATTR_CURVE]
-    if curve:
-        validate_auto_curve(data, curve)
-    data.light_schedule.draft_curve = {str(channel): points for channel, points in curve.items()}
-    data.light_schedule.async_changed()
-    await data.light_schedule.async_flush()
-
-
 async def async_apply_auto_curve(data: LedChihirosData, curve: dict[int, list[list[int]]]) -> None:
-    """Validate and replace the whole curve from an action or a native editor save."""
+    """Validate and replace the whole curve from an action or card save."""
     validate_auto_curve(data, curve)
     points = [
         (channel, minutes, cast(LedSpec, data.device.model.spec).percent_to_level(channel, level))
@@ -311,21 +230,13 @@ async def async_apply_auto_curve(data: LedChihirosData, curve: dict[int, list[li
     async with _explicit_schedule(data, replacement=True, saved_kind="curve"):
         await _async_write_auto_curve(data, points)
         accepted = {str(channel): channel_points for channel, channel_points in curve.items()}
-        if data.light_schedule.draft_curve is None:
-            data.light_schedule.draft_curve = accepted
-        data.light_schedule.curve_baseline = accepted
         _record_write(data, SERVICE_SET_AUTO_CURVE, curve=accepted)
     await async_refresh_status(data)
 
 
 _SCHEDULE_SERVICE_REGISTRATIONS = (
-    (SERVICE_ADD_SCHEDULE, _async_add_schedule_service, ADD_SCHEDULE_SCHEMA),
-    (SERVICE_REMOVE_SCHEDULE, _async_remove_schedule_service, REMOVE_SCHEDULE_SCHEMA),
-    (SERVICE_RESET_SCHEDULE, _async_reset_schedule_service, RESET_SCHEDULE_SCHEMA),
     (SERVICE_SET_SCHEDULE, _async_set_schedule_service, SET_SCHEDULE_SCHEMA),
     (SERVICE_SET_AUTO_CURVE, _async_set_auto_curve_service, AUTO_CURVE_SCHEMA),
-    (SERVICE_UPDATE_LIGHT_DRAFT, _async_update_light_draft_service, UPDATE_LIGHT_DRAFT_SCHEMA),
-    (SERVICE_UPDATE_LIGHT_CURVE_DRAFT, _async_update_light_curve_draft_service, AUTO_CURVE_SCHEMA),
 )
 
 
@@ -354,17 +265,15 @@ def _record_write(data: LedChihirosData, operation: str, **details: Any) -> None
     data.light_schedule.async_record_write(operation, **details)
 
 
-def _period_details(period: dict[str, Any], *, include_brightness: bool = True) -> dict[str, Any]:
+def _period_details(period: dict[str, Any]) -> dict[str, Any]:
     weekdays = period.get(ATTR_WEEKDAYS)
-    details = {
+    return {
         ATTR_START: parse_schedule_time(period[ATTR_START]).strftime("%H:%M"),
         ATTR_END: parse_schedule_time(period[ATTR_END]).strftime("%H:%M"),
         ATTR_RAMP_UP_MINUTES: period[ATTR_RAMP_UP_MINUTES],
         ATTR_WEEKDAYS: [WeekdaySelect.everyday.value] if weekdays is None else weekdays,
+        ATTR_BRIGHTNESS: brightness_from_service_data(period),
     }
-    if include_brightness:
-        details[ATTR_BRIGHTNESS] = brightness_from_service_data(period)
-    return details
 
 
 def validate_schedule_periods(chihiros_data: ChihirosData, periods: list[dict[str, Any]]) -> None:

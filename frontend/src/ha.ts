@@ -2,7 +2,7 @@ export type EntityId = string | null | undefined;
 
 export interface SavedSchedule {
   type: string;
-  days: string | null;
+  frequency: number | null;
   daily_ml: number | null;
   points: readonly {
     start_hour: number;
@@ -51,18 +51,10 @@ export interface EntityState {
       readonly weekdays: number;
     }[];
     readonly saved_heater_schedule?: readonly { start: string; end: string; temperature_c: number }[] | null;
-    readonly schedule_dirty?: boolean;
-    readonly curve_dirty?: boolean;
-    readonly draft_point_count?: number;
     readonly saved_point_count?: number | null;
     readonly saved_curve?: LightCurve | null;
-    readonly curve_time_step?: number;
-    readonly curve_channels?: Readonly<Record<string, number>>;
-    readonly draft_curve?: LightCurve;
-    readonly draft_periods?: readonly LightPeriod[];
-    readonly draft_baseline_periods?: readonly LightPeriod[] | null;
     readonly saved_periods?: readonly LightPeriod[] | null;
-    readonly saved_kind?: "scene" | "curve" | "cleared" | "partial" | "unknown";
+    readonly saved_kind?: "scene" | "curve" | "cleared" | "partial" | "unknown" | "writing";
     readonly operation?: string;
     readonly can_start?: boolean;
     readonly restore_target?: { mode: string } | null;
@@ -80,8 +72,8 @@ export interface EntityState {
     readonly alarms?: readonly string[];
     readonly deadline?: string | null;
     readonly percent?: number | null;
-    readonly on_time?: string;
-    readonly off_time?: string;
+    readonly periods?: readonly Required<Co2Period>[];
+    readonly needs_recovery?: boolean;
     readonly preset_modes?: readonly string[];
     readonly percentage_step?: number;
     readonly supported_color_modes?: readonly string[];
@@ -105,12 +97,23 @@ export interface Co2Period {
   readonly enabled: boolean;
 }
 
-export type ServiceData = Record<string, boolean | string | number | readonly number[] | readonly LightPeriod[] | readonly Co2Period[] | readonly { readonly start: string; readonly minutes: number }[] | readonly { readonly start: string; readonly end: string; readonly speed: number; readonly weekdays: number }[] | LightCurve>;
+export interface DosingPoint {
+  readonly start: string;
+  readonly ml?: number;
+  readonly end?: string;
+  readonly count?: number;
+}
+
+export type ServiceData = Record<string, boolean | string | number | readonly number[] | readonly LightPeriod[] | readonly Co2Period[] | readonly DosingPoint[] | readonly { readonly start: string; readonly minutes: number }[] | readonly { readonly start: string; readonly end: string; readonly speed: number; readonly weekdays: number }[] | readonly { readonly start: string; readonly end: string; readonly temperature_c: number }[] | LightCurve>;
 
 export interface HomeAssistant {
   readonly states: Readonly<Record<string, EntityState | undefined>>;
-  readonly entities?: Readonly<Record<string, { device_id?: string | null }>>;
-  readonly devices?: Readonly<Record<string, { name_by_user?: string | null }>>;
+  readonly entities?: Readonly<Record<string, { readonly device_id?: string | null; readonly platform?: string }>>;
+  readonly devices?: Readonly<Record<string, {
+    readonly name?: string | null;
+    readonly name_by_user?: string | null;
+    readonly manufacturer?: string | null;
+  }>>;
   readonly connected?: boolean;
   readonly connection: {
     subscribeMessage<T>(callback: (event: T) => void, message:
@@ -150,10 +153,8 @@ interface Layout<Kind extends string> {
 }
 
 type PumpPart =
-  | "liquid" | "schedule" | "schedule_save" | "schedule_type" | "days" | "daily_dose" | "dose_time"
-  | "hourly_minute" | "container_size" | "container_remaining" | "container_refilled" | "days_left"
-  | "dose" | "dose_volume" | "dosed_today" | `timer_${number}_${"time" | "ml"}`
-  | `window_${number}_${"start" | "end" | "count"}`;
+  | "liquid" | "schedule" | "container_size" | "container_remaining" | "container_refilled" | "days_left"
+  | "dose" | "dose_volume" | "dosed_today";
 
 type Channel<Part extends string> = {
   readonly channel: number;
@@ -165,8 +166,6 @@ export type PumpEntities = PumpChannel["entities"];
 export type PumpLayout = Layout<"pump"> & {
   readonly legacy_pump: boolean;
   readonly channels: readonly PumpChannel[];
-  /** Existing select options indexed by weekday mask, with Monday in bit 0. */
-  readonly day_options?: readonly (string | null)[];
 };
 export type StirrerLayout = Layout<"stirrer"> & {
   readonly channels: readonly Channel<"switch" | "speed" | "pre_run">[];
@@ -177,6 +176,8 @@ export type StirrerLayout = Layout<"stirrer"> & {
 export type LightLayout = Layout<"light"> & {
   readonly scene_channel?: string;
   readonly scene_channels: readonly string[];
+  readonly curve_channels?: Readonly<Record<string, number>>;
+  readonly curve_time_step?: number;
   readonly supports_weekdays: boolean;
   readonly scene_supported?: boolean;
   readonly min_fan_speed?: number;

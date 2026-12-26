@@ -1,70 +1,41 @@
 # Supported devices
 
-Choose a device family below for its Home Assistant controls. For command-line use, see the [CLI guide](cli.md).
+See [devices.md](devices.md) for Home Assistant controls and [cli.md](cli.md) for command-line usage.
 
-## [Lights](lights.md)
+## [Lights](devices.md#lights)
 
-- A Series
-- C II (RGB, White)
-- Commander 1
-- Commander 4
-- Commander X
-- [LED A2](https://www.chihirosaquaticstudio.com/products/chihiros-a-ii-built-in-bluetooth)
-- New C
-- RGB+APLUS
-- RGB VIVID
-- RGB VIVID II
-- SEA_LED (WRGB)
-- Tiny Terrarium Egg
-- Universal WRGB
+- A Series, C II (RGB, White), New C
+- Commander 1, Commander 4, Commander X
+- [LED A2](https://www.chihirosaquaticstudio.com/products/chihiros-a-ii-built-in-bluetooth), Tiny Terrarium Egg, Z Light TINY
+- RGB+APLUS, RGB VIVID, RGB VIVID II, SEA_LED (WRGB), Universal WRGB
 - [WRGB II](https://www.chihirosaquaticstudio.com/products/chihiros-wrgb-ii-led-built-in-bluetooth) (Regular, Pro, Slim; Pro is true WRGB)
-- WRGB VIVID III (true WRGB, including fan speed control and fan RPM/temperature sensors)
+- WRGB VIVID III (true WRGB, fan speed control, RPM/temperature sensors)
 - X300 (white/warm)
-- Z Light TINY
 
-Scene scheduling is available on supported lamps. Other LED models may work but have not been tested.
+Scene scheduling is available on supported lamps. Other LED models may work but are untested.
 
 ## Other devices
 
 | Device | Bluetooth name prefix | Controls |
 | --- | --- | --- |
-| [Dosing pump](dosing-pumps.md) | `DYDOSE` / `DYDOSED` (four-channel legacy), `DYTDOS` / `DYNDOS` (generic) | Manual doses, schedules, calibration, counters and container levels |
-| [Magnetic stirrer](stirrers.md) | `DYMIXR` | Channel switches, speed, pre-run, timers and pump linking |
-| [Heater](heaters.md) | `DYHET`, `DYH1T` | Temperature, power, protection, calibration, schedules, display units, runtime and alarms |
-| [CO₂ controller](co2.md) | `DYCO2` (Classic), `DYPCO2` (Pro), `DYAPRCO2` (APRO) | Up to five daily periods; temporary override on `DYAPRCO2` |
-| Standalone cooling fan | `DYFAN`, `DYNFAN` | Manual speed, auto temperature thresholds, timed schedules, alert, calibration, eco mode, and live temperature sensor |
+| [Dosing pump](devices.md#dosing-pumps) | `DYDOSE` / `DYDOSED` (4-ch legacy), `DYTDOS` / `DYNDOS` (generic) | Manual doses, schedules, calibration, counters, container levels |
+| [Magnetic stirrer](devices.md#magnetic-stirrers) | `DYMIXR` | Channel switches, speed, pre-run, timers, pump linking |
+| [Heater](devices.md#heaters) | `DYHET`, `DYH1T` | Temperature, power, protection, calibration, schedules, units, runtime, alarms |
+| [CO₂ controller](devices.md#co2-controllers) | `DYCO2`, `DYPCO2`, `DYAPRCO2`, `DYNCO2` / `DYNSCO2` (linked) | Up to 5 daily periods; APRO override; master-light linking |
+| [Cooling fan](devices.md#cooling-fans) | `DYFAN`, `DYNFAN` | Manual speed, auto thresholds, timed schedules, eco mode, alert, calibration, temperatures |
 
-Before connecting a previously programmed DYDOSE-8, read the [upgrade instructions](dosing-pumps.md#scheduling-a-legacy-dosing-pump) and [legacy firmware limits](protocol.md#legacy-dydose--dydosed-firmware).
+Before connecting a previously programmed DYDOSE-8, read the [legacy upgrade notes](devices.md#legacy-dydose--dydosed-notes) and [legacy firmware limits](protocol.md#legacy-dydose--dydosed-firmware).
 
 ## Finding controls in Home Assistant
 
-Entity names are available in English, German and Hungarian. Everyday controls sit under *Controls*, settings under *Configuration*, and
-troubleshooting counters under *Diagnostic*. Channel entities start with the
-channel (`Pump 1 …`, `Stir channel 1 …`) so they sort together.
+Entity names are available in English, German, and Hungarian. Everyday controls live under *Controls*, settings under *Configuration*, and counters/timestamps under *Diagnostic*. Channel entities are prefixed (`Pump 1 …`, `Stir channel 1 …`).
 
 ## Compatibility notes
 
-Protocol research uses Magic App sources, the My Chihiros Flutter binary and Bluetooth captures. A command verified against the app is not necessarily tested on physical hardware.
-
-The Bluetooth command format and known modes are documented in
-[the protocol guide](protocol.md). Corrections in
-[issue #133](https://github.com/TheMicDiet/chihiros-led-control/issues/133)
-use My Chihiros **2.8.59, versionCode 759**, not 2.8.61. Scripted BLE checks
-exercise the production transport, but cannot establish physical-device
-compatibility. Official-app HCI comparison on representative hardware remains
-required for the changed radio/protection behavior and legacy framing.
+Protocol support is derived from vendor apps and Bluetooth captures (see [protocol.md](protocol.md)). A command verified against the app is not necessarily tested on physical hardware.
 
 ## Disclaimer
 
-This is an independent, unofficial, community-developed project. It is not
-affiliated with, endorsed by, sponsored by, or otherwise associated with
-Chihiros Aquatic Studio.
+This is an independent, unofficial, community-developed project, not affiliated with or endorsed by Chihiros Aquatic Studio. “Chihiros” and other product names/trademarks belong to their respective owners.
 
-“Chihiros” and any other product names or trademarks referenced by this
-project belong to their respective owners.
-
-This software is provided “as is” and without warranties of any kind, whether
-express or implied. You use it entirely at your own risk. The authors and
-contributors are not responsible for any damage, loss, injury, equipment
-malfunction, data loss, or other consequences resulting from the use of this
-project, including damage to aquarium equipment, livestock, or other property.
+This software is provided “as is” without warranty of any kind. Use it at your own risk; authors and contributors are not responsible for any damage, loss, equipment malfunction, or harm to aquarium equipment or livestock.

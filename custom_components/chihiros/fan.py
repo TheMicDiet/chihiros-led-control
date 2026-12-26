@@ -16,10 +16,10 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from .const import DOMAIN
 from .coordinator import ATTR_FAN_RPM
 from .entity import ChihirosCoordinatorEntity
+from .lib.chihiros_led_control.models import LedFeature
 from .models import ChihirosData
 from .runtime import LedChihirosClient, has_led_feature
 from .standalone_fan import standalone_fan_entities
-from .vendor.chihiros_led_control.models import LedFeature
 
 _LOGGER = logging.getLogger(__name__)
 ATTR_LAST_MANUAL_PERCENTAGE = "last_manual_percentage"

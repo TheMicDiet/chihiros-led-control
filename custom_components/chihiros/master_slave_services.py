@@ -32,6 +32,15 @@ from homeassistant.util.file import WriteError
 
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .dosing import deserialize_points, is_legacy_dosing_pump, serialize_points
+from .lib.chihiros_led_control.protocol.dosing import (
+    DOSE_VOLUME_MAX_ML,
+    DOSING_SCHEDULE_MAX_POINTS,
+    DosingMode,
+    DosingWorkPoint,
+    create_dosing_schedule_command,
+    create_reset_dosing_channel_command,
+)
+from .lib.chihiros_led_control.protocol.stirrer import validate_stirrer_work_points
 from .models import DosingChihirosData, PendingDosingWrite, StirrerChihirosData
 from .runtime import StirrerChihirosClient
 from .service_utils import (
@@ -55,15 +64,6 @@ from .stirrer_services import (
     ATTR_FIRST_SETTING,
     ATTR_FREQUENCY,
 )
-from .vendor.chihiros_led_control.protocol.dosing import (
-    DOSE_VOLUME_MAX_ML,
-    DOSING_SCHEDULE_MAX_POINTS,
-    DosingMode,
-    DosingWorkPoint,
-    create_dosing_schedule_command,
-    create_reset_dosing_channel_command,
-)
-from .vendor.chihiros_led_control.protocol.stirrer import validate_stirrer_work_points
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -575,7 +575,6 @@ async def _async_reset_dosing_channel(hass: HomeAssistant, call: ServiceCall) ->
     _validate_pump_channel(data, channel)
     async with data.dosing_programming.channel_lock(channel):
         frame = await data.device.reset_channel(channel)
-        data.containers.async_reset_draft(channel)
         data.pending_writes.pop(channel, None)
         try:
             await _record_and_propagate(
@@ -687,17 +686,6 @@ async def _async_set_dosing_schedule(hass: HomeAssistant, call: ServiceCall) -> 
         await _async_program_dosing_schedule(hass, data, channel, call.data, active=call.data[ATTR_ACTIVE])
 
 
-async def async_apply_dosing_draft(
-    hass: HomeAssistant, data: DosingChihirosData, channel: int, draft: dict[str, Any]
-) -> None:
-    """Save local edits without changing active state or rewriting an identical program."""
-    async with data.dosing_programming.channel_lock(channel):
-        record = data.dosing_programming.channels.get(channel, {})
-        await _async_program_dosing_schedule(
-            hass, data, channel, draft, active=bool(record.get("active")), from_editor=True
-        )
-
-
 def _same_dosing_program(record: dict[str, Any], setup: dict[str, Any]) -> bool:
     def point_time(point: dict[str, Any]) -> tuple[int, int]:
         return point["start_hour"], point["start_minute"]
@@ -714,7 +702,6 @@ async def _async_program_dosing_schedule(
     request: dict[str, Any],
     *,
     active: bool,
-    from_editor: bool = False,
 ) -> None:
     """Program, record and mirror one replacement with the channel lock held."""
     mode = request[ATTR_MODE]
@@ -724,7 +711,7 @@ async def _async_program_dosing_schedule(
     record = data.dosing_programming.channels.get(channel, {})
     if active and daily_ml is None and is_legacy_dosing_pump(data.device) and not _has_monday_first_settings(record):
         raise _weekday_mask_required(channel)
-    compensate = bool(record.get("compensate", False)) if from_editor else False
+    compensate = bool(record.get("compensate", False))
     setup: dict[str, Any] = {
         "active": active,
         "compensate": compensate,
@@ -733,7 +720,11 @@ async def _async_program_dosing_schedule(
         "dose_per_day_ml": daily_ml,
         "frequency": frequency,
     }
-    if from_editor and _has_current_dosing_draft(data, record, setup):
+    if (
+        channel in data.pending_writes
+        and request.get(ATTR_FIRST_SETTING) is None
+        and _has_current_dosing_draft(data, record, setup)
+    ):
         await _retry_dosing_write(hass, data, channel)
         return
     try:
@@ -750,8 +741,6 @@ async def _async_program_dosing_schedule(
     except ValueError as ex:
         raise HomeAssistantError(str(ex)) from ex
     _update_dosing_daily_record(setup, first_setting)
-    if not from_editor:
-        data.containers.async_reset_draft(channel)
     await _record_and_mirror(hass, data, channel, setup)
 
 

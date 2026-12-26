@@ -9,4 +9,4 @@ logger:
   default: info
   logs:
     custom_components.chihiros: debug
-    custom_components.chihiros.vendor.chihiros_led_control: debug
+    custom_components.chihiros.lib.chihiros_led_control: debug

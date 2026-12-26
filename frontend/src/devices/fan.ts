@@ -168,12 +168,18 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
       </div>
     </div>` : nothing}
     ${temp !== null || ambientTemp !== null || humidity !== null ? html`<div class="big">
-      ${temp !== null ? html`<div><div class="hint">${t.heaterWater}</div>
-        <span class="value">${view.fmt(temp)}</span><span class="unit">${unit}</span></div>` : nothing}
-      ${ambientTemp !== null ? html`<div><div class="hint">${t.fanAmbientTemp}</div>
-        <span class="value">${view.fmt(ambientTemp)}</span><span class="unit">${ambientUnit}</span></div>` : nothing}
-      ${humidity !== null ? html`<div><div class="hint">${t.fanHumidity}</div>
-        <span class="value">${view.fmt(humidity)}</span><span class="unit">${humidityUnit}</span></div>` : nothing}
+      ${temp !== null ? html`<div><button type="button" class="metric" @click=${() => view.moreInfo(p.fan_temperature_celsius)}>
+        <span class="hint">${t.heaterWater}</span>
+        <span class="value">${view.fmt(temp)}</span><span class="unit">${unit}</span>
+      </button></div>` : nothing}
+      ${ambientTemp !== null ? html`<div><button type="button" class="metric" @click=${() => view.moreInfo(p.fan_ambient_temperature_celsius)}>
+        <span class="hint">${t.fanAmbientTemp}</span>
+        <span class="value">${view.fmt(ambientTemp)}</span><span class="unit">${ambientUnit}</span>
+      </button></div>` : nothing}
+      ${humidity !== null ? html`<div><button type="button" class="metric" @click=${() => view.moreInfo(p.fan_humidity_percent)}>
+        <span class="hint">${t.fanHumidity}</span>
+        <span class="value">${view.fmt(humidity)}</span><span class="unit">${humidityUnit}</span>
+      </button></div>` : nothing}
     </div>` : nothing}
     ${p.fan_temperature_celsius ? html`<chihiros-fan-temperature-history
       .hass=${view.hass} .view=${view} .entity=${p.fan_temperature_celsius} .unit=${unit} .labels=${t}>
