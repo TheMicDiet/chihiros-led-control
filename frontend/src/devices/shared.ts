@@ -1,6 +1,6 @@
 import { html } from 'lit';
 import type { EntityId } from '../ha';
-import type { Segment, View } from '../ui';
+import { minutes, type Segment, type View } from '../ui';
 
 export const clock = (minute: number): string =>
   `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
@@ -11,12 +11,41 @@ export function withUnit(view: View, label: string, id: EntityId): string {
 }
 
 export function weekdayGrid(view: View, mask: number, change: (mask: number) => void) {
-  return html`<div class="weekdays">${view.t.weekdays.map(([label, name], index) => {
+  return html`<div class="weekdays" role="group" aria-label=${view.t.days}>${view.t.weekdays.map(([label, name], index) => {
     const bit = 0x40 >> index;
     const last = mask === bit;
     return html`<button type="button" aria-label=${name} aria-pressed=${(mask & bit) !== 0}
       aria-disabled=${last} @click=${() => { if (!last) change(mask ^ bit); }}>${label}</button>`;
-  })}</div>`;
+  })}</div>
+  ${mask && (mask & (mask - 1)) === 0 ? html`<p class="hint">${view.t.atLeastOneDay}</p>` : null}`;
+}
+
+// The heater and fan share a scene encoder: midnight ends are sent as 23:59.
+export function sceneEnd(end: string): string {
+  return end === '00:00' ? '23:59' : end;
+}
+
+export function sceneConflicts(periods: readonly { start: string; end: string; weekdays?: number }[]): boolean[] {
+  const conflicts = periods.map(() => false);
+  const spans = periods.map(({ start, end, weekdays = 127 }) => {
+    const from = minutes(start);
+    const to = minutes(sceneEnd(end));
+    return { from, to: to < from ? to + 1440 : to, weekdays };
+  });
+  // Monday is bit 6. A Sunday overnight period carries into Monday.
+  type Span = typeof spans[number];
+  const spillsInto = (first: Span, second: Span) =>
+    first.to > 1440 + second.from && (((first.weekdays >> 1) | (first.weekdays << 6)) & second.weekdays) !== 0;
+  for (let i = 0; i < spans.length; i++) {
+    const a = spans[i];
+    for (let j = 0; j < i; j++) {
+      const b = spans[j];
+      if (((a.weekdays & b.weekdays) && a.from < b.to && b.from < a.to) || spillsInto(a, b) || spillsInto(b, a)) {
+        conflicts[i] = conflicts[j] = true;
+      }
+    }
+  }
+  return conflicts;
 }
 
 export function daySegments(start: number, end: number, mask: number, weekday: number, title: string): Segment[] {

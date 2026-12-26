@@ -11,7 +11,9 @@ The [integration](../README.md#home-assistant) registers the card automatically;
 
 1. Add your device to the integration and refresh Home Assistant.
 2. Edit your dashboard → **Add card → By card** → search for **Chihiros**.
-3. Select your device, optionally add a title, and save.
+3. Select your device, optionally add a title or enable **Compact**, and save.
+
+**Compact** reduces spacing and hides timelines, fan history and heater power presets. Use the chevron to expand a card without leaving the dashboard. Editors always open at full size.
 
 Existing cards and manual `/chihiros_static/chihiros-card.js` resources still work (the manual entry can be removed after upgrading).
 
@@ -23,6 +25,7 @@ Use `custom:chihiros-card` (existing `custom:chihiros-pump-card` configs still w
 type: custom:chihiros-card
 device: YOUR_HOME_ASSISTANT_DEVICE_ID
 title: Fertilizer # optional; defaults to device name
+compact: true # optional; defaults to false
 colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 ```
 
@@ -30,6 +33,8 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 - Open **Settings** via the sliders icon (or tap a pump channel). The back arrow keeps unsaved edits in this card; reloading discards them.
 - Immediate settings send on blur; fix highlighted fields before saving.
 - Timelines show the last saved schedule, not unapplied drafts.
+- **Command sent** means Home Assistant accepted the request, not that the hardware reported its new state.
+- Use the copy icon to duplicate a lighting, heater, fan or CO₂ period or a stirrer timer. Choose new times or days before saving. Copied CO₂ periods start disabled. Heater and stirrer overlaps block saving; fan overlaps are advisory.
 - Switching modes on the overview takes effect immediately. **Edit schedule** opens a draft without switching modes.
 
 ## Dosing pump
@@ -39,6 +44,7 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 <img src="images/dashboard/pump-settings.png" width="408" alt="Pump schedule editor showing three doses at 08:00, 14:00 and 20:00. The pump rounds a requested 5 mL down to three 1.6 mL doses.">
 
 - **Container ring:** Shows estimated liquid left, today's dosed volume, and refill estimate. Use **Refilled** (with confirmation) for a full refill or edit **In the container now** for a partial refill.
+- **Next dose:** Calculated from the active saved schedule in Home Assistant's time zone, not a draft. Split doses on pumps with unknown rounding are marked estimated. A low-volume warning appears below 20% if alerts are enabled.
 - **Dose now:** Confirms liquid and exact amount before sending a single non-retried manual dose. If HA can't confirm the result, check the pump before dosing again.
 - **Edit schedule** beside **Dose now:** Pick **Once daily**, **Hourly**, **Fixed times** (≤4 doses), or **Windows** (≤2 windows). Review the calculated daily total beside Save, especially when the pump rounds doses down. **Discard draft** restores the saved schedule. Saving keeps a paused channel paused.
 - **Dose delay** in channel settings applies to the whole pump, not just the selected channel.
@@ -56,6 +62,7 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 - **Manual:** **Master brightness** scales the current mix without changing channel ratios. **Color presets** on WRGB II Pro, VIVID III, and Universal WRGB change the mix while keeping the current master brightness. Turn the lamp on before choosing a preset. Compatible RGB lamps also offer **Color temperature** (3000–13000 K). **Estimated light power** is calculated from commanded levels on lamps with known power profiles, not measured at the outlet.
 - **VIVID III:** In Manual mode, expand **Fan** below the light controls to switch fan modes or set the speed. The fan readings stay visible when collapsed.
 - **Edit schedule → Lighting periods:** Today's levels are visible on the overview. Expand other days to see their levels. Edit from the overview in **Schedule** mode, when mode is unknown, or with unsaved edits (always in **Settings**). Expand a saved period to change it, or use **Add period** on weekday-capable lamps. **Use saved schedule** resets the draft. **Save and enable schedule** confirms before overwriting a curve, temporary light, or acclimatization.
+- **Intensity preview:** Each line matches the color beside its channel’s brightness field. Channels at the same level share a line with alternating colors. Drag either handle or use the arrow keys to change both fade durations together. The lamp does not change until you save.
 - **Edit schedule → Custom curve:** Drag or enter time (`HH:MM`) and adjust sliders; **Add point** / **Remove point** manage all channels at that time. **Preview curve** plays the draft on the card without writing to the lamp. **Reset Auto** clears the curve on the lamp without deleting lighting periods or the draft. **Use last sent curve** restores the local draft.
 - **Settings:** Houses **Temporary light**, **Acclimatization**, and VIVID III fan/protection/indicator controls (immediate writes). See [lights](devices.md#lights) for rules and recovery.
 
@@ -90,6 +97,7 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 
 - **Modes:** **Manual** (on/off + 0–100% speed), **Auto** (stop/start temperature thresholds + **Eco mode**), and **Timed** (daily/overnight speed and target temperature periods).
 - **Overview & charts:** Shows live water temperature (plus ambient temperature and humidity when reported) and the last 24 completed hourly Recorder readings (low/high/average).
+- **Speed:** Manual shows the chosen percentage. Timed shows the scheduled speed when exactly one period is active. Auto uses the temperature thresholds. These are settings, not measured motor speeds.
 - **Schedules & settings:** Select **Timed** or **Edit schedule** to edit periods; **Save and enable Timed** activates them, **Clear schedule** confirms and returns to Manual. **Alert** and **Calibration temperature** live in **Settings**.
 
 ## Troubleshooting

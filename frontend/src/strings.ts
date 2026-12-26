@@ -39,6 +39,12 @@ export function buildMessages(card?: unknown, ha?: unknown) {
   const resolvedHa: HaTranslations = ha ? mergeLocale(enHa, ha) : enHa;
   const {
     stirNext,
+    secondsShort,
+    timerNumber,
+    nextDose,
+    nextDoseEstimated,
+    remainingSupply,
+    co2NextDay,
     stirScheduleCountOne,
     stirScheduleCountMany,
     curvePointCountOne,
@@ -169,7 +175,17 @@ export function buildMessages(card?: unknown, ha?: unknown) {
     // Template helpers backed by {placeholder} strings in frontend/locales/*.json.
     estimatedToday: (amount: string) => fmt(estimatedToday, { amount }),
     master: (name: string) => fmt(master, { name }),
-    stirNext: (day: string, time: string, seconds: string) => fmt(stirNext, { day, time, seconds }),
+    stirNext: (day: string, time: string, duration: string) => fmt(stirNext, { day, time, duration }),
+    durationSeconds: (seconds: number) => {
+      const m = Math.floor(seconds / 60);
+      const s = seconds % 60;
+      return [m ? fmt(minutesShort, { m }) : "", s || !m ? fmt(secondsShort, { s }) : ""].filter(Boolean).join(" ");
+    },
+    timerNumber: (n: number) => fmt(timerNumber, { n }),
+    nextDose: (day: string, time: string, amount: string) => fmt(nextDose, { day, time, amount }),
+    nextDoseEstimated: (day: string, time: string, amount: string) => fmt(nextDoseEstimated, { day, time, amount }),
+    remainingSupply: (amount: string) => fmt(remainingSupply, { amount }),
+    co2NextDay: (day: string, time: string) => fmt(co2NextDay, { day, time }),
     stirScheduleRemove: (n: number) => fmt(stirScheduleRemove, { n }),
     stirResetChannelConfirm: (n: number) => fmt(stirResetChannelConfirm, { n }),
     stirScheduleCount: (n: number) => (n === 1 ? stirScheduleCountOne : fmt(stirScheduleCountMany, { n })),

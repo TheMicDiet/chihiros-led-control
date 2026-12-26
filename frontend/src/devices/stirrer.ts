@@ -67,7 +67,7 @@ function nextRun(view: View, saved: SavedTimers) {
       if (!offset && minutes(point.start) <= minuteOfDay) continue;
       if (!next || point.start < next.start) next = point;
     }
-    if (next) return view.t.stirNext(view.t.weekdays[day][1], next.start, view.fmt(next.seconds, 0));
+    if (next) return view.t.stirNext(view.t.weekdays[day][1], next.start, view.t.durationSeconds(next.seconds));
   }
 }
 
@@ -158,7 +158,7 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
   const savedText = saved && saved.points.length
     ? [
         saved.active ? formatFrequency(view, saved.frequency) : t.stirSchedulePaused,
-        ...saved.points.map((point) => `${point.start} · ${point.seconds} s`),
+        ...saved.points.map((point) => `${point.start} · ${t.durationSeconds(point.seconds)}`),
       ].join(' · ')
     : null;
   return html`<section class="settings-section">
@@ -185,27 +185,30 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
     <fieldset>
       <legend>${t.days}</legend>
       ${weekdayGrid(view, draft.frequency, (frequency) => updateDraft({ frequency }))}
-      ${(draft.frequency & (draft.frequency - 1)) === 0 ? html`<p class="hint">${t.atLeastOneDay}</p>` : nothing}
     </fieldset>
     ${draft.points.map((point, index) => {
       const startOk = /^\d{2}:\d{2}$/.test(point.start);
       const secs = Number(point.seconds);
       const secsOk = point.seconds.trim() !== '' && Number.isInteger(secs) && secs >= 1 && secs <= MAX_STIR_SECONDS
         && secs + preSeconds <= MAX_STIR_SECONDS;
-      return html`<div class="grid2">
+      return html`<div class="period-head">
+        <strong>${t.timerNumber(index + 1)}</strong>
+        <button type="button" class="icon" aria-label=${`${t.duplicateTimer} · ${index + 1}`}
+          title=${t.duplicateTimer} ?disabled=${saving || draft.points.length >= MAX_STIR_POINTS}
+          @click=${() => updateDraft({ points: [...draft.points, { ...point }] })}>${icon('copy')}</button>
+        ${draft.points.length > 1 ? html`<button class="icon" aria-label=${t.stirScheduleRemove(index + 1)}
+          @click=${() => updateDraft({ points: draft.points.filter((_, i) => i !== index) })}>${icon('minus')}</button>` : nothing}
+      </div>
+      <div class="grid2">
         <label>${t.stirScheduleStart}
           <input type="time" .value=${live(point.start)} aria-invalid=${startOk ? 'false' : 'true'}
             @input=${(event: Event) => updatePoint(index, { start: (event.currentTarget as HTMLInputElement).value })}>
         </label>
-        <div class="row" style="align-items:end">
-          <label class="grow">${t.stirScheduleSeconds}
-            <input type="number" min="1" max=${Math.max(1, MAX_STIR_SECONDS - preSeconds)} step="1"
-              .value=${live(point.seconds)} aria-invalid=${secsOk ? 'false' : 'true'}
-              @input=${(event: Event) => updatePoint(index, { seconds: (event.currentTarget as HTMLInputElement).value })}>
-          </label>
-          ${draft.points.length > 1 ? html`<button class="icon" aria-label=${t.stirScheduleRemove(index + 1)}
-            @click=${() => updateDraft({ points: draft.points.filter((_, i) => i !== index) })}>${icon('minus')}</button>` : nothing}
-        </div>
+        <label>${t.stirScheduleSeconds}
+          <input type="number" min="1" max=${Math.max(1, MAX_STIR_SECONDS - preSeconds)} step="1"
+            .value=${live(point.seconds)} aria-invalid=${secsOk ? 'false' : 'true'}
+            @input=${(event: Event) => updatePoint(index, { seconds: (event.currentTarget as HTMLInputElement).value })}>
+        </label>
       </div>`;
     })}
     ${!allValid ? html`<p class="field-error" role="alert">${t.fixFields}</p>` : nothing}
@@ -351,7 +354,7 @@ export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview
             const spanMinutes = Math.max(1, Math.ceil(point.seconds / 60));
             const end = start + spanMinutes;
             return daySegments(start, end <= 1440 ? end : end % 1440, saved.frequency || 127,
-              view.weekdayIndex, `${point.start} · ${point.seconds} s`);
+              view.weekdayIndex, `${point.start} · ${t.durationSeconds(point.seconds)}`);
           })
         : [];
       return html`<article>${view.switchControl(title, ch.entities.switch, status)}

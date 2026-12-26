@@ -2,7 +2,7 @@ import { html, nothing, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
 import type { EntityId, HeaterLayout } from '../ha';
 import { icon, minutes, num, type HeaterPeriodDraft, type View } from '../ui';
-import { weekdayGrid, withUnit } from './shared';
+import { sceneConflicts, sceneEnd, weekdayGrid, withUnit } from './shared';
 
 const MAX_HEATER_PERIODS = 5;
 const MIN_TEMP_C = 10;
@@ -41,11 +41,17 @@ function validHeaterPeriod(period: HeaterPeriodDraft, fahrenheit: boolean): bool
   const temp = Number(period.temperature);
   return /^\d{2}:\d{2}$/.test(period.start)
     && /^\d{2}:\d{2}$/.test(period.end)
-    && period.start !== period.end
+    && period.start !== period.end && period.start !== sceneEnd(period.end)
     && period.temperature.trim() !== ''
     && Number.isFinite(temp)
     && temp >= Number(min)
     && temp <= Number(max);
+}
+
+function activeScene(start: string, end: string, minute: number): boolean {
+  const from = minutes(start);
+  const to = minutes(sceneEnd(end));
+  return from < to ? minute >= from && minute < to : minute >= from || minute < to;
 }
 
 function savedSchedule(view: View, p: HeaterLayout['parts'], showTimeline = true) {
@@ -62,13 +68,11 @@ function savedSchedule(view: View, p: HeaterLayout['parts'], showTimeline = true
   const now = showTimeline && view.value(p.heater_mode) === 'auto' ? view.minuteOfDay : undefined;
   const segments = scenes.map(({ start, end, temperature_c }) => {
     const target = fahrenheit ? temperature_c * 9 / 5 + 32 : temperature_c;
-    const until = end === '00:00' ? '23:59' : end;
+    const until = sceneEnd(end);
     const title = `${start}–${until} · ${view.fmt(target)} ${fahrenheit ? '°F' : '°C'}`;
     const opacity = maxTemp > minTemp ? 0.45 + 0.55 * (temperature_c - minTemp) / (maxTemp - minTemp) : 1;
-    const from = minutes(start);
-    const to = minutes(until);
-    const active = now !== undefined && (from < to ? now >= from && now < to : now >= from || now < to);
-    return { start: from, end: to, title, opacity, active };
+    const active = now !== undefined && activeScene(start, end, now);
+    return { start: minutes(start), end: minutes(until), title, opacity, active };
   });
   return html`<div class="heater-saved">
     ${segments.map((s) => s.active
@@ -95,7 +99,8 @@ function renderSchedulePage(view: View, p: HeaterLayout['parts']): TemplateResul
       temperature: toDisplayTemp(s.temperature_c, fahrenheit),
     }));
   const draftChanged = view.heaterScheduleDraft !== undefined && !sameHeaterSchedule(draft, saved, fahrenheit);
-  const allValid = draft.length > 0 && draft.every((period) => validHeaterPeriod(period, fahrenheit));
+  const conflicts = sceneConflicts(draft);
+  const allValid = draft.length > 0 && draft.every((period) => validHeaterPeriod(period, fahrenheit)) && !conflicts.some(Boolean);
   const update = (index: number, patch: Partial<HeaterPeriodDraft>) => {
     view.setHeaterScheduleDraft(draft.map((period, i) => (i === index ? { ...period, ...patch } : period)));
   };
@@ -135,13 +140,18 @@ function renderSchedulePage(view: View, p: HeaterLayout['parts']): TemplateResul
       ${draft.length ? draft.map((period, index) => {
         const context = t.period(index + 1);
         const startOk = /^\d{2}:\d{2}$/.test(period.start);
-        const endOk = /^\d{2}:\d{2}$/.test(period.end) && period.end !== period.start;
+        const endOk = /^\d{2}:\d{2}$/.test(period.end) && period.end !== period.start
+          && period.start !== sceneEnd(period.end);
         const temp = Number(period.temperature);
         const tempOk = period.temperature.trim() !== '' && Number.isFinite(temp) && temp >= minTemp && temp <= maxTemp;
         return html`<div class="grid3">
           <div class="period-head"><b class="rowlabel">${context}</b>
+            ${draft.length < MAX_HEATER_PERIODS ? html`<button type="button" class="icon"
+              aria-label=${`${t.duplicatePeriod} · ${context}`} title=${t.duplicatePeriod}
+              @click=${() => view.setHeaterScheduleDraft([...draft, { ...period }])}>${icon('copy')}</button>` : nothing}
             <button class="icon" aria-label=${t.removePeriod(index + 1)} title=${t.removePeriod(index + 1)}
               @click=${() => view.setHeaterScheduleDraft(draft.filter((_, i) => i !== index))}>${icon('minus')}</button></div>
+          ${conflicts[index] ? html`<p class="field-error period-conflict" role="alert">${t.periodConflict}</p>` : nothing}
           <label>${t.start}<input type="time" aria-label=${`${context} · ${t.start}`} .value=${live(period.start)}
             aria-invalid=${startOk ? 'false' : 'true'}
             @input=${(ev: Event) => update(index, { start: (ev.currentTarget as HTMLInputElement).value })}></label>
@@ -397,6 +407,10 @@ export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' 
   const unit = view.unit(tempId);
   const targetId = p.heater_temperature;
   const target = view.numberValue(targetId);
+  const now = view.minuteOfDay;
+  const scene = mode === 'auto' ? view.state(p.heater_mode)?.attributes.saved_heater_schedule
+    ?.find(({ start, end }) => activeScene(start, end, now)) : undefined;
+  const autoTarget = scene ? toDisplayTemp(scene.temperature_c, fahrenheit) : target;
   const temperature = num(view.value(tempId));
   const power = num(view.value(p.heater_measured_power_watts));
   const max = num(view.value(p.heater_power_watts)) ?? num(view.value(p.heater_power));
@@ -423,6 +437,10 @@ export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' 
         <span class="value">${view.fmt(temperature)}</span><span class="unit">${unit}</span>
       </button></div>`
         : power !== null ? html`<span class="hint">${t.waitingTemperature}</span>` : nothing}
+      ${mode === 'auto' && autoTarget !== null ? html`<div>
+        <span class="hint">${scene ? t.scheduledTarget : t.defaultTarget}</span>
+        <div><span class="value">${view.fmt(autoTarget)}</span><span class="unit">${fahrenheit ? '°F' : '°C'}</span></div>
+      </div>` : nothing}
       ${mode === 'manual' ? html`<div class="stepper">
         <button class="icon" aria-label=${t.lower} ?disabled=${!view.available(targetId) || target === null} @click=${() => view.stepNumber(targetId, -1)}>${icon('minus')}</button>
         <div><small>${t.target}</small><strong>${view.fmt(target)} ${view.unit(targetId)}</strong></div>
@@ -430,12 +448,12 @@ export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' 
       </div>` : nothing}
     </div>
     ${view.feedback(targetId)}
-    ${mode === 'manual' ? renderManualPower(view, p) : nothing}
     ${mode === 'manual' || mode === 'auto' ? nothing : html`<p class="hint">${t.heaterUnknownMode}</p>`}
-    ${power !== null && power > 0 ? html`<div class="meter">
+    ${power !== null ? html`<div class="meter">
       <div class="meterhead"><span>${t.currentPower}</span><strong>${view.fmt(power, 0)} W${max !== null ? ` / ${view.fmt(max, 0)} W` : ''}</strong></div>
       ${share === null ? nothing : html`<div class="track"><i style=${`width:${(share * 100).toFixed(1)}%`}></i></div>`}
     </div>` : nothing}
+    ${mode === 'manual' ? renderManualPower(view, p) : nothing}
     ${mode === 'auto' ? savedSchedule(view, p) : nothing}
     ${draftNotice}
     ${p.heater_mode && (mode === 'auto' || draftNotice !== nothing) ? html`<div class="actions">

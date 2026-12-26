@@ -51,6 +51,27 @@ export function calculate(view: View, schedule: SavedSchedule, legacy: boolean):
   };
 }
 
+export function nextDose(view: View, schedule: SavedSchedule, legacy: boolean): string | undefined {
+  const frequency = schedule.frequency;
+  if (!frequency || frequency < 1 || frequency > 127) return undefined;
+  const plan = calculate(view, schedule, legacy);
+  if (typeof plan === 'string') return undefined;
+  const today = view.weekdayIndex;
+  const minute = view.minuteOfDay;
+  for (let offset = 0; offset <= 7; offset++) {
+    const day = (today + offset) % 7;
+    if (!(frequency & (0x40 >> day))) continue;
+    const dose = offset ? plan.doses[0] : plan.doses.find(({ at }) => at > minute);
+    if (dose) {
+      const amount = `${view.fmt(dose.ml, 3)} mL`;
+      return (plan.estimated ? view.t.nextDoseEstimated : view.t.nextDose)(
+        view.t.weekdays[day][1], clock(dose.at), amount,
+      );
+    }
+  }
+  return undefined;
+}
+
 export function preview(view: View, schedule: SavedSchedule, plan: Plan) {
   const { doses, total, rounded, estimated } = plan;
   const { t } = view;

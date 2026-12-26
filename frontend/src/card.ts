@@ -17,6 +17,7 @@ interface CardConfig {
   readonly device?: string;
   readonly title?: string;
   readonly colors?: readonly string[];
+  readonly compact?: boolean;
 }
 
 interface Edit<T> {
@@ -63,6 +64,7 @@ class ChihirosCard extends LitElement implements View {
       schema: [
         { name: "device", required: true, selector: { device: { integration: "chihiros" } } },
         { name: "title", selector: { text: {} } },
+        { name: "compact", selector: { boolean: {} } },
       ],
       assertConfig(config: CardConfig): void {
         if (config.colors !== undefined) {
@@ -74,6 +76,9 @@ class ChihirosCard extends LitElement implements View {
         if (config.title !== undefined && typeof config.title !== "string") {
           throw new Error("The title option must be a string.");
         }
+        if (config.compact !== undefined && typeof config.compact !== "boolean") {
+          throw new Error("The compact option must be a boolean.");
+        }
       },
       computeLabel(schema: { name: string }, localize: (key: string) => string): string | undefined {
         if (schema.name === "device") {
@@ -81,6 +86,7 @@ class ChihirosCard extends LitElement implements View {
             || localize("ui.components.device-picker.device")
             || undefined;
         }
+        if (schema.name === "compact") return localize("ui.panel.lovelace.editor.card.generic.compact") || "Compact";
         if (schema.name === "title") {
           return localize("ui.panel.lovelace.editor.card.generic.title") || undefined;
         }
@@ -114,6 +120,9 @@ class ChihirosCard extends LitElement implements View {
   private readonly registryRequests = new Map<string, object>();
   private tracked: readonly string[] = [];
   private settings = false;
+  private expanded = false;
+  private receipt?: "pending" | "sent";
+  private receiptTimer?: number;
   private settingsTrigger = "device";
   private returnToSettings = false;
   private pumpChannel: number | null = null;
@@ -182,6 +191,8 @@ class ChihirosCard extends LitElement implements View {
   }
 
   private clearTransientTimers(): void {
+    window.clearTimeout(this.receiptTimer);
+    this.receipt = undefined;
     for (const edit of this.selectEdits.values()) window.clearTimeout(edit.ackTimer);
     this.selectEdits.clear();
     for (const timer of this.actionTimers) window.clearTimeout(timer);
@@ -191,6 +202,7 @@ class ChihirosCard extends LitElement implements View {
   setConfig(config: CardConfig): void {
     this.clearTransientTimers();
     const deviceChanged = this.config?.device !== config.device;
+    if (deviceChanged || this.config?.compact !== config.compact) this.expanded = false;
     if (deviceChanged) {
       this.registryRequests.clear();
       this.flushStep();
@@ -282,17 +294,21 @@ class ChihirosCard extends LitElement implements View {
     this.loadLayout();
     const formatChanged = languageChanged || previous?.locale?.number_format !== home.locale?.number_format;
     if (formatChanged) this.numberFormats.clear();
-    const fanContextChanged = this.deviceLayout?.kind === "fan" && (previous?.connected !== home.connected ||
-      previous?.config?.unit_system?.temperature !== home.config?.unit_system?.temperature);
-    if (!previous || timePrefsChanged || formatChanged || fanContextChanged ||
+    const fanUnitsChanged = this.deviceLayout?.kind === "fan" &&
+      previous?.config?.unit_system?.temperature !== home.config?.unit_system?.temperature;
+    if (!previous || previous.connected !== home.connected || timePrefsChanged || formatChanged || fanUnitsChanged ||
         this.tracked.some((id) => previous.states[id] !== home.states[id])) {
       this.requestUpdate();
     }
   }
 
+  get compact(): boolean {
+    return this.config?.compact === true && !this.settings && !this.expanded;
+  }
+
   getCardSize(): number {
     const layout = this.deviceLayout;
-    return 2 + 3 * (layout?.kind === "pump" || layout?.kind === "stirrer" ? layout.channels.length : 2);
+    return 2 + (this.compact ? 2 : 3) * (layout?.kind === "pump" || layout?.kind === "stirrer" ? layout.channels.length : 2);
   }
 
   getGridOptions() {
@@ -467,7 +483,7 @@ class ChihirosCard extends LitElement implements View {
 
   private startClock(): void {
     const kind = this.deviceLayout?.kind;
-    if (!this.isConnected || this.clock !== undefined || (kind !== "heater" && kind !== "light" && kind !== "co2" && kind !== "fan" && kind !== "stirrer")) return;
+    if (!this.isConnected || this.clock !== undefined || !kind || kind === "other") return;
     this.clock = window.setTimeout(() => {
       this.clock = undefined;
       this.requestUpdate();
@@ -476,7 +492,10 @@ class ChihirosCard extends LitElement implements View {
   }
 
   protected render(): TemplateResult {
-    return html`<ha-card>${this.body()}</ha-card>${this.renderConfirm()}`;
+    return html`<ha-card ?compact=${this.compact}>
+      ${this.home?.connected === false ? html`<p class="warn">${this.t.disconnected}</p>` : nothing}
+      ${this.body()}
+    </ha-card>${this.renderConfirm()}`;
   }
 
   confirm(message: string, confirmLabel?: string, destructive = false): Promise<boolean> {
@@ -563,7 +582,7 @@ class ChihirosCard extends LitElement implements View {
 
   available(id: EntityId): boolean {
     const state = this.state(id);
-    return state !== undefined && state.state !== "unavailable";
+    return this.home?.connected !== false && state !== undefined && state.state !== "unavailable";
   }
 
   unit(id: EntityId): string {
@@ -659,12 +678,21 @@ class ChihirosCard extends LitElement implements View {
     return this.displayDateTimeFormat.format(timestamp);
   }
 
+  private commandReceipt(): TemplateResult {
+    return html`<span class="receipt" role="status">${this.home?.connected === false ? nothing
+      : this.receipt === "pending" ? this.t.updating : this.receipt === "sent" ? this.t.commandSent : nothing}</span>`;
+  }
+
   head(sub: string, available: boolean, control?: TemplateResult): TemplateResult {
     return html`<header class="head">
-      <div class="grow"><h2>${this.heading}</h2>
+      <div class="grow"><h2>${this.heading}</h2>${this.commandReceipt()}
         ${available ? (sub ? html`<p class="sub">${sub}</p>` : nothing)
           : html`<p class="offline" role="status">${this.t.unavailable}</p>`}
       </div>
+      ${this.config?.compact ? html`<button class="icon tune expand" aria-expanded=${this.expanded}
+        aria-label=${this.expanded ? this.t.collapseCard : this.t.expandCard}
+        title=${this.expanded ? this.t.collapseCard : this.t.expandCard}
+        @click=${() => { this.expanded = !this.expanded; this.requestUpdate(); }}>${icon("expand")}</button>` : nothing}
       ${this.deviceLayout?.kind === "pump" ? nothing : html`
         <button class="icon tune" data-settings-trigger="device"
           aria-label=${`${this.t.settingsOf} · ${this.heading}`} title=${this.t.settingsOf}
@@ -676,7 +704,7 @@ class ChihirosCard extends LitElement implements View {
   settingsHead(heading = this.heading, sub = this.t.settingsOf): TemplateResult {
     return html`<header class="head">
       <button class="icon" data-settings-back aria-label=${this.t.back} @click=${this.back}>${icon("back")}</button>
-      <div class="grow"><h2>${heading}</h2><p class="sub">${sub}</p></div>
+      <div class="grow"><h2>${heading}</h2>${this.commandReceipt()}<p class="sub">${sub}</p></div>
     </header>`;
   }
 
@@ -766,7 +794,7 @@ class ChihirosCard extends LitElement implements View {
   switchControl(label: string, id: EntityId, sub?: string, options: ActionOptions = {}): TemplateResult | typeof nothing {
     if (!id) return nothing;
     const state = this.value(id);
-    const actionable = state !== null || this.assumedUnknown(id);
+    const actionable = this.available(id) && (state !== null || this.assumedUnknown(id));
     const pending = this.actions.get(id)?.pending;
     const detail = pending ? this.t.updating : !actionable ? this.t.unavailable : sub;
     const disabled = !!pending || !!options.disabled || (state !== "on" && this.blocked(options.depends ?? []));
@@ -901,7 +929,8 @@ class ChihirosCard extends LitElement implements View {
     this.requestUpdate();
   }
 
-  timeline(segments: readonly Segment[], color: string): TemplateResult {
+  timeline(segments: readonly Segment[], color: string): TemplateResult | typeof nothing {
+    if (this.compact) return nothing;
     const pieces: TemplateResult[] = [];
     for (const { start, end, opacity = 1 } of segments) {
       for (const [a, b] of end > start ? [[start, end]] : [[start, 1440], [0, end]]) {
@@ -914,11 +943,10 @@ class ChihirosCard extends LitElement implements View {
     const time = `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
     const now = `${this.t.now}: ${time}`;
     const summary = [...segments.map((s) => s.title), now].filter(Boolean).join(", ");
-    return html`<div class="timeline" role="img" aria-label=${summary}>
-      <i class="now" style="left:${minute / 14.4}%"></i>
+    return html`<div class="timeline" role="img" aria-label=${summary} style="--now:${minute / 14.4}%">
+      <time class="timeline-time" datetime=${time}>${now}</time>
       <div class="bar">${pieces}</div>
       <div class="hours"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
-      <time class="timeline-time" datetime=${time}>${now}</time>
     </div>`;
   }
 
@@ -1133,15 +1161,28 @@ class ChihirosCard extends LitElement implements View {
         if (status) status.message = this.t.fixFields;
         return false;
       }
+      // Only acknowledge the service call, never infer device state from its completion.
+      window.clearTimeout(this.receiptTimer);
+      this.receipt = "pending";
+      this.requestUpdate();
       try {
         await home.callService(domain, service, domain === "chihiros" ? { device_id: device, ...data } : { entity_id: id, ...data });
-        if (field && device === this.config?.device) {
+        if (device !== this.config?.device) return false;
+        this.receipt = "sent";
+        this.receiptTimer = window.setTimeout(() => {
+          this.receipt = undefined;
+          this.requestUpdate();
+        }, 2500);
+        this.requestUpdate();
+        if (field) {
           this.rejectedWrites.delete(id);
           if (!this.fieldEdits.has(id)) this.errors.delete(id);
         }
         return true;
       } catch (error) {
         if (device !== this.config?.device) return false;
+        this.receipt = undefined;
+        this.requestUpdate();
         const response = error as { code?: string; translation_domain?: string; translation_key?: string } | null;
         const message = response?.code === "unauthorized" ? this.t.permissionDenied
           : response?.code === "invalid_format" ? this.t.requestRejected

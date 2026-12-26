@@ -14,7 +14,7 @@ import {
   type View,
 } from '../ui';
 import './pump-calibration';
-import { calculate, preview } from './pump-plan';
+import { calculate, nextDose, preview } from './pump-plan';
 import { clock, weekdayGrid, withUnit } from './shared';
 
 const COLORS = ['#0d9488', '#7c3aed', '#2563eb', '#db2777', '#ca8a04', '#ea580c', '#0891b2', '#65a30d'];
@@ -335,7 +335,6 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
     <fieldset>
       <legend>${t.days}</legend>
       ${weekdayGrid(view, draft.frequency, (frequency) => update({ frequency }))}
-      ${(draft.frequency & (draft.frequency - 1)) === 0 ? html`<p class="hint">${t.atLeastOneDay}</p>` : nothing}
     </fieldset>
     ${fields}
     ${!validFields ? html`<p class="field-error" role="alert">${t.fixFields}</p>`
@@ -478,7 +477,7 @@ function maintenance(view: View, ch: Channel, layout: PumpLayout) {
     </section>`;
 }
 
-function channelView(view: View, ch: Channel, index: number): TemplateResult {
+function channelView(view: View, ch: Channel, index: number, legacy: boolean): TemplateResult {
   const { t } = view;
   const e = ch.entities;
   const size = num(view.value(e.container_size));
@@ -490,21 +489,24 @@ function channelView(view: View, ch: Channel, index: number): TemplateResult {
     : size && remaining !== null && remUnit === sizeUnit ? Math.max(0, Math.min(1, remaining / size)) : null;
   const days = num(view.value(e.days_left));
   const alertEnabled = view.state(e.schedule)?.attributes.volume_alert !== false;
-  let level = t.noSize;
+  let level = remaining === null ? t.noSize : t.remainingSupply(`${view.fmt(remaining, 2)} ${remUnit}`);
   if (share !== null && size !== null && remaining !== null) {
     const lasts = days === null ? '' : ` · ${(alertEnabled && share < LOW ? t.lastsLow : t.lasts)(Math.round(days))}`;
     level = remUnit === sizeUnit
-      ? `${view.fmt(remaining, 0)} / ${view.fmt(size, 0)} ${remUnit}${lasts}`
-      : `${view.fmt(remaining, 1)} ${remUnit} / ${view.fmt(size, 1)} ${sizeUnit}${lasts}`;
+      ? `${view.fmt(remaining, 2)} / ${view.fmt(size, 2)} ${remUnit}${lasts}`
+      : `${view.fmt(remaining, 2)} ${remUnit} / ${view.fmt(size, 2)} ${sizeUnit}${lasts}`;
   }
-  const schedule = view.value(e.schedule);
+  const schedule = view.available(e.schedule) ? view.value(e.schedule) : null;
   const on = schedule === 'on';
   const attributes = view.state(e.schedule)?.attributes;
   const written = attributes?.schedule_type;
+  const next = on && attributes?.schedule_editable !== false && attributes?.saved_schedule
+    ? nextDose(view, attributes.saved_schedule, legacy) : undefined;
+  const low = alertEnabled && share !== null && share < LOW;
   const localDraft = view.pumpScheduleDrafts.get(ch.channel);
   const dirty = Boolean(localDraft && isDraftDirty(localDraft, attributes?.saved_schedule));
   const configuredColor = view.colors?.[index] || CHANNEL_COLORS[attributes?.last_sent_color ?? -1];
-  const ring = alertEnabled && share !== null && share < LOW ? '#dc6803' : configuredColor || COLORS[index % COLORS.length];
+  const ring = low ? '#dc6803' : configuredColor || COLORS[index % COLORS.length];
   const liquid = view.value(e.liquid);
   const name = liquid || t.pump(ch.channel);
   const status = on ? [t.scheduleOn, written && modeName(view, written)].filter(Boolean).join(' · ')
@@ -516,7 +518,6 @@ function channelView(view: View, ch: Channel, index: number): TemplateResult {
       `${view.fmt(todayVal, todayUnit === 'mL' ? 1 : 4)} ${todayUnit}`,
     )
     : '';
-  const statusLine = [status, todayText].filter(Boolean).join(' · ');
   const infoId = `channel-info-${ch.channel}`;
   const percentageId = `channel-percentage-${ch.channel}`;
   return html`<article><div class="row">
@@ -532,7 +533,10 @@ function channelView(view: View, ch: Channel, index: number): TemplateResult {
         </span>
         <span class="info" id=${infoId}>
           <span><strong>${name}</strong>${liquid ? html`<small>${t.pump(ch.channel)}</small>` : nothing}</span>
-          <span>${level}</span><span>${statusLine}</span>
+          <span>${level}</span>
+          ${low ? html`<span class="warn">${t.lowVolume}</span>` : nothing}
+          <span class="dose-status"><span>${status}</span>${todayText ? html`<span>${todayText}</span>` : nothing}</span>
+          ${next ? html`<span class="next-dose">${next}</span>` : nothing}
         </span>
         <span class="channel-settings-icon">${icon('tune')}</span>
       </button>
@@ -573,5 +577,5 @@ export function renderPump(view: View, layout: PumpLayout, channel: number | nul
   const total = !amount ? t.waitingReadings : estimated ? t.estimatedToday(amount) : t.dosedToday(amount);
   return html`${view.head(`${t.channels(channels.length)} · ${total}`, available)}
     ${available ? nothing : html`<p class="note">${t.unavailableNote}</p>`}
-    ${repeat(channels, (ch) => ch.channel, (ch, index) => channelView(view, ch, index))}`;
+    ${repeat(channels, (ch) => ch.channel, (ch, index) => channelView(view, ch, index, layout.legacy_pump))}`;
 }

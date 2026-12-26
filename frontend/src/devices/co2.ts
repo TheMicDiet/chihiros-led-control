@@ -28,7 +28,7 @@ function overrideAttributes(view: View, layout: Co2Layout) {
 function savedProgram(view: View, layout: Co2Layout) {
   const id = layout.parts.co2_schedule;
   const state = view.state(id);
-  if (!id || !state || state.state === 'unavailable') {
+  if (!id || !state || !view.available(id)) {
     return { periods: [] as Required<Co2Period>[], unavailable: true, recovery: undefined };
   }
   if (state.state === 'unknown' || state.attributes.needs_recovery) {
@@ -73,14 +73,17 @@ function problem(view: View, periods: Periods, index: number): string | undefine
 function summary(view: View, periods: Periods, preview = false) {
   const { t, minuteOfDay: now } = view;
   const enabled = periods.filter((p) => p.enabled).sort((a, b) => minutes(a.start) - minutes(b.start));
-  if (!enabled.length) return html`<p class="hint">${t.co2None}</p>`;
+  if (!enabled.length) return preview ? html`<p class="hint">${t.co2None}</p>` : html`<div class="co2-summary">
+    <strong class="co2-summary-state">${t.co2Now(false)}</strong>
+    <div class="hint">${t.co2None}</div>
+  </div>`;
   const active = enabled.find((p) => minutes(p.start) <= now && now < minutes(p.end));
   const next = enabled.find((p) => minutes(p.start) > now);
   const total = enabled.reduce((sum, p) => sum + minutes(p.end) - minutes(p.start), 0);
   return html`<div class="co2-summary">
     ${preview ? nothing : html`
-      <div class="row"><strong>${t.co2Now(!!active)}</strong>${active ? t.co2Until(active.end) : nothing}</div>
-      <div>${t.co2NextStart(next?.start ?? enabled[0].start, !next)}</div>`}
+      <strong class="co2-summary-state">${t.co2Now(!!active)}</strong>
+      <div class="co2-summary-next">${active ? t.co2Until(active.end) : t.co2NextStart(next?.start ?? enabled[0].start, !next)}</div>`}
     <div class="hint">${t.co2Total(Math.floor(total / 60), total % 60)}${preview || enabled.length !== periods.length
       ? ` · ${t.co2Count(enabled.length, periods.length)}` : nothing}</div>
   </div>
@@ -149,6 +152,9 @@ export class Co2Editor {
       <div class="switchrow">
         <div class="grow"><strong>${name}</strong></div>
         ${view.switchButton(`${name} · ${t.co2Enabled}`, p.enabled, this.pending, () => change({ enabled: !p.enabled }))}
+        <button type="button" class="icon" aria-label=${`${t.duplicatePeriod} · ${name}`} title=${t.duplicatePeriod}
+          ?disabled=${this.pending || periods.length >= MAX_PERIODS}
+          @click=${() => this.stage(expected, [...periods, { start: p.start, end: p.end, enabled: false }])}>${icon('copy')}</button>
         <button class="icon" aria-label=${remove} title=${remove} ?disabled=${this.pending}
           @click=${() => this.stage(expected, periods.filter((_, i) => i !== index))}>${icon('minus')}</button>
       </div>
@@ -182,7 +188,7 @@ export class Co2Editor {
 
   private overview(view: View, periods: readonly Required<Co2Period>[]) {
     const { t } = view;
-    if (!periods.length) return html`<div class="actions"><button data-settings-trigger="co2-add" @click=${() => {
+    if (!periods.length) return html`${summary(view, periods)}<div class="actions"><button data-settings-trigger="co2-add" @click=${() => {
       if (!this.draft) this.stage(periods, [{ start: '', end: '', enabled: false }]);
       view.open(undefined, 'co2-add');
     }}>${this.draft ? t.scheduleDraft : t.co2Add}</button></div>`;
@@ -231,7 +237,7 @@ export class Co2Editor {
       return html`${view.settingsHead()}${this.masterLightSection(view, layout, !available)}`;
     }
     return html`${view.head(subtitle, available)}
-      ${linkedName ? this.linkedSummary(view, syncedScenes, delay) : nothing}
+      ${available && linkedName ? this.linkedSummary(view, syncedScenes, delay) : nothing}
       ${layout.parts.co2_manual ? view.switchControl(view.t.co2Manual, layout.parts.co2_manual, view.t.co2ManualHint) : nothing}
       <p class="hint">${view.t.co2Notice}</p>`;
   }
@@ -246,8 +252,7 @@ export class Co2Editor {
       const rawStart = minutes(s.start) + delay;
       const dayShift = Math.floor(rawStart / 1440);
       const start = ((rawStart % 1440) + 1440) % 1440;
-      const rawEnd = ((minutes(s.end) + delay) % 1440 + 1440) % 1440;
-      const end = rawEnd === 0 ? 1439 : rawEnd;
+      const end = ((minutes(s.end) + delay) % 1440 + 1440) % 1440;
       const mask = ((s.weekdays >> ((dayShift % 7 + 7) % 7)) |
         (s.weekdays << (7 - (dayShift % 7 + 7) % 7))) & 127;
       return { start, end, mask, startStr: clock(start), endStr: clock(end) };
@@ -256,12 +261,27 @@ export class Co2Editor {
     const segments = shifted.flatMap((w) => daySegments(w.start, w.end, w.mask, view.weekdayIndex,
       `${w.startStr}–${w.endStr}`).map((segment) => ({ ...segment, until: w.endStr })));
     const today = shifted.filter((w) => (w.mask & todayBit) !== 0);
-    if (!segments.length && !today.length) return html`<p class="hint">${t.co2None}</p>`;
     const active = segments.find((seg) => seg.start <= now && now < seg.end);
     const next = today.find((w) => w.start > now);
+    const tomorrowBit = 0x40 >> ((view.weekdayIndex + 1) % 7);
+    const tomorrow = shifted.find((w) => (w.mask & tomorrowBit) !== 0);
+    let later: { day: number; start: string } | undefined;
+    if (!active && !next && !tomorrow) {
+      for (let offset = 2; offset <= 7; offset++) {
+        const day = (view.weekdayIndex + offset) % 7;
+        const window = shifted.find((w) => (w.mask & (0x40 >> day)) !== 0);
+        if (window) {
+          later = { day, start: window.startStr };
+          break;
+        }
+      }
+    }
     return html`<div class="co2-summary">
-      <div class="row"><strong>${t.co2Now(!!active)}</strong>${active ? t.co2Until(active.until) : nothing}</div>
-      ${today.length ? html`<div>${t.co2NextStart(next?.startStr ?? today[0].startStr, !next)}</div>` : nothing}
+      <strong class="co2-summary-state">${t.co2Now(!!active)}</strong>
+      ${active ? html`<div class="co2-summary-next">${t.co2Until(active.until)}</div>`
+        : next || tomorrow ? html`<div class="co2-summary-next">${t.co2NextStart((next ?? tomorrow)!.startStr, !next)}</div>`
+          : later ? html`<div class="co2-summary-next">${t.co2NextDay(t.weekdays[later.day][1], later.start)}</div>` : nothing}
+      ${!shifted.length ? html`<div class="hint">${t.co2None}</div>` : nothing}
       <div class="hint">${[...new Set(segments.map((segment) => segment.title))].join(' · ')}</div>
     </div>
     ${view.timeline(segments, '#16a34a')}`;
