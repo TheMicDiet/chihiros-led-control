@@ -22,6 +22,8 @@
     "between": "{a}–{b} között {n} adag",
     "brightness": "{name} fényereje",
     "pumpCalibration": {
+        "step": "{step}. lépés / 4",
+        "done": "Kész",
         "prepare": "Ennek a csatornának a kimenetét üres mérőhengerbe tedd, ne az akváriumba.",
         "run": "Szivattyú indítása 5 másodpercre",
         "measureHelp": "Várd meg, amíg a szivattyú leáll. Tedd a hengert vízszintes felületre, és a meniszkusz alján olvasd le a térfogatot 0,05 mL pontossággal.",

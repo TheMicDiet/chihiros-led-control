@@ -40,8 +40,8 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 - **Container ring:** Shows estimated liquid left, today's dosed volume, and refill estimate. Use **Refilled** (with confirmation) for a full refill or edit **In the container now** for a partial refill.
 - **Dose now:** Confirms liquid and exact amount before sending a single non-retried manual dose. If HA can't confirm the result, check the pump before dosing again.
 - **Schedule editor:** Pick **Once daily**, **Hourly**, **Fixed times** (≤4 doses), or **Windows** (≤2 windows). Review the computed times, daily total, and rounding warning above **Save schedule**. Saving keeps a paused channel paused.
-- **Independent controls:** **Container**, **Manual dose** (with last calibration date), **Liquid** (clear to reset name), and **Lifetime total** take effect separately from **Save schedule**.
-- **Calibrate pump:** In a channel's settings, an administrator can run the pump for 5 seconds, enter the measured volume, and verify a 4 mL test dose without leaving the card. Place the tube in a measuring cylinder before running either dose.
+- **Independent controls:** **Container**, **Manual dose**, **Liquid** (clear to reset name), and **Lifetime total** take effect separately from **Save schedule**.
+- **Maintenance → Calibrate pump:** An administrator can open a wizard for the selected channel, run the pump for 5 seconds, enter the measured volume, and verify a 4 mL test dose. Place the tube in a measuring cylinder before running either dose. The last calibration date is shown under **Maintenance**.
 - **Channel color (`DYTDOSE`):** Shows the last color sent by HA (dashboard overrides and low-container warnings take precedence). Reselect the same swatch to retry saving locally without re-sending BLE.
 - See [dosing pumps](devices.md#dosing-pumps) for validation limits, counters, and legacy pump rules.
 

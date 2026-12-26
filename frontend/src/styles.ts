@@ -230,10 +230,13 @@ export const styles = css`
   @media (forced-colors: active) {
     .lightrow input[type=range] { --fill: Highlight; --track: CanvasText; forced-color-adjust: none; }
   }
-  .confirm-dialog { width: min(360px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--divider-color);
+  :is(.confirm-dialog, .calibration-dialog) { width: min(360px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--divider-color);
     border-radius: 14px; background: var(--card-background-color); color: var(--primary-text-color);
     box-shadow: 0 12px 32px rgb(0 0 0 / 28%); }
-  .confirm-dialog::backdrop { background: rgb(0 0 0 / 45%); }
+  :is(.confirm-dialog, .calibration-dialog)::backdrop { background: rgb(0 0 0 / 45%); }
+  .calibration-dialog { box-sizing: border-box; width: min(400px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
+    line-height: 1.45; }
+  .calibration-dialog p { margin: 0; }
   .confirm-dialog p { margin: 0 0 16px; font-size: 14px; line-height: 1.45; }
   .confirm-dialog .danger { color: #fff; background: var(--error-color, #b91c1c); border-color: transparent; }
   .big { justify-content: space-between; flex-wrap: wrap; }

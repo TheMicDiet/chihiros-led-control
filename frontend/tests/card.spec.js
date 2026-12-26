@@ -1565,7 +1565,7 @@ test('dosing pump renders SVG progress ring and exposes volume alert and interru
   await expect(pump.locator('article').first()).toContainText(/(?:Today|Est\. today):/);
   await pump.getByText('60%', { exact: true }).click();
   await expect(pump.getByRole('button', { name: 'Back', exact: true })).toBeFocused();
-  await expect(pump.getByText('Not calibrated yet.')).toBeVisible();
+  await expect(pump.getByRole('region', { name: 'Maintenance' }).getByText('Not calibrated yet.')).toBeVisible();
   const alertSwitch = pump.getByRole('switch', { name: /Low-container alert/ });
   await alertSwitch.click();
   await expect(alertSwitch).toHaveAttribute('aria-checked', 'false');
@@ -1577,21 +1577,28 @@ test('dosing pump renders SVG progress ring and exposes volume alert and interru
 });
 
 for (const name of ['pump', 'generic']) {
-  test(`Doser calibration for ${name} runs in the selected channel card`, async ({ page }) => {
+  test(`Doser calibration for ${name} opens a wizard from Maintenance`, async ({ page }) => {
+    if (name === 'pump') await page.setViewportSize({ width: 320, height: 640 });
     const pump = await card(page, `Test ${name}`);
     const [first, second] = devices[name].layout.channels.map(({ entities }) => entities.last_calibration);
     const firstBefore = (await state(first)).state;
     const secondBefore = (await state(second)).state;
     await pump.getByRole('button', { name: 'Pump 2 settings', exact: true }).click();
-    const wizard = pump.locator('chihiros-pump-calibration');
-    const start = wizard.getByRole('button', { name: 'Calibrate pump', exact: true });
+    const maintenance = pump.getByRole('region', { name: 'Maintenance' });
+    const start = maintenance.getByRole('button', { name: 'Calibrate pump', exact: true });
+    const wizard = pump.getByRole('dialog', { name: 'Calibrate pump · Pump 2' });
     const run = wizard.getByRole('button', { name: 'Run pump for 5 seconds', exact: true });
-    await start.click();
-    await expect(wizard.getByText('Calibrate pump · Pump 2')).toBeFocused();
-    await wizard.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await start.press('Enter');
+    await expect(wizard).toBeVisible();
+    await expect(wizard.getByRole('heading', { name: 'Calibrate pump · Pump 2' })).toBeFocused();
+    await expect(wizard.getByText('Step 1 of 4')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(wizard).toBeHidden();
+    await expect(start).toBeFocused();
     expect((await state(second)).state).toBe(secondBefore);
     await start.click();
     await run.click();
+    await expect(wizard.getByText('Step 2 of 4')).toBeVisible();
     const measure = wizard.getByRole('spinbutton', { name: 'Measured volume (mL)' });
     const save = wizard.getByRole('button', { name: 'Save measured volume' });
     const testDose = wizard.getByRole('button', { name: 'Dose 4 mL', exact: true });
@@ -1605,7 +1612,10 @@ for (const name of ['pump', 'generic']) {
     await testDose.click();
     await wizard.getByRole('button', { name: 'Yes, finish calibration' }).click();
     await expect(wizard.getByRole('status')).toHaveText('Calibration complete. The test dose was confirmed accurate.');
-    await expect(pump.getByText(/^Last calibrated:/)).toBeVisible();
+    await wizard.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(wizard).toBeHidden();
+    await expect(start).toBeFocused();
+    await expect(maintenance.getByText(/^Last calibrated:/)).toBeVisible();
     expect((await state(second)).state).not.toBe(secondBefore);
     expect((await state(first)).state).toBe(firstBefore);
   });

@@ -22,6 +22,8 @@
     "between": "{n} Dosen von {a} bis {b}",
     "brightness": "Helligkeit {name}",
     "pumpCalibration": {
+        "step": "Schritt {step} von 4",
+        "done": "Fertig",
         "prepare": "Lege den Auslass dieses Kanals in einen leeren Messzylinder, nicht ins Aquarium.",
         "run": "Pumpe 5 Sekunden laufen lassen",
         "measureHelp": "Warte, bis die Pumpe stoppt. Stelle den Zylinder waagerecht ab und lies den unteren Rand des Meniskus auf 0,05 mL genau ab.",

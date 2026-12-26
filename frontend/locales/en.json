@@ -22,6 +22,8 @@
     "between": "{n} doses between {a} and {b}",
     "brightness": "{name} brightness",
     "pumpCalibration": {
+        "step": "Step {step} of 4",
+        "done": "Done",
         "prepare": "Place this channel’s outlet in an empty measuring cylinder, not in the aquarium.",
         "run": "Run pump for 5 seconds",
         "measureHelp": "Wait until the pump stops. Set the cylinder on a level surface and read the bottom of the meniscus to the nearest 0.05 mL.",

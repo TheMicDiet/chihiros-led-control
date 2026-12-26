@@ -349,6 +349,8 @@ function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
   const size = num(view.value(e.container_size));
   const saved = view.state(e.schedule)?.attributes;
   const editable = saved?.schedule_editable !== false;
+  const rawCalibration = view.value(e.last_calibration);
+  const lastCalibration = rawCalibration ? view.formatDateTime(rawCalibration) : null;
   return html`${view.settingsHead(`${liquid} · ${t.pump(ch.channel)}`)}
     ${saved?.saved_schedule ? html`<p class="hint">${savedPlan(view, saved.saved_schedule, layout.legacy_pump, editable)}</p>` : nothing}
     ${editable ? editor(view, ch, layout) : html`<p class="warn">${t.externalProgram}</p>`}
@@ -376,19 +378,14 @@ function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
       <h3>${t.manualDosing}</h3>
       <p class="hint">${t.manualHint}</p>
       ${view.field(t.manualDose, e.dose_volume, 'number')}
-      ${(() => {
-        const rawCal = view.value(e.last_calibration);
-        const calLabel = rawCal ? view.formatDateTime(rawCal) : null;
-        return calLabel ? html`<p class="hint">${t.lastCalibrated(calLabel)}</p>`
-          : html`<p class="hint">${t.neverCalibrated}</p>`;
-      })()}
+    </section>
+    <section class="settings-section" aria-labelledby="pump-maintenance">
+      <div><h3 id="pump-maintenance">${t.pumpMaintenance}</h3><p class="hint">${t.immediateHint}</p></div>
+      <p class="hint">${lastCalibration ? t.lastCalibrated(lastCalibration) : t.neverCalibrated}</p>
       ${layout.parts.dosing_pump_calibrate && layout.calibration_issue ? keyed(ch.channel, html`
         <chihiros-pump-calibration .hass=${view.hass} .labels=${t} .issue=${layout.calibration_issue}
           .button=${layout.parts.dosing_pump_calibrate} .channel=${ch.channel}
           .available=${view.available(layout.parts.dosing_pump_calibrate)}></chihiros-pump-calibration>`) : nothing}
-    </section>
-    <section class="settings-section">
-      <div><h3>${t.pumpMaintenance}</h3><p class="hint">${t.immediateHint}</p></div>
       <div class="switchrow">
         <div class="grow"><strong>${t.interruptCompensation}</strong><span>${t.interruptCompensationHint}</span></div>
         ${view.switchButton(`${t.pump(ch.channel)} · ${t.interruptCompensation}`, !!saved?.compensate,

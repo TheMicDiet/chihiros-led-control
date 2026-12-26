@@ -4,6 +4,9 @@ import type { Messages } from '../strings';
 
 const ENDPOINT = 'repairs/issues/fix';
 type Step = 'calibrate_pump' | 'calibrate_run' | 'calibrate_measure' | 'calibrate_test' | 'calibrate_accuracy' | 'calibrate_dose_unclear';
+const STEP_NUMBER: Partial<Record<Step, number>> = {
+  calibrate_run: 1, calibrate_measure: 2, calibrate_test: 3, calibrate_accuracy: 4,
+};
 type Flow =
   | { type: 'form'; flow_id: string; step_id: Step; errors?: Record<string, string> }
   | { type: 'abort'; reason: string };
@@ -34,7 +37,15 @@ class PumpCalibration extends LitElement {
     queueMicrotask(() => { if (!this.isConnected && !this.pending) this.close(); });
   }
 
+  private open(): void {
+    const dialog = this.querySelector('dialog');
+    if (!dialog || dialog.open || this.pending) return;
+    dialog.showModal();
+    void this.advance();
+  }
+
   private close(): void {
+    this.querySelector('dialog')?.close();
     const flow = this.flow;
     this.flow = undefined;
     this.failed = false;
@@ -81,30 +92,21 @@ class PumpCalibration extends LitElement {
       @click=${() => void this.advance(input)}>${label}</button>`;
   }
 
-  protected render() {
-    const t = this.labels;
+  private renderStep() {
     const flow = this.flow;
-    const admin = this.hass?.user?.is_admin;
-    if (this.failed) return html`<p class="warn" role="alert" tabindex="-1" data-calibration-focus>
-      ${flow ? t.pumpCalibration.interrupted : t.pumpCalibration.startFailed}</p>
-      <div class="actions"><button type="button" @click=${() => this.close()}>${t.cancel}</button></div>`;
-    if (flow?.type !== 'form') return html`
-      ${flow?.reason === 'calibration_complete' ? html`<p class="note" role="status" tabindex="-1" data-calibration-focus>${t.pumpCalibration.complete}</p>`
-        : flow ? html`<p class="warn" role="alert" tabindex="-1" data-calibration-focus>${t.pumpCalibration.startFailed}</p>` : nothing}
-      <div class="actions"><button type="button" data-calibration-start ?disabled=${this.pending || !this.available || !admin}
-        @click=${() => void this.advance()}>${this.pending ? t.updating : t.calibrate}</button></div>
-      ${!admin ? html`<p class="hint">${t.pumpCalibration.adminOnly}</p>` : nothing}`;
-    const labels = t.pumpCalibration;
-    let body;
+    const labels = this.labels.pumpCalibration;
+    if (this.failed) return html`<p class="warn" role="alert">${flow ? labels.interrupted : labels.startFailed}</p>`;
+    if (!flow) return nothing;
+    if (flow.type === 'abort') return flow.reason === 'calibration_complete'
+      ? html`<p class="note" role="status">${labels.complete}</p>`
+      : html`<p class="warn" role="alert">${labels.startFailed}</p>`;
     switch (flow.step_id) {
       case 'calibrate_pump':
-        body = this.pending ? nothing : html`<p class="warn" role="alert">${labels.startFailed}</p>`;
-        break;
+        return this.pending ? nothing : html`<p class="warn" role="alert">${labels.startFailed}</p>`;
       case 'calibrate_run':
-        body = html`<p class="hint">${labels.prepare}</p><div class="actions">${this.action(labels.run, {}, true)}</div>`;
-        break;
+        return html`<p class="hint">${labels.prepare}</p><div class="actions">${this.action(labels.run, {}, true)}</div>`;
       case 'calibrate_measure':
-        body = html`<p class="hint">${labels.measureHelp}</p>
+        return html`<p class="hint">${labels.measureHelp}</p>
           ${flow.errors?.base ? html`<p class="warn" role="alert">${labels.measureFailed}</p>` : nothing}
           <form class="stack" @submit=${(event: SubmitEvent) => {
             event.preventDefault();
@@ -116,29 +118,48 @@ class PumpCalibration extends LitElement {
               step="0.01" required ?disabled=${this.pending}>
             <div class="actions"><button class="primary" type="submit" ?disabled=${this.pending}>${labels.saveMeasure}</button></div>
           </form>`;
-        break;
       case 'calibrate_test':
-        body = html`<p class="hint">${labels.testHelp}</p><div class="actions">${this.action(labels.doseTest, {}, true)}</div>`;
-        break;
+        return html`<p class="hint">${labels.testHelp}</p><div class="actions">${this.action(labels.doseTest, {}, true)}</div>`;
       case 'calibrate_accuracy':
-        body = html`<p>${labels.verify}</p><div class="actions">
+        return html`<p>${labels.verify}</p><div class="actions">
           ${this.action(labels.accurate, { accurate: 'yes' }, true)}
           ${this.action(labels.recalibrate, { accurate: 'no' })}
         </div>`;
-        break;
       case 'calibrate_dose_unclear':
-        body = html`<p class="warn" role="alert">${labels.unclear}</p><div class="actions">
+        return html`<p class="warn" role="alert">${labels.unclear}</p><div class="actions">
           ${this.action(labels.skipDose, { dose_choice: 'continue' })}
           ${this.action(labels.repeatDose, { dose_choice: 'retry' })}
         </div>`;
-        break;
     }
-    return html`<div class="stack" aria-busy=${this.pending}>
-      <strong tabindex="-1" data-calibration-focus>${t.calibrate} · ${t.pump(this.channel)}</strong>
-      ${body}
-      ${this.pending ? html`<p role="status">${t.updating}</p>` : nothing}
-      <div class="actions"><button type="button" ?disabled=${this.pending} @click=${() => this.close()}>${t.cancel}</button></div>
-    </div>`;
+  }
+
+  protected render() {
+    const t = this.labels;
+    const flow = this.flow;
+    const admin = this.hass?.user?.is_admin;
+    const step = !this.failed && flow?.type === 'form' ? STEP_NUMBER[flow.step_id] : undefined;
+    const complete = flow?.type === 'abort' && flow.reason === 'calibration_complete';
+    return html`
+      <div class="actions"><button type="button" aria-haspopup="dialog" data-calibration-start
+        ?disabled=${!this.available || !admin} @click=${() => this.open()}>${t.calibrate}</button></div>
+      ${!admin ? html`<p class="hint">${t.pumpCalibration.adminOnly}</p>` : nothing}
+      <dialog class="calibration-dialog" aria-labelledby="pump-calibration-title"
+        @cancel=${(event: Event) => { event.preventDefault(); if (!this.pending) this.close(); }}>
+        <div class="stack">
+          <header>
+            <h3 id="pump-calibration-title" tabindex="-1" autofocus data-calibration-focus>
+              ${t.calibrate} · ${t.pump(this.channel)}
+            </h3>
+            ${step ? html`<p class="hint">${t.pumpCalibration.step(step)}</p>` : nothing}
+          </header>
+          ${this.renderStep()}
+          ${this.pending ? html`<p class="hint" role="status">${t.updating}</p>` : nothing}
+          <div class="actions"><button type="button" class=${complete ? 'primary' : nothing}
+            ?disabled=${this.pending} @click=${() => this.close()}>
+            ${complete ? t.pumpCalibration.done : t.cancel}
+          </button></div>
+        </div>
+      </dialog>`;
   }
 }
 

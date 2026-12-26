@@ -50,7 +50,7 @@ data:
 > **Upgrading a DYDOSE-8 previously programmed by HA or the CLI?** Disable its channels before connecting. See [Legacy DYDOSE / DYDOSED notes](#legacy-dydose--dydosed-notes).
 
 - **Channels & manual dosing:** Legacy `DYDOSE` / `DYDOSED` expose 2 or 4 channels; generic `DYTDOS` / `DYNDOS` expose 2, 4, or 8 (configurable under **Configure**). Each channel has a manual dose button and dose-volume setting that run even when the schedule is paused.
-- **Calibration:** Open a channel's settings in the [dosing pump card](dashboard-card.md#dosing-pump), then select **Calibrate pump**. Administrators can complete the 5 s timed run, enter the measured volume in mL (nearest 0.05 mL), and verify a 4 mL test dose in the card. The standalone **Calibrate pump** entity still creates a repair under **Settings → System → Repairs**. On legacy pumps the test dose increments lifetime total, not `dosed today`. Calibration frames mirror verbatim to linked stirrers.
+- **Calibration:** Open a channel's settings in the [dosing pump card](dashboard-card.md#dosing-pump), then select **Maintenance → Calibrate pump**. The popup wizard guides administrators through a 5 s timed run, the measured volume in mL (nearest 0.05 mL), and a 4 mL verification dose. Closing the wizard does not undo steps that already ran. The standalone **Calibrate pump** entity still creates a repair under **Settings → System → Repairs**. On legacy pumps the test dose increments lifetime total, not `dosed today`. Calibration frames mirror verbatim to linked stirrers.
 
 ```yaml
 action: chihiros.dose_ml
