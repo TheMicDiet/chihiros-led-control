@@ -286,7 +286,9 @@ class ChihirosCard extends LitElement implements View {
       !this.registryReady && previous.entities !== home.entities && this.registryChanged(previous, home, device) ||
       firmware && previous.states[firmware]?.state !== home.states[firmware]?.state ||
       this.deviceLayout?.kind === "stirrer" && this.deviceLayout.channels.some(({ entities }) =>
-        entities.pre_run && !!previous.states[entities.pre_run] !== !!home.states[entities.pre_run])
+        entities.pre_run && !!previous.states[entities.pre_run] !== !!home.states[entities.pre_run] ||
+        entities.switch && previous.states[entities.switch]?.attributes.stirrer_master !==
+          home.states[entities.switch]?.attributes.stirrer_master)
     )) {
       // HA publishes multiple registry events when adding a period or reloading a device.
       this.scheduleLayoutRefresh();
@@ -466,7 +468,12 @@ class ChihirosCard extends LitElement implements View {
     void request.then((layout) => {
       if (this.loading !== request) return;
       this.deviceLayout = layout;
-      this.tracked = [...new Set([...Object.values(layout.parts).filter((id) => id !== undefined), ...layout.lights])];
+      const tracked = new Set(layout.lights);
+      for (const id of Object.values(layout.parts)) if (id) tracked.add(id);
+      if (layout.kind === "stirrer") {
+        for (const { entities } of layout.channels) if (entities.liquid) tracked.add(entities.liquid);
+      }
+      this.tracked = [...tracked];
       this.startClock();
     }, () => {
       if (this.loading === request && this.deviceLayout === undefined) this.deviceLayout = null;
@@ -718,6 +725,7 @@ class ChihirosCard extends LitElement implements View {
       min=${numeric ? attr?.min ?? options.min ?? nothing : nothing}
       max=${numeric ? attr?.max ?? options.max ?? nothing : nothing}
       maxlength=${kind === "text" ? attr?.max ?? nothing : nothing}
+      placeholder=${options.placeholder ?? nothing}
       step=${numeric ? attr?.step ?? options.step ?? "any" : nothing} ?required=${kind !== "text"}
       .value=${focused ? noChange : live(value)} ?disabled=${options.disabled || !this.available(id)}
       @focus=${this.focusField}

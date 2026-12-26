@@ -82,11 +82,6 @@ function draftFromSaved(channel: number, saved?: SavedTimers | null) {
     : { channel, active: true, frequency: 127, points: [{ start: '08:00', seconds: '60' }] };
 }
 
-function channelDisplayName(view: View, ch: StirrerLayout['channels'][number]): string {
-  const custom = view.value(ch.entities.name)?.trim();
-  return custom || view.t.channel(ch.channel);
-}
-
 function scheduleDirty(view: View, layout: StirrerLayout): boolean {
   const draft = view.stirScheduleDraft;
   if (!draft) return false;
@@ -294,6 +289,10 @@ export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview
   }
   const linked = master === undefined ? !!layout.linked : !!master;
   const masterName = master ? layout.available_pumps?.find((pump) => pump.address === master)?.name : undefined;
+  // The switch can report a new link before the registry layout catches up.
+  const inheritedName = (ch: StirrerLayout['channels'][number]) =>
+    master && master === layout.master && view.available(ch.entities.liquid)
+      ? view.value(ch.entities.liquid)?.trim() || undefined : undefined;
   if (page === 'schedule') return html`${view.settingsHead(view.heading, t.stirSchedule)}
     ${linked ? html`<p class="hint">${t.stirScheduleFromPump}</p>` : renderScheduleSection(view, layout)}`;
   if (page === 'settings') {
@@ -308,7 +307,9 @@ export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview
         <p class="hint">${t.immediateHint}</p>
         <div class="grid2">${repeat(nameChannels, (ch) => ch.channel, (ch) => {
           const context = t.channel(ch.channel);
-          return view.field(`${context} · ${t.stirChannelName}`, ch.entities.name, 'text');
+          return view.field(`${context} · ${t.stirChannelName}`, ch.entities.name, 'text', {
+            placeholder: inheritedName(ch),
+          });
         })}</div>
       </section>` : nothing}
       <section class="settings-section">
@@ -334,10 +335,10 @@ export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview
       const switchObj = view.state(ch.entities.switch);
       const state = switchObj?.state;
       const saved = linked ? undefined : switchObj?.attributes.saved_stir_schedule;
-      const customName = view.value(ch.entities.name)?.trim();
-      const title = channelDisplayName(view, ch);
+      const name = view.value(ch.entities.name)?.trim() || inheritedName(ch);
+      const title = name || t.channel(ch.channel);
       const parts = [
-        customName ? t.channel(ch.channel) : '',
+        name ? t.channel(ch.channel) : '',
         state === 'on' || state === 'off' ? t.lastCommand(state === 'on') : '',
         saved && saved.points.length
           ? (saved.active ? t.stirScheduleCount(saved.points.length) : t.stirSchedulePaused)

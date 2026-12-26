@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { test, expect } from '@playwright/test';
-import { addDevice, login, onboard, service, ws } from './home-assistant.js';
+import { addDevice, login, onboard, request, service, ws } from './home-assistant.js';
 
 const output = process.env.CHIHIROS_SCREENSHOT_DIR;
 const dashboard = 'chihiros-cards';
@@ -11,6 +11,8 @@ const width = 1440;
 test.use({ viewport: { width, height: 1100 }, deviceScaleFactor: 2, colorScheme: 'light', locale: 'en-US', timezoneId: 'UTC', actionTimeout: 10_000 });
 
 async function configurePump(device) {
+  await ws({ type: 'config_entries/update', entry_id: device.entry, title: device.title });
+  await request(`/api/config/config_entries/entry/${device.entry}/reload`, {});
   const demos = [
     { liquid: 'Macronutrients', remaining: 360, mode: 'free', daily_ml: 5, points: [{ start: '08:00', end: '20:00', count: 3 }] },
     { liquid: 'Micronutrients', remaining: 140, mode: 'single', daily_ml: 2, points: [{ start: '12:00', ml: 2 }] },
@@ -32,14 +34,10 @@ async function configureLamp(device) {
   await service('chihiros', 'set_schedule', schedule);
 }
 
-async function configureStirrer(device) {
+async function configureStirrer(device, pump) {
+  await service('chihiros', 'set_stirrer_master', { device_id: device.id, master_device_id: pump.id });
   for (const [i, speed] of [14, 20].entries()) {
     await service('number', 'set_value', { entity_id: device.layout.channels[i].entities.speed, value: speed });
-    await service('chihiros', 'set_stir_schedule', {
-      device_id: device.id, channel: i + 1,
-      points: i === 0 ? [{ start: '07:55', seconds: 300 }, { start: '13:55', seconds: 300 }, { start: '19:55', seconds: 300 }]
-        : [{ start: '11:55', seconds: 300 }],
-    });
   }
 }
 
@@ -88,7 +86,7 @@ test('capture dashboard documentation', async ({ page }) => {
   }] } });
   await configurePump(devices.pump);
   await configureLamp(devices.light);
-  await configureStirrer(devices.stirrer);
+  await configureStirrer(devices.stirrer, devices.pump);
   await service('chihiros', 'set_fan_schedule', { device_id: devices.fan.id, periods: [
     { start: '09:00', end: '18:00', speed: 60, weekdays: 127 },
     { start: '22:00', end: '06:00', speed: 30, weekdays: 127 },
@@ -110,7 +108,9 @@ test('capture dashboard documentation', async ({ page }) => {
   await expect(card('light').getByText(/unsaved draft/)).toHaveCount(0);
   await expect(card('pump').getByRole('switch', { name: /Pump [12] schedule/, checked: true })).toHaveCount(2);
   await expect(card('fan').getByText(/22:00–06:00 · 30%/)).toBeVisible();
-  await expect(card('stirrer').getByRole('img')).toHaveCount(2);
+  await expect(card('stirrer').getByText(/Linked pump: Fertilizer Doser/)).toBeVisible();
+  await expect(card('stirrer').getByRole('switch', { name: 'Macronutrients' })).toBeVisible();
+  await expect(card('stirrer').getByRole('switch', { name: 'Micronutrients' })).toBeVisible();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
 
   const dashboardHeight = await allCards.evaluateAll((cards) => Math.ceil(Math.max(...cards.map((el) => el.getBoundingClientRect().bottom))) + 12);

@@ -11,6 +11,7 @@ export interface Segment {
 }
 
 export interface FieldOptions {
+  placeholder?: string;
   context?: string;
   confirm?: (value: string) => string;
   min?: number;

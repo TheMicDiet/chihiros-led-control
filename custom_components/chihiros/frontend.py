@@ -24,6 +24,7 @@ from .co2_linking import co2_linked_card_state
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .coordinator import ATTR_FIRMWARE_VERSION
 from .dosing import is_legacy_dosing_pump
+from .entity import chihiros_unique_id
 from .led_card_profiles import lamp_card_options
 from .lib.chihiros_led_control.models import LedProtocol, supports_weekdays
 from .models import (
@@ -174,7 +175,8 @@ def device_entities(hass: HomeAssistant, device_id: str) -> dict[str, Any] | Non
         return None
     entry_id, device, data = found
     prefix = f"{data.coordinator.address}_"
-    entries = er.async_entries_for_device(er.async_get(hass), device.id, include_disabled_entities=True)
+    registry = er.async_get(hass)
+    entries = er.async_entries_for_device(registry, device.id, include_disabled_entities=True)
     parts = {
         entry.unique_id.removeprefix(prefix): entry.entity_id
         for entry in entries
@@ -201,8 +203,9 @@ def device_entities(hass: HomeAssistant, device_id: str) -> dict[str, Any] | Non
             for pump_number in range(1, data.containers.pump_count + 1)
         ]
     if result["kind"] == "stirrer":
-        result["master"] = _master_pump(hass, entry_id)
-        result["linked"] = bool(result["master"])
+        master = _master_pump(hass, entry_id)
+        result["master"] = master
+        result["linked"] = bool(master)
         result["available_pumps"] = sorted(
             (
                 {"address": candidate.device.address, "name": candidate.title}
@@ -219,6 +222,13 @@ def device_entities(hass: HomeAssistant, device_id: str) -> dict[str, Any] | Non
                     "speed": parts.get(f"stir_channel_{number}_speed"),
                     "pre_run": parts.get(f"stir_channel_{number}_pre_run"),
                     "name": parts.get(f"stir_channel_{number}_name"),
+                    "liquid": (
+                        registry.async_get_entity_id(
+                            "text", DOMAIN, chihiros_unique_id(master, f"dosing_pump_{number}_liquid")
+                        )
+                        if master
+                        else None
+                    ),
                 },
             }
             for number in range(1, len(data.stirrer_states) + 1)

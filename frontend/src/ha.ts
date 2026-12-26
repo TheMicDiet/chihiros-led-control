@@ -175,7 +175,7 @@ export type PumpLayout = Layout<"pump"> & {
   readonly channels: readonly PumpChannel[];
 };
 export type StirrerLayout = Layout<"stirrer"> & {
-  readonly channels: readonly Channel<"switch" | "speed" | "pre_run" | "name">[];
+  readonly channels: readonly Channel<"switch" | "speed" | "pre_run" | "name" | "liquid">[];
   readonly master?: string | null;
   readonly linked?: boolean;
   readonly available_pumps?: readonly { readonly address: string; readonly name: string }[];

@@ -702,6 +702,53 @@ test('stirrer keeps its layout across an entry reload', async ({ page }) => {
   await expect(stirrer).not.toHaveAttribute('data-discovery-failed', 'true');
 });
 
+test('linked stirrer follows liquid names without overwriting local channel names', async ({ page }) => {
+  const stirrer = await card(page, 'Test stirrer');
+  const device_id = devices.stirrer.id;
+  const pump = devices.generic;
+  const [first, second] = pump.layout.channels.map((ch) => ch.entities.liquid);
+  const [local, other] = devices.stirrer.layout.channels.map((ch) => ch.entities.name);
+  const set = (entity_id, value) => service('text', 'set_value', { entity_id, value });
+  const titles = stirrer.locator('article .switchrow strong');
+  const reload = () => request(`/api/config/config_entries/entry/${pump.entry}/reload`, {});
+  const disable = (disabled_by) => ws({ type: 'config/entity_registry/update', entity_id: first, disabled_by });
+  try {
+    await set(first, 'Macros');
+    await set(second, 'Micros');
+    await set(other, 'Mix B');
+    await service('chihiros', 'set_stirrer_master', { device_id, master_device_id: pump.id, mirror: false });
+    await expect(titles).toHaveText(['Macros', 'Mix B']);
+    await set(first, 'Iron');
+    await expect(titles).toHaveText(['Iron', 'Mix B']);
+    await stirrer.getByRole('button', { name: 'Settings · Test stirrer' }).click();
+    await expect(field(stirrer, local)).toHaveValue('');
+    await expect(field(stirrer, local)).toHaveAttribute('placeholder', 'Iron');
+    await field(stirrer, other).fill('');
+    await field(stirrer, other).blur();
+    await expect(field(stirrer, other)).toHaveAttribute('placeholder', 'Micros');
+    await stirrer.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(titles).toHaveText(['Iron', 'Micros']);
+    await set(second, '');
+    await expect(titles).toHaveText(['Iron', 'Channel 2']);
+    try {
+      await disable('user');
+      await reload();
+      await expect(titles).toHaveText(['Channel 1', 'Channel 2']);
+    } finally {
+      await disable(null);
+      await reload();
+    }
+    await set(first, 'Trace');
+    await set(other, 'Mix B');
+    await expect(titles).toHaveText(['Trace', 'Mix B']);
+    await service('chihiros', 'set_stirrer_master', { device_id });
+    await expect(titles).toHaveText(['Channel 1', 'Mix B']);
+  } finally {
+    await service('chihiros', 'set_stirrer_master', { device_id });
+    for (const id of [first, second, other]) await set(id, '');
+  }
+});
+
 test('linking a pump replaces standalone stirrer controls without a page reload', async ({ page }) => {
   // HA coalesces registry updates for 30 seconds before reloading the entry.
   test.setTimeout(60_000);
