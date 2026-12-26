@@ -1162,6 +1162,11 @@ test('standalone cooling fan displays water, ambient temperature, and humidity t
     await expect(block.locator('.value')).toHaveText(formatted);
     await expect(block.locator('.unit')).toHaveText(unit);
   }
+  await metrics.filter({ hasText: 'Water temperature' }).locator('button.metric').click();
+  const dialog = page.getByRole('dialog', { name: 'Temperature' });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
 });
 
 test('standalone fan displays Recorder temperature statistics in dashboard units', async ({ page }) => {

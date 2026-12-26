@@ -64,11 +64,39 @@ class ChihirosCard extends LitElement implements View {
         { name: "device", required: true, selector: { device: { integration: "chihiros" } } },
         { name: "title", selector: { text: {} } },
       ],
+      assertConfig(config: CardConfig): void {
+        if (config.colors !== undefined) {
+          throw new Error("Custom channel colors must be edited in YAML.");
+        }
+        if (config.device !== undefined && typeof config.device !== "string") {
+          throw new Error("The device option must be a string.");
+        }
+        if (config.title !== undefined && typeof config.title !== "string") {
+          throw new Error("The title option must be a string.");
+        }
+      },
+      computeLabel(schema: { name: string }, localize: (key: string) => string): string | undefined {
+        if (schema.name === "device") {
+          return localize("ui.panel.lovelace.editor.card.generic.device")
+            || localize("ui.components.device-picker.device")
+            || undefined;
+        }
+        if (schema.name === "title") {
+          return localize("ui.panel.lovelace.editor.card.generic.title") || undefined;
+        }
+        return undefined;
+      },
     };
   }
 
-  static getStubConfig(): CardConfig {
-    return { device: "" };
+  static getStubConfig(hass?: HomeAssistant): CardConfig {
+    const fromEntity = Object.values(hass?.entities ?? {}).find(
+      (entity) => entity.platform === "chihiros" && entity.device_id,
+    )?.device_id;
+    const fromDevice = Object.entries(hass?.devices ?? {}).find(
+      ([, device]) => device.manufacturer === "Chihiros",
+    )?.[0];
+    return { device: fromEntity || fromDevice || "" };
   }
 
   private config?: CardConfig;
@@ -262,7 +290,18 @@ class ChihirosCard extends LitElement implements View {
   }
 
   get heading(): string {
-    return this.config?.title || this.deviceLayout?.name || "Chihiros";
+    const device = this.config?.device;
+    const deviceEntry = device ? this.home?.devices?.[device] : undefined;
+    return this.config?.title || this.deviceLayout?.name || deviceEntry?.name_by_user || deviceEntry?.name || "Chihiros";
+  }
+
+  moreInfo(id: EntityId): void {
+    if (!id) return;
+    this.dispatchEvent(new CustomEvent("hass-more-info", {
+      bubbles: true,
+      composed: true,
+      detail: { entityId: id },
+    }));
   }
 
   get colors(): readonly string[] | undefined {
@@ -1059,7 +1098,7 @@ class ChihirosCard extends LitElement implements View {
 
 declare global {
   interface Window {
-    customCards?: { type: string; name: string; description: string; documentationURL: string }[];
+    customCards?: { type: string; name: string; description: string; documentationURL: string; preview?: boolean }[];
   }
 }
 
@@ -1070,6 +1109,7 @@ if (!customElements.get("chihiros-card")) {
     name: "Chihiros",
     description: "Dosing pump, lamp, heater, CO2 controller, cooling fan or stirrer: levels, schedules and settings in one card.",
     documentationURL: "https://github.com/TheMicDiet/chihiros-led-control",
+    preview: true,
   });
 }
 if (!customElements.get("chihiros-pump-card")) {

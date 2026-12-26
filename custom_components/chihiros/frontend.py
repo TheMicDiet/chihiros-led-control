@@ -7,6 +7,7 @@ then uses those entities' own states and services.
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,15 @@ CARD_URL = f"/{DOMAIN}_static"
 CARD_FILE = "chihiros-card.js"
 CARD_DIR = Path(__file__).parent / "www"
 WS_DEVICE_ENTITIES = f"{DOMAIN}/device_entities"
+
+
+def _card_version(path: Path) -> str:
+    """Return a short content hash for cache-busting the registered module URL."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:12] if path.is_file() else ""
+
+
+_CARD_VERSION = _card_version(CARD_DIR / CARD_FILE)
+CARD_MODULE_URL = f"{CARD_URL}/{CARD_FILE}?v={_CARD_VERSION}" if _CARD_VERSION else f"{CARD_URL}/{CARD_FILE}"
 
 # Part of a channel → (platform, unique ID suffix after ``dosing_pump_N_``).
 _CHANNEL_PARTS: dict[str, tuple[str, str]] = {
@@ -72,7 +82,7 @@ def async_register_card(hass: HomeAssistant) -> None:
     if hass.http is not None:
         hass.http.register_view(ChihirosCardAsset())
         if frontend.DOMAIN in hass.config.components:
-            frontend.add_extra_js_url(hass, ChihirosCardAsset.url)
+            frontend.add_extra_js_url(hass, CARD_MODULE_URL)
 
 
 def _device_data(hass: HomeAssistant, device_id: str) -> tuple[str, dr.DeviceEntry, Any] | None:

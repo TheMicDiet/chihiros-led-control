@@ -15,6 +15,11 @@ export const styles = css`
   h2, h3 { margin: 0; font-size: 18px; font-weight: 600; }
   h3 { font-size: 16px; }
   .head, .row, .switchrow, .stepper, .big { display: flex; align-items: center; gap: 10px; }
+  .metric { border: 0; background: transparent; padding: 4px 6px; margin: -4px -6px; border-radius: 10px;
+    text-align: start; transition: background-color 120ms ease; }
+  .metric:hover { background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); }
+  .metric:active { background: color-mix(in srgb, var(--primary-text-color) 12%, transparent); }
+  .metric .hint { display: block; }
   .grow { flex: 1; min-width: 0; }
   .sub, .hint, .offline { margin: 2px 0 0; font-size: 13px; color: var(--secondary-text-color); }
   .offline { font-weight: 600; color: var(--primary-text-color); }

@@ -142,6 +142,7 @@ export interface View {
   previewLight(id: string, values: readonly number[], index: number, value: number): void;
   commitLight(id: string): void;
   lampPower(lights: readonly string[], on: boolean): void;
+  moreInfo(id: EntityId): void;
 }
 
 export function num(value: unknown): number | null {

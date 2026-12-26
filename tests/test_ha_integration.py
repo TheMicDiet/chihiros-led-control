@@ -188,8 +188,13 @@ async def test_card_is_served_and_finds_each_devices_entities(
     assert "co2_end" not in layout["parts"]
     assert "DeviceEntry.config_entries" not in caplog.text
 
-    url = f"http://127.0.0.1:{ha.http.server_port}/{DOMAIN}_static/chihiros-card.js"
+    assert card.CARD_MODULE_URL.startswith(f"/{DOMAIN}_static/{card.CARD_FILE}?v=")
+    assert len(card.CARD_MODULE_URL.split("?v=", 1)[1]) == 12
+    url = f"http://127.0.0.1:{ha.http.server_port}{card.CARD_MODULE_URL}"
+    bare_url = f"http://127.0.0.1:{ha.http.server_port}/{DOMAIN}_static/chihiros-card.js"
     async with aiohttp.ClientSession() as session:
+        async with session.get(bare_url) as response:
+            assert response.status == 200
         async with session.get(url) as response:
             assert response.status == 200
             assert response.content_type in {"application/javascript", "text/javascript"}

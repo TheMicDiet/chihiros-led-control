@@ -252,8 +252,10 @@ export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' 
       ${view.options(p.heater_mode, 'chips', { manual: t.heaterManualLabel, auto: t.heaterAutoLabel })}
     </div>` : nothing}
     <div class="big">
-      ${temperature !== null ? html`<div><div class="hint">${t.heaterWater}</div>
-        <span class="value">${view.fmt(temperature)}</span><span class="unit">${unit}</span></div>`
+      ${temperature !== null ? html`<div><button type="button" class="metric" @click=${() => view.moreInfo(tempId)}>
+        <span class="hint">${t.heaterWater}</span>
+        <span class="value">${view.fmt(temperature)}</span><span class="unit">${unit}</span>
+      </button></div>`
         : power !== null ? html`<span class="hint">${t.waitingTemperature}</span>` : nothing}
       ${mode === 'manual' ? html`<div class="stepper">
         <button class="icon" aria-label=${t.lower} ?disabled=${!view.available(targetId) || target === null} @click=${() => view.stepNumber(targetId, -1)}>${icon('minus')}</button>

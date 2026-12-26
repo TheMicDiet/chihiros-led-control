@@ -11,8 +11,10 @@ import pytest
 
 pytestmark = pytest.mark.unit
 
-COMPONENT = Path(__file__).resolve().parents[1] / "custom_components" / "chihiros"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+COMPONENT = REPO_ROOT / "custom_components" / "chihiros"
 TRANSLATIONS = COMPONENT / "translations"
+FRONTEND_LOCALES = REPO_ROOT / "frontend" / "locales"
 PLACEHOLDER_RE = re.compile(r"\{[a-z0-9_]+\}")
 
 
@@ -23,18 +25,33 @@ def _load_translation(path: Path) -> dict[str, Any]:
     return data
 
 
-def _leaf_strings(data: dict[str, Any], prefix: str = "") -> dict[str, str]:
+def _collect_strings(value: Any, prefix: str = "") -> tuple[dict[str, str], dict[str, int]]:
+    """Flatten nested translation dicts and lists to strings plus recorded list lengths."""
+    strings: dict[str, str] = {}
+    list_lengths: dict[str, int] = {}
+    if isinstance(value, dict):
+        for key, item in value.items():
+            sub_strings, sub_lengths = _collect_strings(item, f"{prefix}.{key}" if prefix else key)
+            strings.update(sub_strings)
+            list_lengths.update(sub_lengths)
+    elif isinstance(value, list):
+        list_lengths[prefix] = len(value)
+        for index, item in enumerate(value):
+            sub_strings, sub_lengths = _collect_strings(item, f"{prefix}[{index}]")
+            strings.update(sub_strings)
+            list_lengths.update(sub_lengths)
+    else:
+        assert isinstance(value, str) and value.strip(), prefix
+        assert "[%key:" not in value, prefix
+        strings[prefix] = value
+    return strings, list_lengths
+
+
+def _leaf_strings(data: dict[str, Any]) -> dict[str, str]:
     """Flatten nested translation dicts to dotted keys with non-empty string values."""
-    leaves: dict[str, str] = {}
-    for key, value in data.items():
-        path = f"{prefix}.{key}" if prefix else key
-        if isinstance(value, dict):
-            leaves.update(_leaf_strings(value, path))
-        else:
-            assert isinstance(value, str) and value.strip(), path
-            assert "[%key:" not in value, path
-            leaves[path] = value
-    return leaves
+    strings, list_lengths = _collect_strings(data)
+    assert not list_lengths, f"Unexpected list in HA translation: {sorted(list_lengths)}"
+    return strings
 
 
 def _services_yaml_fields() -> dict[str, set[str]]:
@@ -83,6 +100,21 @@ def test_translation_files_match_english_keys() -> None:
         assert set(localized) == set(english), path.name
         for key, en_text in english.items():
             assert set(PLACEHOLDER_RE.findall(localized[key])) == set(PLACEHOLDER_RE.findall(en_text)), (path.name, key)
+
+
+def test_frontend_locales_match_ha_languages_and_english_keys() -> None:
+    """Card locale files cover the same languages, keys, list lengths, and placeholders."""
+    ha_languages = {path.name for path in TRANSLATIONS.glob("*.json")}
+    assert {path.name for path in FRONTEND_LOCALES.glob("*.json")} == ha_languages
+    en_strings, en_lengths = _collect_strings(_load_translation(FRONTEND_LOCALES / "en.json"))
+    for path in sorted(FRONTEND_LOCALES.glob("*.json")):
+        if path.name == "en.json":
+            continue
+        strings, lengths = _collect_strings(_load_translation(path))
+        assert lengths == en_lengths, path.name
+        assert set(strings) == set(en_strings), path.name
+        for key, en_text in en_strings.items():
+            assert set(PLACEHOLDER_RE.findall(strings[key])) == set(PLACEHOLDER_RE.findall(en_text)), (path.name, key)
 
 
 def test_container_size_and_override_translations() -> None:

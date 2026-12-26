@@ -108,8 +108,12 @@ export type ServiceData = Record<string, boolean | string | number | readonly nu
 
 export interface HomeAssistant {
   readonly states: Readonly<Record<string, EntityState | undefined>>;
-  readonly entities?: Readonly<Record<string, { device_id?: string | null }>>;
-  readonly devices?: Readonly<Record<string, { name_by_user?: string | null }>>;
+  readonly entities?: Readonly<Record<string, { readonly device_id?: string | null; readonly platform?: string }>>;
+  readonly devices?: Readonly<Record<string, {
+    readonly name?: string | null;
+    readonly name_by_user?: string | null;
+    readonly manufacturer?: string | null;
+  }>>;
   readonly connected?: boolean;
   readonly connection: {
     subscribeMessage<T>(callback: (event: T) => void, message:

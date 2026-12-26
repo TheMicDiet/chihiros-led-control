@@ -41,8 +41,13 @@ boundary rules, fake devices, the scripted BLE transport, and [Docker Compose se
 
 Entity names, config flows, options, issues, and exceptions live directly in
 `custom_components/chihiros/translations/` (`en.json`, `de.json`, `hu.json`).
-English service text comes from `services.yaml`. Run `tests/test_translations.py`
-to check key parity, placeholders, and service alignment across languages.
+English service text comes from `services.yaml`.
+
+Dashboard card-only strings live in `frontend/locales/` (`en.json`, `de.json`,
+`hu.json`), while shared labels are imported directly from the Home Assistant
+translation JSON files at build time (`npm --prefix frontend run build`). Run
+`tests/test_translations.py` to check key parity, list lengths, placeholders,
+and service alignment across both sets of files.
 
 ## Dashboard card
 
