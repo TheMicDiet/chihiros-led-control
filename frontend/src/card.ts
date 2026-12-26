@@ -495,6 +495,8 @@ class ChihirosCard extends LitElement implements View {
     return html`<ha-card ?compact=${this.compact}>
       ${this.home?.connected === false ? html`<p class="warn">${this.t.disconnected}</p>` : nothing}
       ${this.body()}
+      <span class="receipt" role="status">${this.home?.connected === false ? nothing
+        : this.receipt === "pending" ? this.t.updating : this.receipt === "sent" ? this.t.commandSent : nothing}</span>
     </ha-card>${this.renderConfirm()}`;
   }
 
@@ -678,14 +680,9 @@ class ChihirosCard extends LitElement implements View {
     return this.displayDateTimeFormat.format(timestamp);
   }
 
-  private commandReceipt(): TemplateResult {
-    return html`<span class="receipt" role="status">${this.home?.connected === false ? nothing
-      : this.receipt === "pending" ? this.t.updating : this.receipt === "sent" ? this.t.commandSent : nothing}</span>`;
-  }
-
   head(sub: string, available: boolean, control?: TemplateResult): TemplateResult {
     return html`<header class="head">
-      <div class="grow"><h2>${this.heading}</h2>${this.commandReceipt()}
+      <div class="grow"><h2>${this.heading}</h2>
         ${available ? (sub ? html`<p class="sub">${sub}</p>` : nothing)
           : html`<p class="offline" role="status">${this.t.unavailable}</p>`}
       </div>
@@ -704,7 +701,7 @@ class ChihirosCard extends LitElement implements View {
   settingsHead(heading = this.heading, sub = this.t.settingsOf): TemplateResult {
     return html`<header class="head">
       <button class="icon" data-settings-back aria-label=${this.t.back} @click=${this.back}>${icon("back")}</button>
-      <div class="grow"><h2>${heading}</h2>${this.commandReceipt()}<p class="sub">${sub}</p></div>
+      <div class="grow"><h2>${heading}</h2><p class="sub">${sub}</p></div>
     </header>`;
   }
 

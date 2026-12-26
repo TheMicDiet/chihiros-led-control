@@ -24,9 +24,7 @@ export const styles = css`
   .metric .hint { display: block; }
   .grow { flex: 1; min-width: 0; }
   .sub, .hint, .offline { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
-  .head h2 { display: inline; }
-  .receipt { margin-inline-start: 8px; font-size: 12px; font-weight: 500; color: var(--muted); }
-  .receipt:empty { margin: 0; }
+  .receipt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .expand[aria-expanded=true] svg { transform: rotate(180deg); }
   ha-card[compact] { padding: 8px 12px 12px; gap: 6px; }
   ha-card[compact] :is(article, .light-plan) { gap: 6px; }

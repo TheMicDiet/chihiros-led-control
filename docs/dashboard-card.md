@@ -33,7 +33,7 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 - Open **Settings** via the sliders icon (or tap a pump channel). The back arrow keeps unsaved edits in this card; reloading discards them.
 - Immediate settings send on blur; fix highlighted fields before saving.
 - Timelines show the last saved schedule, not unapplied drafts.
-- **Command sent** means Home Assistant accepted the request, not that the hardware reported its new state.
+- Screen readers announce **Command sent** when Home Assistant accepts a request. This does not confirm the hardware’s new state.
 - Use the copy icon to duplicate a lighting, heater, fan or CO₂ period or a stirrer timer. Choose new times or days before saving. Copied CO₂ periods start disabled. Heater and stirrer overlaps block saving; fan overlaps are advisory.
 - Switching modes on the overview takes effect immediately. **Edit schedule** opens a draft without switching modes.
 
