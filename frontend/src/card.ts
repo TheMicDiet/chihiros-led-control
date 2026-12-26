@@ -143,7 +143,6 @@ class ChihirosCard extends LitElement implements View {
   readonly curvePreview = new Map<number, number>();
   lightCurveDemo = false;
   lightKelvin?: number;
-  lightFanSelected = false;
   stirScheduleChannel?: number;
   stirScheduleDraft?: StirScheduleDraft;
   fanScheduleDraft?: readonly FanPeriodDraft[];
@@ -210,7 +209,6 @@ class ChihirosCard extends LitElement implements View {
       this.curvePreview.clear();
       this.lightCurveDemo = false;
       this.lightKelvin = undefined;
-      this.lightFanSelected = false;
       this.stirScheduleChannel = undefined;
       this.stirScheduleDraft = undefined;
       this.fanScheduleDraft = undefined;
@@ -329,7 +327,7 @@ class ChihirosCard extends LitElement implements View {
       timeZone: this.home?.config?.time_zone,
       hour: "2-digit", minute: "2-digit", hourCycle: "h23",
     });
-    const time = this.timeFormat.format();
+    const time = this.timeFormat.format(Date.now());
     return Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
   }
 
@@ -338,7 +336,7 @@ class ChihirosCard extends LitElement implements View {
       timeZone: this.home?.config?.time_zone,
       weekday: "short",
     });
-    return WEEKDAY_INDEX[this.weekdayFormat.format()] ?? 0;
+    return WEEKDAY_INDEX[this.weekdayFormat.format(Date.now())] ?? 0;
   }
 
   private registryChanged(previous: HomeAssistant, home: HomeAssistant, device: string): boolean {
@@ -1013,11 +1011,6 @@ class ChihirosCard extends LitElement implements View {
 
   setLightCurveDraft(curve?: LightCurve): void {
     this.lightCurveDraft = curve;
-    this.requestUpdate();
-  }
-
-  selectLightFan(fan: boolean): void {
-    this.lightFanSelected = fan;
     this.requestUpdate();
   }
 

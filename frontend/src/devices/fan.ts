@@ -2,7 +2,7 @@ import './fan-history';
 import { html, nothing, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
 import type { EntityId, FanLayout } from '../ha';
-import { icon, minutes, num, type FanPeriodDraft, type View } from '../ui';
+import { icon, minutes, num, type FanPeriodDraft, type Segment, type View } from '../ui';
 import { daySegments, weekdayGrid, withUnit } from './shared';
 
 const MAX_FAN_PERIODS = 5;
@@ -190,24 +190,25 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
         }) : nothing}
       </section>`;
   }
-  const bits = [
-    auto ? t.fanModeAuto : timed ? t.fanTimed : presetMode === 'Manual' ? t.fanModeManual : '',
-    !auto && !timed && percentage != null ? `${view.fmt(percentage, 0)}%` : '',
-  ].filter(Boolean);
-  const nowMin = view.minuteOfDay;
-  const periodLabel = (period: (typeof saved)[number]) =>
-    `${period.start}–${period.end} · ${period.speed}% · ${toDisplayTemp(period.temperature_c ?? DEFAULT_FAN_TEMP_C, fahrenheit)} ${unit}`;
-  const timelineSegments = saved.flatMap((period) => {
-    const segments = daySegments(minutes(period.start), minutes(period.end), period.weekdays || 127,
-      view.weekdayIndex, periodLabel(period));
-    const active = timed && segments.some((segment) => nowMin >= segment.start && nowMin < segment.end);
-    return segments.map((segment, index) => ({
-      ...segment, title: index === 0 ? segment.title : undefined, opacity: active ? 1 : 0.65,
-    }));
-  });
+  const timelineSegments: Segment[] = [];
+  const schedule = timed ? saved.map((period) => {
+    const target = toDisplayTemp(period.temperature_c ?? DEFAULT_FAN_TEMP_C, fahrenheit);
+    const label = `${period.start}–${period.end} · ${period.speed}% · ${target} ${unit}`;
+    const segments = daySegments(minutes(period.start), minutes(period.end), period.weekdays || 127, view.weekdayIndex, label);
+    const now = view.minuteOfDay;
+    const active = segments.some((segment) => now >= segment.start && now < segment.end);
+    for (const segment of segments) {
+      if (segment !== segments[0]) segment.title = undefined;
+      segment.opacity = active ? 1 : 0.65;
+      timelineSegments.push(segment);
+    }
+    return active ? html`<p class="schedule-active" aria-current="true">${t.now}: <strong>${label}</strong></p>`
+      : html`<p class="hint">${label}</p>`;
+  }) : nothing;
   return html`
-    ${view.head(bits.join(' · '), available)}
+    ${view.head('', available)}
     ${presets.length ? html`<div class="mode-picker" role="group" aria-label=${t.fan}>
+      <span class="hint">${t.modeImmediate}</span>
       <div class="chips">
         ${presets.map((preset) => {
           const current = presetMode === preset;
@@ -235,9 +236,6 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
         <span class="value">${view.fmt(humidity)}</span><span class="unit">${humidityUnit}</span>
       </button></div>` : nothing}
     </div>` : nothing}
-    ${p.fan_temperature_celsius ? html`<chihiros-fan-temperature-history
-      .hass=${view.hass} .view=${view} .entity=${p.fan_temperature_celsius} .unit=${unit} .labels=${t}>
-    </chihiros-fan-temperature-history>` : nothing}
     ${auto ? html`<section class="settings-section">
       <div class="grid2">
         ${p.fan_low_temp ? view.field(unitLabel(t.fanStop, p.fan_low_temp), p.fan_low_temp, 'number') : nothing}
@@ -247,7 +245,7 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
       ${view.switchControl(t.fanEco, p.fan_eco_mode)}
     </section>` : nothing}
     ${timed ? html`<section class="light-plan">
-      ${saved.map((period) => html`<p class="hint">${periodLabel(period)}</p>`)}
+      ${schedule}
       ${timelineSegments.length ? view.timeline(timelineSegments, '#0284c7') : nothing}
     </section>` : nothing}
     ${!auto && !timed ? html`
@@ -263,5 +261,8 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
       </div>` : nothing}` : nothing}
     ${timed ? html`<div class="actions"><button data-settings-trigger="schedule"
       @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button></div>` : nothing}
-    ${view.feedback(id)}`;
+    ${view.feedback(id)}
+    ${p.fan_temperature_celsius ? html`<chihiros-fan-temperature-history
+      .hass=${view.hass} .view=${view} .entity=${p.fan_temperature_celsius} .unit=${unit} .labels=${t}>
+    </chihiros-fan-temperature-history>` : nothing}`;
 }

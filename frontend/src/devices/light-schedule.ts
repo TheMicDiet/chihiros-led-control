@@ -84,9 +84,14 @@ export function storedLight(view: View, layout: LightLayout, compact = false): T
   const today = compact ? undefined : DAYS[view.weekdayIndex];
   const todayPeriod = today && periods.find((p) => daysOf(p).includes(today));
   return html`<section class="light-plan">
-    ${periods.map((p) => html`<div><strong>${daySummary(view, p)} · ${p.start}–${endOf(p)}</strong>
-      <p class="hint">${levelSummary(view, levelsFor(layout, p))}</p>
-      ${p === todayPeriod ? preview(view, p) : nothing}</div>`)}
+    ${periods.map((p) => {
+      const hours = `${daySummary(view, p)} · ${p.start}–${endOf(p)}`;
+      const levels = html`<p class="hint">${levelSummary(view, levelsFor(layout, p))}</p>`;
+      if (!compact && p !== todayPeriod) {
+        return html`<details class="disclosure"><summary>${hours}</summary>${levels}</details>`;
+      }
+      return html`<div><strong>${hours}</strong>${levels}${p === todayPeriod ? preview(view, p) : nothing}</div>`;
+    })}
   </section>`;
 }
 
@@ -207,7 +212,17 @@ export function lightEditor(view: View, layout: LightLayout) {
   return html`<section class="settings-section"><div><h3>${t.scheduleDraft}</h3>
     <p class="hint">${layout.supports_weekdays ? t.lightDays : t.lightDailyOnly}</p>
     ${layout.supports_weekdays ? html`<p class="hint day-notice" role="status">${view.lightDayNotice}</p>` : nothing}</div>
-    ${periods.map((_, i) => periodEditor(view, layout, periods, i, owners))}
+    ${periods.map((period, i) => {
+      const editor = periodEditor(view, layout, periods, i, owners);
+      if (i === 0 || !saved?.[i]) return editor;
+      const error = problem(view, period);
+      return html`<details class="disclosure">
+        <summary>${t.period(i + 1)} · ${daySummary(view, period)} · ${period.start}–${endOf(period)}
+          ${error ? html`<span class="field-error">${error}</span>` : nothing}
+        </summary>
+        ${editor}
+      </details>`;
+    })}
     ${layout.supports_weekdays && periods.length < 7 ? html`<div class="actions"><button
       ?disabled=${periods.some((p) => !p.weekdays.length)} @click=${add}>${t.addLightPeriod}</button></div>` : nothing}
     ${dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing}

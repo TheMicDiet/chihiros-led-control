@@ -29,7 +29,9 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
       : periodsDirty || curveDirty ? t.lightDraftChanged : undefined;
   const notice = noticeText ? html`<p class="warn">${noticeText}</p>` : nothing;
   const mode = !p.auto_mode || temporaryOn ? nothing : html`
-    <div class="mode-picker" role="group" aria-label=${t.lightMode}><div class="chips">
+    <div class="mode-picker" role="group" aria-label=${t.lightMode}>
+      <span class="hint">${t.modeImmediate}</span>
+      <div class="chips">
       ${[false, true].map((auto) => {
         const selected = autoState === (auto ? 'on' : 'off');
         return html`<button class="opt ${selected ? 'sel' : ''}" aria-pressed=${selected}
@@ -90,25 +92,17 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
   const sliderLights = combinedLight ? [combinedLight] : lights;
   const subtitle = temporaryOn ? t.temporaryActive : acclimOn ? t.acclimatization
     : manual && powerKnown ? (anyOn ? t.lampOn : t.lampOff) : '';
-  const manualFan = Boolean(p.fan && manual && !temporaryOn);
-  const showFan = manualFan && view.lightFanSelected;
 
   const showOverviewSchedule = canEditSchedule && !temporaryOn
     && (!p.auto_mode || autoState !== 'off' || periodsDirty || curveDirty);
 
   return html`
-    ${view.head(showFan ? '' : subtitle, showFan ? view.available(p.fan) : anyAvailable,
-      powerKnown && manual && !temporaryOn && !showFan
+    ${view.head(subtitle, anyAvailable,
+      powerKnown && manual && !temporaryOn
         ? view.switchButton(t.lamp, anyOn, !anyAvailable, () => view.lampPower(lights, anyOn)) : undefined)}
     ${mode}
-    ${manualFan ? html`<div class="chips" role="group" aria-label=${t.lightManualControls}>
-      <button class="opt ${showFan ? '' : 'sel'}" aria-pressed=${!showFan}
-        @click=${() => view.selectLightFan(false)}>${t.lightPanel}</button>
-      <button class="opt ${showFan ? 'sel' : ''}" aria-pressed=${showFan}
-        @click=${() => view.selectLightFan(true)}>${t.fan}</button>
-    </div>` : nothing}
     ${temporaryOn ? nothing : manual
-      ? showFan ? html`${fanSwitch(view, layout)}${fanControls(view, layout)}` : renderManualLight(view, layout, sliderLights, anyOn)
+      ? renderManualLight(view, layout, sliderLights, anyOn)
       : autoState === 'on' ? storedLight(view, layout)
       : html`<p class="note">${t.lightModeUnknown}</p>`}
     ${lights.map((id) => view.feedback(id))}
@@ -116,8 +110,8 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
     ${programStatus}
     ${showOverviewSchedule ? html`<div class="actions"><button data-settings-trigger="schedule"
       @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button></div>` : nothing}
-    ${!showFan ? temporaryControl(view, layout) : nothing}
-    ${!manualFan ? fanSwitch(view, layout) : nothing}`;
+    ${temporaryControl(view, layout)}
+    ${p.fan ? fanOverview(view, layout, manual && !temporaryOn) : nothing}`;
 }
 
 function scheduleEditor(view: View, layout: LightLayout): TemplateResult {
@@ -188,18 +182,27 @@ function temporaryControl(view: View, layout: LightLayout) {
   </div>${view.command(attrs?.error ? t.retryTemporary : t.stopTemporary, id, 'switch.turn_off')}`;
 }
 
-function fanSwitch(view: View, layout: LightLayout) {
+function fanOverview(view: View, layout: LightLayout, manual: boolean) {
   const { t } = view;
   const p = layout.parts;
   const fanState = view.state(p.fan);
   const rpm = view.value(p.fan_rpm);
   const fanTemp = view.value(p.fan_temperature_celsius);
   const auto = fanState?.attributes.preset_mode === 'Auto';
-  const fanBits = [auto ? t.fanAuto : fanState?.attributes.preset_mode === 'Manual' ? t.fanManual : '',
+  const fanBits = [auto ? t.fanModeAuto : fanState?.attributes.preset_mode === 'Manual' ? t.fanModeManual : '',
     !auto && fanState?.attributes.percentage != null ? `${fanState.attributes.percentage}%` : '',
     rpm !== null ? `${view.fmt(rpm, 0)} ${view.unit(p.fan_rpm)}` : '',
     fanTemp !== null ? `${view.fmt(fanTemp)} ${view.unit(p.fan_temperature_celsius)}` : ''].filter(Boolean);
-  return view.switchControl(t.fan, p.fan, fanBits.join(' · '), auto ? { confirm: t.fanOffAutoConfirm } : undefined);
+  const status = view.available(p.fan) ? fanBits.join(' · ') : t.unavailable;
+  const options = auto ? { confirm: t.fanOffAutoConfirm } : undefined;
+  if (!manual) return view.switchControl(t.fan, p.fan, status, options);
+  return html`<details class="disclosure device-tools">
+    <summary>${t.fan}<span class="hint">${status}</span></summary>
+    <div class="stack">
+      ${view.switchControl(t.fan, p.fan, undefined, options)}
+      ${fanControls(view, layout)}
+    </div>
+  </details>`;
 }
 
 function fanControls(view: View, layout: LightLayout) {
@@ -209,17 +212,18 @@ function fanControls(view: View, layout: LightLayout) {
   const auto = state?.attributes.preset_mode === 'Auto';
   const percentage = view.numberValue(id);
   const presets = state?.attributes.preset_modes ?? [];
-  return html`<div class="chips" role="group" aria-label=${t.fan}>
+  return html`<div class="mode-picker" role="group" aria-label=${t.fan}><div class="chips">
     ${presets.map((preset) => {
       const current = state?.attributes.preset_mode === preset;
       return html`<button class="opt ${current ? 'sel' : ''}" aria-pressed=${current}
+        aria-label=${preset === 'Auto' ? t.fanAuto : t.fanManual}
         ?disabled=${!view.available(id)} @click=${() => {
           if (!current) view.run(id, 'fan.set_preset_mode', { preset_mode: preset });
-        }}>${preset === 'Auto' ? t.fanAuto : t.fanManual}</button>`;
-    })}</div>
+        }}>${preset === 'Auto' ? t.fanModeAuto : t.fanModeManual}</button>`;
+    })}</div></div>
     ${percentage != null && !auto ? html`<div class="lightrow">
-      <label for="fan-speed">${t.fanSpeed}</label>
-      <input id="fan-speed" type="range" min="0" max="100" step=${state?.attributes.percentage_step ?? 1}
+      <label for="fan-speed">${t.speed}</label>
+      <input id="fan-speed" aria-label=${t.fanSpeed} type="range" min="0" max="100" step=${state?.attributes.percentage_step ?? 1}
         style=${`--level:${percentage}%`} .value=${live(String(percentage))}
         ?disabled=${!view.available(id)}
         @input=${(event: Event) => view.previewNumber(id, Number((event.currentTarget as HTMLInputElement).value))}

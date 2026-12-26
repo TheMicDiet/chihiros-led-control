@@ -120,9 +120,9 @@ test('capture dashboard documentation', async ({ page }) => {
   for (const key of ['pump', 'light', 'heater', 'co2', 'stirrer', 'fan']) {
     await card(key).screenshot({ ...options, path: join(output, `${key}.png`) });
   }
-  await card('pump').getByRole('button', { name: 'Pump 1 settings' }).first().click();
+  const editPump = card('pump').getByRole('button', { name: 'Edit schedule · Pump 1' });
+  await editPump.click();
   const editor = allCards.filter({ has: page.getByRole('heading', { name: 'Macronutrients · Pump 1', exact: true }) });
-  await editor.getByRole('button', { name: 'Edit schedule', exact: true }).click();
   await expect(editor.getByText(/5 mL requested/)).toBeVisible();
   await expect(editor.locator('.dose-times')).toContainText('14:00');
   // Fit the tall editor in one viewport so the sticky HA toolbar cannot cover its heading.
@@ -131,4 +131,18 @@ test('capture dashboard documentation', async ({ page }) => {
   await expect.poll(async () => (await editor.boundingBox()).y).toBeGreaterThanOrEqual(56);
   await page.mouse.move(0, 0);
   await editor.screenshot({ ...options, path: join(output, 'pump-settings.png') });
+
+  // The actual daily amount must be visible even when the preview is below the fold.
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.reload();
+  await editPump.click();
+  const dailyDose = editor.getByLabel('Daily dose (mL)');
+  await dailyDose.click();
+  await dailyDose.fill('5.2');
+  await expect(editor.getByText('Daily total: 5.1 mL')).toBeInViewport();
+  await editor.getByRole('button', { name: 'Save schedule' }).click();
+  const dialog = editor.getByRole('dialog');
+  await expect(dialog).toContainText('Macronutrients');
+  await expect(dialog).toContainText('5.1 mL');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
 });

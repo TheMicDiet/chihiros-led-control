@@ -113,8 +113,6 @@ export interface View {
   showLightCurveDemo(show: boolean): void;
   readonly lightKelvin?: number;
   selectLightKelvin(kelvin?: number): void;
-  readonly lightFanSelected: boolean;
-  selectLightFan(fan: boolean): void;
   readonly stirScheduleChannel?: number;
   readonly stirScheduleDraft?: StirScheduleDraft;
   setStirScheduleDraft(draft?: StirScheduleDraft): void;

@@ -81,7 +81,8 @@ function summary(view: View, periods: Periods, preview = false) {
     ${preview ? nothing : html`
       <div class="row"><strong>${t.co2Now(!!active)}</strong>${active ? t.co2Until(active.end) : nothing}</div>
       <div>${t.co2NextStart(next?.start ?? enabled[0].start, !next)}</div>`}
-    <div class="hint">${t.co2Total(Math.floor(total / 60), total % 60)} · ${t.co2Count(enabled.length, periods.length)}</div>
+    <div class="hint">${t.co2Total(Math.floor(total / 60), total % 60)}${preview || enabled.length !== periods.length
+      ? ` · ${t.co2Count(enabled.length, periods.length)}` : nothing}</div>
   </div>
   ${preview ? nothing : view.timeline(enabled.map((p) => ({ start: minutes(p.start), end: minutes(p.end), title: `${p.start}–${p.end}` })), '#16a34a')}`;
 }
@@ -197,7 +198,9 @@ export class Co2Editor {
             this.pending || (!p.enabled && (!!this.draft || !!conflict)) || periods.length > MAX_PERIODS,
             () => this.apply(view, periods, updated, p.enabled ? p.row_id : undefined))}
         </div>${conflict ? html`<p class="field-error">${conflict}</p>` : nothing}`;
-      })}`;
+      })}
+      <div class="actions"><button data-settings-trigger="co2-edit"
+        @click=${() => view.open(undefined, 'co2-edit')}>${t.editLightSchedule}</button></div>`;
   }
 
   render(view: View, layout: Co2Layout, settings: boolean): TemplateResult {
@@ -256,11 +259,10 @@ export class Co2Editor {
     if (!segments.length && !today.length) return html`<p class="hint">${t.co2None}</p>`;
     const active = segments.find((seg) => seg.start <= now && now < seg.end);
     const next = today.find((w) => w.start > now);
-    const total = segments.reduce((sum, seg) => sum + seg.end - seg.start, 0);
     return html`<div class="co2-summary">
       <div class="row"><strong>${t.co2Now(!!active)}</strong>${active ? t.co2Until(active.until) : nothing}</div>
       ${today.length ? html`<div>${t.co2NextStart(next?.startStr ?? today[0].startStr, !next)}</div>` : nothing}
-      <div class="hint">${t.co2Total(Math.floor(total / 60), total % 60)} · ${segments.map((w) => w.title).join(', ')}</div>
+      <div class="hint">${[...new Set(segments.map((segment) => segment.title))].join(' · ')}</div>
     </div>
     ${view.timeline(segments, '#16a34a')}`;
   }

@@ -93,6 +93,9 @@ export const styles = css`
   .stack { display: flex; flex-direction: column; gap: 12px; }
   .disclosure summary { min-height: 44px; align-content: center; cursor: pointer; font-weight: 600; }
   .disclosure .stack { padding-bottom: 4px; }
+  .device-tools { border-top: 1px solid var(--divider-color); padding-top: 8px; }
+  .device-tools > summary .hint { display: block; margin-inline-start: 1.25em; font-weight: 400; }
+  .device-tools > .stack { padding-top: 12px; }
   .draft-actions { position: sticky; bottom: 0; z-index: 1;
     display: flex; flex-direction: column; gap: 8px; padding: 8px 0;
     border-top: 1px solid var(--divider-color); background: var(--card-background-color); }
@@ -129,6 +132,7 @@ export const styles = css`
   .opt, .weekdays button { min-height: 44px; padding: 0; border: 1px solid var(--divider-color);
     border-radius: 9px; background: var(--card-background-color); font-size: 13px; }
   .chips .opt { padding: 0 16px; }
+  .mode-picker > .hint { display: block; margin: 0 0 6px; }
   .mode-picker .chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mode-picker .chips:has(.opt:nth-child(3):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .mode-picker .opt { padding: 6px 8px; text-wrap: balance; }
@@ -143,6 +147,8 @@ export const styles = css`
   @container (max-width: 355px) {
     .scene-levels:has(:nth-child(4)) { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
+  .light-plan > div:has(.timeline) { order: -1; }
+  .light-plan .disclosure summary { font-weight: 500; }
   .light-plan .timeline { margin-top: 6px; }
   .curve-chart { display: block; width: 100%; background: var(--secondary-background-color);
     border-radius: 10px; cursor: crosshair; touch-action: pan-y; user-select: none; }
@@ -184,6 +190,11 @@ export const styles = css`
   }
   .heater-saved { font-size: 14px; }
   .heater-saved p { margin: 4px 0; }
+  .schedule-active { margin: 0; }
+  ha-card:has(.draft-actions) :is(input, select, button) { scroll-margin-block-end: 10rem; }
+  @media (max-height: 480px) {
+    .draft-actions { position: static; }
+  }
   .heater-more-actions summary { cursor: pointer; min-block-size: 44px; align-content: center; }
   .heater-more-actions .actions { margin-block-start: 4px; }
   .day-owner { display: block; font-size: 12px; color: var(--secondary-text-color); }

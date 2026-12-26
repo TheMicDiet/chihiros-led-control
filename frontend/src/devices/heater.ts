@@ -59,15 +59,21 @@ function savedSchedule(view: View, p: HeaterLayout['parts'], showTimeline = true
   const temps = scenes.map(({ temperature_c }) => temperature_c);
   const minTemp = Math.min(...temps);
   const maxTemp = Math.max(...temps);
+  const now = showTimeline && view.value(p.heater_mode) === 'auto' ? view.minuteOfDay : undefined;
   const segments = scenes.map(({ start, end, temperature_c }) => {
     const target = fahrenheit ? temperature_c * 9 / 5 + 32 : temperature_c;
     const until = end === '00:00' ? '23:59' : end;
     const title = `${start}–${until} · ${view.fmt(target)} ${fahrenheit ? '°F' : '°C'}`;
     const opacity = maxTemp > minTemp ? 0.45 + 0.55 * (temperature_c - minTemp) / (maxTemp - minTemp) : 1;
-    return { start: minutes(start), end: minutes(until), title, opacity };
+    const from = minutes(start);
+    const to = minutes(until);
+    const active = now !== undefined && (from < to ? now >= from && now < to : now >= from || now < to);
+    return { start: from, end: to, title, opacity, active };
   });
   return html`<div class="heater-saved">
-    ${segments.map((s) => html`<p>${s.title}</p>`)}
+    ${segments.map((s) => s.active
+      ? html`<p aria-current="true">${t.now}: <strong>${s.title}</strong></p>`
+      : html`<p>${s.title}</p>`)}
     ${showTimeline ? view.timeline(segments, '#ea580c') : nothing}
   </div>`;
 }
@@ -410,6 +416,7 @@ export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' 
     })}
     ${runtimeHours !== null && runtimeHours > 1944 ? html`<p class="warn">${t.heaterCleanWarning} (${t.heaterRuntime(view.fmt(runtimeHours, 0))})</p>` : nothing}
     ${p.heater_mode ? html`<div class="mode-picker" role="group" aria-label=${t.heaterMode}>
+      <span class="hint">${t.modeImmediate}</span>
       ${view.options(p.heater_mode, 'chips', { manual: t.heaterManualLabel, auto: t.heaterAutoLabel })}
     </div>` : nothing}
     <div class="big">

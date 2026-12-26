@@ -38,13 +38,13 @@ export function buildMessages(card?: unknown, ha?: unknown) {
   const resolvedCard: CardLocale = card ? mergeLocale(enCard, card) : enCard;
   const resolvedHa: HaTranslations = ha ? mergeLocale(enHa, ha) : enHa;
   const {
+    stirNext,
     stirScheduleCountOne,
     stirScheduleCountMany,
     curvePointCountOne,
     curvePointCountMany,
     lastCommandOn,
     lastCommandOff,
-    commandCount,
     co2NowOn,
     co2NowOff,
     co2NextStartToday,
@@ -169,6 +169,7 @@ export function buildMessages(card?: unknown, ha?: unknown) {
     // Template helpers backed by {placeholder} strings in frontend/locales/*.json.
     estimatedToday: (amount: string) => fmt(estimatedToday, { amount }),
     master: (name: string) => fmt(master, { name }),
+    stirNext: (day: string, time: string, seconds: string) => fmt(stirNext, { day, time, seconds }),
     stirScheduleRemove: (n: number) => fmt(stirScheduleRemove, { n }),
     stirResetChannelConfirm: (n: number) => fmt(stirResetChannelConfirm, { n }),
     stirScheduleCount: (n: number) => (n === 1 ? stirScheduleCountOne : fmt(stirScheduleCountMany, { n })),
@@ -179,7 +180,6 @@ export function buildMessages(card?: unknown, ha?: unknown) {
     lastCalibrated: (date: string) => fmt(lastCalibrated, { date }),
     lifetimeDosed: (amount: string) => fmt(lifetimeDosed, { amount }),
     lastCommand: (on: boolean) => (on ? lastCommandOn : lastCommandOff),
-    commandCount: (on: number, totalCount: number) => fmt(commandCount, { on, off: totalCount - on }),
     doseConfirm: (name: string, ml: string) => fmt(doseConfirm, { name, ml }),
     doseSent: (ml: string) => fmt(doseSent, { ml }),
     lasts: (d: number) => fmt(lasts, { d }),
