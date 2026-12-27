@@ -122,12 +122,15 @@ SET_DOSING_SCHEDULE_SCHEMA = vol.Schema(
         vol.Optional(ATTR_FIRST_SETTING): vol.Boolean(),
         vol.Optional(ATTR_DAILY_ML): vol.All(finite_float, vol.Range(min=0, max=DOSE_VOLUME_MAX_ML)),
         vol.Optional("expected"): {
-            vol.Required("schedule"): vol.Any(None, {
-                vol.Required("type"): str,
-                vol.Required("frequency"): vol.Any(None, int),
-                vol.Required("daily_ml"): vol.Any(None, finite_float),
-                vol.Required("points"): [dict],
-            }),
+            vol.Required("schedule"): vol.Any(
+                None,
+                {
+                    vol.Required("type"): str,
+                    vol.Required("frequency"): vol.Any(None, int),
+                    vol.Required("daily_ml"): vol.Any(None, finite_float),
+                    vol.Required("points"): [dict],
+                },
+            ),
             vol.Required("active"): vol.Boolean(),
         },
     }
@@ -709,10 +712,9 @@ async def _async_set_dosing_schedule(hass: HomeAssistant, call: ServiceCall) -> 
         expected = call.data.get("expected")
         if expected is not None:
             record = data.dosing_programming.channel_record(channel)
-            if (
-                expected["schedule"] != saved_dosing_schedule(record, is_legacy_dosing_pump(data.device))
-                or expected["active"] != record.get("active", False)
-            ):
+            if expected["schedule"] != saved_dosing_schedule(record, is_legacy_dosing_pump(data.device)) or expected[
+                "active"
+            ] != record.get("active", False):
                 raise HomeAssistantError(translation_domain=DOMAIN, translation_key="pump_schedule_stale")
         await _async_program_dosing_schedule(hass, data, channel, call.data, active=call.data[ATTR_ACTIVE])
 
