@@ -1,7 +1,7 @@
 import { html, nothing, svg, type TemplateResult } from 'lit';
 import { guard } from 'lit/directives/guard.js';
 import type { LightLayout, LightLevels, LightPeriod } from '../ha';
-import { savedCurveGraph } from './light-curve';
+import { daylightGraph, savedCurveGraph } from './light-curve';
 import { icon, minutes, type View } from '../ui';
 import { live } from 'lit/directives/live.js';
 import { clock } from './shared';
@@ -43,19 +43,18 @@ function daySummary(view: View, period: LightPeriod): string {
   return parts.join(', ');
 }
 
-function preview(view: View, period: LightPeriod) {
+function preview(view: View, layout: LightLayout, period: LightPeriod) {
   const start = minutes(period.start);
   const end = minutes(endOf(period));
   const ramp = period.ramp_up_minutes;
-  const text = ramp ? view.t.lightFades(period.start, clock(start + ramp), clock(end - ramp), endOf(period))
-    : `${period.start}–${endOf(period)}`;
-  const pieces = [
-    { start, end: start + ramp, opacity: 0.45 },
-    { start: start + ramp, end: end - ramp },
-    { start: end - ramp, end, opacity: 0.45 },
-  ].filter((piece) => piece.end > piece.start);
-  return html`<div>${ramp || period.end === '00:00' ? html`<p class="hint">${text}</p>` : nothing}
-    ${view.timeline(pieces.map((piece, i) => ({ ...piece, title: i === 0 ? text : undefined })), '#eab308')}</div>`;
+  const levels = levelsFor(layout, period);
+  const series = Object.entries(levels).map(([name, level]) => ({
+    name,
+    points: [[0, 0], [start, 0], [start + ramp, level], [end - ramp, level], [end, 0], [1440, 0]] as const,
+  }));
+  const description = `${daySummary(view, period)} · ${period.start}–${endOf(period)} · ${levelSummary(view, levels)}`;
+  return html`${daylightGraph(view, series, description, levels)}
+    ${ramp ? html`<p class="hint">${view.t.lightFades(period.start, clock(start + ramp), clock(end - ramp), endOf(period))}</p>` : nothing}`;
 }
 
 export function storedLight(view: View, layout: LightLayout, compact = false): TemplateResult {
@@ -84,13 +83,16 @@ export function storedLight(view: View, layout: LightLayout, compact = false): T
   const today = compact ? undefined : DAYS[view.weekdayIndex];
   const todayPeriod = today && periods.find((p) => daysOf(p).includes(today));
   return html`<section class="light-plan">
+    ${todayPeriod ? html`<div class="schedule-active"><strong>${daySummary(view, todayPeriod)} · ${todayPeriod.start}–${endOf(todayPeriod)}</strong>
+      ${preview(view, layout, todayPeriod)}</div>` : nothing}
     ${periods.map((p) => {
+      if (p === todayPeriod) return nothing;
       const hours = `${daySummary(view, p)} · ${p.start}–${endOf(p)}`;
       const levels = html`<p class="hint">${levelSummary(view, levelsFor(layout, p))}</p>`;
-      if (!compact && p !== todayPeriod) {
+      if (!compact) {
         return html`<details class="disclosure"><summary>${hours}</summary>${levels}</details>`;
       }
-      return html`<div class=${p === todayPeriod ? 'schedule-active' : nothing}><strong>${hours}</strong>${levels}${p === todayPeriod ? preview(view, p) : nothing}</div>`;
+      return html`<div><strong>${hours}</strong>${levels}</div>`;
     })}
   </section>`;
 }

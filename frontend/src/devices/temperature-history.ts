@@ -1,6 +1,7 @@
 import { LitElement, css, html, nothing, svg, type PropertyValues } from 'lit';
 import type { HomeAssistant } from '../ha';
 import type { Messages } from '../strings';
+import { controlStates } from '../styles';
 import type { View } from '../ui';
 
 const HOUR = 60 * 60 * 1000;
@@ -19,33 +20,36 @@ interface Snapshot {
   points: Statistic[];
 }
 
-class FanTemperatureHistory extends LitElement {
+class TemperatureHistory extends LitElement {
   static properties = {
     view: { attribute: false }, entity: { type: String }, unit: { type: String }, labels: { attribute: false },
     result: { state: true }, failed: { state: true },
   };
 
   static styles = css`
-    :host { display: block; border-top: 1px solid var(--divider-color); padding-top: 12px; }
-    h3 { margin: 0; font-size: 16px; font-weight: 600; }
+    :host { display: block; }
+    h3 { margin: 0; font-size: 13px; font-weight: 500; color: var(--muted); }
     p { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
     .plot { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; margin-top: 12px; }
     .scale, .axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; }
     .scale { flex-direction: column; text-align: end; justify-content: space-between; }
     .scale:has(:only-child) { justify-content: center; }
     .axis { grid-column: 2; }
-    svg { display: block; width: 100%; height: 100px; overflow: visible; }
+    svg { display: block; width: 100%; height: 82px; overflow: visible; }
+    polygon { fill: var(--instrument); opacity: .09; }
     line { stroke: var(--divider-color); }
-    polyline { fill: none; stroke: var(--accent-ink); stroke-width: 2; vector-effect: non-scaling-stroke; }
-    circle { fill: var(--accent-ink); }
-    dl { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 8px 0 0; }
-    dl div { min-width: 0; }
+    polyline { fill: none; stroke: var(--instrument, var(--accent-ink)); stroke-width: 2.5;
+      stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+    circle { fill: var(--instrument, var(--accent-ink)); }
+    dl { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin: 8px 0 0; }
+    dl div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px; }
     dt { color: var(--muted); font-size: 12px; }
     dd { margin: 0; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
-    button { min-height: 44px; color: var(--accent-ink); background: transparent; border: 0; padding: 4px 0;
+    button { min-height: 44px; color: var(--accent-ink); background: transparent; border: 0;
+      border-radius: 8px; padding: 4px 6px; margin-inline: -6px;
       font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
     button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-    button:hover { text-decoration: underline; }
+    ${controlStates}
   `;
 
   private home?: HomeAssistant;
@@ -137,14 +141,18 @@ class FanTemperatureHistory extends LitElement {
     const high = maximums.length ? Math.max(...maximums) : undefined;
     const average = points.length ? points.reduce((sum, point) => sum + point.mean, 0) / points.length : undefined;
     const format = (value: number) => `${this.view.fmt(value, 1)} ${this.unit}`;
-    const floor = Math.min(...points.map((point) => point.mean));
-    const ceiling = Math.max(...points.map((point) => point.mean));
+    const minMean = Math.min(...points.map((point) => point.mean));
+    const maxMean = Math.max(...points.map((point) => point.mean));
+    // Keep small fluctuations legible without magnifying sensor noise into a dramatic swing.
+    const padding = Math.max((maxMean - minMean) * 0.1, 0.5);
+    const floor = minMean - padding;
+    const ceiling = maxMean + padding;
     const end = this.result?.end ?? 0;
     const start = this.result?.start ?? 0;
     const groups: { x: number; y: number; time: number }[][] = [];
     for (const point of points) {
       const current = { x: Math.max(0, Math.min(300, (point.start + HOUR / 2 - start) / DAY * 300)),
-        y: ceiling === floor ? 50 : 95 - (point.mean - floor) / (ceiling - floor) * 90, time: point.start };
+        y: 95 - (point.mean - floor) / (ceiling - floor) * 90, time: point.start };
       const group = groups[groups.length - 1];
       if (!group || current.time - group[group.length - 1].time > HOUR) groups.push([current]);
       else group.push(current);
@@ -156,14 +164,19 @@ class FanTemperatureHistory extends LitElement {
           <button type="button" @click=${() => this.view.moreInfo(this.entity)}>${this.labels.fanHistoryOpenSensor}</button>` : points.length ? html`
           <div class="plot">
           <div class="scale" aria-hidden="true">
-            <span>${format(ceiling)}</span>${floor === ceiling ? nothing : html`<span>${format(floor)}</span>`}
+            <span>${format(ceiling)}</span><span>${format(floor)}</span>
           </div>
           <svg viewBox="0 0 300 100" preserveAspectRatio="none" role="img"
             aria-label=${`${this.labels.fanHistory}. ${points.map((point) => `${this.view.formatTime(point.start)}: ${format(point.mean)}`).join('; ')}`}>
             ${[5, 50, 95].map((y) => svg`<line x1="0" y1=${y} x2="300" y2=${y}></line>`)}
-            ${groups.map((group) => group.length === 1
-              ? svg`<circle cx=${group[0].x} cy=${group[0].y} r="2"></circle>`
-              : svg`<polyline points=${group.map((point) => `${point.x},${point.y}`).join(' ')}></polyline>`)}
+            ${groups.map((group) => {
+              const first = group[0];
+              const last = group[group.length - 1];
+              const path = group.map((point) => `${point.x},${point.y}`).join(' ');
+              return svg`${group.length > 1 ? svg`<polygon points=${`${first.x},95 ${path} ${last.x},95`} />
+                <polyline points=${path} />` : nothing}
+                <circle cx=${last.x} cy=${last.y} r="3" />`;
+            })}
           </svg>
           <div class="axis" aria-hidden="true"><span>${this.view.formatTime(start)}</span>
             <span>${this.view.formatTime(start + DAY / 2)}</span><span>${this.view.formatTime(end)}</span></div>
@@ -177,6 +190,6 @@ class FanTemperatureHistory extends LitElement {
   }
 }
 
-if (!customElements.get('chihiros-fan-temperature-history')) {
-  customElements.define('chihiros-fan-temperature-history', FanTemperatureHistory);
+if (!customElements.get('chihiros-temperature-history')) {
+  customElements.define('chihiros-temperature-history', TemperatureHistory);
 }

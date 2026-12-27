@@ -2,7 +2,7 @@ import { html, nothing, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
 import { repeat } from 'lit/directives/repeat.js';
 import type { EntityState, StirrerLayout } from '../ha';
-import { icon, minutes, type StirPointDraft, type View } from '../ui';
+import { icon, minutes, num, type StirPointDraft, type View } from '../ui';
 import { clock, daySegments, weekdayGrid } from './shared';
 
 const MAX_STIR_POINTS = 16;
@@ -305,9 +305,7 @@ export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview
     const preRunChannels = channels.filter((ch) => view.state(ch.entities.pre_run));
     const nameChannels = channels.filter((ch) => view.state(ch.entities.name));
     return html`${view.settingsHead()}
-      ${linked ? masterSection(view, layout, linked, master, masterName) : html`
-        <div class="actions"><button data-settings-trigger="schedule"
-          @click=${() => view.open(undefined, 'schedule')}>${t.stirEditTimers}</button></div>`}
+      ${linked ? masterSection(view, layout, linked, master, masterName) : nothing}
       ${nameChannels.length ? html`<section class="settings-section">
         <h3>${t.stirChannelName}</h3>
         <p class="hint">${t.immediateHint}</p>
@@ -333,8 +331,6 @@ export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview
   }
   return html`${view.head(linked && master ? t.master(masterName ?? master) : t.stirChannels(channels.length),
     channels.some((ch) => view.available(ch.entities.switch)))}
-    <div>${linked ? html`<p class="hint">${t.stirScheduleFromPump}</p>` : nothing}
-      <p class="hint">${t.commanded} ${t.immediateHint}</p></div>
     ${repeat(channels, (ch) => ch.channel, (ch) => {
       const id = ch.entities.speed;
       const speedObj = view.state(id);
@@ -344,8 +340,10 @@ export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview
       const saved = linked ? undefined : switchObj?.attributes.saved_stir_schedule;
       const name = view.value(ch.entities.name)?.trim() || inheritedName(ch);
       const title = name || t.channel(ch.channel);
+      const preRun = linked ? num(view.value(ch.entities.pre_run)) : null;
       const parts = [
         name ? t.channel(ch.channel) : '',
+        preRun ? `${t.preRun}: ${view.fmt(preRun, 0)}` : '',
         state === 'on' || state === 'off' ? t.lastCommand(state === 'on') : '',
         saved && saved.points.length
           ? (saved.active ? t.stirScheduleCount(saved.points.length) : t.stirSchedulePaused)
@@ -365,17 +363,17 @@ export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview
               view.weekdayIndex, `${point.start} · ${t.durationSeconds(point.seconds)}`);
           })
         : [];
-      return html`<article>${view.switchControl(title, ch.entities.switch, status)}
-        <div class=${state === 'off' ? 'lightrow muted' : 'lightrow'}>
+      return html`<article class="stir-channel">${view.switchControl(title, ch.entities.switch, status)}
+        <div class="stir-speed">
           <label for=${`${id}-speed`}>${label}</label>
           ${speedObj && speed !== null ? html`<input id=${`${id}-speed`} type="range"
-            min=${min} max=${max} style=${`--level:${max > min ? 100 * (speed - min) / (max - min) : 0}%`}
+            min=${min} max=${max} style=${`--level:${max > min ? 100 * (speed - min) / (max - min) : 0}%;--tick:${100 / Math.max(1, max - min)}%`}
             step=${speedObj.attributes.step ?? 1} .value=${live(String(speed))}
             ?disabled=${!view.available(id) || !view.available(ch.entities.switch)}
             aria-label=${`${title} ${label}`}
             @input=${(event: Event) => view.previewNumber(id, Number((event.currentTarget as HTMLInputElement).value))}
             @change=${() => view.commitNumber(id)}>` : html`<span></span>`}
-          <output>${speed === null ? '—' : view.fmt(speed, 0)}</output>
+          <output for=${`${id}-speed`}>${speed === null ? '—' : view.fmt(speed, 0)}<small> / ${max}</small></output>
         </div>
         ${next ? html`<strong class="next-event">${next}</strong>` : nothing}
         ${timelineSegments.length ? view.timeline(timelineSegments, '#7c3aed') : nothing}
@@ -389,5 +387,6 @@ export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview
           @click=${() => changeTimerChannel(view, layout, ch.channel,
             () => view.open(undefined, `schedule-${ch.channel}`))}>${t.stirEditTimers}</button></div>` : nothing}
       </article>`;
-    })}`;
+    })}
+    <p class="hint">${t.commanded}</p>`;
 }

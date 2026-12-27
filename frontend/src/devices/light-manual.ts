@@ -65,8 +65,8 @@ function masterBrightness(view: View, lights: readonly ManualLight[], available:
   const label = view.t.lightMasterBrightness;
   const current = peak(lights, false);
   return html`<div class="lightrow master-lightrow">
-    <label for="light-master-brightness">${label}</label>
-    <input id="light-master-brightness" type="range" min="0" max="100" .value=${live(String(value))}
+    <label for="light-master-brightness" title=${label}>${view.t.lightMasterShort}</label>
+    <input id="light-master-brightness" aria-label=${label} type="range" min="0" max="100" .value=${live(String(value))}
       style=${`--level:${value}%`} ?disabled=${!available || current === 0}
       @input=${(event: Event) => {
         const scale = readSlider(event) / current;

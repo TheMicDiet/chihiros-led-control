@@ -7,6 +7,7 @@ const dashboard = 'chihiros-cards';
 const weekdays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'];
 const weekend = ['saturday', 'sunday'];
 const width = 1440;
+const captureTime = new Date('2026-12-21T11:00:00Z');
 
 test.use({ viewport: { width, height: 1100 }, deviceScaleFactor: 2, colorScheme: 'light', locale: 'en-US', timezoneId: 'UTC', actionTimeout: 10_000 });
 
@@ -41,8 +42,22 @@ async function configureStirrer(device, pump) {
   }
 }
 
+async function temperatureHistory(id, means) {
+  const hour = 3600000;
+  const start = captureTime.getTime() - means.length * hour;
+  await ws({
+    type: 'recorder/import_statistics',
+    metadata: {
+      statistic_id: id, source: 'recorder', name: null, has_sum: false, mean_type: 1,
+      unit_class: 'temperature', unit_of_measurement: '°C',
+    },
+    stats: means.map((mean, index) => ({
+      start: new Date(start + index * hour).toISOString(), mean, min: mean - 0.1, max: mean + 0.1,
+    })),
+  });
+}
+
 async function configureHeater(card) {
-  await card.getByRole('button', { name: 'Settings · Heater' }).click();
   await card.getByRole('button', { name: 'Edit schedule', exact: true }).click();
   for (const [i, start, end, temperature] of [[1, '08:00', '22:00', '25'], [2, '22:00', '08:00', '24']]) {
     await card.getByRole('button', { name: 'Add period' }).click();
@@ -56,7 +71,7 @@ async function configureHeater(card) {
 }
 
 async function configureCo2(card) {
-  await card.getByRole('button', { name: 'Settings · CO₂ Controller' }).click();
+  await card.getByRole('button', { name: 'Edit schedule', exact: true }).click();
   await card.getByLabel('Period 1 · Start').fill('08:00');
   await card.getByLabel('Period 1 · End').fill('12:00');
   await card.getByRole('switch', { name: /Period 1/ }).click();
@@ -76,9 +91,9 @@ test('capture dashboard documentation', async ({ page }) => {
     light: { ...await addDevice('02'), title: 'WRGB II Pro' },
     pump: { ...await addDevice('04', { pump_count: 2 }), title: 'Fertilizer Doser', colors: ['#0d9488', '#7c3aed'] },
     stirrer: { ...await addDevice('0F', { stirrer_channel_count: 2 }), title: 'Magnetic Stirrer' },
-    heater: { ...await addDevice('10'), title: 'Heater' },
     co2: { ...await addDevice('11'), title: 'CO₂ Controller' },
     fan: { ...await addDevice('15'), title: 'Cooling Fan' },
+    heater: { ...await addDevice('10'), title: 'Heater' },
   };
   await ws({ type: 'lovelace/dashboards/create', url_path: dashboard, title: 'Chihiros', icon: 'mdi:fishbowl', show_in_sidebar: true, require_admin: false });
   await ws({ type: 'lovelace/config/save', url_path: dashboard, config: { title: 'Chihiros', views: [{
@@ -92,7 +107,15 @@ test('capture dashboard documentation', async ({ page }) => {
     { start: '22:00', end: '06:00', speed: 30, weekdays: 127 },
   ] });
 
-  await page.clock.setFixedTime(new Date('2026-12-21T11:00:00Z')); // Monday; show the same schedule marker in each run.
+  await temperatureHistory(devices.heater.layout.parts.heater_current_temperature_celsius, [
+    24.7, 24.9, 25, 25.1, 25.2, 25, 25.1, 25, 24.9, 24.8, 24.9, 24.7,
+    24.5, 24.3, 24.2, 24, 24.1, 24, 23.9, 24, 23.8, 23.7, 23.8, 24,
+  ]);
+  await temperatureHistory(devices.fan.layout.parts.fan_temperature_celsius, [
+    26.4, 26.8, 27, 27.1, 26.9, 27.2, 27.1, 26.7, 26.5, 26.3, 26.2, 26,
+    25.7, 25.6, 25.3, 25.2, 25.4, 25.3, 25.5, 25.4, 25.6, 25.9, 26.1, 26.4,
+  ]);
+  await page.clock.setFixedTime(captureTime);
   await login(page, `/${dashboard}/overview`, Object.keys(devices).length);
   const allCards = page.locator('chihiros-card');
   const card = (key) => allCards.filter({ has: page.getByRole('heading', { name: devices[key].title, exact: true }) });
@@ -105,6 +128,12 @@ test('capture dashboard documentation', async ({ page }) => {
   await expect(card('pump').getByText(/360 \/ 500 mL/)).toBeVisible();
   await expect(card('pump').getByText(/140 \/ 500 mL/)).toBeVisible();
   await expect(card('light').getByText(/Red 75%/)).toBeVisible();
+  await expect(card('light').getByRole('img', { name: /Red 75%.*Blue 62%.*Now: 11:00/ })).toBeVisible();
+  await expect(card('pump').getByRole('img', { name: /08:00 · 1.6 mL, 14:00 · 1.6 mL, 20:00 · 1.6 mL/ })).toBeVisible();
+  await expect(card('heater').getByRole('img', { name: /Water temperature: 24 °C; Target: 25 °C/ })).toBeVisible();
+  for (const device of ['heater', 'fan']) {
+    await expect(card(device).getByRole('region', { name: /Last 24 hours/ }).getByRole('img')).toBeVisible();
+  }
   await expect(card('light').getByText(/unsaved draft/)).toHaveCount(0);
   await expect(card('pump').getByRole('switch', { name: /Pump [12] schedule/, checked: true })).toHaveCount(2);
   await expect(card('fan').getByText(/22:00–06:00 · 30%/)).toBeVisible();

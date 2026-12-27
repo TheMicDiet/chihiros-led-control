@@ -56,6 +56,7 @@ export function buildMessages(card?: unknown, ha?: unknown) {
     co2NextStartToday,
     co2NextStartTomorrow,
     co2Total,
+    co2Countdown,
     hoursShort,
     minutesShort,
     co2OverrideActiveOn,
@@ -130,6 +131,8 @@ export function buildMessages(card?: unknown, ha?: unknown) {
   const entity = resolvedHa.entity;
   const manualLabel = entity.select.heater_mode.state.manual;
   const modeLabel = entity.select.heater_mode.name;
+  const duration = (h: number, m: number) =>
+    [h ? fmt(hoursShort, { h }) : "", m || !h ? fmt(minutesShort, { m }) : ""].filter(Boolean).join(" ");
 
   return {
     ...plain,
@@ -247,10 +250,8 @@ export function buildMessages(card?: unknown, ha?: unknown) {
     heaterRuntime: (hours: string) => fmt(heaterRuntime, { hours }),
     co2Until: (end: string) => fmt(co2Until, { end }),
     co2NextStart: (time: string, tomorrow: boolean) => fmt(tomorrow ? co2NextStartTomorrow : co2NextStartToday, { time }),
-    co2Total: (h: number, m: number) => {
-      const parts = [h ? fmt(hoursShort, { h }) : "", m ? fmt(minutesShort, { m }) : ""].filter(Boolean);
-      return fmt(co2Total, { duration: parts.join(" ") });
-    },
+    co2Total: (h: number, m: number) => fmt(co2Total, { duration: duration(h, m) }),
+    co2Countdown: (minutes: number) => fmt(co2Countdown, { duration: duration(Math.floor(minutes / 60), minutes % 60) }),
     co2Count: (on: number, totalCount: number) => fmt(co2Count, { on, total: totalCount }),
     minutesShort: (m: number) => fmt(minutesShort, { m }),
     co2New: (n: number) => fmt(co2New, { n }),

@@ -22,10 +22,15 @@ function levelAt(points: Points, minute: number): number {
   return Math.round(level + (target - level) * (minute - start) / (end - start));
 }
 
-function renderCurveGrid(end: number, minute: number) {
+function curveScale(end: number) {
   const x = (time: number) => LEFT + (RIGHT - LEFT) * time / end;
   const y = (level: number) => BOTTOM - (BOTTOM - TOP) * level / 100;
   const ticks = Array.from({ length: 5 }, (_, i) => end * i / 4);
+  return { x, y, ticks };
+}
+
+function renderCurveGrid(end: number, minute: number) {
+  const { x, y, ticks } = curveScale(end);
   return {
     x,
     y,
@@ -123,6 +128,43 @@ function addLevel(curve: LightCurve, id: number, minute: number, level: number):
   return { ...curve, [id]: [...points.filter(([time]) => time !== minute), [minute, level]].sort(([a], [b]) => a - b) };
 }
 
+export function daylightGraph(view: View, series: readonly { name: string; points: Points }[], label: string,
+  levels?: Readonly<Record<string, number>>) {
+  if (!series.length) return nothing;
+  const end = series.some(({ points }) => points.some(([time]) => time > DAY)) ? MAX_MINUTE : DAY;
+  const { x, y, ticks } = curveScale(end);
+  const now = view.minuteOfDay;
+  // Alternate colors along identical paths so no channel hides another.
+  const paths = series.map(({ name, points }) => ({
+    name, points, path: points.map(([time, level]) => `${x(time)},${y(level)}`).join(' '),
+  }));
+  return html`<div class="daylight">
+    <svg class="daylight-chart" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img"
+      aria-label=${`${label} · ${view.t.now}: ${clock(now)}`}>
+      <g class="daylight-grid">
+        ${[0, 50, 100].map((level) => svg`<line x1=${LEFT} x2=${RIGHT} y1=${y(level)} y2=${y(level)} />
+          <text x="34" y=${y(level)} text-anchor="end" dominant-baseline="central">${level}%</text>`)}
+        ${ticks.map((time) => svg`<text x=${x(time)} y=${BOTTOM + 21} text-anchor="middle">${clock(time)}</text>`)}
+      </g>
+      <line class="daylight-now" x1=${x(now)} x2=${x(now)} y1=${TOP} y2=${BOTTOM} />
+      ${paths.map((series) => {
+        const { name, points, path } = series;
+        const matching = paths.filter((other) => other.path === path);
+        const shared = matching.length > 1;
+        return svg`<g class="daylight-series" data-channel=${name}>
+          <polyline points=${path} stroke-dasharray=${shared ? `6 ${6 * (matching.length - 1)}` : nothing}
+            stroke-dashoffset=${shared ? -6 * matching.indexOf(series) : nothing} />
+          ${points.length === 1 ? svg`<circle cx=${x(points[0][0])} cy=${y(points[0][1])} r="3" />` : nothing}
+        </g>`;
+      })}
+    </svg>
+    <div class="daylight-meta">
+      <div class="daylight-key">${series.map(({ name }) => html`<span data-channel=${name}><i aria-hidden="true"></i>${channelName(view, name)}${levels ? ` ${view.fmt(levels[name])}%` : nothing}</span>`)}</div>
+      <span>${view.t.now}: ${clock(now)}</span>
+    </div>
+  </div>`;
+}
+
 export function savedCurveGraph(view: View, layout: LightLayout) {
   const saved = view.state(layout.parts.auto_mode)?.attributes.saved_curve;
   const channels = layout.curve_channels;
@@ -132,16 +174,7 @@ export function savedCurveGraph(view: View, layout: LightLayout) {
     .map(([name, id]) => ({ name, points: [...(saved[id] ?? [])].sort(([a], [b]) => a - b) }))
     .filter(({ points }) => points.length > 0);
   if (!series.length) return nothing;
-  const end = series.some(({ points }) => points.some(([time]) => time > DAY)) ? MAX_MINUTE : DAY;
-  const { x, y, grid } = renderCurveGrid(end, view.minuteOfDay);
-  return html`<svg class="curve-chart" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img"
-    aria-label=${view.t.lightCurve}>
-    ${grid}
-    ${series.map(({ name, points }) => svg`<g class="curve-series" data-channel=${name}>
-      <polyline points=${points.map(([time, level]) => `${x(time)},${y(level)}`).join(' ')} />
-      ${points.map(([time, level]) => svg`<circle cx=${x(time)} cy=${y(level)} r="3" />`)}
-    </g>`)}
-  </svg>`;
+  return daylightGraph(view, series, view.t.lightCurve);
 }
 
 function previewChart(view: View, series: readonly { name: string; points: Points }[]) {

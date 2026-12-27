@@ -1,4 +1,4 @@
-import './fan-history';
+import './temperature-history';
 import { html, nothing, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
 import type { EntityId, FanLayout, FanPeriod } from '../ha';
@@ -286,7 +286,7 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
   }) : nothing;
   return html`
     ${view.head('', available)}
-    ${temp !== null || ambientTemp !== null || humidity !== null || auto || timed ? html`<div class="big fan-readings">
+    ${temp !== null || ambientTemp !== null || humidity !== null || auto || timed || percentage !== null ? html`<div class="big fan-readings">
       ${temp !== null ? html`<div><button type="button" class="metric" @click=${() => view.moreInfo(p.fan_temperature_celsius)}>
         <span class="hint">${t.heaterWater}</span>
         <span class="value">${view.fmt(temp)}</span><span class="unit">${unit}</span>
@@ -304,10 +304,16 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
         ${auto ? html`<strong>${t.fanModeAuto}</strong>` : activeCount === 1
           ? html`<span><span class="value">${view.fmt(scheduledSpeed, 0)}</span><span class="unit">%</span></span>`
           : html`<span class="value">–</span>`}
+      </div>` : percentage !== null ? html`<div class="fan-speed-reading fan-secondary">
+        <span class="hint">${t.fanScheduleSpeed}</span>
+        <span><span class="value">${view.fmt(percentage, 0)}</span><span class="unit">%</span></span>
       </div>` : nothing}
     </div>` : nothing}
-    ${presets.length ? html`<div class="mode-picker" role="group" aria-label=${t.fan}>
-      <span class="hint">${setupTimed ? t.fanSetupModeHint : t.modeImmediate}</span>
+    ${!view.compact && p.fan_temperature_celsius ? html`<chihiros-temperature-history
+      .hass=${view.hass} .view=${view} .entity=${p.fan_temperature_celsius} .unit=${unit} .labels=${t}>
+    </chihiros-temperature-history>` : nothing}
+    ${presets.length ? html`<div class="mode-picker" role="group" aria-label=${t.fan}
+      aria-description=${setupTimed ? t.fanSetupModeHint : t.modeImmediate}>
       <div class="chips">
         ${presets.map((preset) => {
           const current = presetMode === preset;
@@ -342,8 +348,5 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
     </section>` : nothing}
     ${timed ? html`<div class="actions"><button data-settings-trigger="schedule"
       @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button></div>` : nothing}
-    ${view.feedback(id)}
-    ${p.fan_temperature_celsius && !view.compact ? html`<chihiros-fan-temperature-history
-      .hass=${view.hass} .view=${view} .entity=${p.fan_temperature_celsius} .unit=${unit} .labels=${t}>
-    </chihiros-fan-temperature-history>` : nothing}`;
+    ${view.feedback(id)}`;
 }

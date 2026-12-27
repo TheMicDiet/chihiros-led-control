@@ -51,11 +51,7 @@ export function calculate(view: View, schedule: SavedSchedule, legacy: boolean):
   };
 }
 
-export function nextDose(view: View, schedule: SavedSchedule, legacy: boolean): string | undefined {
-  const frequency = schedule.frequency;
-  if (!frequency || frequency < 1 || frequency > 127) return undefined;
-  const plan = calculate(view, schedule, legacy);
-  if (typeof plan === 'string') return undefined;
+export function nextDose(view: View, frequency: number, plan: Plan): string | undefined {
   const today = view.weekdayIndex;
   const minute = view.minuteOfDay;
   for (let offset = 0; offset <= 7; offset++) {
@@ -70,6 +66,20 @@ export function nextDose(view: View, schedule: SavedSchedule, legacy: boolean): 
     }
   }
   return undefined;
+}
+
+export function doseTimeline(view: View, frequency: number, plan: Plan) {
+  if (view.compact || !(frequency & (0x40 >> view.weekdayIndex)) || !plan.doses.length) return nothing;
+  const minute = view.minuteOfDay;
+  const now = `${view.t.now}: ${clock(minute)}`;
+  const doseLabel = ({ at, ml }: Dose) => `${clock(at)} · ${plan.estimated ? '≈ ' : ''}${view.fmt(ml, 3)} mL`;
+  return html`<div class="pump-timeline" role="img" aria-label=${`${plan.doses.map(doseLabel).join(', ')}, ${now}`}>
+    <div class="pump-timeline-rail">
+      ${plan.doses.map(({ at }) => html`<span class="pump-dose-tick" style=${`left:${at / 14.4}%`}></span>`)}
+      <span class="pump-now" style=${`left:${minute / 14.4}%`}></span>
+    </div>
+    <div class="pump-timeline-labels"><span>00:00</span><span>${now}</span><span>24:00</span></div>
+  </div>`;
 }
 
 export function preview(view: View, schedule: SavedSchedule, plan: Plan) {

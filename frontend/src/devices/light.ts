@@ -29,8 +29,7 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
       : periodsDirty || curveDirty ? t.lightDraftChanged : undefined;
   const notice = noticeText ? html`<p class="warn">${noticeText}</p>` : nothing;
   const mode = !p.auto_mode || temporaryOn ? nothing : html`
-    <div class="mode-picker" role="group" aria-label=${t.lightMode}>
-      <span class="hint">${t.modeImmediate}</span>
+    <div class="mode-picker" role="group" aria-label=${t.lightMode} aria-description=${t.modeImmediate}>
       <div class="chips">
       ${[false, true].map((auto) => {
         const selected = autoState === (auto ? 'on' : 'off');
@@ -73,12 +72,6 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
         ${view.field(t.temporaryBrightness, p.light_temporary_brightness, 'number')}
       </div>
     </section>` : nothing}
-    ${canEditSchedule ? html`<section class="settings-section">
-      <div><h3>${t.lampAuto}</h3></div>
-      ${notice}
-      <div class="actions"><button data-settings-trigger="schedule"
-        @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button></div>
-    </section>` : nothing}
     ${fanSettings(view, layout)}`;
 
   const anyOn = lights.some((id) => view.state(id)?.state === 'on');
@@ -91,24 +84,22 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
   });
   const sliderLights = combinedLight ? [combinedLight] : lights;
   const subtitle = temporaryOn ? t.temporaryActive : acclimOn ? t.acclimatization
-    : manual && powerKnown ? (anyOn ? t.lampOn : t.lampOff) : '';
-
-  const showOverviewSchedule = canEditSchedule && !temporaryOn
-    && (!p.auto_mode || autoState !== 'off' || periodsDirty || curveDirty);
+    : manual && powerKnown ? (anyOn ? t.lampOn : t.lampOff) : autoState === 'on' ? t.lightSaved : '';
 
   return html`
     ${view.head(subtitle, anyAvailable,
       powerKnown && manual && !temporaryOn
         ? view.switchButton(t.lamp, anyOn, !anyAvailable, () => view.lampPower(lights, anyOn)) : undefined)}
     ${mode}
-    ${temporaryOn ? nothing : manual
+    ${!temporaryOn && autoState === 'on'
+      ? html`<section aria-label=${t.lightSaved}>${storedLight(view, layout, view.compact)}</section>` : nothing}
+    ${temporaryOn || autoState === 'on' ? nothing : manual
       ? renderManualLight(view, layout, sliderLights, anyOn)
-      : autoState === 'on' ? html`<section class="settings-section"><h3>${t.lightSaved}</h3>${storedLight(view, layout)}</section>`
       : html`<p class="note">${t.lightModeUnknown}</p>`}
     ${lights.map((id) => view.feedback(id))}
-    ${!temporaryOn ? notice : nothing}
+    ${notice}
     ${programStatus}
-    ${showOverviewSchedule ? html`<div class="actions"><button data-settings-trigger="schedule"
+    ${canEditSchedule ? html`<div class="actions"><button data-settings-trigger="schedule"
       @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button></div>` : nothing}
     ${temporaryControl(view, layout)}
     ${p.fan ? fanOverview(view, layout, manual && !temporaryOn) : nothing}`;

@@ -11,6 +11,10 @@ import type { DeviceLayout, EntityId, EntityState, HomeAssistant, LightCurve, Li
 import { watchRegistry, type RegistrySubscription } from "./registry";
 import { messages } from "./strings";
 import { styles } from "./styles";
+import { gasStyles } from "./devices/gas-styles";
+import { lampStyles } from "./devices/lamp-styles";
+import { pumpStyles } from "./devices/pump-styles";
+import { thermalStyles } from "./devices/thermal-styles";
 import { hhmm, icon, num } from "./ui";
 import type { ActionOptions, FanScheduleDraft, FanThresholdDraft, FieldOptions, HeaterAutoDefaultsDraft, HeaterBacklightDraft, HeaterPeriodDraft, PumpScheduleDraft, Segment, StirScheduleDraft, View } from "./ui";
 
@@ -58,7 +62,7 @@ const NUMBER_LOCALES: Readonly<Record<string, string>> = {
 };
 
 class ChihirosCard extends LitElement implements View {
-  static styles = styles;
+  static styles = [styles, lampStyles, pumpStyles, thermalStyles, gasStyles];
 
   static getConfigForm() {
     return {
@@ -121,10 +125,8 @@ class ChihirosCard extends LitElement implements View {
   private tracked: readonly string[] = [];
   private settings = false;
   private expanded = false;
-  private receipt?: "pending" | "sent";
-  private receiptTimer?: number;
+  private servicePending = false;
   private settingsTrigger = "device";
-  private returnToSettings = false;
   private pumpChannel: number | null = null;
   private timeFormat?: Intl.DateTimeFormat;
   private displayTimeFormat?: Intl.DateTimeFormat;
@@ -190,8 +192,7 @@ class ChihirosCard extends LitElement implements View {
   }
 
   private clearTransientTimers(): void {
-    window.clearTimeout(this.receiptTimer);
-    this.receipt = undefined;
+    this.servicePending = false;
     for (const edit of this.selectEdits.values()) window.clearTimeout(edit.ackTimer);
     this.selectEdits.clear();
     for (const timer of this.actionTimers) window.clearTimeout(timer);
@@ -210,7 +211,6 @@ class ChihirosCard extends LitElement implements View {
       this.tracked = [];
       this.settings = false;
       this.settingsTrigger = "device";
-      this.returnToSettings = false;
       this.pumpChannel = null;
       this.lightDayNotice = "";
       this.curveMinute = 480;
@@ -295,9 +295,9 @@ class ChihirosCard extends LitElement implements View {
     this.loadLayout();
     const formatChanged = languageChanged || previous?.locale?.number_format !== home.locale?.number_format;
     if (formatChanged) this.numberFormats.clear();
-    const fanUnitsChanged = this.deviceLayout?.kind === "fan" &&
+    const temperatureUnitsChanged = (this.deviceLayout?.kind === "fan" || this.deviceLayout?.kind === "heater") &&
       previous?.config?.unit_system?.temperature !== home.config?.unit_system?.temperature;
-    if (!previous || previous.connected !== home.connected || timePrefsChanged || formatChanged || fanUnitsChanged ||
+    if (!previous || previous.connected !== home.connected || timePrefsChanged || formatChanged || temperatureUnitsChanged ||
         this.tracked.some((id) => previous.states[id] !== home.states[id])) {
       this.requestUpdate();
     }
@@ -472,11 +472,10 @@ class ChihirosCard extends LitElement implements View {
   }
 
   protected render(): TemplateResult {
-    return html`<ha-card ?compact=${this.compact}>
+    return html`<ha-card ?compact=${this.compact} data-kind=${this.deviceLayout?.kind ?? nothing}>
       ${this.home?.connected === false ? html`<p class="warn">${this.t.disconnected}</p>` : nothing}
       ${this.body()}
-      <span class="receipt" role="status">${this.home?.connected === false ? nothing
-        : this.receipt === "pending" ? this.t.updating : this.receipt === "sent" ? this.t.commandSent : nothing}</span>
+      <span class="receipt" role="status">${this.servicePending && this.home?.connected !== false ? this.t.updating : nothing}</span>
     </ha-card>${this.renderConfirm()}`;
   }
 
@@ -576,7 +575,6 @@ class ChihirosCard extends LitElement implements View {
   }
 
   open(channel?: number, trigger = channel === undefined ? "device" : String(channel)): void {
-    this.returnToSettings = this.settings && trigger === "schedule" && this.settingsTrigger !== "schedule";
     this.settings = true;
     this.settingsTrigger = trigger;
     this.pumpChannel = channel ?? null;
@@ -592,20 +590,6 @@ class ChihirosCard extends LitElement implements View {
 
   private back(): void {
     this.lightCurveDemo = false;
-    if (this.returnToSettings) {
-      this.returnToSettings = false;
-      this.settingsTrigger = this.pumpChannel === null ? "device" : String(this.pumpChannel);
-      this.settings = true;
-      this.lightDayNotice = "";
-      this.requestUpdate();
-      void this.updateComplete.then(() => {
-        if (!this.settings || this.settingsTrigger === "schedule") return;
-        const button = this.renderRoot.querySelector<HTMLButtonElement>('[data-settings-trigger="schedule"]')
-          ?? this.renderRoot.querySelector<HTMLButtonElement>("[data-settings-back]");
-        button?.focus();
-      });
-      return;
-    }
     const trigger = this.settingsTrigger;
     this.settings = false;
     this.pumpChannel = null;
@@ -660,28 +644,42 @@ class ChihirosCard extends LitElement implements View {
     return this.displayDateTimeFormat.format(timestamp);
   }
 
+  private hasDeviceSettings(): boolean {
+    const layout = this.deviceLayout;
+    if (!layout || layout.kind === "pump") return false;
+    if (layout.kind === "co2") return !!layout.supports_linked_co2;
+    if (layout.kind === "light") {
+      const p = layout.parts;
+      return !!(p.fan || p.light_temporary_light || (p.light_acclimatization && layout.scene_supported));
+    }
+    return true;
+  }
+
   head(sub: string, available: boolean, control?: TemplateResult): TemplateResult {
+    const kind = this.deviceLayout?.kind;
     return html`<header class="head">
+      ${kind && kind !== "other" ? html`<span class="device-mark">${icon(kind)}</span>` : nothing}
       <div class="grow"><h2>${this.heading}</h2>
         ${available ? (sub ? html`<p class="sub">${sub}</p>` : nothing)
           : html`<p class="offline" role="status">${this.t.unavailable}</p>`}
       </div>
-      ${this.config?.compact ? html`<button class="icon tune expand" aria-expanded=${this.expanded}
+      ${this.config?.compact ? html`<button class="icon nav expand" aria-expanded=${this.expanded}
         aria-label=${this.expanded ? this.t.collapseCard : this.t.expandCard}
         title=${this.expanded ? this.t.collapseCard : this.t.expandCard}
         @click=${() => { this.expanded = !this.expanded; this.requestUpdate(); }}>${icon("expand")}</button>` : nothing}
-      ${this.deviceLayout?.kind === "pump" ? nothing : html`
-        <button class="icon tune nav-label" data-settings-trigger="device"
+      ${this.hasDeviceSettings() ? html`
+        <button class="icon nav" data-settings-trigger="device" title=${this.t.settingsOf}
           aria-label=${`${this.t.settingsOf} · ${this.heading}`}
-          @click=${() => this.open()}>${icon("tune")}${this.t.settingsOf}</button>`}
+          @click=${() => this.open()}>${icon("settings")}</button>` : nothing}
       ${control}
     </header>`;
   }
 
   settingsHead(heading = this.heading, sub = this.t.settingsOf): TemplateResult {
     return html`<header class="head">
-      <button class="icon tune nav-label" data-settings-back @click=${this.back}>${icon("back")}${this.t.back}</button>
-      <div class="grow"><h2>${heading}</h2><p class="sub">${sub === this.t.settingsOf ? icon("tune") : icon("edit")}${sub}</p></div>
+      <button class="icon nav" data-settings-back aria-label=${this.t.back} title=${this.t.back}
+        @click=${this.back}>${icon("back")}</button>
+      <div class="grow"><h2>${heading}</h2><p class="sub">${sub}</p></div>
     </header>`;
   }
 
@@ -915,14 +913,14 @@ class ChihirosCard extends LitElement implements View {
       for (const [a, b] of end > start ? [[start, end]] : [[start, 1440], [0, end]]) {
         if (b <= a) continue;
         pieces.push(html`<span class="seg-on"
-          style="left:${a / 14.4}%;width:${(b - a) / 14.4}%;background:${color};opacity:${opacity}"></span>`);
+          style="left:${a / 14.4}%;width:${(b - a) / 14.4}%;opacity:${opacity}"></span>`);
       }
     }
     const minute = this.minuteOfDay;
     const time = `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
     const now = `${this.t.now}: ${time}`;
     const summary = [...segments.map((s) => s.title), now].filter(Boolean).join(", ");
-    return html`<div class="timeline" role="img" aria-label=${summary} style="--now:${minute / 14.4}%">
+    return html`<div class="timeline" role="img" aria-label=${summary} style="--now:${minute / 14.4}%;--period:${color}">
       <time class="timeline-time" datetime=${time}>${now}</time>
       <div class="bar">${pieces}</div>
       <div class="hours"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
@@ -1149,19 +1147,11 @@ class ChihirosCard extends LitElement implements View {
         if (status) status.message = this.t.fixFields;
         return false;
       }
-      // Only acknowledge the service call, never infer device state from its completion.
-      window.clearTimeout(this.receiptTimer);
-      this.receipt = "pending";
+      this.servicePending = true;
       this.requestUpdate();
       try {
         await home.callService(domain, service, domain === "chihiros" ? { device_id: device, ...data } : { entity_id: id, ...data });
         if (device !== this.config?.device) return false;
-        this.receipt = "sent";
-        this.receiptTimer = window.setTimeout(() => {
-          this.receipt = undefined;
-          this.requestUpdate();
-        }, 2500);
-        this.requestUpdate();
         if (field) {
           this.rejectedWrites.delete(id);
           if (!this.fieldEdits.has(id)) this.errors.delete(id);
@@ -1169,8 +1159,6 @@ class ChihirosCard extends LitElement implements View {
         return true;
       } catch (error) {
         if (device !== this.config?.device) return false;
-        this.receipt = undefined;
-        this.requestUpdate();
         const response = error as { code?: string; translation_domain?: string; translation_key?: string } | null;
         const message = response?.code === "unauthorized" ? this.t.permissionDenied
           : response?.code === "invalid_format" ? this.t.requestRejected
@@ -1187,6 +1175,11 @@ class ChihirosCard extends LitElement implements View {
         }
         if (status) status.message = message;
         return false;
+      } finally {
+        if (device === this.config?.device) {
+          this.servicePending = false;
+          this.requestUpdate();
+        }
       }
     });
     return this.serviceQueue;
