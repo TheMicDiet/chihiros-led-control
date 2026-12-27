@@ -1785,11 +1785,13 @@ test('stirrer keeps the selected channel after saving its timer', async ({ page 
   await expect(channel).toHaveValue('2');
   await stirrer.getByLabel('Start time').first().fill('10:15');
   await stirrer.getByRole('button', { name: 'Save timer schedule' }).click();
+   await expect(stirrer.getByText('Timer schedule saved.', { exact: true })).toBeVisible();
   await expect.poll(async () => (await state(ch2)).attributes.saved_stir_schedule?.points?.[0]?.start).toBe('10:15');
   await expect(channel).toHaveValue('2');
   const start = stirrer.getByLabel('Start time').first();
   await expect(start).toHaveValue('10:15');
   await start.fill('11:30');
+   await expect(stirrer.getByRole('button', { name: 'Discard draft', exact: true })).toBeEnabled();
   await stirrer.getByRole('button', { name: 'Back', exact: true }).press('Enter');
   await expect(edit).toBeFocused();
   const channel1 = stirrer.getByRole('button', { name: /(?:Macro Mix|Channel 1) · Edit channel timers/ });
