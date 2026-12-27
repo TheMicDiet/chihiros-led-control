@@ -1,7 +1,7 @@
 import { css } from 'lit';
 
 export const pumpStyles = css`
-  .pump-channel { gap: 9px; }
+  .pump-channel { gap: 6px; }
   .pump-channel .row { align-items: start; }
   .pump-channel .channel-settings { padding: 5px 6px; margin: -5px -6px; }
   .pump-channel .info { gap: 3px; }
@@ -18,7 +18,7 @@ export const pumpStyles = css`
     background: repeating-linear-gradient(to bottom, transparent 0 calc(25% - 1.5px), var(--primary-text-color) calc(25% - 1.5px) 25%);
     opacity: .65; }
   .reservoir-reading { color: var(--primary-text-color); font-size: 19px; line-height: 1.1; font-weight: 600; }
-  .pump-channel .next-dose { margin-block: 2px; }
+  .pump-channel .next-dose { font-weight: 500; }
   .pump-channel .info .warn { padding: 0; background: none; color: var(--error-ink); }
   .pump-timeline { direction: ltr; padding: 4px 2px 0; }
   .pump-timeline-rail { position: relative; height: 4px; background: var(--rail); border-radius: 2px; }

@@ -22,9 +22,9 @@ function levelAt(points: Points, minute: number): number {
   return Math.round(level + (target - level) * (minute - start) / (end - start));
 }
 
-function curveScale(end: number) {
+function curveScale(end: number, bottom = BOTTOM) {
   const x = (time: number) => LEFT + (RIGHT - LEFT) * time / end;
-  const y = (level: number) => BOTTOM - (BOTTOM - TOP) * level / 100;
+  const y = (level: number) => bottom - (bottom - TOP) * level / 100;
   const ticks = Array.from({ length: 5 }, (_, i) => end * i / 4);
   return { x, y, ticks };
 }
@@ -132,21 +132,22 @@ export function daylightGraph(view: View, series: readonly { name: string; point
   levels?: Readonly<Record<string, number>>) {
   if (!series.length) return nothing;
   const end = series.some(({ points }) => points.some(([time]) => time > DAY)) ? MAX_MINUTE : DAY;
-  const { x, y, ticks } = curveScale(end);
+  const bottom = 112;
+  const { x, y, ticks } = curveScale(end, bottom);
   const now = view.minuteOfDay;
   // Alternate colors along identical paths so no channel hides another.
   const paths = series.map(({ name, points }) => ({
     name, points, path: points.map(([time, level]) => `${x(time)},${y(level)}`).join(' '),
   }));
   return html`<div class="daylight">
-    <svg class="daylight-chart" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img"
+    <svg class="daylight-chart" viewBox="0 0 ${WIDTH} ${bottom + 32}" role="img"
       aria-label=${`${label} · ${view.t.now}: ${clock(now)}`}>
       <g class="daylight-grid">
         ${[0, 50, 100].map((level) => svg`<line x1=${LEFT} x2=${RIGHT} y1=${y(level)} y2=${y(level)} />
           <text x="34" y=${y(level)} text-anchor="end" dominant-baseline="central">${level}%</text>`)}
-        ${ticks.map((time) => svg`<text x=${x(time)} y=${BOTTOM + 21} text-anchor="middle">${clock(time)}</text>`)}
+        ${ticks.map((time) => svg`<text x=${x(time)} y=${bottom + 21} text-anchor="middle">${clock(time)}</text>`)}
       </g>
-      <line class="daylight-now" x1=${x(now)} x2=${x(now)} y1=${TOP} y2=${BOTTOM} />
+      <line class="daylight-now" x1=${x(now)} x2=${x(now)} y1=${TOP} y2=${bottom} />
       ${paths.map((series) => {
         const { name, points, path } = series;
         const matching = paths.filter((other) => other.path === path);
@@ -158,10 +159,7 @@ export function daylightGraph(view: View, series: readonly { name: string; point
         </g>`;
       })}
     </svg>
-    <div class="daylight-meta">
-      <div class="daylight-key">${series.map(({ name }) => html`<span data-channel=${name}><i aria-hidden="true"></i>${channelName(view, name)}${levels ? ` ${view.fmt(levels[name])}%` : nothing}</span>`)}</div>
-      <span>${view.t.now}: ${clock(now)}</span>
-    </div>
+    <div class="daylight-key">${series.map(({ name }) => html`<span data-channel=${name}><i aria-hidden="true"></i>${channelName(view, name)}${levels ? ` ${view.fmt(levels[name])}%` : nothing}</span>`)}</div>
   </div>`;
 }
 

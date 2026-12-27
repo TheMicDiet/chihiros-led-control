@@ -61,7 +61,7 @@ export function nextDose(view: View, frequency: number, plan: Plan): string | un
     if (dose) {
       const amount = `${view.fmt(dose.ml, 3)} mL`;
       return (plan.estimated ? view.t.nextDoseEstimated : view.t.nextDose)(
-        view.t.weekdays[day][1], clock(dose.at), amount,
+        view.t.weekdays[day][0], clock(dose.at), amount,
       );
     }
   }
@@ -78,7 +78,7 @@ export function doseTimeline(view: View, frequency: number, plan: Plan) {
       ${plan.doses.map(({ at }) => html`<span class="pump-dose-tick" style=${`left:${at / 14.4}%`}></span>`)}
       <span class="pump-now" style=${`left:${minute / 14.4}%`}></span>
     </div>
-    <div class="pump-timeline-labels"><span>00:00</span><span>${now}</span><span>24:00</span></div>
+    <div class="pump-timeline-labels"><span>00:00</span><span>12:00</span><span>24:00</span></div>
   </div>`;
 }
 

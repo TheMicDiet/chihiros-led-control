@@ -267,8 +267,7 @@ class ChihirosCard extends LitElement implements View {
       this.timeFormat = undefined;
       this.weekdayFormat = undefined;
     }
-    const timePrefsChanged = zoneChanged || languageChanged ||
-      previous?.locale?.time_format !== home.locale?.time_format || previous?.locale?.time_zone !== home.locale?.time_zone;
+    const timePrefsChanged = zoneChanged || languageChanged || previous?.locale?.time_zone !== home.locale?.time_zone;
     if (timePrefsChanged) {
       this.displayTimeFormat = undefined;
       this.displayDateTimeFormat = undefined;
@@ -472,7 +471,7 @@ class ChihirosCard extends LitElement implements View {
   }
 
   protected render(): TemplateResult {
-    return html`<ha-card ?compact=${this.compact} data-kind=${this.deviceLayout?.kind ?? nothing}>
+    return html`<ha-card ?compact=${this.compact} ?overview=${!this.settings} data-kind=${this.deviceLayout?.kind ?? nothing}>
       ${this.home?.connected === false ? html`<p class="warn">${this.t.disconnected}</p>` : nothing}
       ${this.body()}
       <span class="receipt" role="status">${this.servicePending && this.home?.connected !== false ? this.t.updating : nothing}</span>
@@ -618,16 +617,10 @@ class ChihirosCard extends LitElement implements View {
   }
 
   formatTime(timestamp: number): string {
-    if (!this.displayTimeFormat) {
-      const language = this.home?.locale?.language || this.home?.language;
-      const preference = this.home?.locale?.time_format;
-      const hour12 = preference === "12" || (preference !== "24" &&
-        new Intl.DateTimeFormat(preference === "system" ? undefined : language, { hour: "numeric" }).resolvedOptions().hour12);
-      this.displayTimeFormat = new Intl.DateTimeFormat(language, {
-        hour: "numeric", minute: "2-digit", hourCycle: hour12 ? "h12" : "h23",
-        timeZone: this.home?.locale?.time_zone === "local" ? undefined : this.home?.config?.time_zone,
-      });
-    }
+    this.displayTimeFormat ??= new Intl.DateTimeFormat("en-GB", {
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+      timeZone: this.home?.locale?.time_zone === "local" ? undefined : this.home?.config?.time_zone,
+    });
     return this.displayTimeFormat.format(timestamp);
   }
 
@@ -921,7 +914,6 @@ class ChihirosCard extends LitElement implements View {
     const now = `${this.t.now}: ${time}`;
     const summary = [...segments.map((s) => s.title), now].filter(Boolean).join(", ");
     return html`<div class="timeline" role="img" aria-label=${summary} style="--now:${minute / 14.4}%">
-      <time class="timeline-time" datetime=${time}>${now}</time>
       <div class="bar">${pieces}</div>
       <div class="hours"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
     </div>`;

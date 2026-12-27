@@ -70,29 +70,8 @@ function problem(view: View, periods: Periods, index: number): string | undefine
   if (clash >= 0) return view.t.co2Conflict(label(view, periods[clash], clash));
 }
 
-function summary(view: View, periods: Periods, preview = false) {
-  const { t, minuteOfDay: now } = view;
-  const enabled = periods.filter((p) => p.enabled).sort((a, b) => minutes(a.start) - minutes(b.start));
-  if (!enabled.length) return preview ? html`<p class="hint">${t.co2None}</p>` : html`<div class="co2-summary">
-    <strong class="co2-summary-state">${t.co2Now(false)}</strong>
-    <div class="hint">${t.co2None}</div>
-  </div>`;
-  const active = enabled.find((p) => minutes(p.start) <= now && now < minutes(p.end));
-  const next = enabled.find((p) => minutes(p.start) > now);
-  const total = enabled.reduce((sum, p) => sum + minutes(p.end) - minutes(p.start), 0);
-  return html`<div class="co2-summary">
-    ${preview ? nothing : html`
-      <strong class="co2-summary-state" ?data-on=${!!active}>${t.co2Now(!!active)}</strong>
-      <div class="co2-summary-next next-event">
-        <span>${active ? t.co2Until(active.end) : t.co2NextStart(next?.start ?? enabled[0].start, !next)}</span>
-        <strong class="co2-countdown">${t.co2Countdown(active
-          ? minutes(active.end) - now
-          : (minutes(next?.start ?? enabled[0].start) - now + 1440) % 1440)}</strong>
-      </div>`}
-    <div class="hint">${t.co2Total(Math.floor(total / 60), total % 60)}${preview || enabled.length !== periods.length
-      ? ` · ${t.co2Count(enabled.length, periods.length)}` : nothing}</div>
-  </div>
-  ${preview ? nothing : view.timeline(enabled.map((p) => ({ start: minutes(p.start), end: minutes(p.end), title: `${p.start}–${p.end}` })))}`;
+function transition(view: View, label: string, remaining: number): TemplateResult {
+  return html`<p class="co2-summary-next next-event">${`${label} · ${view.t.co2Countdown(remaining)}`}</p>`;
 }
 
 /** A card-local draft never writes time entities or pauses a running period. */
@@ -102,6 +81,7 @@ export class Co2Editor {
   private error?: string;
   private saved?: Periods;
   private overrideMinutes = '30';
+  private valveHelpOpen = false;
   private masterDraft?: { address: string; delay: string };
 
   constructor(private readonly update: () => void, private readonly save: Save) {}
@@ -181,7 +161,7 @@ export class Co2Editor {
       ${periods.map((_, i) => this.editRow(view, expected, periods, i, errors[i]))}
       ${periods.length < MAX_PERIODS ? html`<div class="actions"><button ?disabled=${this.pending} @click=${add}>${t.co2Add}</button></div>`
         : html`<p class=${periods.length > MAX_PERIODS ? 'warn' : 'hint'}>${t.co2Limit}</p>`}
-      ${!invalid && periods.length ? summary(view, periods, true) : nothing}
+      ${!invalid && periods.length ? this.summary(view, periods, true) : nothing}
       ${stale ? html`<p class="warn" role="alert">${t.co2Stale}</p>` : nothing}
       ${this.draft && !periods.length ? html`<p class="warn">${t.co2Empty}</p>` : nothing}
       <footer class="draft-actions">
@@ -194,23 +174,63 @@ export class Co2Editor {
       </footer>`;
   }
 
+  private valveHelp(view: View) {
+    return html`<button type="button" class="icon co2-help" aria-label=${view.t.co2ValveHelp}
+      aria-expanded=${this.valveHelpOpen} aria-controls="co2-valve-help" aria-describedby="co2-valve-help"
+      @click=${() => { this.valveHelpOpen = !this.valveHelpOpen; this.update(); }}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle>
+        <path d="M12 11v5m0-8h.01"></path></svg>
+    </button>`;
+  }
+
+  private valveNotice(view: View) {
+    return html`<p class="hint" id="co2-valve-help" ?hidden=${!this.valveHelpOpen}>${view.t.co2Notice}</p>`;
+  }
+
+  private scheduledStatus(view: View, on: boolean) {
+    return html`<div class="co2-status-row">
+      <strong class="co2-summary-state" ?data-on=${on}>${view.t.co2Now(on)}</strong>
+      ${this.valveHelp(view)}
+    </div>${this.valveNotice(view)}`;
+  }
+
+  private summary(view: View, periods: Periods, preview = false) {
+    const { t, minuteOfDay: now } = view;
+    const enabled = periods.filter((p) => p.enabled).sort((a, b) => minutes(a.start) - minutes(b.start));
+    if (!enabled.length) return preview ? html`<p class="hint">${t.co2None}</p>` : html`<div class="co2-summary">
+      ${this.scheduledStatus(view, false)}
+      <div class="hint">${t.co2None}</div>
+    </div>`;
+    const active = enabled.find((p) => minutes(p.start) <= now && now < minutes(p.end));
+    const next = enabled.find((p) => minutes(p.start) > now);
+    const total = enabled.reduce((sum, p) => sum + minutes(p.end) - minutes(p.start), 0);
+    return html`<div class="co2-summary">
+      ${preview ? nothing : html`
+        ${this.scheduledStatus(view, !!active)}
+        ${active ? transition(view, t.co2Until(active.end), minutes(active.end) - now)
+          : transition(view, t.co2NextStart(next?.start ?? enabled[0].start, !next),
+            (minutes(next?.start ?? enabled[0].start) - now + 1440) % 1440)}`}
+      <div class="hint">${t.co2Total(Math.floor(total / 60), total % 60, preview)}${preview || enabled.length !== periods.length
+        ? ` · ${t.co2Count(enabled.length, periods.length)}` : nothing}</div>
+    </div>
+    ${preview ? nothing : view.timeline(enabled.map((p) => ({ start: minutes(p.start), end: minutes(p.end), title: `${p.start}–${p.end}` })))}`;
+  }
+
   private overview(view: View, layout: Co2Layout, periods: readonly Required<Co2Period>[]) {
     const { t } = view;
     const override = layout.supports_override ? this.overrideSection(view, layout, false) : nothing;
-    const notice = html`<p class="co2-safety hint">${t.co2Notice}</p>`;
-    if (!periods.length) return html`${summary(view, periods)}${override}${notice}<div class="actions"><button data-settings-trigger="schedule" @click=${() => {
+    if (!periods.length) return html`${this.summary(view, periods)}${override}<div class="actions"><button data-settings-trigger="schedule" @click=${() => {
       if (!this.draft) this.stage(periods, [{ start: '', end: '', enabled: false }]);
       view.open(undefined, 'schedule');
     }}>${this.draft ? t.scheduleDraft : t.co2Add}</button></div>`;
-    return html`${summary(view, periods)}
+    return html`${this.summary(view, periods)}
       ${override}
-      ${notice}
       ${periods.map((p, i) => {
         const name = label(view, p, i);
         const updated = periods.map((row, j) => j === i ? { ...row, enabled: !row.enabled } : row);
         const conflict = !p.enabled && problem(view, updated, i);
         return html`<div class="switchrow">
-          <div class="grow"><strong>${name} · ${p.start}–${p.end}</strong></div>
+          <div class="grow"><strong>${p.start}–${p.end}</strong></div>
           ${view.switchButton(`${name} · ${t.co2Enabled}`, p.enabled,
             this.pending || (!p.enabled && (!!this.draft || !!conflict)) || periods.length > MAX_PERIODS,
             () => this.apply(view, periods, updated, p.enabled ? p.row_id : undefined))}
@@ -247,10 +267,10 @@ export class Co2Editor {
     if (settings) {
       return html`${view.settingsHead()}${this.masterLightSection(view, layout, !available)}`;
     }
-    return html`${view.head(subtitle, available)}
-      ${available && linkedName ? this.linkedSummary(view, syncedScenes, delay) : nothing}
-      ${layout.parts.co2_manual ? view.switchControl(view.t.co2Manual, layout.parts.co2_manual, view.t.co2ManualHint) : nothing}
-      <p class="co2-safety hint">${view.t.co2Notice}</p>`;
+    const hasSchedule = available && !!linkedName;
+    return html`${view.head(subtitle, available, hasSchedule ? undefined : this.valveHelp(view))}
+      ${hasSchedule ? this.linkedSummary(view, syncedScenes, delay) : this.valveNotice(view)}
+      ${layout.parts.co2_manual ? view.switchControl(view.t.co2Manual, layout.parts.co2_manual, view.t.co2ManualHint) : nothing}`;
   }
 
   private linkedSummary(
@@ -288,13 +308,12 @@ export class Co2Editor {
       }
     }
     return html`<div class="co2-summary">
-      <strong class="co2-summary-state" ?data-on=${!!active}>${t.co2Now(!!active)}</strong>
-      ${active ? html`<div class="co2-summary-next next-event"><span>${t.co2Until(active.until)}</span>
-        <strong class="co2-countdown">${t.co2Countdown((minutes(active.until) - now + 1440) % 1440)}</strong></div>`
-        : next || tomorrow ? html`<div class="co2-summary-next next-event"><span>${t.co2NextStart((next ?? tomorrow)!.startStr, !next)}</span>
-          <strong class="co2-countdown">${t.co2Countdown((next ?? tomorrow)!.start - now + (next ? 0 : 1440))}</strong></div>`
-          : later ? html`<div class="co2-summary-next next-event"><span>${t.co2NextDay(t.weekdays[later.day][1], later.start)}</span>
-            <strong class="co2-countdown">${t.co2Countdown(later.offset * 1440 + minutes(later.start) - now)}</strong></div>` : nothing}
+      ${this.scheduledStatus(view, !!active)}
+      ${active ? transition(view, t.co2Until(active.until), (minutes(active.until) - now + 1440) % 1440)
+        : next ? transition(view, t.co2NextStart(next.startStr, false), next.start - now)
+          : tomorrow ? transition(view, t.co2NextStart(tomorrow.startStr, true), tomorrow.start - now + 1440)
+            : later ? transition(view, t.co2NextDay(t.weekdays[later.day][1], later.start),
+              later.offset * 1440 + minutes(later.start) - now) : nothing}
       ${!shifted.length ? html`<div class="hint">${t.co2None}</div>` : nothing}
       <div class="hint">${[...new Set(segments.map((segment) => segment.title))].join(' · ')}</div>
     </div>

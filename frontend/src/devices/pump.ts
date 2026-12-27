@@ -17,7 +17,6 @@ import './pump-calibration';
 import { calculate, doseTimeline, nextDose, preview } from './pump-plan';
 import { clock, weekdayGrid, withUnit } from './shared';
 
-const COLORS = ['#0d9488', '#7c3aed', '#2563eb', '#db2777', '#ca8a04', '#ea580c', '#0891b2', '#65a30d'];
 // My Chihiros 2.8.59 _ColorSelectWidget.getColors; the zero-based index is sent unchanged.
 const CHANNEL_COLORS = ['#98ff98', '#ff007f', '#ddff00', '#ff7f50', '#e6e6fa', '#0000ff', '#89ffff', '#00ffff',
   '#ba55d3', '#ffa500', '#ffff00', '#00ff00', '#ffb6c1', '#ff0000', '#f5cffa'];
@@ -507,13 +506,12 @@ function channelView(view: View, ch: Channel, index: number, legacy: boolean): T
   const days = num(view.value(e.days_left));
   const alertEnabled = view.state(e.schedule)?.attributes.volume_alert !== false;
   let level = remaining === null ? t.noSize : t.remainingSupply(`${view.fmt(remaining, 2)} ${remUnit}`);
-  const lasts = days === null ? '' : ` · ${(alertEnabled && share !== null && share < LOW ? t.lastsLow : t.lasts)(Math.round(days))}`;
   if (size !== null && remaining !== null) {
     level = remUnit === sizeUnit
       ? `${view.fmt(remaining, 2)} / ${view.fmt(size, 2)} ${remUnit}`
       : `${view.fmt(remaining, 2)} ${remUnit} / ${view.fmt(size, 2)} ${sizeUnit}`;
   }
-  level += lasts;
+  if (days !== null) level += ` · ${t.lasts(Math.round(days))}`;
   const schedule = view.available(e.schedule) ? view.value(e.schedule) : null;
   const on = schedule === 'on';
   const attributes = view.state(e.schedule)?.attributes;
@@ -526,11 +524,10 @@ function channelView(view: View, ch: Channel, index: number, legacy: boolean): T
   const low = alertEnabled && share !== null && share < LOW;
   const localDraft = view.pumpScheduleDrafts.get(ch.channel);
   const dirty = Boolean(localDraft && isDraftDirty(localDraft));
-  const configuredColor = view.colors?.[index] || CHANNEL_COLORS[attributes?.last_sent_color ?? -1];
-  const color = configuredColor || COLORS[index % COLORS.length];
+  const color = view.colors?.[index] || CHANNEL_COLORS[attributes?.last_sent_color ?? -1] || 'var(--primary-color)';
   const liquid = view.value(e.liquid);
   const name = liquid || t.pump(ch.channel);
-  const status = on ? [t.scheduleOn, written && modeName(view, written)].filter(Boolean).join(' · ')
+  const status = on ? (written ? modeName(view, written) : t.scheduleOn)
     : schedule === 'off' ? t.off : t.unavailable;
   const todayVal = num(view.value(e.dosed_today));
   const todayUnit = view.unit(e.dosed_today);

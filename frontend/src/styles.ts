@@ -33,19 +33,14 @@ export const styles = css`
     overflow-wrap: anywhere;
     font-variant-numeric: tabular-nums;
     --selection: color-mix(in srgb, var(--primary-color) 18%, var(--card-background-color));
-    --muted: color-mix(in srgb, var(--secondary-text-color) 70%, var(--primary-text-color));
-    --accent-ink: color-mix(in srgb, var(--primary-color) 38%, var(--primary-text-color));
+    --muted: var(--secondary-text-color);
+    /* Use the theme accent directly on controls, with stronger contrast for text and thin marks. */
+    --accent-ink: color-mix(in srgb, var(--primary-color) 55%, var(--primary-text-color));
     --error-ink: color-mix(in srgb, var(--error-color) 60%, var(--primary-text-color));
     --rail: color-mix(in srgb, var(--primary-text-color) 12%, var(--card-background-color));
-    --instrument: color-mix(in srgb, var(--family, var(--primary-color)) 62%, var(--primary-text-color));
+    --instrument: color-mix(in srgb, var(--primary-color) 75%, var(--primary-text-color));
   }
-  ha-card[data-kind=light] { --family: #da8600; }
-  ha-card[data-kind=pump] { --family: #008f84; }
-  ha-card[data-kind=heater] { --family: #ed6026; }
-  ha-card[data-kind=fan] { --family: #008cc4; }
-  ha-card[data-kind=co2] { --family: #009557; }
-  ha-card[data-kind=stirrer] { --family: #8864d8; }
-  .device-mark { display: flex; flex: none; color: var(--instrument); }
+  .device-mark { display: flex; flex: none; color: var(--primary-color); }
   .device-mark svg { width: 25px; height: 25px; fill: none; stroke: currentColor;
     stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .head { min-height: 44px; }
@@ -63,6 +58,7 @@ export const styles = css`
     font-weight: 500; text-align: center; pointer-events: none; }
   .receipt:empty { position: absolute; padding: 0; }
   .expand[aria-expanded=true] svg { transform: rotate(180deg); }
+  ha-card[overview] { padding-block: 10px 12px; gap: 8px; }
   ha-card[compact] { padding: 8px 12px 12px; gap: 6px; }
   ha-card[compact] :is(article, .light-plan) { gap: 6px; }
   ha-card[compact] article + article { padding-top: 8px; }
@@ -75,7 +71,7 @@ export const styles = css`
     border-radius: 50%; background: var(--warning-color); }
   .note, .warn { margin: 0; font-size: 13px; padding: 9px 12px; border-radius: 9px;
     background: var(--secondary-background-color); }
-  .warn { background: color-mix(in srgb, var(--warning-color, #e99a08) 18%, transparent); }
+  .warn { background: color-mix(in srgb, var(--warning-color) 18%, var(--card-background-color)); }
   article, .settings-section { display: flex; flex-direction: column; gap: 12px; }
   article + article, .settings-section, .lightrow + .switchrow {
     border-top: 1px solid var(--divider-color); padding-top: 12px; margin-top: 2px;
@@ -103,11 +99,11 @@ export const styles = css`
   .switch { flex: none; width: 46px; height: 44px; padding: 0; border: 0; background: none;
     display: grid; align-content: center; border-radius: 10px; }
   .switch i { display: block; padding: 3px; border-radius: 18px;
-    background: color-mix(in srgb, var(--primary-text-color) 56%, var(--card-background-color)); }
+    background: var(--ha-color-fill-neutral-loud-resting, var(--secondary-text-color)); }
   .switch i::after { content: ''; display: block; width: 22px; height: 22px; border-radius: 50%;
     background: var(--card-background-color); box-shadow: 0 1px 2px rgb(0 0 0 / 25%); }
   .switch[aria-checked=true] i { background: var(--primary-color); }
-  .switch[aria-checked=true] i::after { background: #fff; transform: translateX(18px); }
+  .switch[aria-checked=true] i::after { background: var(--text-primary-color); transform: translateX(18px); }
   @media (prefers-reduced-motion: no-preference) {
     .switch i::after { transition: transform 160ms ease-out; }
   }
@@ -146,12 +142,15 @@ export const styles = css`
     .head:has(.expand):has(.switch) .grow { flex-basis: calc(100% - 26px); }
   }
   /* The fallback keeps white text above 4.5:1 even with a white accent. */
-  .actions .primary { color: #fff; background: #304757;
-    background: color-mix(in srgb, var(--primary-color, #03a9f4) 45%, black);
-    border-color: transparent; font-size: 14px; }
+  .actions .primary, .confirm-dialog .danger {
+    --action-color: var(--primary-color);
+    color: white; background: color-mix(in srgb, var(--action-color) 45%, black);
+    border-color: transparent; font-size: 14px;
+  }
+  .confirm-dialog .danger { --action-color: var(--error-color); }
   @supports (color: contrast-color(black)) and (color: color(from red srgb r g b / 1)) {
-    .actions .primary {
-      --action-fill: color-mix(in srgb, color(from var(--primary-color, #03a9f4) srgb r g b / 1) 72%, black);
+    .actions .primary, .confirm-dialog .danger {
+      --action-fill: color(from var(--action-color) srgb r g b / 1);
       background: var(--action-fill);
       color: contrast-color(var(--action-fill));
     }
@@ -205,9 +204,9 @@ export const styles = css`
   .mode-picker .opt { padding: 5px 6px; background: transparent; border-color: transparent;
     color: var(--muted); font-weight: 500; text-wrap: balance; }
   .mode-picker .chips .opt.sel { background-color: var(--card-background-color); color: var(--accent-ink);
-    border-color: color-mix(in srgb, var(--accent-ink) 70%, var(--card-background-color)); font-weight: 700; }
+    border-color: var(--instrument); font-weight: 700; }
   .tab-dot { display: inline-block; width: 7px; height: 7px; margin-inline-start: 6px; border-radius: 50%;
-    background: var(--warning-color, #d97706); vertical-align: middle; }
+    background: var(--warning-color); vertical-align: middle; }
   .power-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
   .power-presets .opt { padding: 6px 8px; text-align: center; }
   .light-plan { display: grid; gap: 10px; font-size: 14px; }
@@ -316,7 +315,7 @@ export const styles = css`
   .switchrow span { display: block; font-size: 13px; color: var(--muted); }
   .lightrow { display: grid; grid-template-columns: minmax(64px, 22%) minmax(0, 1fr) minmax(4ch, max-content);
     align-items: center; gap: 12px; min-height: 44px; font-size: 14px; }
-  .lightrow + .lightrow, .switchrow + .lightrow { margin-top: -12px; }
+  .lightrow + .lightrow, .switchrow + .lightrow { margin-top: -8px; }
   .lightrow label { color: inherit; font-size: 14px; font-weight: 500; }
   .lightrow output { text-align: end; font-weight: 600; white-space: nowrap; }
   @container (max-width: 265px) {
@@ -333,19 +332,9 @@ export const styles = css`
   }
   .stir-channel { gap: 4px; }
   .stir-channel .switchrow strong { font-size: 16px; }
-  .stir-speed { display: grid; align-items: center; gap: 0 10px;
-    grid-template-columns: minmax(0, 1fr) auto; }
-  .stir-speed label { font-weight: 500; }
-  .stir-speed output { grid-area: 1 / 2 / span 2; font-size: 30px; line-height: 1; font-weight: 600;
-    color: var(--instrument); text-align: end; min-width: 2ch; }
+  .stir-speed { display: grid; align-items: center; gap: 12px; grid-template-columns: minmax(0, 1fr) auto; }
+  .stir-speed output { font-size: 16px; font-weight: 600; min-width: 2ch; text-align: end; }
   .stir-speed small { font-size: 13px; font-weight: 400; color: var(--muted); }
-  .stir-speed input[type=range] { --tone: var(--instrument);
-    --track: repeating-linear-gradient(to right, transparent 0 calc(var(--tick) - 2px),
-      var(--card-background-color) calc(var(--tick) - 2px) var(--tick)),
-      linear-gradient(to right, var(--fill) var(--level), var(--rail) var(--level)); }
-  .stir-speed input[type=range]::-webkit-slider-runnable-track { height: 12px; }
-  .stir-speed input[type=range]::-webkit-slider-thumb { margin-top: -3px; }
-  .stir-speed input[type=range]::-moz-range-track { height: 12px; }
   .ramp-graph .ramp-handle { position: absolute; transform: translateY(-50%); touch-action: none;
     cursor: ew-resize; --track: transparent; }
   .ramp-graph .sunrise { left: -9px; direction: ltr; }
@@ -371,7 +360,6 @@ export const styles = css`
   }
   .calibration-dialog p { margin: 0; }
   .confirm-dialog p { margin: 0 0 16px; font-size: 14px; line-height: 1.45; }
-  .confirm-dialog .danger { color: #fff; background: color-mix(in srgb, var(--error-color, #b91c1c) 70%, black); border-color: transparent; }
   .big { justify-content: space-between; flex-wrap: wrap; }
   .big .value { font-size: clamp(36px, 13cqi, 46px); font-weight: 600; line-height: 1.1; letter-spacing: -.03em; }
   ha-card[compact] .big .metric .value { font-size: 28px; }
@@ -382,18 +370,13 @@ export const styles = css`
   .stepper:only-child { flex: 1; justify-content: space-between; }
   .stepper small { display: block; font-size: 12px; color: var(--secondary-text-color); }
   .stepper strong { font-size: 16px; }
-  .timeline { direction: ltr; position: relative; margin-block: 4px; }
-  .timeline-time { display: block; position: relative; width: fit-content; left: var(--now);
-    transform: translateX(calc(-1 * var(--now))); font-size: 12px; font-weight: 600; margin-bottom: 7px; }
-  .timeline::after { content: ''; position: absolute; left: var(--now); top: 20px; height: 24px;
+  .timeline { direction: ltr; position: relative; margin-top: 4px; }
+  .timeline::after { content: ''; position: absolute; left: var(--now); top: -4px; height: 18px;
     width: 2px; margin-left: -1px; border-radius: 2px; background: currentColor;
     box-shadow: 0 0 0 1px var(--card-background-color); }
   .bar, .meter .track { position: relative; height: 7px; border-radius: 4px;
     background: var(--rail); overflow: hidden; }
-  .timeline .bar { height: 16px; }
-  .timeline .bar::after { content: ''; position: absolute; inset: 0;
-    background: linear-gradient(to right, var(--card-background-color) 1px, transparent 1px) 0 0 / calc(100% / 24) 100%;
-    opacity: .6; }
+  .timeline .bar { height: 10px; }
   .seg-on { position: absolute; inset-block: 0; min-width: 3px; background: var(--instrument);
     box-shadow: -2px 0 var(--card-background-color); }
   .hours { display: grid; grid-template-columns: 1fr 2fr 2fr 2fr 1fr; text-align: center;

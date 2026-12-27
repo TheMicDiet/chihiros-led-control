@@ -6,7 +6,6 @@ import { channelName } from './light-schedule';
 
 const RGB = ['red', 'green', 'blue'] as const;
 const RGBW = [...RGB, 'white'] as const;
-const TONES = ['#d94b49', '#219462', '#4285dc', '#8893a1'];
 
 interface ManualLight {
   id: string;
@@ -35,10 +34,10 @@ function channelSliders(view: View, layout: LightLayout, light: ManualLight, ena
     const attrs = view.state(id)?.attributes;
     const label = color ? channelName(view, key) : attrs?.friendly_name?.replace(layout.name ?? '', '').trim() || id;
     const value = shown && Math.round(shown[index]);
-    return html`<div class="lightrow">
+    return html`<div class="lightrow" data-channel=${color ? key : nothing}>
       <label for=${`${id}-${index}`}>${label}</label>
       ${shown ? html`<input id=${`${id}-${index}`} type="range" min="0" max="100"
-        style=${`--level:${value}%;${color ? `--tone:${TONES[index]}` : ''}`} .value=${live(String(value))}
+        style=${`--level:${value}%`} .value=${live(String(value))}
         ?disabled=${!enabled || !view.available(id)} aria-label=${`${view.heading} · ${view.t.brightness(label)}`}
         @input=${(event: Event) => {
           view.selectLightKelvin(undefined);

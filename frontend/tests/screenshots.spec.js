@@ -123,20 +123,34 @@ test('capture dashboard documentation', async ({ page }) => {
   await configureCo2(card('co2'));
   await page.reload(); // Return to the overview with no focused controls or transient success messages.
 
-  await expect(card('heater').getByText('08:00–22:00 · 25 °C', { exact: true })).toBeVisible();
-  await expect(card('co2').getByText(/Scheduled daily: 9 h/)).toBeVisible();
+  await expect(card('heater').getByText('Next change at 22:00')).toBeVisible();
+  await expect(card('co2').getByText('9 h daily', { exact: true })).toBeVisible();
   await expect(card('pump').getByText(/360 \/ 500 mL/)).toBeVisible();
   await expect(card('pump').getByText(/140 \/ 500 mL/)).toBeVisible();
   await expect(card('light').getByText(/Red 75%/)).toBeVisible();
   await expect(card('light').getByRole('img', { name: /Red 75%.*Blue 62%.*Now: 11:00/ })).toBeVisible();
   await expect(card('pump').getByRole('img', { name: /08:00 · 1.6 mL, 14:00 · 1.6 mL, 20:00 · 1.6 mL/ })).toBeVisible();
-  await expect(card('heater').getByRole('img', { name: /Water temperature: 24 °C; Target: 25 °C/ })).toBeVisible();
+  await expect(card('heater').getByText('Scheduled target', { exact: true })).toBeVisible();
+  await expect(card('heater').getByText('30 / 200 W', { exact: true })).toBeVisible();
+  const schedule = card('heater').getByRole('img', { name: /08:00–22:00 · 25 °C.*22:00–08:00 · 24 °C/ });
+  await expect(schedule).toBeVisible();
+  const levels = await schedule.locator('.schedule-level').evaluateAll((labels) =>
+    labels.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map((label) => label.textContent));
+  expect(levels).toEqual(['25 °C', '24 °C']);
+  await expect(schedule.getByText('08:00')).toBeVisible();
+  await expect(schedule.getByText('22:00')).toBeVisible();
   for (const device of ['heater', 'fan']) {
-    await expect(card(device).getByRole('region', { name: /Last 24 hours/ }).getByRole('img')).toBeVisible();
+    const history = card(device).getByRole('region', { name: 'Water temperature · Last 24 hours' });
+    await expect(history.getByRole('heading', { name: 'Last 24 hours', exact: true })).toBeVisible();
+    await expect(history.getByRole('img')).toBeVisible();
   }
   await expect(card('light').getByText(/unsaved draft/)).toHaveCount(0);
   await expect(card('pump').getByRole('switch', { name: /Pump [12] schedule/, checked: true })).toHaveCount(2);
   await expect(card('fan').getByText(/22:00–06:00 · 30%/)).toBeVisible();
+  const speed = card('fan').getByRole('img', { name: /Scheduled speed: 09:00–18:00 · 60%/ });
+  await expect(speed.locator('.schedule-level')).toHaveText(['0%', '50%', '100%']);
+  await expect(speed.locator('.setpoint')).toHaveCount(3);
+  await expect(card('fan').getByText('Next change at 18:00')).toBeVisible();
   await expect(card('stirrer').getByText(/Linked pump: Fertilizer Doser/)).toBeVisible();
   await expect(card('stirrer').getByRole('switch', { name: 'Macronutrients' })).toBeVisible();
   await expect(card('stirrer').getByRole('switch', { name: 'Micronutrients' })).toBeVisible();

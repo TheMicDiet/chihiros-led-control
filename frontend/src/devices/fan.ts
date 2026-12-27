@@ -2,8 +2,9 @@ import './temperature-history';
 import { html, nothing, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
 import type { EntityId, FanLayout, FanPeriod } from '../ha';
-import { icon, minutes, type FanPeriodDraft, type Segment, type View } from '../ui';
-import { daySegments, sceneConflicts, sceneEnd, weekdayGrid, withUnit } from './shared';
+import { icon, minutes, type FanPeriodDraft, type View } from '../ui';
+import { dailySchedule, scheduleChart } from './schedule-chart';
+import { sceneConflicts, sceneEnd, weekdayGrid, withUnit } from './shared';
 
 const MAX_FAN_PERIODS = 5;
 const DEFAULT_FAN_TEMP_C = 25;
@@ -261,56 +262,33 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
         }) : nothing}
       </section>`;
   }
-  const timelineSegments: Segment[] = [];
-  // HA's percentage is the remembered manual setting, not a sensor.
-  let scheduledSpeed: number | undefined;
-  let activeCount = 0;
-  const schedule = timed ? saved.map((period) => {
-    const target = toDisplayTemp(period.temperature_c ?? DEFAULT_FAN_TEMP_C, fahrenheit);
+  const schedule = timed && saved.length ? dailySchedule(saved.map((period) => {
+    const threshold = period.temperature_c ?? DEFAULT_FAN_TEMP_C;
+    const target = toDisplayTemp(threshold, fahrenheit);
     const end = sceneEnd(period.end);
-    const label = `${period.start}–${end} · ${period.speed}% · ${target} ${unit}`;
-    const segments = daySegments(minutes(period.start), minutes(end), period.weekdays || 127, view.weekdayIndex, label);
-    const now = view.minuteOfDay;
-    const active = segments.some((segment) => now >= segment.start && now < segment.end);
-    if (active) {
-      activeCount++;
-      scheduledSpeed = period.speed;
-    }
-    for (const segment of segments) {
-      if (segment !== segments[0]) segment.title = undefined;
-      timelineSegments.push(segment);
-    }
-    return active ? html`<p class="schedule-active" aria-current="true">${t.now}: <strong>${label}</strong></p>`
-      : html`<p class="hint">${label}</p>`;
-  }) : nothing;
+    const title = `${period.start}–${end} · ${period.speed}% · ${target} ${unit}`;
+    return { start: minutes(period.start), end: minutes(end), target: period.speed,
+      threshold, weekdays: period.weekdays || 127, title };
+  }), view.weekdayIndex, view.minuteOfDay) : undefined;
+  // HA's percentage is the remembered manual setting, not a sensor.
+  const active = schedule?.active;
   return html`
     ${view.head('', available)}
-    ${temp !== null || ambientTemp !== null || humidity !== null || auto || timed || percentage !== null ? html`<div class="big fan-readings">
+    ${temp !== null || auto || timed || percentage !== null ? html`<div class="big fan-readings">
       ${temp !== null ? html`<div><button type="button" class="metric" @click=${() => view.moreInfo(p.fan_temperature_celsius)}>
         <span class="hint">${t.heaterWater}</span>
         <span class="value">${view.fmt(temp)}</span><span class="unit">${unit}</span>
       </button></div>` : nothing}
-      ${ambientTemp !== null ? html`<div class="fan-secondary"><button type="button" class="metric" @click=${() => view.moreInfo(p.fan_ambient_temperature_celsius)}>
-        <span class="hint">${t.fanAmbientTemp}</span>
-        <span class="value">${view.fmt(ambientTemp)}</span><span class="unit">${ambientUnit}</span>
-      </button></div>` : nothing}
-      ${humidity !== null ? html`<div class="fan-secondary"><button type="button" class="metric" @click=${() => view.moreInfo(p.fan_humidity_percent)}>
-        <span class="hint">${t.fanHumidity}</span>
-        <span class="value">${view.fmt(humidity)}</span><span class="unit">${humidityUnit}</span>
-      </button></div>` : nothing}
-      ${auto || timed ? html`<div class="fan-speed-reading fan-secondary">
+      ${auto || timed ? html`<div class="fan-speed-reading">
         <span class="hint">${timed ? t.scheduledSpeed : t.fanScheduleSpeed}</span>
-        ${auto ? html`<strong>${t.fanModeAuto}</strong>` : activeCount === 1
-          ? html`<span><span class="value">${view.fmt(scheduledSpeed, 0)}</span><span class="unit">%</span></span>`
+        ${auto ? html`<strong>${t.fanModeAuto}</strong>` : active?.length === 1
+          ? html`<span><span class="value">${view.fmt(active[0].target, 0)}</span><span class="unit">%</span></span>`
           : html`<span class="value">–</span>`}
-      </div>` : percentage !== null ? html`<div class="fan-speed-reading fan-secondary">
+      </div>` : percentage !== null ? html`<div class="fan-speed-reading">
         <span class="hint">${t.fanScheduleSpeed}</span>
         <span><span class="value">${view.fmt(percentage, 0)}</span><span class="unit">%</span></span>
       </div>` : nothing}
     </div>` : nothing}
-    ${!view.compact && p.fan_temperature_celsius ? html`<chihiros-temperature-history
-      .hass=${view.hass} .view=${view} .entity=${p.fan_temperature_celsius} .unit=${unit} .labels=${t}>
-    </chihiros-temperature-history>` : nothing}
     ${presets.length ? html`<div class="mode-picker" role="group" aria-label=${t.fan}
       aria-description=${setupTimed ? t.fanSetupModeHint : t.modeImmediate}>
       <div class="chips">
@@ -325,6 +303,16 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
             }}>${setup ? t.fanSetupTimed : presetLabel(view, preset)}</button>`;
         })}
       </div>
+    </div>` : nothing}
+    ${ambientTemp !== null || humidity !== null ? html`<div class="fan-secondary">
+      ${ambientTemp !== null ? html`<button type="button" class="metric"
+        aria-label=${`${t.fanAmbientTemp}: ${view.fmt(ambientTemp)} ${ambientUnit}`}
+        @click=${() => view.moreInfo(p.fan_ambient_temperature_celsius)}>
+        <span class="hint">${t.fanAmbientShort}</span> <span class="value">${view.fmt(ambientTemp)}</span><span class="unit">${ambientUnit}</span>
+      </button>` : nothing}
+      ${humidity !== null ? html`<button type="button" class="metric" @click=${() => view.moreInfo(p.fan_humidity_percent)}>
+        <span class="hint">${t.fanHumidity}</span> <span class="value">${view.fmt(humidity)}</span><span class="unit">${humidityUnit}</span>
+      </button>` : nothing}
     </div>` : nothing}
     ${auto ? html`<section class="settings-section">
       ${renderThresholds(view, id)}
@@ -341,11 +329,16 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
           @change=${() => view.commitNumber(id)}>
         <output>${view.fmt(percentage, 0)}%</output>
       </div>` : nothing}` : nothing}
-    ${timed ? html`<section class="light-plan">
-      ${schedule}
-      ${timelineSegments.length ? view.timeline(timelineSegments) : nothing}
+    ${schedule ? html`<section class="fan-plan">
+      ${view.compact ? nothing : scheduleChart(view, schedule, '%')}
+      ${schedule.periods.map((period) => schedule.active.includes(period)
+        ? html`<p class="schedule-active" aria-current="true">${t.now}: <strong>${period.title}</strong></p>`
+        : html`<p class="hint">${period.title}</p>`)}
     </section>` : nothing}
     ${timed ? html`<div class="actions"><button data-settings-trigger="schedule"
       @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button></div>` : nothing}
-    ${view.feedback(id)}`;
+    ${view.feedback(id)}
+    ${!view.compact && p.fan_temperature_celsius ? html`<chihiros-temperature-history
+      .hass=${view.hass} .view=${view} .entity=${p.fan_temperature_celsius} .unit=${unit} .labels=${t}>
+    </chihiros-temperature-history>` : nothing}`;
 }

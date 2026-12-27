@@ -131,7 +131,6 @@ export interface HomeAssistant {
   readonly locale?: {
     readonly language?: string;
     readonly number_format?: string;
-    readonly time_format?: "12" | "24" | "language" | "system";
     readonly time_zone?: "local" | "server";
   };
   readonly config?: {

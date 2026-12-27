@@ -30,11 +30,9 @@ class TemperatureHistory extends LitElement {
     :host { display: block; }
     h3 { margin: 0; font-size: 13px; font-weight: 500; color: var(--muted); }
     p { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
-    .plot { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; margin-top: 12px; }
-    .scale, .axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; }
-    .scale { flex-direction: column; text-align: end; justify-content: space-between; }
-    .scale:has(:only-child) { justify-content: center; }
-    .axis { grid-column: 2; }
+    .plot { margin-top: 8px; }
+    .axis { display: flex; justify-content: space-between; gap: 6px; margin-top: 4px;
+      color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
     svg { display: block; width: 100%; height: 82px; overflow: visible; }
     polygon { fill: var(--instrument); opacity: .09; }
     line { stroke: var(--divider-color); }
@@ -59,7 +57,6 @@ class TemperatureHistory extends LitElement {
     const reconnected = previous?.connected === false && value?.connected === true;
     const formattingChanged = (previous?.locale?.language || previous?.language) !== (value?.locale?.language || value?.language)
       || previous?.locale?.number_format !== value?.locale?.number_format
-      || previous?.locale?.time_format !== value?.locale?.time_format
       || previous?.locale?.time_zone !== value?.locale?.time_zone
       || previous?.config?.time_zone !== value?.config?.time_zone;
     this.home = value;
@@ -158,17 +155,14 @@ class TemperatureHistory extends LitElement {
       else group.push(current);
     }
     return html`<section aria-label=${this.labels.fanHistory}>
-      <h3>${this.labels.fanHistory}</h3>
+      <h3>${this.labels.fanHistoryWindow}</h3>
       ${this.failed ? html`<p role="status">${this.labels.fanHistoryUnavailable}</p>` : this.result && !points.length
         ? html`<p>${this.labels.fanHistoryEmpty} ${this.labels.fanHistoryHint}</p>
           <button type="button" @click=${() => this.view.moreInfo(this.entity)}>${this.labels.fanHistoryOpenSensor}</button>` : points.length ? html`
           <div class="plot">
-          <div class="scale" aria-hidden="true">
-            <span>${format(ceiling)}</span><span>${format(floor)}</span>
-          </div>
           <svg viewBox="0 0 300 100" preserveAspectRatio="none" role="img"
             aria-label=${`${this.labels.fanHistory}. ${points.map((point) => `${this.view.formatTime(point.start)}: ${format(point.mean)}`).join('; ')}`}>
-            ${[5, 50, 95].map((y) => svg`<line x1="0" y1=${y} x2="300" y2=${y}></line>`)}
+            <line x1="0" y1="95" x2="300" y2="95"></line>
             ${groups.map((group) => {
               const first = group[0];
               const last = group[group.length - 1];

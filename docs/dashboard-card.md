@@ -30,10 +30,11 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 ```
 
 - Follows HA number formatting; labels in English, German, and Hungarian.
+- Icons, controls and charts follow the Home Assistant theme. Lamp channels retain their spectrum colors. Pump reservoirs use the theme accent unless a channel color is configured.
 - Open schedules from the overview. For device settings, use the gear where available or tap a pump channel. **Back** returns to the overview and keeps unsaved edits in this card; reloading discards them.
 - Immediate settings send when you leave a field. Schedule edits stay in the card until you save. Fix highlighted fields before saving.
 - On pump, stirrer, heater backlight and fan weekday controls, use Left/Right or Home/End to move focus and Space to select a day.
-- Timelines show the last saved schedule, not unapplied drafts.
+- Timelines show the last saved schedule, not unapplied drafts. The vertical marker shows the current time.
 - **Updating…** appears while a command is pending. When it clears, check the device readings or any error shown on the card.
 - Use the copy icon to duplicate a lighting, heater, fan or CO₂ period or a stirrer timer. Choose new times or days before saving. Copied CO₂ periods start disabled. Heater and stirrer overlaps block saving; fan overlaps are advisory.
 - Switching modes on the overview takes effect immediately. **Edit schedule** opens a draft without switching modes.
@@ -53,7 +54,7 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 - **Independent controls:** **Container**, **Manual dosing**, liquid name (clear to reset), and **Maintenance** stay in channel **Settings** and are separate from the schedule draft.
 - **Maintenance:** Below **Manual dosing**, check the last calibration date, calibrate the pump, change interrupt compensation, or reset the channel or lifetime total. Both resets require confirmation.
 - **Calibrate pump:** An administrator can run the pump for 5 seconds, enter the measured volume, and verify a 4 mL test dose. Place the tube in a measuring cylinder before running either dose.
-- **Channel color (`DYTDOSE`):** Shows the last color sent by HA (dashboard overrides and low-container warnings take precedence). Reselect the same swatch to retry saving locally without re-sending BLE.
+- **Channel color (`DYTDOSE`):** Shows the last color sent by HA unless overridden in the dashboard. Low-volume alerts highlight the reservoir rim without changing the liquid color. Reselect the same swatch to retry saving locally without re-sending BLE.
 - See [dosing pumps](devices.md#dosing-pumps) for validation limits, counters, and legacy pump rules.
 
 ## Lamp
@@ -75,7 +76,8 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 <img src="images/dashboard/heater.png" width="408" alt="Heater in Auto with the water temperature and the last schedule sent by Home Assistant.">
 
 - **Overview:** Live **Water temperature** and **Current power**; highlighted mode is the last one HA selected. **Manual** shows **−**/**+** target buttons plus a configured power slider and preset buttons (leaves the stored schedule intact). **Auto** shows the saved schedule. Expand **Auto defaults** to update the shared target and power without leaving Auto.
-- **Temperature:** The dot marks the water reading and the vertical line marks the target when both use the same unit. The 24-hour chart shows hourly averages from Home Assistant Recorder; gaps mean missing readings.
+- **Temperature:** Compare the water reading with the target above the mode selector. **Last 24 hours** shows hourly averages from Home Assistant Recorder; gaps mean missing readings.
+- **Schedule:** The stepped line shows saved targets over the day. The dashed marker shows the current time, with a dot on the active target. Gaps use the Auto defaults. The next change skips adjacent periods with the same target.
 - **Edit schedule:** Compare saved vs draft periods (up to 5 non-overlapping; overnight allowed, midnight end encodes as `23:59`). **Save and enable Auto** replaces the program. To clear, remove all periods and choose **Clear schedule and select Auto**.
 - **Settings:** **Configured power** (switches to Manual), **Protection temperature**, **Automatic power increase**, **Backlight** (**Off**, **On**, or daily **Schedule** via `chihiros.set_heater_backlight_schedule`), display unit, thermometer calibration, and **Reset runtime counter**. See [heaters](devices.md#heaters).
 
@@ -83,7 +85,7 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 
 <img src="images/dashboard/co2.png" width="408" alt="CO₂ schedule with two enabled periods, 08:00–12:00 and 15:00–20:00, totaling nine hours daily.">
 
-- **Overview:** Saved daily periods, total time, and a countdown to the next scheduled change in HA's local time. The controller does not report valve position or CO₂ concentration.
+- **Overview:** Saved daily periods, total time, and a countdown to the next scheduled change in HA's local time. **Scheduled on/off** describes the program, not the physical valve. Tap the info icon for details. The controller does not report valve position or CO₂ concentration.
 - **Edit schedule (classic):** Edit times without stopping active periods; new periods start disabled. **Save schedule** applies the full list (confirms when clearing all). Turning off a saved period updates the draft too; **Discard changes** reloads if another client changed the schedule. After an interrupted update, use **Finish clearing all periods**.
 - **APRO (`DYAPRCO2`) & linked (`DYNCO2` / `DYNSCO2`):** APRO shows **Temporary override** (1–180 min with quick presets), with remaining time and **Cancel override** while active. Linked controllers show a manual valve toggle, the master light, delay offset, and shifted timeline with link/unlink and **Sync now** in **Settings**. A positive offset shifts both start and end later; a negative offset shifts both earlier.
 - See [CO₂ schedule recovery](devices.md#schedule-recovery).
@@ -99,11 +101,12 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 
 ## Cooling fan
 
-<img src="images/dashboard/fan.png" width="408" alt="Cooling fan in Timed mode showing water and ambient temperatures, humidity, and a timeline with daytime and overnight periods.">
+<img src="images/dashboard/fan.png" width="408" alt="Cooling fan in Timed mode showing water and ambient temperatures, humidity, and scheduled speeds of 60% by day and 30% overnight.">
 
 - **Modes:** **Manual** (on/off + 0–100% speed), **Auto** (stop/start temperature thresholds + **Eco mode**), and **Timed** (daily/overnight speed and target temperature periods).
 - **Overview & charts:** Water temperature appears first, followed by ambient temperature and humidity when reported. The chart plots hourly averages for the last 24 completed hours, leaving gaps where Recorder has no data. Until history is available, choose **Open temperature sensor** to inspect the current reading.
 - **Speed:** Manual shows the chosen percentage. Timed shows the scheduled speed when exactly one period is active. Auto uses the temperature thresholds. These are settings, not measured motor speeds.
+- **Timed schedule:** The stepped line shows today’s programmed speed on a 0–100% scale. Blank stretches have no scheduled period. The dot marks the active speed, and the next change includes temperature-only changes. Each period lists its speed and temperature.
 - **Auto temperatures:** Edit the stop and start temperatures, then select **Apply temperatures** to send both together. The stop temperature must be lower than the start temperature after rounding to whole degrees Celsius.
 - **Schedules:** Select **Set up Timed** for the first schedule, or **Edit schedule** in Timed mode. **Save and enable Timed** activates the draft. **Discard draft** reloads the latest saved periods (or the defaults if none are saved); if another client saves first, discard before saving again. **Clear schedule** removes all saved periods and returns to Manual after confirmation.
 - **Settings:** **Alert** and **Calibration temperature** live in **Settings**.

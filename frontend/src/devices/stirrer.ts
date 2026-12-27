@@ -365,12 +365,11 @@ export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview
         : [];
       return html`<article class="stir-channel">${view.switchControl(title, ch.entities.switch, status)}
         <div class="stir-speed">
-          <label for=${`${id}-speed`}>${label}</label>
           ${speedObj && speed !== null ? html`<input id=${`${id}-speed`} type="range"
-            min=${min} max=${max} style=${`--level:${max > min ? 100 * (speed - min) / (max - min) : 0}%;--tick:${100 / Math.max(1, max - min)}%`}
+            min=${min} max=${max} style=${`--level:${max > min ? 100 * (speed - min) / (max - min) : 0}%`}
             step=${speedObj.attributes.step ?? 1} .value=${live(String(speed))}
             ?disabled=${!view.available(id) || !view.available(ch.entities.switch)}
-            aria-label=${`${title} ${label}`}
+            aria-label=${`${title} ${label}`} title=${label}
             @input=${(event: Event) => view.previewNumber(id, Number((event.currentTarget as HTMLInputElement).value))}
             @change=${() => view.commitNumber(id)}>` : html`<span></span>`}
           <output for=${`${id}-speed`}>${speed === null ? '—' : view.fmt(speed, 0)}<small> / ${max}</small></output>
@@ -387,6 +386,5 @@ export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview
           @click=${() => changeTimerChannel(view, layout, ch.channel,
             () => view.open(undefined, `schedule-${ch.channel}`))}>${t.stirEditTimers}</button></div>` : nothing}
       </article>`;
-    })}
-    <p class="hint">${t.commanded}</p>`;
+    })}`;
 }

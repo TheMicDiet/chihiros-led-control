@@ -84,7 +84,7 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
   });
   const sliderLights = combinedLight ? [combinedLight] : lights;
   const subtitle = temporaryOn ? t.temporaryActive : acclimOn ? t.acclimatization
-    : manual && powerKnown ? (anyOn ? t.lampOn : t.lampOff) : autoState === 'on' ? t.lightSaved : '';
+    : manual && powerKnown ? (anyOn ? t.lampOn : t.lampOff) : '';
 
   return html`
     ${view.head(subtitle, anyAvailable,

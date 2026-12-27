@@ -3,6 +3,7 @@ import { html, nothing, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
 import type { EntityId, HeaterLayout } from '../ha';
 import { icon, minutes, num, type HeaterPeriodDraft, type View } from '../ui';
+import { dailySchedule, scheduleChart } from './schedule-chart';
 import { sceneConflicts, sceneEnd, weekdayGrid, withUnit } from './shared';
 
 const MAX_HEATER_PERIODS = 5;
@@ -49,21 +50,6 @@ function validHeaterPeriod(period: HeaterPeriodDraft, fahrenheit: boolean): bool
     && temp <= Number(max);
 }
 
-function temperatureScale(view: View, actual: number, target: number, unit: string) {
-  const low = Math.floor(Math.min(actual, target)) - 1;
-  const high = Math.ceil(Math.max(actual, target)) + 1;
-  const position = (value: number) => `${(value - low) / (high - low) * 100}%`;
-  const format = (value: number) => `${view.fmt(value)} ${unit}`;
-  return html`<div class="thermal-comparison" role="img"
-    aria-label=${`${view.t.heaterWater}: ${format(actual)}; ${view.t.target}: ${format(target)}`}>
-    <div class="thermal-comparison-rail">
-      <span class="thermal-actual" style=${`left:${position(actual)}`}></span>
-      <span class="thermal-target" style=${`left:${position(target)}`}></span>
-    </div>
-    <div class="thermal-comparison-labels"><span>${format(low)}</span><span>${format(high)}</span></div>
-  </div>`;
-}
-
 function activeScene(start: string, end: string, minute: number): boolean {
   const from = minutes(start);
   const to = minutes(sceneEnd(end));
@@ -76,21 +62,20 @@ function savedSchedule(view: View, p: HeaterLayout['parts'], showTimeline = true
   if (!scenes) return html`<p class="note">${t.heaterNoRecord}</p>`;
   if (!scenes.length) return html`<p class="note">${t.heaterEmpty}</p>`;
 
-  // Stored targets are native Celsius, unlike HA's converted number states.
   const fahrenheit = view.unit(p.heater_temperature) === '°F';
-  const now = showTimeline && view.value(p.heater_mode) === 'auto' ? view.minuteOfDay : undefined;
-  const segments = scenes.map(({ start, end, temperature_c }) => {
+  const unit = fahrenheit ? '°F' : '°C';
+  const periods = scenes.map(({ start, end, temperature_c }) => {
     const target = fahrenheit ? temperature_c * 9 / 5 + 32 : temperature_c;
     const until = sceneEnd(end);
-    const title = `${start}–${until} · ${view.fmt(target)} ${fahrenheit ? '°F' : '°C'}`;
-    const active = now !== undefined && activeScene(start, end, now);
-    return { start: minutes(start), end: minutes(until), title, active };
+    const title = `${start}–${until} · ${view.fmt(target)} ${unit}`;
+    return { start: minutes(start), end: minutes(until), target, title };
   });
+  const now = view.minuteOfDay;
+  if (showTimeline && !view.compact) return scheduleChart(view, dailySchedule(periods, view.weekdayIndex, now), unit);
   return html`<div class="heater-saved">
-    ${segments.map((s) => s.active
-      ? html`<p class="schedule-active" aria-current="true">${t.now}: <strong>${s.title}</strong></p>`
-      : html`<p>${s.title}</p>`)}
-    ${showTimeline ? view.timeline(segments) : nothing}
+    ${periods.map((p, i) => showTimeline && activeScene(scenes[i].start, scenes[i].end, now)
+      ? html`<p class="schedule-active" aria-current="true">${t.now}: <strong>${p.title}</strong></p>`
+      : html`<p>${p.title}</p>`)}
   </div>`;
 }
 
@@ -412,15 +397,13 @@ export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' 
     ?.find(({ start, end }) => activeScene(start, end, now)) : undefined;
   const autoTarget = scene ? toDisplayTemp(scene.temperature_c, fahrenheit) : target;
   const temperature = num(view.value(tempId));
-  const desired = mode === 'auto' ? num(autoTarget) : mode === 'manual' ? target : null;
   const power = num(view.value(p.heater_measured_power_watts));
   const max = num(view.value(p.heater_power_watts)) ?? num(view.value(p.heater_power));
-  const share = power !== null && max !== null && max > 0 ? Math.max(0, Math.min(1, power / max)) : null;
   const alarm = view.value(p.heater_alarms);
   const alarmList = (view.state(p.heater_alarms)?.attributes.alarms as readonly string[] | undefined)
     ?? (alarm && alarm !== 'ok' ? alarm.split(',').map((item) => item.trim()).filter(Boolean) : []);
   const status = power === null ? (temperature === null ? t.waitingReadings : t.waitingPower)
-    : power > 0 ? t.heating(view.fmt(power, 0)) : t.idle;
+    : power > 0 ? t.heating : t.idle;
   return html`
     ${view.head(status, view.available(tempId))}
     ${alarmList.map((key) => {
@@ -444,19 +427,13 @@ export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' 
         <button class="icon" aria-label=${t.raise} ?disabled=${!view.available(targetId) || target === null} @click=${() => view.stepNumber(targetId, 1)}>${icon('plus')}</button>
       </div>` : nothing}
     </div>
-    ${!view.compact && temperature !== null && desired !== null && unit && unit === view.unit(targetId)
-      ? temperatureScale(view, temperature, desired, unit) : nothing}
-    ${!view.compact && tempId && unit ? html`<chihiros-temperature-history
-      .hass=${view.hass} .view=${view} .entity=${tempId} .unit=${unit} .labels=${t}>
-    </chihiros-temperature-history>` : nothing}
-    ${view.feedback(targetId)}
     ${p.heater_mode ? html`<div class="mode-picker" role="group" aria-label=${t.heaterMode} aria-description=${t.modeImmediate}>
       ${view.options(p.heater_mode, 'chips', { manual: t.heaterManualLabel, auto: t.heaterAutoLabel })}
     </div>` : nothing}
+    ${view.feedback(targetId)}
     ${mode === 'manual' || mode === 'auto' ? nothing : html`<p class="hint">${t.heaterUnknownMode}</p>`}
-    ${power !== null ? html`<div class="meter">
-      <div class="meterhead"><span>${t.currentPower}</span><strong>${view.fmt(power, 0)} W${max !== null ? ` / ${view.fmt(max, 0)} W` : ''}</strong></div>
-      ${share === null ? nothing : html`<div class="track"><i style=${`width:${(share * 100).toFixed(1)}%`}></i></div>`}
+    ${power !== null ? html`<div class="meterhead">
+      <span>${t.currentPower}</span><strong>${view.fmt(power, 0)}${max !== null ? ` / ${view.fmt(max, 0)}` : ''} W</strong>
     </div>` : nothing}
     ${mode === 'manual' ? renderManualPower(view, p) : nothing}
     ${mode === 'auto' ? savedSchedule(view, p) : nothing}
@@ -464,5 +441,8 @@ export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' 
     ${p.heater_mode ? html`<div class="actions">
       <button data-settings-trigger="schedule" @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button>
     </div>` : nothing}
-    ${mode === 'auto' ? renderAutoDefaults(view, p, fahrenheit) : nothing}`;
+    ${mode === 'auto' ? renderAutoDefaults(view, p, fahrenheit) : nothing}
+    ${!view.compact && tempId && unit ? html`<chihiros-temperature-history
+      .hass=${view.hass} .view=${view} .entity=${tempId} .unit=${unit} .labels=${t}>
+    </chihiros-temperature-history>` : nothing}`;
 }
