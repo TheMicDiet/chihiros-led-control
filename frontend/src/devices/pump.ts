@@ -549,7 +549,7 @@ function channelView(view: View, ch: Channel, index: number, legacy: boolean): T
           <span class="reservoir-reading" id=${`percent-${ch.channel}`}>${share === null ? '–' : `${view.fmt(share * 100, 0)}%`}</span>
         </span>
         <span class="info" id=${infoId}>
-          <span class="channel-title"><strong>${name}</strong>${icon('settings')}
+          <span class="channel-title"><strong>${name}</strong>
             ${liquid ? html`<small>${t.pump(ch.channel)}</small>` : nothing}</span>
           <span>${level}</span>
           ${low ? html`<span class="warn">${t.lowVolume}</span>` : nothing}

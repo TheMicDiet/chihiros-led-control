@@ -119,7 +119,7 @@ export const styles = css`
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     text-align: start; font-size: 14px; color: var(--accent-ink); border-color: transparent; background: transparent;
   }
-  .actions button[data-settings-trigger]::after {
+  .actions button[data-settings-trigger]::after, .channel-title > :last-child::after {
     content: ''; flex: none; width: 6px; height: 6px; border: solid currentColor;
     border-width: 2px 2px 0 0; transform: rotate(45deg);
   }
@@ -127,14 +127,15 @@ export const styles = css`
   .channel-settings { display: grid; flex: 1; grid-template-columns: auto minmax(0, 1fr);
     align-items: center; column-gap: 10px; text-align: start; padding: 0; border: 0; border-radius: 10px;
     background: transparent; }
-  :is(.icon, .channel-title) > svg { flex: none; width: 20px; height: 20px; fill: none;
+  .icon > svg { flex: none; width: 20px; height: 20px; fill: none;
     stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .nav { border: 0; border-radius: 50%; background: transparent; color: var(--muted); }
   .nav:last-child { margin-inline-end: -8px; }
   .nav[data-settings-back] { margin-inline-start: -8px; color: var(--primary-text-color); }
   .nav[data-settings-back] svg { width: 24px; height: 24px; }
   .channel-title { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
-  .channel-title svg { width: 16px; height: 16px; }
+  .channel-title > :last-child { display: inline-flex; align-items: center; gap: 5px; }
+  .channel-title > :last-child::after { width: 5px; height: 5px; color: var(--accent-ink); }
   .head:has([data-settings-back]) { border-bottom: 1px solid var(--divider-color); padding-bottom: 10px; }
   @container (max-width: 315px) {
     .head { gap: 6px; }
