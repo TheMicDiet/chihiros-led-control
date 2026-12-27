@@ -238,7 +238,7 @@ Follow a linked master Chihiros light instead of classic daily windows:
 Standalone Chihiros cooling fans (`DYFAN`, `DYNFAN`) support three modes:
 
 - **Manual:** On/off switch and speed slider (0–100%).
-- **Auto:** Temperature hysteresis using **Fan stop temperature** and **Fan start temperature**, plus **Eco mode**.
-- **Timed:** Saved daily or overnight speed and target temperature periods (edit in the card or via `chihiros.set_fan_schedule`; `temperature_c` defaults to 25 °C).
+- **Auto:** Temperature hysteresis using **Fan stop temperature** and **Fan start temperature**, plus **Eco mode**. Use `chihiros.set_fan_thresholds` to set both thresholds in one operation (`stop_c` and `start_c`, whole degrees Celsius, `0 ≤ stop < start ≤ 100`). The individual number entities remain available for automations.
+- **Timed:** Saved daily or overnight speed and target temperature periods (edit in the card or via `chihiros.set_fan_schedule`; `temperature_c` defaults to 25 °C). Pass `expected` with the last saved period list to reject a write if the schedule changed since it was read.
 
 Also exposes **Alert temperature**, **Calibration temperature**, and live water temperature, ambient temperature, and humidity sensors (when reported).

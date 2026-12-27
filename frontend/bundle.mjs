@@ -38,9 +38,12 @@ const haTranslationsPlugin = {
     build.onLoad({ filter: /custom_components[/\\]chihiros[/\\]translations[/\\][^/\\]+\.json$/ }, async (args) => {
       const data = JSON.parse(await readFile(args.path, "utf8"));
       const subset = {};
-      if (data.exceptions?.pump_color_not_saved) {
-        subset.exceptions = { pump_color_not_saved: data.exceptions.pump_color_not_saved };
+      const exceptions = {};
+      for (const key of ["fan_schedule_stale", "pump_color_not_saved"]) {
+        const entry = data.exceptions?.[key];
+        if (entry !== undefined) exceptions[key] = entry;
       }
+      if (Object.keys(exceptions).length) subset.exceptions = exceptions;
       const masterAddress = data.options?.step?.init?.data?.master_address;
       if (masterAddress) {
         subset.options = { step: { init: { data: { master_address: masterAddress } } } };

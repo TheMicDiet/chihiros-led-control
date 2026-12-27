@@ -1,5 +1,8 @@
 {
     "exceptions": {
+        "fan_schedule_stale": {
+            "message": "Der gespeicherte Lüfterzeitplan wurde geändert. Prüfe den neuesten Zeitplan, bevor du es erneut versuchst."
+        },
         "pump_color_not_saved": {
             "message": "Die Pumpe hat die Farbe übernommen, aber Home Assistant konnte sie nicht speichern. Wähle dieselbe Farbe erneut, um sie zu speichern."
         }
@@ -523,6 +526,28 @@
                 "periods": {
                     "name": "Zeiträume",
                     "description": "Liste von {start, end, speed, temperature_c, weekdays}-Einträgen (temperature_c 0–100 °C, Standard 25). Eine leere Liste löscht den Zeitplan."
+                },
+                "expected": {
+                    "name": "Erwartete Zeiträume",
+                    "description": "Wenn angegeben, muss die Liste dem aktuell gespeicherten Zeitplan entsprechen."
+                }
+            }
+        },
+        "set_fan_thresholds": {
+            "name": "Lüftertemperaturen einstellen",
+            "description": "Setzt Aus- und Einschalttemperatur zusammen und aktiviert den Automatikmodus.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
+                "stop_c": {
+                    "name": "Ausschalttemperatur",
+                    "description": "Ganze Grad Celsius (0–99), unterhalb der Einschalttemperatur."
+                },
+                "start_c": {
+                    "name": "Einschalttemperatur",
+                    "description": "Ganze Grad Celsius (1–100), oberhalb der Ausschalttemperatur."
                 }
             }
         },

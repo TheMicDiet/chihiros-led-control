@@ -769,6 +769,45 @@ set_fan_schedule:
       required: true
       selector:
         object:
+    expected:
+      name: Expected periods
+      description: If supplied, reject the change unless these periods match the current saved schedule.
+      selector:
+        object:
+
+set_fan_thresholds:
+  name: Set fan thresholds
+  description: Set both cooling fan temperature thresholds and select Auto mode.
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    stop_c:
+      name: Stop temperature
+      description: Whole degrees Celsius (0–99), below the start temperature.
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 99
+          step: 1
+          mode: box
+          unit_of_measurement: °C
+    start_c:
+      name: Start temperature
+      description: Whole degrees Celsius (1–100), above the stop temperature.
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 100
+          step: 1
+          mode: box
+          unit_of_measurement: °C
 
 set_heater_schedule:
   name: Set heater schedule

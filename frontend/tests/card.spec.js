@@ -1394,12 +1394,20 @@ test('standalone cooling fan opens Timed setup, saves weekdays, and confirms cle
   await confirmDialog(fan, false);
   const back = fan.getByRole('button', { name: 'Back', exact: true });
   await back.click();
-  const timed = fan.getByRole('button', { name: 'Timed', exact: true });
-  await timed.press('Enter');
+  const setup = fan.getByRole('button', { name: 'Set up Timed', exact: true });
+  await expect(fan.getByText('Manual and Auto switch immediately.')).toBeVisible();
+  await setup.press('Enter');
   await expect(back).toBeFocused();
+  const speed = fan.getByLabel('Period 1 · Speed');
+  await speed.fill('37');
   await back.press('Enter');
-  await expect(timed).toBeFocused();
-  await timed.press('Enter');
+  await expect(setup).toBeFocused();
+  expect((await state(p.fan)).attributes.preset_mode).toBe('Manual');
+  await setup.press('Enter');
+  await expect(speed).toHaveValue('37');
+  await fan.getByRole('button', { name: 'Discard draft', exact: true }).click();
+  await expect(speed).toHaveValue('60');
+  expect((await state(p.fan)).attributes.saved_fan_schedule).toEqual([]);
   for (const day of ['Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']) {
     await fan.getByRole('button', { name: day, exact: true }).click();
   }
@@ -1423,6 +1431,7 @@ test('standalone cooling fan opens Timed setup, saves weekdays, and confirms cle
   expect(savedPeriod?.temperature_c).toBe(27);
   await expect(fan.getByRole('switch', { name: /Eco mode/ })).toHaveCount(0);
   await back.click();
+  const timed = fan.getByRole('button', { name: 'Timed', exact: true });
   await expect(timed).toHaveAttribute('aria-pressed', 'true');
   const edit = fan.getByRole('button', { name: 'Edit schedule', exact: true });
   await expect(edit).toBeVisible();
@@ -1466,6 +1475,78 @@ test('standalone cooling fan opens Timed setup, saves weekdays, and confirms cle
   await clear.click();
   await confirmDialog(fan, true);
   await expect.poll(async () => (await state(p.fan)).attributes.saved_fan_schedule?.length).toBe(0);
+});
+
+test('standalone cooling fan protects a stale draft and a clear confirmed after another save', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  const fan = await card(page, 'Test coolingFan');
+  const { id: device_id, layout: { parts: p } } = devices.coolingFan;
+  const setPeriods = (start, speed) => service('chihiros', 'set_fan_schedule', {
+    device_id, periods: [{ start, end: '21:00', speed }],
+  });
+  const saved = async () => (await state(p.fan)).attributes.saved_fan_schedule[0];
+  const edit = fan.getByRole('button', { name: 'Edit schedule', exact: true });
+  const speed = fan.getByLabel('Period 1 · Speed');
+  const save = fan.getByRole('button', { name: 'Save and enable Timed', exact: true });
+  const clear = fan.getByRole('button', { name: 'Clear schedule', exact: true });
+  const discard = fan.getByRole('button', { name: 'Discard draft', exact: true });
+  const stale = fan.getByRole('alert').filter({ hasText: /saved fan schedule changed/i });
+  await setPeriods('09:00', 60);
+  await edit.click();
+  await speed.fill('37');
+  await setPeriods('10:00', 75);
+  await expect(stale).toBeVisible();
+  await expect(speed).toHaveValue('37');
+  await expect(save).toBeDisabled();
+  await expect(clear).toBeDisabled();
+  await discard.click();
+  await expect(stale).toHaveCount(0);
+  await expect(fan.getByLabel('Period 1 · Start')).toHaveValue('10:00');
+  await expect(speed).toHaveValue('75');
+  expect(await saved()).toMatchObject({ start: '10:00', speed: 75 });
+
+  await speed.fill('50');
+  await save.click();
+  await expect(fan.getByText('Fan schedule saved.')).toBeVisible();
+  expect(await saved()).toMatchObject({ start: '10:00', speed: 50 });
+
+  await clear.click();
+  await setPeriods('11:00', 80);
+  await confirmDialog(fan, true);
+  await expect(stale).toBeVisible();
+  expect(await saved()).toMatchObject({ start: '11:00', speed: 80 });
+  await service('chihiros', 'set_fan_schedule', { device_id, periods: [] });
+});
+
+test('standalone cooling fan applies both Auto thresholds without writing on blur', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  const fan = await card(page, 'Test coolingFan');
+  const { id: device_id, layout: { parts: p } } = devices.coolingFan;
+  await service('chihiros', 'set_fan_thresholds', { device_id, stop_c: 25, start_c: 28 });
+  const stop = fan.getByRole('spinbutton', { name: /Fan stop temperature/ });
+  const start = fan.getByRole('spinbutton', { name: /Fan start temperature/ });
+  const apply = fan.getByRole('button', { name: 'Apply temperatures', exact: true });
+  const fahrenheit = (await state(p.fan_temperature_celsius)).attributes.unit_of_measurement === '°F';
+  const display = (c) => String(fahrenheit ? Math.round((c * 1.8 + 32) * 10) / 10 : c);
+  const saved = async () => (await state(p.fan)).attributes.fan_thresholds;
+
+  await expect(stop).toHaveValue(display(25));
+  await stop.fill(display(29));
+  await stop.press('Tab');
+  await expect(start).toBeFocused();
+  await expect(start).toHaveValue(display(28));
+  await expect(stop).toHaveAccessibleDescription(/Stop temperature must be at least/);
+  await expect(apply).toBeDisabled();
+  expect(await saved()).toEqual({ low: 25, high: 28 });
+
+  await start.fill(fahrenheit ? '87' : '31');
+  if (fahrenheit) await expect(fan.getByText(/Stop \/ start after rounding: 84.2 °F \/ 87.8 °F/)).toBeVisible();
+  await expect(apply).toBeEnabled();
+  expect(await saved()).toEqual({ low: 25, high: 28 });
+  await apply.press('Enter');
+  await expect(fan.getByText('Fan temperatures saved.')).toBeVisible();
+  await expect(start).toHaveValue(display(31));
+  expect(await saved()).toEqual({ low: 29, high: 31 });
 });
 
 test('standalone cooling fan displays water, ambient temperature, and humidity telemetry', async ({ page }) => {
@@ -1632,8 +1713,24 @@ test('APRO CO₂ override works even with zero periods configured', async ({ pag
   const override = apro.getByRole('region', { name: 'Temporary override (APRO)' });
   const cancel = override.getByRole('button', { name: 'Cancel override', exact: true });
   await expect(cancel).toHaveCount(0);
+  await page.setViewportSize({ width: 320, height: 800 });
+  const duration = override.getByRole('spinbutton', { name: 'Duration (1–180 min)' });
+  const on = override.getByRole('button', { name: 'Turn on', exact: true });
+  const off = override.getByRole('button', { name: 'Turn off', exact: true });
+  for (const invalid of ['', '0', '181', '1.5']) {
+    await duration.fill(invalid);
+    await expect(duration).toHaveAccessibleDescription('Enter a whole number from 1 to 180 minutes.');
+    await expect(on).toBeDisabled();
+    await expect(off).toBeDisabled();
+  }
+  for (const valid of ['1', '180']) {
+    await duration.fill(valid);
+    await expect(override.getByRole('alert')).toHaveCount(0);
+    await expect(on).toBeEnabled();
+    await expect(off).toBeEnabled();
+  }
   await override.getByRole('button', { name: '60 min', exact: true }).click();
-  await expect(override.getByRole('spinbutton', { name: 'Duration (1–180 min)' })).toHaveValue('60');
+  await expect(duration).toHaveValue('60');
   await override.getByRole('button', { name: 'Turn off' }).click();
   await expect(override.getByText(/Override active \(OFF\)/)).toBeVisible();
   await cancel.click();

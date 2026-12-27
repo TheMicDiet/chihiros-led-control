@@ -311,12 +311,14 @@ export class Co2Editor {
       <h3>${t.co2Override}</h3>
       ${active ? html`<p class="note" role="status">${t.co2OverrideActive(remaining, active.on)}</p>` : nothing}
       <label>${t.co2OverrideMinutes}
-        <input type="number" min="1" max="180" step="1" .value=${this.overrideMinutes}
-          aria-invalid=${valid ? 'false' : 'true'} ?disabled=${disabled}
+        <input type="number" min="1" max="180" step="1" .value=${live(this.overrideMinutes)}
+          aria-label=${t.co2OverrideMinutes} aria-invalid=${!valid}
+          aria-describedby=${valid ? nothing : 'co2-override-duration-error'} ?disabled=${disabled}
           @input=${(ev: Event) => {
             this.overrideMinutes = (ev.currentTarget as HTMLInputElement).value;
             this.update();
           }}>
+        ${valid ? nothing : html`<span id="co2-override-duration-error" class="field-error" role="alert">${t.co2OverrideMinutesError}</span>`}
       </label>
       <div class="chips" role="group" aria-label=${t.co2OverrideMinutes}>
         ${[15, 30, 60, 120, 180].map((preset) => html`<button type="button"

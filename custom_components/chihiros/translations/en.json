@@ -1,5 +1,8 @@
 {
     "exceptions": {
+        "fan_schedule_stale": {
+            "message": "The saved fan schedule changed. Review the latest schedule before trying again."
+        },
         "pump_color_not_saved": {
             "message": "The pump accepted the color, but Home Assistant could not save it. Select the same color to retry saving."
         }

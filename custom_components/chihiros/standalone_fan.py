@@ -40,6 +40,7 @@ from .models import ChihirosData, FanChihirosData
 from .service_utils import DEVICE_SELECTOR_SCHEMA, parse_start_minutes, resolve_service_device
 
 SERVICE_SET_FAN_SCHEDULE = "set_fan_schedule"
+SERVICE_SET_FAN_THRESHOLDS = "set_fan_thresholds"
 FAN_PRESET_MANUAL = "Manual"
 FAN_PRESET_AUTO = "Auto"
 FAN_PRESET_TIMED = "Timed"
@@ -76,11 +77,32 @@ _FAN_PERIOD_SCHEMA = vol.All(
     ),
     _validate_fan_period,
 )
+_FAN_PERIODS_SCHEMA = vol.All(list, vol.Length(max=FAN_MAX_SCHEDULE_PERIODS), [_FAN_PERIOD_SCHEMA])
 FAN_SCHEDULE_SCHEMA = vol.Schema(
     {
         **DEVICE_SELECTOR_SCHEMA,
-        vol.Required("periods"): vol.All(list, vol.Length(max=FAN_MAX_SCHEDULE_PERIODS), [_FAN_PERIOD_SCHEMA]),
+        vol.Required("periods"): _FAN_PERIODS_SCHEMA,
+        vol.Optional("expected"): _FAN_PERIODS_SCHEMA,
     }
+)
+
+
+def _validate_thresholds(data: dict[str, Any]) -> dict[str, Any]:
+    low, high = data["stop_c"], data["start_c"]
+    if not (0 <= low < high <= 100 and low.is_integer() and high.is_integer()):
+        raise vol.Invalid("Stop and start temperatures must be whole degrees Celsius, with 0 <= stop < start <= 100")
+    return data
+
+
+_FAN_THRESHOLDS_SCHEMA = vol.All(
+    vol.Schema(
+        {
+            **DEVICE_SELECTOR_SCHEMA,
+            vol.Required("stop_c"): vol.Coerce(float),
+            vol.Required("start_c"): vol.Coerce(float),
+        }
+    ),
+    _validate_thresholds,
 )
 
 
@@ -247,7 +269,8 @@ class ChihirosStandaloneFanEntity(_StandaloneFanBase, FanEntity, RestoreEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        return {"saved_fan_schedule": list(self._fan_data.fan_store.periods)}
+        store = self._fan_data.fan_store
+        return {"saved_fan_schedule": list(store.periods), "fan_thresholds": dict(store.temp_pair)}
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -356,6 +379,15 @@ class _StandaloneFanRestoredTempNumber(_StandaloneFanTempNumber, RestoreNumber):
                 self._value = value
 
 
+async def _async_store_temp_pair(data: FanChihirosData, low: int, high: int) -> None:
+    await data.device.set_temperature_range(low, high)
+    store = data.fan_store
+    store.temp_pair.update(low=low, high=high)
+    store.has_temp_pair = True
+    store.mode = FAN_PRESET_AUTO
+    await store.async_save()
+
+
 async def _async_apply_temp_pair(data: FanChihirosData, threshold: str, value: int) -> None:
     async def apply() -> None:
         pair = data.fan_store.temp_pair
@@ -367,11 +399,7 @@ async def _async_apply_temp_pair(data: FanChihirosData, threshold: str, value: i
             high = max(1, min(100, value))
             peer = pair["low"]
             low = max(0, high - 2) if peer is None else min(peer, high - 1)
-        await data.device.set_temperature_range(low, high)
-        pair["low"], pair["high"] = low, high
-        data.fan_store.has_temp_pair = True
-        data.fan_store.mode = FAN_PRESET_AUTO
-        await data.fan_store.async_save()
+        await _async_store_temp_pair(data, low, high)
 
     await _async_fan_write(data, apply, "set fan temperature range")
     data.coordinator.async_update_listeners()
@@ -504,15 +532,34 @@ def standalone_fan_entities(data: ChihirosData, platform: str) -> list[Any]:
     return []
 
 
-async def _async_set_fan_schedule(hass: HomeAssistant, call: ServiceCall) -> None:
-    """Replace or clear a standalone cooling fan's timed schedule."""
+def _fan_for_call(hass: HomeAssistant, call: ServiceCall) -> FanChihirosData:
     data = resolve_service_device(hass, call.data)
     if not isinstance(data, FanChihirosData):
         raise HomeAssistantError(f"{data.device.name} is not a standalone cooling fan")
-    saved = [dict(raw) for raw in call.data["periods"]]
-    periods = _schedule_periods(saved)
+    return data
+
+
+async def _async_set_fan_thresholds(hass: HomeAssistant, call: ServiceCall) -> None:
+    data = _fan_for_call(hass, call)
+    low, high = int(call.data["stop_c"]), int(call.data["start_c"])
 
     async def apply() -> None:
+        await _async_store_temp_pair(data, low, high)
+
+    await _async_fan_write(data, apply, "set fan temperature range")
+    data.coordinator.async_update_listeners()
+
+
+async def _async_set_fan_schedule(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Replace or clear a standalone cooling fan's timed schedule."""
+    data = _fan_for_call(hass, call)
+    saved = call.data["periods"]
+    periods = _schedule_periods(saved)
+    expected = call.data.get("expected")
+
+    async def apply() -> None:
+        if expected is not None and expected != data.fan_store.periods:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="fan_schedule_stale")
         if periods:
             await data.device.set_schedule(periods)
         else:
@@ -526,18 +573,17 @@ async def _async_set_fan_schedule(hass: HomeAssistant, call: ServiceCall) -> Non
 
 
 def async_register_fan_service(hass: HomeAssistant) -> None:
-    """Register the standalone fan schedule service."""
-    if hass.services.has_service(DOMAIN, SERVICE_SET_FAN_SCHEDULE):
-        return
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_SET_FAN_SCHEDULE,
-        functools.partial(_async_set_fan_schedule, hass),
-        schema=FAN_SCHEDULE_SCHEMA,
-    )
+    """Register standalone fan services."""
+    for service, handler, schema in (
+        (SERVICE_SET_FAN_SCHEDULE, _async_set_fan_schedule, FAN_SCHEDULE_SCHEMA),
+        (SERVICE_SET_FAN_THRESHOLDS, _async_set_fan_thresholds, _FAN_THRESHOLDS_SCHEMA),
+    ):
+        if not hass.services.has_service(DOMAIN, service):
+            hass.services.async_register(DOMAIN, service, functools.partial(handler, hass), schema=schema)
 
 
 def async_remove_fan_service(hass: HomeAssistant) -> None:
-    """Remove the standalone fan schedule service."""
-    if hass.services.has_service(DOMAIN, SERVICE_SET_FAN_SCHEDULE):
-        hass.services.async_remove(DOMAIN, SERVICE_SET_FAN_SCHEDULE)
+    """Remove standalone fan services."""
+    for service in (SERVICE_SET_FAN_SCHEDULE, SERVICE_SET_FAN_THRESHOLDS):
+        if hass.services.has_service(DOMAIN, service):
+            hass.services.async_remove(DOMAIN, service)

@@ -1,5 +1,8 @@
 {
     "exceptions": {
+        "fan_schedule_stale": {
+            "message": "A mentett ventilátor-ütemezés megváltozott. Újrapróbálkozás előtt nézd át a legújabb ütemezést."
+        },
         "pump_color_not_saved": {
             "message": "A pumpa elfogadta a színt, de a Home Assistant nem tudta menteni. A mentés megismétléséhez válaszd ki újra ugyanazt a színt."
         }
@@ -495,6 +498,28 @@
                 "periods": {
                     "name": "Időszakok",
                     "description": "{start, end, speed, temperature_c, weekdays} bejegyzések listája (temperature_c 0–100 °C, alapértelmezett 25). Üres lista törli az ütemezést."
+                },
+                "expected": {
+                    "name": "Elvárt időszakok",
+                    "description": "Ha meg van adva, a listának egyeznie kell az aktuális mentett ütemezéssel."
+                }
+            }
+        },
+        "set_fan_thresholds": {
+            "name": "Ventilátor-hőmérsékletek beállítása",
+            "description": "Együtt állítja be a leállítási és az indítási hőmérsékletet, és automatikus módra vált.",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                },
+                "stop_c": {
+                    "name": "Leállítási hőmérséklet",
+                    "description": "Egész Celsius-fok (0–99), az indítási hőmérséklet alatt."
+                },
+                "start_c": {
+                    "name": "Indítási hőmérséklet",
+                    "description": "Egész Celsius-fok (1–100), a leállítási hőmérséklet felett."
                 }
             }
         },

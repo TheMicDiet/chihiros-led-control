@@ -32,6 +32,14 @@ export interface LinkedCo2State {
   readonly available_lights?: readonly { readonly address: string; readonly name: string }[];
 }
 
+export interface FanPeriod {
+  readonly start: string;
+  readonly end: string;
+  readonly speed: number;
+  readonly temperature_c: number;
+  readonly weekdays: number;
+}
+
 export interface EntityState {
   readonly state: string;
   readonly attributes: LinkedCo2State & {
@@ -45,13 +53,8 @@ export interface EntityState {
       readonly frequency: number;
       readonly points: readonly { readonly start: string; readonly seconds: number }[];
     } | null;
-    readonly saved_fan_schedule?: readonly {
-      readonly start: string;
-      readonly end: string;
-      readonly speed: number;
-      readonly temperature_c?: number;
-      readonly weekdays: number;
-    }[];
+    readonly saved_fan_schedule?: readonly FanPeriod[];
+    readonly fan_thresholds?: { readonly low: number | null; readonly high: number | null };
     readonly saved_heater_schedule?: readonly { start: string; end: string; temperature_c: number }[] | null;
     readonly backlight_schedule?: { readonly start: string; readonly end: string; readonly weekdays: number } | null;
     readonly saved_point_count?: number | null;

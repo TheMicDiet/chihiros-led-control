@@ -1,8 +1,8 @@
 import './fan-history';
 import { html, nothing, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
-import type { EntityId, FanLayout } from '../ha';
-import { icon, minutes, num, type FanPeriodDraft, type Segment, type View } from '../ui';
+import type { EntityId, FanLayout, FanPeriod } from '../ha';
+import { icon, minutes, type FanPeriodDraft, type Segment, type View } from '../ui';
 import { daySegments, sceneConflicts, sceneEnd, weekdayGrid, withUnit } from './shared';
 
 const MAX_FAN_PERIODS = 5;
@@ -35,6 +35,14 @@ function validPeriod(p: FanPeriodDraft, fahrenheit: boolean): boolean {
     && p.weekdays > 0;
 }
 
+function sameSchedule(expected: readonly FanPeriod[], saved: readonly FanPeriod[]): boolean {
+  return expected === saved || (expected.length === saved.length && expected.every((p, i) => {
+    const current = saved[i];
+    return p.start === current.start && p.end === current.end && p.speed === current.speed
+      && p.temperature_c === current.temperature_c && p.weekdays === current.weekdays;
+  }));
+}
+
 function renderScheduleSection(
   view: View,
   id: EntityId,
@@ -48,7 +56,10 @@ function renderScheduleSection(
   const defaultTemp = toDisplayTemp(DEFAULT_FAN_TEMP_C, fahrenheit);
   const pending = view.actionState('fan_schedule') === 'pending';
   const saved = view.state(id)?.attributes.saved_fan_schedule ?? [];
-  const draft: readonly FanPeriodDraft[] = view.fanScheduleDraft ?? (saved.length
+  const local = view.fanScheduleDraft;
+  const expected = local?.expected ?? saved;
+  const stale = !pending && !sameSchedule(expected, saved);
+  const draft: readonly FanPeriodDraft[] = local?.periods ?? (saved.length
     ? saved.map((p) => ({
       start: p.start,
       end: p.end,
@@ -65,12 +76,13 @@ function renderScheduleSection(
       return `${p.start}–${p.end} · ${p.speed}% · ${displayTemp} ${unit}`;
     }).join(' · ')
     : null;
+  const stage = (periods: readonly FanPeriodDraft[]) => view.setFanScheduleDraft({ expected, periods });
   const updatePeriod = (index: number, patch: Partial<FanPeriodDraft>) => {
-    view.setFanScheduleDraft(draft.map((p, i) => (i === index ? { ...p, ...patch } : p)));
+    stage(draft.map((p, i) => (i === index ? { ...p, ...patch } : p)));
   };
   const save = () => {
-    if (!allValid) return;
     view.run(id, 'chihiros.set_fan_schedule', {
+      expected,
       periods: draft.map((p) => ({
         start: p.start,
         end: p.end,
@@ -86,7 +98,7 @@ function renderScheduleSection(
     });
   };
   const clear = () => {
-    view.run(id, 'chihiros.set_fan_schedule', { periods: [] }, {
+    view.run(id, 'chihiros.set_fan_schedule', { expected: saved, periods: [] }, {
       confirm: t.fanScheduleClearConfirm,
       confirmLabel: t.fanScheduleClear,
       destructive: true,
@@ -112,9 +124,9 @@ function renderScheduleSection(
         <div class="period-head"><strong>${context}</strong>
           ${draft.length < MAX_FAN_PERIODS ? html`<button type="button" class="icon"
             aria-label=${`${t.duplicatePeriod} · ${context}`} title=${t.duplicatePeriod}
-            @click=${() => view.setFanScheduleDraft([...draft, { ...period }])}>${icon('copy')}</button>` : nothing}
+            @click=${() => stage([...draft, { ...period }])}>${icon('copy')}</button>` : nothing}
           ${draft.length > 1 ? html`<button class="icon" aria-label=${t.fanScheduleRemove(index + 1)}
-            @click=${() => view.setFanScheduleDraft(draft.filter((_, i) => i !== index))}>${icon('minus')}</button>` : nothing}
+            @click=${() => stage(draft.filter((_, i) => i !== index))}>${icon('minus')}</button>` : nothing}
         </div>
         ${conflicts[index] ? html`<p class="field-error period-conflict">${t.periodConflict}</p>` : nothing}
         <div class="grid2">
@@ -142,15 +154,70 @@ function renderScheduleSection(
     })}
     ${!allValid ? html`<p class="field-error" role="alert">${t.fixFields}</p>` : nothing}
     ${draft.length < MAX_FAN_PERIODS ? html`<div class="actions">
-      <button @click=${() => view.setFanScheduleDraft([...draft, { start: '12:00', end: '18:00', speed: '60', temperature: defaultTemp, weekdays: 127 }])}>${t.fanScheduleAdd}</button>
+      <button @click=${() => stage([...draft, { start: '12:00', end: '18:00', speed: '60', temperature: defaultTemp, weekdays: 127 }])}>${t.fanScheduleAdd}</button>
     </div>` : nothing}
+    ${stale ? html`<p class="warn" role="alert">${t.fanScheduleStale}</p>` : nothing}
     <div class="actions">
-      <button class="primary" ?disabled=${!available || !allValid} @click=${save}>${t.fanScheduleSave}</button>
-      ${saved.length ? html`<button ?disabled=${!available} @click=${clear}>${t.fanScheduleClear}</button>` : nothing}
+      <button class="primary" ?disabled=${!available || !allValid || stale} @click=${save}>${t.fanScheduleSave}</button>
+      ${local ? html`<button @click=${() => view.setFanScheduleDraft(undefined)}>${t.discardDraft}</button>` : nothing}
     </div>
+    ${saved.length ? html`<button class="text-action" ?disabled=${!available || stale} @click=${clear}>${t.fanScheduleClear}</button>` : nothing}
     </fieldset>
-    ${pending ? html`<p class="note" role="status">${t.updating}</p>` : view.feedback('fan_schedule')}
+    ${pending ? html`<p class="note" role="status">${t.updating}</p>` : stale ? nothing : view.feedback('fan_schedule')}
   </section>`;
+}
+
+function renderThresholds(view: View, id: EntityId): TemplateResult {
+  const { t } = view;
+  const fahrenheit = view.hass?.config?.unit_system?.temperature === '°F';
+  const unit = fahrenheit ? '°F' : '°C';
+  const display = (celsius: number) => fahrenheit ? Math.round((celsius * 9 / 5 + 32) * 10) / 10 : celsius;
+  const saved = view.state(id)?.attributes.fan_thresholds;
+  const draft = view.fanThresholdDraft;
+  const pending = view.actionState('fan_thresholds') === 'pending';
+  const unavailable = !view.available(id);
+  const errorId = 'fan-threshold-error';
+  const min = display(MIN_FAN_TEMP_C), max = display(MAX_FAN_TEMP_C);
+  const field = (key: 'low' | 'high', label: string) => {
+    const current = saved?.[key];
+    const value = draft?.[key] ?? (current == null ? '' : String(display(current)));
+    const n = Number(value);
+    const valid = value !== '' && n >= min && n <= max && (fahrenheit || Number.isInteger(n));
+    const celsius = toCelsiusInt(n, fahrenheit);
+    const render = (conflict: boolean, error: string | undefined) => html`<label>${label} (${unit})
+      <input type="number" min=${min} max=${max} step=${fahrenheit ? 'any' : 1} required .value=${live(value)}
+        aria-invalid=${Boolean(error && (!valid || conflict))}
+        aria-describedby=${error && (!valid || conflict) ? errorId : nothing}
+        @input=${(e: Event) => view.setFanThresholdDraft({ ...draft, [key]: (e.currentTarget as HTMLInputElement).value })}>
+    </label>`;
+    return { valid, celsius, rounded: n !== display(celsius), render };
+  };
+  const low = field('low', t.fanStop);
+  const high = field('high', t.fanStart);
+  const valid = low.valid && high.valid;
+  const conflict = valid && low.celsius >= high.celsius;
+  const error = !draft ? undefined : !valid ? (fahrenheit ? t.fanThresholdValuesF : t.fanThresholdValues)
+    : conflict ? t.fanHysteresisWarn : undefined;
+  const changed = low.celsius !== saved?.low || high.celsius !== saved?.high;
+  const apply = () => view.run(id, 'chihiros.set_fan_thresholds', { stop_c: low.celsius, start_c: high.celsius }, {
+    success: t.fanThresholdsSaved,
+    feedbackKey: 'fan_thresholds',
+    onSuccess: () => view.setFanThresholdDraft(undefined),
+  });
+  return html`<fieldset class="stack" ?disabled=${unavailable || pending}>
+    <p class="hint">${t.fanThresholdsHint}</p>
+    <div class="grid2">${low.render(conflict, error)}${high.render(conflict, error)}</div>
+    ${error ? html`<p class="field-error" id=${errorId} role="alert">${error}</p>` : nothing}
+    ${fahrenheit && draft && valid && !conflict && (low.rounded || high.rounded)
+      ? html`<p class="hint">${t.fanThresholdRounded} ${view.fmt(display(low.celsius))} ${unit} / ${view.fmt(display(high.celsius))} ${unit}.</p>`
+      : nothing}
+    <div class="actions">
+      <button class="primary" ?disabled=${!draft || !valid || conflict || !changed}
+        @click=${apply}>${pending ? t.updating : t.fanThresholdsApply}</button>
+      ${draft ? html`<button @click=${() => view.setFanThresholdDraft(undefined)}>${t.discardDraft}</button>` : nothing}
+    </div>
+    ${view.feedback('fan_thresholds')}
+  </fieldset>`;
 }
 
 function presetLabel(view: View, preset: string): string {
@@ -177,9 +244,7 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
   const humidity = view.value(p.fan_humidity_percent);
   const humidityUnit = view.unit(p.fan_humidity_percent) || '%';
   const saved = state?.attributes.saved_fan_schedule ?? [];
-  const lowTemp = num(view.value(p.fan_low_temp));
-  const highTemp = num(view.value(p.fan_high_temp));
-  const hysteresisBad = lowTemp !== null && highTemp !== null && lowTemp >= highTemp;
+  const setupTimed = !saved.length && !timed && presets.includes('Timed');
   const unitLabel = (label: string, entity: EntityId) => withUnit(view, label, entity);
   const fahrenheit = unit === '°F';
   if (page === 'schedule') {
@@ -222,17 +287,17 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
   return html`
     ${view.head('', available)}
     ${presets.length ? html`<div class="mode-picker" role="group" aria-label=${t.fan}>
-      <span class="hint">${t.modeImmediate}</span>
+      <span class="hint">${setupTimed ? t.fanSetupModeHint : t.modeImmediate}</span>
       <div class="chips">
         ${presets.map((preset) => {
           const current = presetMode === preset;
-          const setup = preset === 'Timed' && !saved.length && !timed;
+          const setup = preset === 'Timed' && setupTimed;
           return html`<button class="opt ${current ? 'sel' : ''}" aria-pressed=${current}
             data-settings-trigger=${setup ? 'schedule' : nothing}
             ?disabled=${!setup && (!available || view.actionState(id) === 'pending')} @click=${() => {
               if (setup) view.open(undefined, 'schedule');
               else if (!current) view.run(id, 'fan.set_preset_mode', { preset_mode: preset });
-            }}>${presetLabel(view, preset)}</button>`;
+            }}>${setup ? t.fanSetupTimed : presetLabel(view, preset)}</button>`;
         })}
       </div>
     </div>` : nothing}
@@ -257,11 +322,7 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
       </div>` : nothing}
     </div>` : nothing}
     ${auto ? html`<section class="settings-section">
-      <div class="grid2">
-        ${p.fan_low_temp ? view.field(unitLabel(t.fanStop, p.fan_low_temp), p.fan_low_temp, 'number') : nothing}
-        ${p.fan_high_temp ? view.field(unitLabel(t.fanStart, p.fan_high_temp), p.fan_high_temp, 'number') : nothing}
-      </div>
-      ${hysteresisBad ? html`<p class="warn" role="alert">${t.fanHysteresisWarn}</p>` : nothing}
+      ${renderThresholds(view, id)}
       ${view.switchControl(t.fanEco, p.fan_eco_mode)}
     </section>` : nothing}
     ${!auto && !timed ? html`

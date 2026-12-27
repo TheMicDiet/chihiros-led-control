@@ -99,7 +99,9 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 - **Modes:** **Manual** (on/off + 0–100% speed), **Auto** (stop/start temperature thresholds + **Eco mode**), and **Timed** (daily/overnight speed and target temperature periods).
 - **Overview & charts:** Shows live water temperature (plus ambient temperature and humidity when reported) and the last 24 completed hourly Recorder readings (low/high/average).
 - **Speed:** Manual shows the chosen percentage. Timed shows the scheduled speed when exactly one period is active. Auto uses the temperature thresholds. These are settings, not measured motor speeds.
-- **Schedules & settings:** Select **Timed** or **Edit schedule** to edit periods; **Save and enable Timed** activates them, **Clear schedule** confirms and returns to Manual. **Alert** and **Calibration temperature** live in **Settings**.
+- **Auto temperatures:** Edit the stop and start temperatures, then select **Apply temperatures** to send both together. The stop temperature must be lower than the start temperature after rounding to whole degrees Celsius.
+- **Schedules:** Select **Set up Timed** for the first schedule, or **Edit schedule** in Timed mode. **Save and enable Timed** activates the draft. **Discard draft** reloads the latest saved periods (or the defaults if none are saved); if another client saves first, discard before saving again. **Clear schedule** removes all saved periods and returns to Manual after confirmation.
+- **Settings:** **Alert** and **Calibration temperature** live in **Settings**.
 
 ## Troubleshooting
 

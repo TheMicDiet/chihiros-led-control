@@ -11,7 +11,7 @@ import type { DeviceLayout, EntityId, EntityState, HomeAssistant, LightCurve, Li
 import { messages } from "./strings";
 import { styles } from "./styles";
 import { hhmm, icon, num } from "./ui";
-import type { ActionOptions, FanPeriodDraft, FieldOptions, HeaterAutoDefaultsDraft, HeaterBacklightDraft, HeaterPeriodDraft, PumpScheduleDraft, Segment, StirScheduleDraft, View } from "./ui";
+import type { ActionOptions, FanScheduleDraft, FanThresholdDraft, FieldOptions, HeaterAutoDefaultsDraft, HeaterBacklightDraft, HeaterPeriodDraft, PumpScheduleDraft, Segment, StirScheduleDraft, View } from "./ui";
 
 interface CardConfig {
   readonly device?: string;
@@ -154,7 +154,8 @@ class ChihirosCard extends LitElement implements View {
   lightKelvin?: number;
   stirScheduleChannel?: number;
   stirScheduleDraft?: StirScheduleDraft;
-  fanScheduleDraft?: readonly FanPeriodDraft[];
+  fanScheduleDraft?: FanScheduleDraft;
+  fanThresholdDraft?: FanThresholdDraft;
   heaterScheduleDraft?: readonly HeaterPeriodDraft[];
   heaterAutoDefaultsDraft?: HeaterAutoDefaultsDraft;
   heaterBacklightDraft?: HeaterBacklightDraft;
@@ -224,6 +225,7 @@ class ChihirosCard extends LitElement implements View {
       this.stirScheduleChannel = undefined;
       this.stirScheduleDraft = undefined;
       this.fanScheduleDraft = undefined;
+      this.fanThresholdDraft = undefined;
       this.heaterScheduleDraft = undefined;
       this.heaterAutoDefaultsDraft = undefined;
       this.heaterBacklightDraft = undefined;
@@ -1001,8 +1003,15 @@ class ChihirosCard extends LitElement implements View {
     this.requestUpdate();
   }
 
-  setFanScheduleDraft(periods?: readonly FanPeriodDraft[]): void {
-    this.fanScheduleDraft = periods;
+  setFanScheduleDraft(draft?: FanScheduleDraft): void {
+    this.fanScheduleDraft = draft;
+    if (!draft && this.actions.get("fan_schedule")?.failed) this.actions.delete("fan_schedule");
+    this.requestUpdate();
+  }
+
+  setFanThresholdDraft(draft?: FanThresholdDraft): void {
+    this.fanThresholdDraft = draft;
+    if (this.actions.get("fan_thresholds")?.failed) this.actions.delete("fan_thresholds");
     this.requestUpdate();
   }
 
@@ -1193,7 +1202,9 @@ class ChihirosCard extends LitElement implements View {
           : response?.code === "invalid_format" ? this.t.requestRejected
           : response?.translation_domain === "chihiros" && response.translation_key === "pump_color_not_saved"
             ? this.t.channelColorNotSaved
-          : failure ?? (field ? this.t.settingFailed : this.t.commandFailed);
+            : response?.translation_domain === "chihiros" && response.translation_key === "fan_schedule_stale"
+              ? this.t.fanScheduleStale
+              : failure ?? (field ? this.t.settingFailed : this.t.commandFailed);
         if (field) {
           this.rejectedWrites.add(id);
           this.errors.set(id, message);

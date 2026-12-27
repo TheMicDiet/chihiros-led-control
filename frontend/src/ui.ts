@@ -1,6 +1,6 @@
 import { html, nothing, svg } from "lit";
 import type { TemplateResult } from "lit";
-import type { EntityId, EntityState, HomeAssistant, LightCurve, LightPeriod, ServiceData } from "./ha";
+import type { EntityId, EntityState, FanPeriod, HomeAssistant, LightCurve, LightPeriod, ServiceData } from "./ha";
 import type { Messages } from "./strings";
 
 export interface Segment {
@@ -46,6 +46,13 @@ export interface FanPeriodDraft {
   readonly temperature: string;
   readonly weekdays: number;
 }
+
+export interface FanScheduleDraft {
+  readonly expected: readonly FanPeriod[];
+  readonly periods: readonly FanPeriodDraft[];
+}
+
+export type FanThresholdDraft = Partial<Record<"low" | "high", string>>;
 
 export interface HeaterPeriodDraft {
   readonly start: string;
@@ -118,8 +125,10 @@ export interface View {
   readonly stirScheduleChannel?: number;
   readonly stirScheduleDraft?: StirScheduleDraft;
   setStirScheduleDraft(draft?: StirScheduleDraft): void;
-  readonly fanScheduleDraft?: readonly FanPeriodDraft[];
-  setFanScheduleDraft(periods?: readonly FanPeriodDraft[]): void;
+  readonly fanScheduleDraft?: FanScheduleDraft;
+  setFanScheduleDraft(draft?: FanScheduleDraft): void;
+  readonly fanThresholdDraft?: FanThresholdDraft;
+  setFanThresholdDraft(draft?: FanThresholdDraft): void;
   readonly heaterScheduleDraft?: readonly HeaterPeriodDraft[];
   setHeaterScheduleDraft(periods?: readonly HeaterPeriodDraft[]): void;
   readonly heaterAutoDefaultsDraft?: HeaterAutoDefaultsDraft;

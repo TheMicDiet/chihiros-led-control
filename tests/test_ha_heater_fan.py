@@ -384,6 +384,56 @@ async def test_standalone_fan_end_to_end_lifecycle(ha: HomeAssistant, proxy: Per
     assert await fan_schedule_store(ha, STANDALONE_FAN).async_load() is None
 
 
+async def test_fan_schedule_compare_and_replace(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Competing edits based on the same saved fan schedule cannot both write."""
+    ble = ScriptedResponder()
+    proxy.advertise(STANDALONE_FAN, "DYFAN-test", ble)
+    entry = await _add_device(ha, STANDALONE_FAN)
+    fan = _entity(ha, entry, "fan", "fan")
+    first = {"start": "09:00", "end": "21:00", "speed": 60}
+    await _call(ha, DOMAIN, "set_fan_schedule", entry_id=entry.entry_id, periods=[first])
+
+    writes_before = len([frame for frame in ble.writes if frame[5] == 25])
+    outcomes = await asyncio.gather(
+        *(
+            _call(
+                ha,
+                DOMAIN,
+                "set_fan_schedule",
+                entry_id=entry.entry_id,
+                expected=[first],
+                periods=[{**first, "speed": speed}],
+            )
+            for speed in (37, 75)
+        ),
+        return_exceptions=True,
+    )
+    conflicts = [result for result in outcomes if isinstance(result, HomeAssistantError)]
+    assert len(conflicts) == 1
+    assert conflicts[0].translation_key == "fan_schedule_stale"
+    assert len([frame for frame in ble.writes if frame[5] == 25]) == writes_before + 1
+    winner = 75 if isinstance(outcomes[0], HomeAssistantError) else 37
+    assert ha.states.get(fan).attributes["saved_fan_schedule"][0]["speed"] == winner
+
+
+async def test_fan_threshold_service_writes_only_an_exact_valid_pair(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Apply both thresholds in a single BLE command and reject invalid pairs without a write."""
+    ble = ScriptedResponder()
+    proxy.advertise(STANDALONE_FAN, "DYFAN-test", ble)
+    entry = await _add_device(ha, STANDALONE_FAN)
+    fan = _entity(ha, entry, "fan", "fan")
+    stop = _entity(ha, entry, "number", "fan_low_temp")
+    start = _entity(ha, entry, "number", "fan_high_temp")
+
+    await _call(ha, DOMAIN, "set_fan_thresholds", entry_id=entry.entry_id, stop_c=29, start_c=31)
+    for low, high in ((31, 31), (32, 31), (29.5, 31), (-1, 31), (29, 101)):
+        with pytest.raises(vol.Invalid):
+            await _call(ha, DOMAIN, "set_fan_thresholds", entry_id=entry.entry_id, stop_c=low, start_c=high)
+    assert [frame[6:8] for frame in ble.writes if frame[5] == 33] == [bytes((29, 31))]
+    assert ha.states.get(fan).attributes["preset_mode"] == "Auto"
+    assert [float(ha.states.get(entity).state) for entity in (stop, start)] == [29, 31]
+
+
 async def test_fan_threshold_fills_unset_peer(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
     """An unset threshold defaults two degrees away when possible and survives reload."""
     cases = (
