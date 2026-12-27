@@ -266,6 +266,11 @@ set_dosing_schedule:
           max: 8
           step: 1
           mode: box
+    expected:
+      name: Expected schedule
+      description: Optional snapshot with schedule and active fields; rejects the write if either has changed.
+      selector:
+        object:
     mode:
       name: Mode
       description: Schedule mode.

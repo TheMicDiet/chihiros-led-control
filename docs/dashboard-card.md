@@ -33,7 +33,7 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 - Open **Settings** via the sliders icon (or tap a pump channel). The back arrow keeps unsaved edits in this card; reloading discards them.
 - Immediate settings send on blur; fix highlighted fields before saving.
 - Timelines show the last saved schedule, not unapplied drafts.
-- Screen readers announce **Command sent** when Home Assistant accepts a request. This does not confirm the hardware’s new state.
+- **Sent to Home Assistant** appears briefly and is announced by screen readers when Home Assistant accepts a request. This does not confirm the hardware’s new state.
 - Use the copy icon to duplicate a lighting, heater, fan or CO₂ period or a stirrer timer. Choose new times or days before saving. Copied CO₂ periods start disabled. Heater and stirrer overlaps block saving; fan overlaps are advisory.
 - Switching modes on the overview takes effect immediately. **Edit schedule** opens a draft without switching modes.
 
@@ -47,6 +47,7 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 - **Next dose:** Calculated from the active saved schedule in Home Assistant's time zone, not a draft. Split doses on pumps with unknown rounding are marked estimated. A low-volume warning appears below 20% if alerts are enabled.
 - **Dose now:** Confirms liquid and exact amount before sending a single non-retried manual dose. If HA can't confirm the result, check the pump before dosing again.
 - **Edit schedule** beside **Dose now:** Pick **Once daily**, **Hourly**, **Fixed times** (≤4 doses), or **Windows** (≤2 windows). Review the calculated daily total beside Save, especially when the pump rounds doses down. **Discard draft** restores the saved schedule. Saving keeps a paused channel paused.
+- If another client changes the schedule or pauses the channel while you edit, discard the stale draft and review the latest schedule before saving again.
 - **Dose delay** in channel settings applies to the whole pump, not just the selected channel.
 - **Independent controls:** **Container**, **Manual dosing**, liquid name (clear to reset), and **Maintenance** stay in channel **Settings** and are separate from the schedule draft.
 - **Maintenance:** Below **Manual dosing**, check the last calibration date, calibrate the pump, change interrupt compensation, or reset the channel or lifetime total. Both resets require confirmation.

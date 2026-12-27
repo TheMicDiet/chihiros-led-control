@@ -39,7 +39,7 @@ const haTranslationsPlugin = {
       const data = JSON.parse(await readFile(args.path, "utf8"));
       const subset = {};
       const exceptions = {};
-      for (const key of ["fan_schedule_stale", "pump_color_not_saved"]) {
+      for (const key of ["fan_schedule_stale", "pump_color_not_saved", "pump_schedule_stale"]) {
         const entry = data.exceptions?.[key];
         if (entry !== undefined) exceptions[key] = entry;
       }

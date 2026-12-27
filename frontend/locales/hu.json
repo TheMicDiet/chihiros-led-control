@@ -325,7 +325,7 @@
     "modeImmediate": "Azonnali üzemmódváltás",
     "collapseCard": "Kártya összecsukása",
     "expandCard": "Kártya kibontása",
-    "commandSent": "Parancs elküldve",
+    "commandSent": "Elküldve a Home Assistantnak",
     "disconnected": "Nincs kapcsolat a Home Assistanttal. Az értékek elavultak lehetnek.",
     "duplicatePeriod": "Időszak másolása",
     "duplicateTimer": "Időzítő másolása",

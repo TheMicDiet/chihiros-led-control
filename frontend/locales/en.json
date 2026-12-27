@@ -326,7 +326,7 @@
     "modeImmediate": "Switches immediately",
     "collapseCard": "Collapse card",
     "expandCard": "Expand card",
-    "commandSent": "Command sent",
+    "commandSent": "Sent to Home Assistant",
     "disconnected": "Disconnected from Home Assistant. Readings may be out of date.",
     "duplicatePeriod": "Duplicate period",
     "duplicateTimer": "Duplicate timer",

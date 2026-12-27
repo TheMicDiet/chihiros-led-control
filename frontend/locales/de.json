@@ -325,7 +325,7 @@
     "modeImmediate": "Wechsel wirkt sofort",
     "collapseCard": "Karte einklappen",
     "expandCard": "Karte ausklappen",
-    "commandSent": "Befehl gesendet",
+    "commandSent": "An Home Assistant gesendet",
     "disconnected": "Keine Verbindung zu Home Assistant. Messwerte sind möglicherweise veraltet.",
     "duplicatePeriod": "Zeitraum duplizieren",
     "duplicateTimer": "Timer duplizieren",

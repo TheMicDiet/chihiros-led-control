@@ -31,6 +31,7 @@ from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.util.file import WriteError
 
 from .const import CONF_MASTER_ADDRESS, DOMAIN
+from .dose_history import effective_monday_first_frequency
 from .dosing import deserialize_points, is_legacy_dosing_pump, serialize_points
 from .lib.chihiros_led_control.protocol.dosing import (
     DOSE_VOLUME_MAX_ML,
@@ -120,6 +121,15 @@ SET_DOSING_SCHEDULE_SCHEMA = vol.Schema(
         # When omitted, the pump client queries and then uses the channel's cached counter.
         vol.Optional(ATTR_FIRST_SETTING): vol.Boolean(),
         vol.Optional(ATTR_DAILY_ML): vol.All(finite_float, vol.Range(min=0, max=DOSE_VOLUME_MAX_ML)),
+        vol.Optional("expected"): {
+            vol.Required("schedule"): vol.Any(None, {
+                vol.Required("type"): str,
+                vol.Required("frequency"): vol.Any(None, int),
+                vol.Required("daily_ml"): vol.Any(None, finite_float),
+                vol.Required("points"): [dict],
+            }),
+            vol.Required("active"): vol.Boolean(),
+        },
     }
 )
 
@@ -676,6 +686,19 @@ async def _resume_legacy_channel(
     await _record_and_mirror(hass, data, channel, setup)
 
 
+def saved_dosing_schedule(record: dict[str, Any], legacy_pump: bool) -> dict[str, Any] | None:
+    """Project the accepted record into the schedule exposed by the switch."""
+    mode = record.get("mode")
+    if not mode:
+        return None
+    return {
+        "type": mode,
+        "frequency": effective_monday_first_frequency(record, legacy_pump),
+        "daily_ml": record.get("dose_per_day_ml"),
+        "points": [point.copy() for point in record.get("points", [])],
+    }
+
+
 async def _async_set_dosing_schedule(hass: HomeAssistant, call: ServiceCall) -> None:
     """Program one pump channel and mirror it to linked stirrers."""
     data = resolve_service_device(hass, call.data)
@@ -683,6 +706,14 @@ async def _async_set_dosing_schedule(hass: HomeAssistant, call: ServiceCall) -> 
     channel = int(call.data[ATTR_CHANNEL]) - 1
     _validate_pump_channel(data, channel)
     async with data.dosing_programming.channel_lock(channel):
+        expected = call.data.get("expected")
+        if expected is not None:
+            record = data.dosing_programming.channel_record(channel)
+            if (
+                expected["schedule"] != saved_dosing_schedule(record, is_legacy_dosing_pump(data.device))
+                or expected["active"] != record.get("active", False)
+            ):
+                raise HomeAssistantError(translation_domain=DOMAIN, translation_key="pump_schedule_stale")
         await _async_program_dosing_schedule(hass, data, channel, call.data, active=call.data[ATTR_ACTIVE])
 
 

@@ -80,8 +80,9 @@ function pointAt(time: string) {
   return { start_hour: Math.floor(value / 60), start_minute: value % 60 };
 }
 
-function draftFromSaved(saved?: SavedSchedule | null): PumpScheduleDraft {
+function draftFromSaved(saved: SavedSchedule | null | undefined, active: boolean): PumpScheduleDraft {
   const base: PumpScheduleDraft = {
+    expected: { schedule: saved ?? null, active },
     type: 'single',
     frequency: 127,
     doseTime: '09:00',
@@ -122,8 +123,19 @@ function draftFromSaved(saved?: SavedSchedule | null): PumpScheduleDraft {
   return { ...base, type, frequency, dailyMl };
 }
 
-function isDraftDirty(draft: PumpScheduleDraft, saved?: SavedSchedule | null): boolean {
-  const base = draftFromSaved(saved);
+function sameSchedule(a: SavedSchedule | null | undefined, b: SavedSchedule | null | undefined): boolean {
+  if (!a || !b) return !a && !b;
+  return a.type === b.type && a.frequency === b.frequency && a.daily_ml === b.daily_ml
+    && a.points.length === b.points.length && a.points.every((point, index) => {
+      const other = b.points[index];
+      return point.start_hour === other.start_hour && point.start_minute === other.start_minute
+        && point.volume_ml === other.volume_ml && point.duration_minutes === other.duration_minutes
+        && point.number === other.number;
+    });
+}
+
+function isDraftDirty(draft: PumpScheduleDraft): boolean {
+  const base = draftFromSaved(draft.expected.schedule, draft.expected.active);
   if (draft.type !== base.type || draft.frequency !== base.frequency) return true;
   if (draft.type === 'single') return draft.doseTime !== base.doseTime || parseNumber(draft.dailyMl) !== parseNumber(base.dailyMl);
   if (draft.type === 'auto') {
@@ -265,13 +277,14 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
   const e = ch.entities;
   const saved = view.state(e.schedule)?.attributes.saved_schedule;
   const localDraft = view.pumpScheduleDrafts.get(ch.channel);
-  const draft = localDraft ?? draftFromSaved(saved);
-  const dirty = Boolean(localDraft && isDraftDirty(localDraft, saved));
+  const isOn = view.value(e.schedule) === 'on';
+  const draft = localDraft ?? draftFromSaved(saved, isOn);
+  const dirty = Boolean(localDraft && isDraftDirty(localDraft));
   const available = view.available(e.schedule);
   const feedbackKey = `pump_schedule_${ch.channel}`;
   const pending = view.actionState(feedbackKey) === 'pending';
+  const stale = available && !pending && (draft.expected.active !== isOn || !sameSchedule(draft.expected.schedule, saved));
   const disabled = pending || !available;
-  const isOn = view.value(e.schedule) === 'on';
   const update = (patch: Partial<PumpScheduleDraft>) => view.setPumpScheduleDraft(ch.channel, { ...draft, ...patch });
   const dailyVal = parseNumber(draft.dailyMl);
   const dailyBad = dailyVal === null || dailyVal < 0 || dailyVal > MAX_DOSE_ML;
@@ -303,7 +316,7 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
 
   const { schedule, payloadPoints, dailyMl, validFields, incomplete } = evaluateDraft(draft);
   const plan = validFields ? calculate(view, schedule, layout.legacy_pump) : null;
-  const canSave = !disabled && validFields && plan !== null && typeof plan !== 'string' && payloadPoints.length > 0 && dailyMl !== null;
+  const canSave = !disabled && !stale && validFields && plan !== null && typeof plan !== 'string' && payloadPoints.length > 0 && dailyMl !== null;
   const delivered = plan && typeof plan !== 'string'
     ? `${plan.estimated ? '≈ ' : ''}${t.total(view.fmt(plan.total, 2))}` : '';
   const save = () => {
@@ -315,6 +328,7 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
       daily_ml: dailyMl,
       frequency: draft.frequency,
       active: isOn,
+      expected: draft.expected,
     }, {
       schedule: true,
       feedbackKey,
@@ -332,7 +346,7 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
         @click=${() => update({ type: mode })}>${modeName(view, mode)}</button>`)}</div>
       <p class="hint">${t.modeHelp[draft.type]}</p>
     </fieldset>
-    <fieldset>
+    <fieldset ?disabled=${disabled}>
       <legend>${t.days}</legend>
       ${weekdayGrid(view, draft.frequency, (frequency) => update({ frequency }))}
     </fieldset>
@@ -342,14 +356,15 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
       : plan ? preview(view, schedule, plan) : nothing}
     <footer class="draft-actions">
       ${delivered ? html`<strong>${delivered}</strong>` : nothing}
-      ${dirty ? html`<p class="hint" role="status">${t.draftPending}</p>` : nothing}
+      ${stale ? html`<p class="warn" role="alert">${t.pumpScheduleStale}</p>`
+        : dirty ? html`<p class="hint" role="status">${t.draftPending}</p>` : nothing}
       <div class="actions">
-        <button type="button" ?disabled=${!dirty || pending}
+        <button type="button" ?disabled=${(!dirty && !stale) || pending}
           @click=${() => view.setPumpScheduleDraft(ch.channel, undefined)}>${t.discardDraft}</button>
         <button type="button" class="primary" ?disabled=${!canSave} @click=${save}>
           ${pending ? t.saving : saved && !dirty ? t.co2Resend : t.saveSchedule}</button>
       </div>
-      ${view.feedback(feedbackKey)}
+      ${stale ? nothing : view.feedback(feedbackKey)}
     </footer>`;
 }
 
@@ -364,20 +379,20 @@ function settings(view: View, ch: Channel, layout: PumpLayout, schedule: boolean
     ? html`<p class="hint">${savedPlan(view, saved.saved_schedule, layout.legacy_pump, editable)}</p>`
     : nothing;
   const external = html`<p class="warn">${t.externalProgram}</p>`;
+  const draft = view.pumpScheduleDrafts.get(ch.channel);
   if (schedule) return html`${view.settingsHead(heading, t.editLightSchedule)}
-    ${editable ? editor(view, ch, layout) : external}`;
+    ${editable || draft ? editor(view, ch, layout) : external}`;
 
   const size = num(view.value(e.container_size));
-  const draft = view.pumpScheduleDrafts.get(ch.channel);
   const doseDelayTarget = layout.channels.find((channel) => view.available(channel.entities.schedule))?.entities.schedule
     ?? layout.channels[0]?.entities.schedule;
   const doseDelayOn = !!view.state(doseDelayTarget)?.attributes.dose_delay;
   const doseDelayPending = view.actionState('dose_delay') === 'pending';
   return html`${view.settingsHead(heading)}
     ${summary}
-    ${editable && draft && isDraftDirty(draft, saved?.saved_schedule) ? html`<p class="hint">${t.draftPending}</p>` : nothing}
+    ${editable && draft && isDraftDirty(draft) ? html`<p class="hint">${t.draftPending}</p>` : nothing}
     ${editable ? nothing : external}
-    ${editable ? html`<div class="actions"><button data-settings-trigger="schedule"
+    ${editable || draft ? html`<div class="actions"><button data-settings-trigger="schedule"
       @click=${() => view.open(ch.channel, 'schedule')}>${t.editLightSchedule}</button></div>` : nothing}
     <section class="settings-section">
       <div><h3>${t.container}</h3><p class="hint">${t.immediateHint}</p></div>
@@ -504,7 +519,7 @@ function channelView(view: View, ch: Channel, index: number, legacy: boolean): T
     ? nextDose(view, attributes.saved_schedule, legacy) : undefined;
   const low = alertEnabled && share !== null && share < LOW;
   const localDraft = view.pumpScheduleDrafts.get(ch.channel);
-  const dirty = Boolean(localDraft && isDraftDirty(localDraft, attributes?.saved_schedule));
+  const dirty = Boolean(localDraft && isDraftDirty(localDraft));
   const configuredColor = view.colors?.[index] || CHANNEL_COLORS[attributes?.last_sent_color ?? -1];
   const ring = low ? '#dc6803' : configuredColor || COLORS[index % COLORS.length];
   const liquid = view.value(e.liquid);

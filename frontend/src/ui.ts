@@ -1,6 +1,6 @@
 import { html, nothing, svg } from "lit";
 import type { TemplateResult } from "lit";
-import type { EntityId, EntityState, FanPeriod, HomeAssistant, LightCurve, LightPeriod, ServiceData } from "./ha";
+import type { EntityId, EntityState, FanPeriod, HomeAssistant, LightCurve, LightPeriod, SavedSchedule, ServiceData } from "./ha";
 import type { Messages } from "./strings";
 
 export interface Segment {
@@ -86,6 +86,7 @@ export interface PumpWindowRow {
 }
 
 export interface PumpScheduleDraft {
+  readonly expected: { readonly schedule: SavedSchedule | null; readonly active: boolean };
   readonly type: PumpMode;
   readonly frequency: number;
   readonly doseTime: string;

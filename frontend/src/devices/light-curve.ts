@@ -95,7 +95,7 @@ function clockField(view: View, minute: number) {
         if (CURVE_TIME_PATTERN.test(value)) {
           const [hour, min] = value.split(':').map(Number);
           view.chooseCurveMinute(hour * 60 + min);
-        } else if (invalid) {
+        } else {
           view.setCurveTimeDraft(value);
         }
       }}
@@ -168,6 +168,7 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
   const saving = view.actionState('light_curve') === 'pending' || view.actionState('light_curve_reset') === 'pending';
   const step = layout.curve_time_step ?? 1;
   const minute = view.curveMinute;
+  const invalidTime = view.curveTimeDraft !== undefined;
   const series = Object.entries(channels).sort((a, b) => a[1] - b[1]).map(([name, id]) => {
     const points = [...(draft[id] ?? [])].sort(([a], [b]) => a - b);
     const has = points.some(([time]) => time === minute);
@@ -194,8 +195,9 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
       ${series.map(({ id, name, level, has, canAdd }) => html`<label class="curve-slider" data-channel=${name}>
         <span>${channelName(view, name)}</span>
         <input type="range" min="0" max="100" step="1" style=${live(`--level:${level}%`)} .value=${live(String(level))}
-          aria-label=${channelName(view, name)} ?disabled=${saving || (!has && !canAdd)}
+          aria-label=${channelName(view, name)} ?disabled=${saving || invalidTime || (!has && !canAdd)}
           @input=${(ev: Event) => {
+            if (view.curveTimeDraft !== undefined) return;
             const input = ev.currentTarget as HTMLInputElement;
             view.curvePreview.set(id, input.valueAsNumber);
             input.style.setProperty('--level', `${input.value}%`);
@@ -203,6 +205,7 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
             output.value = `${input.value}%`;
           }}
           @change=${(ev: Event) => {
+            if (view.curveTimeDraft !== undefined) return;
             const level = (ev.currentTarget as HTMLInputElement).valueAsNumber;
             view.curvePreview.delete(id);
             stage(addLevel(draft, id, minute, level));
@@ -211,10 +214,12 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
       </label>`)}
     </div>
     <div class="actions">
-      <button ?disabled=${saving || !missing.length} @click=${() => {
-        stage(missing.reduce((curve, { id, level }) => addLevel(curve, id, minute, level), draft));
+      <button ?disabled=${saving || invalidTime || !missing.length} @click=${() => {
+        if (view.curveTimeDraft === undefined) stage(missing.reduce((curve, { id, level }) => addLevel(curve, id, minute, level), draft));
       }}>${t.addCurvePoint}</button>
-      <button ?disabled=${saving || !series.some(({ has }) => has)} @click=${remove}>${t.removeCurvePoint}</button>
+      <button ?disabled=${saving || invalidTime || !series.some(({ has }) => has)} @click=${() => {
+        if (view.curveTimeDraft === undefined) remove();
+      }}>${t.removeCurvePoint}</button>
     </div>
     ${totalPoints ? html`<div class="actions">
       <button type="button" aria-expanded=${view.lightCurveDemo}
@@ -237,7 +242,7 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
       });
     }}>${saved ? t.restoreCurve : t.discardDraft}</button></div>` : nothing}
     ${view.command(t.applyCurve, apply, 'chihiros.set_auto_curve', { curve: draft }, {
-      disabled: saving || !totalPoints, primary: true,
+      disabled: saving || invalidTime || !totalPoints, primary: true,
       confirm: confirm ? t.replaceConfirm : undefined, success: t.scheduleSaved, schedule: true,
       feedbackKey: 'light_curve',
       onSuccess: () => view.setLightCurveDraft(undefined),

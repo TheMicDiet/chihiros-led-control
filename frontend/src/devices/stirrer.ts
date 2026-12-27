@@ -125,7 +125,7 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
   const selectedChannel = channels.find((ch) => ch.channel === draft.channel) ?? channels[0];
   const saved = view.state(selectedChannel.entities.switch)?.attributes.saved_stir_schedule;
   const preSeconds = Math.max(0, Math.round(view.numberValue(selectedChannel.entities.pre_run) ?? 0));
-  const saving = view.actionState('stir_schedule') === 'pending';
+  const saving = view.actionState('stir_schedule') === 'pending' || view.actionState('stir_reset') === 'pending';
   const allValid = draft.points.length > 0 && draft.points.every((point) => validPoint(point, preSeconds));
   const overlap = hasOverlap(draft.points, preSeconds);
   const canSave = !saving && view.available(selectedChannel.entities.switch ?? firstSwitch) && allValid && !overlap && draft.frequency > 0;
@@ -147,7 +147,9 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
         frequency: draft.frequency,
         points: draft.points.map((point) => ({ start: point.start, seconds: Number(point.seconds) })),
       },
-      { success: t.stirScheduleSaved, schedule: true, feedbackKey: 'stir_schedule', onSuccess: () => view.setStirScheduleDraft(undefined) },
+      { success: t.stirScheduleSaved, schedule: true, feedbackKey: 'stir_schedule', onSuccess: () => {
+        if (view.stirScheduleDraft === draft) view.setStirScheduleDraft(undefined);
+      } },
     );
   };
   const savedText = saved && saved.points.length
@@ -216,9 +218,12 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
         confirm: t.stirResetChannelConfirm(selectedChannel.channel),
         confirmLabel: t.resetChannel,
         destructive: true,
+        disabled: saving,
         success: t.resetChannelDone,
         feedbackKey: 'stir_reset',
-        onSuccess: () => view.setStirScheduleDraft(undefined),
+        onSuccess: () => {
+          if (view.stirScheduleDraft === draft) view.setStirScheduleDraft(undefined);
+        },
       })}
     <footer class="draft-actions">
       <p class="hint" role="status">${dirty ? t.draftPending : t.draftClean}</p>

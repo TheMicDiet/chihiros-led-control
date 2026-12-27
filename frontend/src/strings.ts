@@ -139,6 +139,7 @@ export function buildMessages(card?: unknown, ha?: unknown) {
     calibrate: entity.button.calibrate_pump.name,
     channelColorNotSaved: resolvedHa.exceptions.pump_color_not_saved.message,
     fanScheduleStale: resolvedHa.exceptions.fan_schedule_stale.message,
+    pumpScheduleStale: resolvedHa.exceptions.pump_schedule_stale.message,
     lampAuto: entity.switch.auto_mode.name,
     warmWhite: entity.light.warm.name,
     temperatureProtection: entity.switch.temperature_protection.name,

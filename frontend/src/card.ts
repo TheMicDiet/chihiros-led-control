@@ -8,6 +8,7 @@ import { renderLight } from "./devices/light";
 import { renderPump } from "./devices/pump";
 import { renderStirrer } from "./devices/stirrer";
 import type { DeviceLayout, EntityId, EntityState, HomeAssistant, LightCurve, LightPeriod, ServiceData } from "./ha";
+import { watchRegistry, type RegistrySubscription } from "./registry";
 import { messages } from "./strings";
 import { styles } from "./styles";
 import { hhmm, icon, num } from "./ui";
@@ -114,10 +115,9 @@ class ChihirosCard extends LitElement implements View {
   private refreshAfterLoad = false;
   private refreshTimer?: number;
   private entrySubscription?: Promise<() => void>;
-  private registrySubscription?: Promise<() => void>;
+  private registrySubscription?: RegistrySubscription;
   private registryReady = false;
   private readonly deviceEntities = new Set<string>();
-  private readonly registryRequests = new Map<string, object>();
   private tracked: readonly string[] = [];
   private settings = false;
   private expanded = false;
@@ -184,11 +184,9 @@ class ChihirosCard extends LitElement implements View {
     const subscription = this.entrySubscription;
     this.entrySubscription = undefined;
     if (subscription) void subscription.then((unsubscribe) => unsubscribe(), () => {});
-    const registry = this.registrySubscription;
+    this.registrySubscription?.unsubscribe();
     this.registrySubscription = undefined;
     this.registryReady = false;
-    this.registryRequests.clear();
-    if (registry) void registry.then((unsubscribe) => unsubscribe(), () => {});
   }
 
   private clearTransientTimers(): void {
@@ -205,7 +203,6 @@ class ChihirosCard extends LitElement implements View {
     const deviceChanged = this.config?.device !== config.device;
     if (deviceChanged || this.config?.compact !== config.compact) this.expanded = false;
     if (deviceChanged) {
-      this.registryRequests.clear();
       this.flushStep();
       this.deviceLayout = undefined;
       this.loading = undefined;
@@ -382,55 +379,29 @@ class ChihirosCard extends LitElement implements View {
   }
 
   private subscribeRegistry(): void {
-    if (!this.isConnected || !this.home || this.registrySubscription) return;
-    const connection = this.home.connection;
-    const subscription = connection.subscribeMessage<{
-      data: { action: "create" | "update" | "remove"; entity_id: string; old_entity_id?: string;
-        changes?: { device_id?: string | null } };
-    }>((event) => {
-      if (this.registrySubscription !== subscription) return;
-      const { action, entity_id: id, old_entity_id: old, changes } = event.data;
+    if (!this.isConnected || !this.home || this.registrySubscription?.connection === this.home.connection) return;
+    this.registrySubscription?.unsubscribe();
+    this.registryReady = false;
+    const subscription = watchRegistry(this.home, ({ entity_id: id, old_entity_id: old, changes }, owner) => {
       const device = this.config?.device;
       if (!device) return;
-      const token = {};
-      this.registryRequests.set(id, token);
-      if (old) this.registryRequests.delete(old);
-      const belonged = this.deviceEntities.has(id) || !!old && this.deviceEntities.has(old)
-        || changes?.device_id === device || this.tracked.includes(id) || !!old && this.tracked.includes(old);
-      if (old) this.deviceEntities.delete(old);
-      if (action === "remove") {
-        this.registryRequests.delete(id);
-        this.deviceEntities.delete(id);
-        if (belonged) this.scheduleLayoutRefresh();
-        return;
+      if (owner) {
+        if (owner !== device) return;
+        this.deviceEntities.add(id);
+      } else {
+        const renamed = old && (this.deviceEntities.delete(old) || this.tracked.includes(old));
+        if (!this.deviceEntities.delete(id) && !renamed && changes?.device_id !== device && !this.tracked.includes(id)) return;
       }
-      const home = this.home;
-      if (!home) return;
-      void home.callWS<{ device_id?: string | null }>({ type: "config/entity_registry/get", entity_id: id })
-        .then((entity) => {
-          if (this.registrySubscription !== subscription || this.config?.device !== device
-              || this.registryRequests.get(id) !== token) return;
-          this.registryRequests.delete(id);
-          if (entity.device_id === device) this.deviceEntities.add(id);
-          else this.deviceEntities.delete(id);
-          if (belonged || entity.device_id === device) this.scheduleLayoutRefresh();
-        }, () => {
-          if (belonged && this.registrySubscription === subscription && this.config?.device === device
-              && this.registryRequests.get(id) === token) {
-            this.registryRequests.delete(id);
-            this.scheduleLayoutRefresh();
-          } else if (this.registryRequests.get(id) === token) {
-            this.registryRequests.delete(id);
-          }
-        });
-    }, { type: "subscribe_events", event_type: "entity_registry_updated" });
+      this.scheduleLayoutRefresh();
+    });
     this.registrySubscription = subscription;
-    void subscription.then(() => {
+    void subscription.ready.then(() => {
       if (this.registrySubscription === subscription) {
         this.registryReady = true;
         this.indexDeviceEntities();
       }
     }, () => {
+      subscription.unsubscribe();
       if (this.registrySubscription === subscription) this.registrySubscription = undefined;
     });
   }
@@ -1036,6 +1007,8 @@ class ChihirosCard extends LitElement implements View {
       this.pumpScheduleDrafts.set(channel, draft);
     } else {
       this.pumpScheduleDrafts.delete(channel);
+      const key = `pump_schedule_${channel}`;
+      if (this.actions.get(key)?.failed) this.actions.delete(key);
     }
     this.requestUpdate();
   }
@@ -1204,7 +1177,9 @@ class ChihirosCard extends LitElement implements View {
             ? this.t.channelColorNotSaved
             : response?.translation_domain === "chihiros" && response.translation_key === "fan_schedule_stale"
               ? this.t.fanScheduleStale
-              : failure ?? (field ? this.t.settingFailed : this.t.commandFailed);
+              : response?.translation_domain === "chihiros" && response.translation_key === "pump_schedule_stale"
+                ? this.t.pumpScheduleStale
+                : failure ?? (field ? this.t.settingFailed : this.t.commandFailed);
         if (field) {
           this.rejectedWrites.add(id);
           this.errors.set(id, message);

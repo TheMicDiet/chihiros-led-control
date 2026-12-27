@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import json
 import os
@@ -123,6 +124,65 @@ async def test_pump_schedule_attributes_track_saved_schedule(ha: HomeAssistant, 
     assert ha.states.is_state(switch, "off")
     assert attrs["saved_schedule"]["frequency"] == 0x20
     assert attrs["saved_schedule"]["daily_ml"] == 3
+
+
+async def test_pump_schedule_snapshot_rejects_stale_schedule_and_activation(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Optional snapshots protect both empty and existing schedules without changing legacy callers."""
+    pump = _pump(proxy)
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    switch = _entity(ha, entry, "switch", "dosing_pump_1_schedule")
+    request = {
+        "address": PUMP, "channel": 1, "mode": "single",
+        "points": [{"start": "08:00", "ml": 2}], "daily_ml": 2, "active": False,
+    }
+    empty = {"schedule": None, "active": False}
+    await _call(ha, DOMAIN, "set_dosing_schedule", **request, expected=empty)
+    snapshot = {"schedule": dict(ha.states.get(switch).attributes["saved_schedule"]), "active": False}
+    before = list(pump.writes)
+    with pytest.raises(HomeAssistantError) as error:
+        await _call(ha, DOMAIN, "set_dosing_schedule", **request, expected=empty)
+    assert error.value.translation_key == "pump_schedule_stale"
+    assert pump.writes == before
+
+    await _call(ha, DOMAIN, "set_channel_active", address=PUMP, channel=1, enable=True)
+    before = list(pump.writes)
+    with pytest.raises(HomeAssistantError) as error:
+        await _call(ha, DOMAIN, "set_dosing_schedule", **request, expected=snapshot)
+    assert error.value.translation_key == "pump_schedule_stale"
+    assert pump.writes == before
+
+    await _call(ha, DOMAIN, "set_channel_active", address=PUMP, channel=1, enable=False)
+    await _call(ha, DOMAIN, "set_dosing_schedule", **{**request, "daily_ml": 3, "points": [{"start": "09:00", "ml": 3}]})
+    before = list(pump.writes)
+    with pytest.raises(HomeAssistantError) as error:
+        await _call(ha, DOMAIN, "set_dosing_schedule", **request, expected=snapshot)
+    assert error.value.translation_key == "pump_schedule_stale"
+    assert pump.writes == before
+
+
+async def test_pump_schedule_snapshot_is_checked_under_channel_lock(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """A queued save must see a change made before it acquires the channel lock."""
+    pump = _pump(proxy)
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    programming = ha.data[DOMAIN][entry.entry_id].dosing_programming
+    lock = programming.channel_lock(0)
+    async with lock:
+        task = asyncio.create_task(_call(
+            ha, DOMAIN, "set_dosing_schedule", address=PUMP, channel=1, mode="single",
+            points=[{"start": "08:00", "ml": 2}], daily_ml=2, active=False,
+            expected={"schedule": None, "active": False},
+        ))
+        await asyncio.sleep(0)
+        await programming.async_record(0, {"active": True})
+    before = list(pump.writes)
+    with pytest.raises(HomeAssistantError) as error:
+        await task
+    assert error.value.translation_key == "pump_schedule_stale"
+    assert pump.writes == before
 
 
 async def test_pump_editor_retries_only_failed_mirror_and_preserves_compensation(

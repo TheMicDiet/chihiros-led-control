@@ -3,6 +3,9 @@
         "fan_schedule_stale": {
             "message": "A mentett ventilátor-ütemezés megváltozott. Újrapróbálkozás előtt nézd át a legújabb ütemezést."
         },
+        "pump_schedule_stale": {
+            "message": "A mentett pumpaütemezés vagy annak aktív állapota megváltozott. Vesd el a piszkozatot, és újrapróbálkozás előtt nézd át a legújabb ütemezést."
+        },
         "pump_color_not_saved": {
             "message": "A pumpa elfogadta a színt, de a Home Assistant nem tudta menteni. A mentés megismétléséhez válaszd ki újra ugyanazt a színt."
         }

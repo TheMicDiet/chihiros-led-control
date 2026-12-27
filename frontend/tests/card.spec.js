@@ -37,6 +37,40 @@ test.beforeAll(async () => {
 });
 test.beforeEach(async ({ page }) => { await login(page, '/chihiros-cards/overview', Object.keys(devices).length); });
 
+// Hold selected responses without delaying state events or reordering HA request IDs.
+async function holdResponses(page, matches) {
+  const held = [];
+  let release = false;
+  await page.routeWebSocket('**/api/websocket', (client) => {
+    const server = client.connectToServer();
+    const ids = new Set();
+    client.onMessage((data) => {
+      for (const msg of [JSON.parse(data.toString())].flat()) {
+        if (!release && matches(msg)) ids.add(msg.id);
+      }
+      server.send(data);
+    });
+    server.onMessage((data) => {
+      if (release || !ids.size) return client.send(data);
+      const parsed = JSON.parse(data.toString());
+      const messages = [parsed].flat();
+      const delayed = messages.filter((msg) => msg.type === 'result' && ids.delete(msg.id));
+      if (!delayed.length) return client.send(data);
+      const remaining = messages.filter((msg) => !delayed.includes(msg));
+      const send = (items) => client.send(JSON.stringify(Array.isArray(parsed) ? items : items[0]));
+      if (remaining.length) send(remaining);
+      for (const msg of delayed) held.push(() => send([msg]));
+    });
+  });
+  return {
+    wait: (count = 1) => expect.poll(() => held.length).toBe(count),
+    release() {
+      release = true;
+      held.forEach((send) => send());
+    },
+  };
+}
+
 test('cards in a Sections dashboard survive state updates during layout discovery', async ({ page }) => {
   const probe = 'sensor.chihiros_sections_probe';
   await request(`/api/states/${probe}`, { state: 'before' });
@@ -53,50 +87,23 @@ test('cards in a Sections dashboard survive state updates during layout discover
 
   // Hold real discovery responses while HA forwards its grid layout and publishes a state update.
   await page.clock.install();
-  const held = [];
   const requested = [];
-  let release = false;
-  await page.routeWebSocket('**/api/websocket', (client) => {
-    const server = client.connectToServer();
-    const discoveryIds = new Set();
-    client.onMessage((data) => {
-      for (const msg of [JSON.parse(data.toString())].flat()) {
-        if (msg.type === 'chihiros/device_entities') {
-          discoveryIds.add(msg.id);
-          requested.push(msg.device_id);
-        }
-      }
-      server.send(data);
-    });
-    server.onMessage((data) => {
-      const parsed = JSON.parse(data.toString());
-      const messages = [parsed].flat();
-      const delayed = messages.filter((msg) => msg.type === 'result' && discoveryIds.has(msg.id));
-      if (release || !delayed.length) {
-        client.send(data);
-        return;
-      }
-      const remaining = messages.filter((msg) => !delayed.includes(msg));
-      const send = (items) => client.send(JSON.stringify(Array.isArray(parsed) ? items : items[0]));
-      if (remaining.length) send(remaining);
-      for (const msg of delayed) {
-        discoveryIds.delete(msg.id);
-        held.push(() => send([msg]));
-      }
-    });
+  const discovery = await holdResponses(page, (msg) => {
+    if (msg.type !== 'chihiros/device_entities') return false;
+    requested.push(msg.device_id);
+    return true;
   });
   const section = page.locator('hui-grid-section');
   try {
     await page.goto(`${origin}/chihiros-sections/sections`);
-    await expect.poll(() => held.length).toBe(2);
+    await discovery.wait(2);
     const probeCard = section.locator('hui-entity-card');
     await expect(probeCard.getByText('before', { exact: true })).toBeVisible();
     await request(`/api/states/${probe}`, { state: 'after' });
     await expect(probeCard.getByText('after', { exact: true })).toBeVisible();
     await page.clock.fastForward(250);
   } finally {
-    release = true;
-    held.forEach((send) => send());
+    discovery.release();
   }
   await expect(section.locator('chihiros-card h2')).toHaveText(['Sections pump', 'Sections lamp']);
   await expect(section.locator('hui-error-card')).toHaveCount(0);
@@ -226,6 +233,42 @@ test('pump 2 once daily saves its selected weekdays while paused', async ({ page
   await pump.getByRole('button', { name: 'Edit schedule', exact: true }).click();
   await expect(pump.getByRole('button', { name: 'Monday' })).toHaveAttribute('aria-pressed', 'true');
   await expect(pump.getByRole('button', { name: 'Tuesday' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('pump does not reactivate a channel paused during save confirmation', async ({ page }) => {
+  const { id, layout } = devices.pump;
+  const schedule = layout.channels[1].entities.schedule;
+  await service('chihiros', 'set_dosing_schedule', {
+    device_id: id, channel: 2, mode: 'single', daily_ml: 2, points: [{ start: '08:00', ml: 2 }], active: true,
+  });
+  const pump = await card(page, 'Test pump');
+  await expect(pump.getByRole('switch', { name: /Pump 2 schedule/ })).toHaveAttribute('aria-checked', 'true');
+  await openPumpSchedule(pump, 2);
+  await setScheduleField(pump, 'Daily dose (mL)', '4');
+  await pump.getByRole('button', { name: 'Save schedule' }).click();
+  await expect(pump.getByRole('dialog')).toBeVisible();
+  await service('switch', 'turn_off', { entity_id: schedule });
+  await confirmDialog(pump, true);
+  await expect(pump.getByRole('alert').first()).toContainText(/changed/i);
+  await expect(pump.getByRole('button', { name: 'Save schedule' })).toBeDisabled();
+  await pump.getByRole('button', { name: 'Discard draft' }).click();
+  await expect(pump.getByLabel('Daily dose (mL)', { exact: true })).toHaveValue('2');
+  expect((await state(schedule)).state).toBe('off');
+});
+
+test('pump weekdays stay locked until Home Assistant acknowledges the save', async ({ page }) => {
+  const response = await holdResponses(page, (msg) => msg.type === 'call_service' && msg.service === 'set_dosing_schedule');
+  await page.reload();
+  const { pump, save } = await pumpScheduleEditor(page);
+  await setScheduleField(pump, 'Daily dose (mL)', '2');
+  const day = pump.getByRole('button', { name: 'Tuesday' });
+  await save.click();
+  await response.wait();
+  await expect(day).toBeDisabled();
+  response.release();
+  await expect(day).toBeEnabled();
+  await day.click();
+  await expect(day).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('pump 2 hourly validates and displays the quantized delivered volume', async ({ page }) => {
@@ -668,6 +711,14 @@ test('stirrer controls follow an entity registry rename without reloading the pa
   const stirrer = await card(page, 'Test stirrer');
   const id = devices.stirrer.layout.channels[0].entities.switch;
   const renamed = `${id}_card_rename`;
+  let lookups = 0;
+  page.on('websocket', (socket) => socket.on('framesent', ({ payload }) => {
+    for (const msg of [JSON.parse(payload.toString())].flat()) {
+      if (msg.type === 'config/entity_registry/get' && msg.entity_id === renamed) lookups++;
+    }
+  }));
+  await page.reload();
+  await expect(page.locator('chihiros-card h2')).toHaveCount(Object.keys(devices).length);
   const control = stirrer.getByRole('switch', { name: /Channel 1/ });
   await expect(control).toBeVisible();
   await ws({ type: 'config/entity_registry/update', entity_id: id, new_entity_id: renamed });
@@ -680,6 +731,7 @@ test('stirrer controls follow an entity registry rename without reloading the pa
     await expect(control).toHaveAttribute('aria-checked', 'true');
     await control.click();
     await expect.poll(async () => (await state(renamed)).state).toBe('off');
+    expect(lookups).toBe(1);
   } finally {
     await ws({ type: 'config/entity_registry/update', entity_id: renamed, new_entity_id: id });
   }
@@ -1195,6 +1247,16 @@ test('lamp schedule tabs separate modes and edit the curve locally', async ({ pa
   await red.press('End');
   await expect(red).toHaveValue('100');
 
+  for (const invalid of ['09:', '49:00']) {
+    await time.fill(invalid);
+    await time.blur();
+    await expect(time).toHaveAttribute('aria-invalid', 'true');
+    for (const control of [red, add, remove, save]) await expect(control).toBeDisabled();
+    await time.fill('09:00');
+    await expect(red).toBeEnabled();
+    await expect(red).toHaveValue('100');
+    await expect(save).toBeEnabled();
+  }
   await time.fill('25:30');
   await time.blur();
   await add.click();
@@ -1871,6 +1933,24 @@ test('stirrer Channel 1 draft seeds from saved schedule and uses Monday-MSB bitm
   await stirrer.getByRole('button', { name: 'Back', exact: true }).click();
   await stirrer.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(stirrer.getByText('Macro Mix')).toBeVisible();
+});
+
+test('stirrer keeps edits made while a timer save is awaiting acknowledgement', async ({ page }) => {
+  const response = await holdResponses(page, (msg) => msg.type === 'call_service' && msg.service === 'set_stir_schedule');
+  await page.reload();
+  const stirrer = await card(page, 'Test stirrer');
+  await stirrer.getByRole('button', { name: /Channel 2 · Edit channel timers/ }).click();
+  const start = stirrer.getByLabel('Start time').first();
+  await start.fill('10:15');
+  await stirrer.getByRole('button', { name: 'Save timer schedule' }).click();
+  await response.wait();
+  await expect(stirrer.locator('.receipt')).toHaveText('Updating…');
+  await start.fill('11:30');
+  response.release();
+  await expect(stirrer.getByText('Sent to Home Assistant', { exact: true })).toBeInViewport();
+  await expect(start).toHaveValue('11:30');
+  await stirrer.getByRole('button', { name: 'Discard draft', exact: true }).click();
+  await expect(start).toHaveValue('10:15');
 });
 
 test('stirrer keeps the selected channel after saving its timer', async ({ page }) => {
