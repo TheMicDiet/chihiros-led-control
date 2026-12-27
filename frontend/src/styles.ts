@@ -102,11 +102,12 @@ export const styles = css`
   :is(button, input, select):disabled { opacity: .5; cursor: default; }
   .switch { flex: none; width: 46px; height: 44px; padding: 0; border: 0; background: none;
     display: grid; align-content: center; border-radius: 10px; }
-  .switch i { display: block; padding: 3px; border-radius: 18px; background: var(--disabled-color, #98a1ac); }
+  .switch i { display: block; padding: 3px; border-radius: 18px;
+    background: color-mix(in srgb, var(--primary-text-color) 56%, var(--card-background-color)); }
   .switch i::after { content: ''; display: block; width: 22px; height: 22px; border-radius: 50%;
-    background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 25%); }
+    background: var(--card-background-color); box-shadow: 0 1px 2px rgb(0 0 0 / 25%); }
   .switch[aria-checked=true] i { background: var(--primary-color); }
-  .switch[aria-checked=true] i::after { transform: translateX(18px); }
+  .switch[aria-checked=true] i::after { background: #fff; transform: translateX(18px); }
   @media (prefers-reduced-motion: no-preference) {
     .switch i::after { transition: transform 160ms ease-out; }
   }
@@ -203,8 +204,8 @@ export const styles = css`
   .mode-picker .chips:has(.opt:nth-child(3):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .mode-picker .opt { padding: 5px 6px; background: transparent; border-color: transparent;
     color: var(--muted); font-weight: 500; text-wrap: balance; }
-  .mode-picker .chips .opt.sel { background-color: var(--card-background-color); color: var(--instrument);
-    border-color: var(--rail); box-shadow: 0 1px 3px rgb(0 0 0 / 10%); font-weight: 700; }
+  .mode-picker .chips .opt.sel { background-color: var(--card-background-color); color: var(--accent-ink);
+    border-color: color-mix(in srgb, var(--accent-ink) 70%, var(--card-background-color)); font-weight: 700; }
   .tab-dot { display: inline-block; width: 7px; height: 7px; margin-inline-start: 6px; border-radius: 50%;
     background: var(--warning-color, #d97706); vertical-align: middle; }
   .power-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
@@ -393,7 +394,8 @@ export const styles = css`
   .timeline .bar::after { content: ''; position: absolute; inset: 0;
     background: linear-gradient(to right, var(--card-background-color) 1px, transparent 1px) 0 0 / calc(100% / 24) 100%;
     opacity: .6; }
-  .seg-on { position: absolute; inset-block: 0; min-width: 3px; background: var(--period); }
+  .seg-on { position: absolute; inset-block: 0; min-width: 3px; background: var(--instrument);
+    box-shadow: -2px 0 var(--card-background-color); }
   .hours { display: grid; grid-template-columns: 1fr 2fr 2fr 2fr 1fr; text-align: center;
     font-size: 12px; margin-top: 6px; color: var(--muted); }
   .hours :first-child { text-align: left; }
@@ -401,7 +403,7 @@ export const styles = css`
   .meterhead { display: flex; justify-content: space-between; font-size: 13px; color: var(--secondary-text-color); }
   .meterhead strong { color: var(--primary-text-color); }
   .meter .track { margin-top: 6px; }
-  .meter .track i { display: block; height: 100%; background: #ea580c; }
+  .meter .track i { display: block; height: 100%; background: var(--instrument); }
   ${controlStates}
   @container (max-width: 335px) {
     .grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }

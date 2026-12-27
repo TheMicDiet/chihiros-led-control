@@ -78,23 +78,19 @@ function savedSchedule(view: View, p: HeaterLayout['parts'], showTimeline = true
 
   // Stored targets are native Celsius, unlike HA's converted number states.
   const fahrenheit = view.unit(p.heater_temperature) === '°F';
-  const temps = scenes.map(({ temperature_c }) => temperature_c);
-  const minTemp = Math.min(...temps);
-  const maxTemp = Math.max(...temps);
   const now = showTimeline && view.value(p.heater_mode) === 'auto' ? view.minuteOfDay : undefined;
   const segments = scenes.map(({ start, end, temperature_c }) => {
     const target = fahrenheit ? temperature_c * 9 / 5 + 32 : temperature_c;
     const until = sceneEnd(end);
     const title = `${start}–${until} · ${view.fmt(target)} ${fahrenheit ? '°F' : '°C'}`;
-    const opacity = maxTemp > minTemp ? 0.45 + 0.55 * (temperature_c - minTemp) / (maxTemp - minTemp) : 1;
     const active = now !== undefined && activeScene(start, end, now);
-    return { start: minutes(start), end: minutes(until), title, opacity, active };
+    return { start: minutes(start), end: minutes(until), title, active };
   });
   return html`<div class="heater-saved">
     ${segments.map((s) => s.active
       ? html`<p class="schedule-active" aria-current="true">${t.now}: <strong>${s.title}</strong></p>`
       : html`<p>${s.title}</p>`)}
-    ${showTimeline ? view.timeline(segments, '#ea580c') : nothing}
+    ${showTimeline ? view.timeline(segments) : nothing}
   </div>`;
 }
 

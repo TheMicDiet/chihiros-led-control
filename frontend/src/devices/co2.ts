@@ -82,7 +82,7 @@ function summary(view: View, periods: Periods, preview = false) {
   const total = enabled.reduce((sum, p) => sum + minutes(p.end) - minutes(p.start), 0);
   return html`<div class="co2-summary">
     ${preview ? nothing : html`
-      <strong class="co2-summary-state">${t.co2Now(!!active)}</strong>
+      <strong class="co2-summary-state" ?data-on=${!!active}>${t.co2Now(!!active)}</strong>
       <div class="co2-summary-next next-event">
         <span>${active ? t.co2Until(active.end) : t.co2NextStart(next?.start ?? enabled[0].start, !next)}</span>
         <strong class="co2-countdown">${t.co2Countdown(active
@@ -92,7 +92,7 @@ function summary(view: View, periods: Periods, preview = false) {
     <div class="hint">${t.co2Total(Math.floor(total / 60), total % 60)}${preview || enabled.length !== periods.length
       ? ` · ${t.co2Count(enabled.length, periods.length)}` : nothing}</div>
   </div>
-  ${preview ? nothing : view.timeline(enabled.map((p) => ({ start: minutes(p.start), end: minutes(p.end), title: `${p.start}–${p.end}` })), 'var(--instrument)')}`;
+  ${preview ? nothing : view.timeline(enabled.map((p) => ({ start: minutes(p.start), end: minutes(p.end), title: `${p.start}–${p.end}` })))}`;
 }
 
 /** A card-local draft never writes time entities or pauses a running period. */
@@ -288,7 +288,7 @@ export class Co2Editor {
       }
     }
     return html`<div class="co2-summary">
-      <strong class="co2-summary-state">${t.co2Now(!!active)}</strong>
+      <strong class="co2-summary-state" ?data-on=${!!active}>${t.co2Now(!!active)}</strong>
       ${active ? html`<div class="co2-summary-next next-event"><span>${t.co2Until(active.until)}</span>
         <strong class="co2-countdown">${t.co2Countdown((minutes(active.until) - now + 1440) % 1440)}</strong></div>`
         : next || tomorrow ? html`<div class="co2-summary-next next-event"><span>${t.co2NextStart((next ?? tomorrow)!.startStr, !next)}</span>
@@ -298,7 +298,7 @@ export class Co2Editor {
       ${!shifted.length ? html`<div class="hint">${t.co2None}</div>` : nothing}
       <div class="hint">${[...new Set(segments.map((segment) => segment.title))].join(' · ')}</div>
     </div>
-    ${view.timeline(segments, 'var(--instrument)')}`;
+    ${view.timeline(segments)}`;
   }
 
   private overrideSection(view: View, layout: Co2Layout, unavailable: boolean): TemplateResult {

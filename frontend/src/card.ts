@@ -906,21 +906,21 @@ class ChihirosCard extends LitElement implements View {
     this.requestUpdate();
   }
 
-  timeline(segments: readonly Segment[], color: string): TemplateResult | typeof nothing {
+  timeline(segments: readonly Segment[]): TemplateResult | typeof nothing {
     if (this.compact) return nothing;
     const pieces: TemplateResult[] = [];
-    for (const { start, end, opacity = 1 } of segments) {
+    for (const { start, end } of segments) {
       for (const [a, b] of end > start ? [[start, end]] : [[start, 1440], [0, end]]) {
         if (b <= a) continue;
         pieces.push(html`<span class="seg-on"
-          style="left:${a / 14.4}%;width:${(b - a) / 14.4}%;opacity:${opacity}"></span>`);
+          style="left:${a / 14.4}%;width:${(b - a) / 14.4}%"></span>`);
       }
     }
     const minute = this.minuteOfDay;
     const time = `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
     const now = `${this.t.now}: ${time}`;
     const summary = [...segments.map((s) => s.title), now].filter(Boolean).join(", ");
-    return html`<div class="timeline" role="img" aria-label=${summary} style="--now:${minute / 14.4}%;--period:${color}">
+    return html`<div class="timeline" role="img" aria-label=${summary} style="--now:${minute / 14.4}%">
       <time class="timeline-time" datetime=${time}>${now}</time>
       <div class="bar">${pieces}</div>
       <div class="hours"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>

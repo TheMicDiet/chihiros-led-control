@@ -7,7 +7,6 @@ export interface Segment {
   start: number;
   end: number;
   title?: string;
-  opacity?: number;
 }
 
 export interface FieldOptions {
@@ -165,7 +164,7 @@ export interface View {
   head(sub: string, available: boolean, control?: TemplateResult): TemplateResult;
   settingsHead(heading?: string, sub?: string): TemplateResult;
   switchButton(label: string, on: boolean, disabled: boolean, onClick: () => void): TemplateResult;
-  timeline(segments: readonly Segment[], color: string): TemplateResult | typeof nothing;
+  timeline(segments: readonly Segment[]): TemplateResult | typeof nothing;
   toggle(id: EntityId, options?: ActionOptions): void;
   open(channel?: number, trigger?: string): void;
   numberValue(id: EntityId): number | null;

@@ -376,7 +376,7 @@ export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview
           <output for=${`${id}-speed`}>${speed === null ? '—' : view.fmt(speed, 0)}<small> / ${max}</small></output>
         </div>
         ${next ? html`<strong class="next-event">${next}</strong>` : nothing}
-        ${timelineSegments.length ? view.timeline(timelineSegments, '#7c3aed') : nothing}
+        ${timelineSegments.length ? view.timeline(timelineSegments) : nothing}
         ${view.feedback(id)}
         ${!linked && view.stirScheduleDraft?.channel === ch.channel && scheduleDirty(view, layout)
           ? html`<p class="warn">${t.draftPending}</p>` : nothing}

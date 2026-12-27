@@ -9,6 +9,7 @@ export const pumpStyles = css`
   .reservoir { position: relative; display: block; width: 40px; height: 82px;
     overflow: hidden; border: 1.5px solid color-mix(in srgb, var(--liquid) 65%, var(--muted));
     border-radius: 4px 4px 10px 10px; background: color-mix(in srgb, var(--liquid) 8%, transparent); }
+  .reservoir[data-low] { border: 2px solid var(--error-ink); }
   .reservoir-fill { position: absolute; inset: auto 0 0; background: var(--liquid); }
   @media (prefers-reduced-motion: no-preference) {
     .reservoir-fill { transition: height 350ms cubic-bezier(.16,1,.3,1); }
@@ -22,7 +23,8 @@ export const pumpStyles = css`
   .pump-timeline { direction: ltr; padding: 4px 2px 0; }
   .pump-timeline-rail { position: relative; height: 4px; background: var(--rail); border-radius: 2px; }
   .pump-dose-tick { position: absolute; top: -3px; width: 10px; height: 10px;
-    background: var(--liquid); transform: translateX(-50%); border-radius: 50%; outline: 1px solid var(--rail); }
+    background: var(--liquid); transform: translateX(-50%); border-radius: 50%;
+    outline: 1px solid color-mix(in srgb, var(--liquid) 35%, var(--primary-text-color)); }
   .pump-now { position: absolute; top: -5px; width: 2px; height: 14px;
     background: var(--primary-text-color); transform: translateX(-50%); }
   .pump-timeline-labels { display: flex; justify-content: space-between; gap: 6px;

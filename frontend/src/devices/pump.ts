@@ -540,12 +540,12 @@ function channelView(view: View, ch: Channel, index: number, legacy: boolean): T
     )
     : '';
   const infoId = `channel-info-${ch.channel}`;
-  return html`<article class="pump-channel" style=${`--liquid:${low ? 'var(--error-color)' : color}`}><div class="row">
+  return html`<article class="pump-channel" style=${`--liquid:${color}`}><div class="row">
       <button class="channel-settings" data-settings-trigger=${ch.channel}
         aria-label=${t.settings(ch.channel)} title=${t.settings(ch.channel)} aria-describedby=${`percent-${ch.channel} ${infoId}`}
         @click=${() => view.open(ch.channel)}>
         <span class="supply">
-          <span class="reservoir" aria-hidden="true">
+          <span class="reservoir" ?data-low=${low} aria-hidden="true">
             <span class="reservoir-fill" style=${`height:${(share ?? 0) * 100}%`}></span>
             <span class="reservoir-scale"></span>
           </span>

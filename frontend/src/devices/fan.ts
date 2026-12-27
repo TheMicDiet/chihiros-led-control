@@ -278,7 +278,6 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
     }
     for (const segment of segments) {
       if (segment !== segments[0]) segment.title = undefined;
-      segment.opacity = active ? 1 : 0.65;
       timelineSegments.push(segment);
     }
     return active ? html`<p class="schedule-active" aria-current="true">${t.now}: <strong>${label}</strong></p>`
@@ -344,7 +343,7 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
       </div>` : nothing}` : nothing}
     ${timed ? html`<section class="light-plan">
       ${schedule}
-      ${timelineSegments.length ? view.timeline(timelineSegments, '#0284c7') : nothing}
+      ${timelineSegments.length ? view.timeline(timelineSegments) : nothing}
     </section>` : nothing}
     ${timed ? html`<div class="actions"><button data-settings-trigger="schedule"
       @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button></div>` : nothing}
