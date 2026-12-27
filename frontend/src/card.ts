@@ -671,17 +671,17 @@ class ChihirosCard extends LitElement implements View {
         title=${this.expanded ? this.t.collapseCard : this.t.expandCard}
         @click=${() => { this.expanded = !this.expanded; this.requestUpdate(); }}>${icon("expand")}</button>` : nothing}
       ${this.deviceLayout?.kind === "pump" ? nothing : html`
-        <button class="icon tune" data-settings-trigger="device"
-          aria-label=${`${this.t.settingsOf} · ${this.heading}`} title=${this.t.settingsOf}
-          @click=${() => this.open()}>${icon("tune")}</button>`}
+        <button class="icon tune nav-label" data-settings-trigger="device"
+          aria-label=${`${this.t.settingsOf} · ${this.heading}`}
+          @click=${() => this.open()}>${icon("tune")}${this.t.settingsOf}</button>`}
       ${control}
     </header>`;
   }
 
   settingsHead(heading = this.heading, sub = this.t.settingsOf): TemplateResult {
     return html`<header class="head">
-      <button class="icon" data-settings-back aria-label=${this.t.back} @click=${this.back}>${icon("back")}</button>
-      <div class="grow"><h2>${heading}</h2><p class="sub">${sub}</p></div>
+      <button class="icon tune nav-label" data-settings-back @click=${this.back}>${icon("back")}${this.t.back}</button>
+      <div class="grow"><h2>${heading}</h2><p class="sub">${sub === this.t.settingsOf ? icon("tune") : icon("edit")}${sub}</p></div>
     </header>`;
   }
 
@@ -695,6 +695,7 @@ class ChihirosCard extends LitElement implements View {
     const context = options.context ?? this.heading;
     return html`<label>${label}<input type=${kind} data-entity=${id ?? nothing}
       aria-label=${`${context} · ${label}`} aria-invalid=${!!error} aria-describedby=${error ? `${id}-error` : nothing}
+      aria-description=${this.t.immediateHint}
       min=${numeric ? attr?.min ?? options.min ?? nothing : nothing}
       max=${numeric ? attr?.max ?? options.max ?? nothing : nothing}
       maxlength=${kind === "text" ? attr?.max ?? nothing : nothing}

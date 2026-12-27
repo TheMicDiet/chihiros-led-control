@@ -296,22 +296,24 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
 
   let fields: TemplateResult;
   if (draft.type === 'single') {
-    fields = html`<div class="grid2">
+    fields = html`<fieldset><legend>${t.doseTiming}</legend>
       <label>${t.doseTime}<input type="time" aria-label=${t.doseTime} .value=${live(draft.doseTime)}
         ?disabled=${disabled} aria-invalid=${isTime(draft.doseTime) ? 'false' : 'true'}
         @input=${(ev: Event) => update({ doseTime: (ev.currentTarget as HTMLInputElement).value })}></label>
-      ${dailyField()}
-    </div>`;
+    </fieldset>
+    <fieldset><legend>${t.doseDelivery}</legend>${dailyField()}</fieldset>`;
   } else if (draft.type === 'auto') {
-    fields = html`<div class="grid2">${dailyField()}
+    fields = html`<fieldset><legend>${t.doseTiming}</legend>
       <label>${t.hourlyMinute}<input type="number" min="0" max="59" step="1" aria-label=${t.hourlyMinute}
         .value=${live(draft.hourlyMinute)} ?disabled=${disabled} aria-invalid=${minuteBad ? 'true' : 'false'}
         @input=${(ev: Event) => update({ hourlyMinute: (ev.currentTarget as HTMLInputElement).value })}></label>
-    </div>`;
+    </fieldset>
+    <fieldset><legend>${t.doseDelivery}</legend>${dailyField()}</fieldset>`;
   } else if (draft.type === 'timer') {
-    fields = renderTimerRows(view, draft, disabled, update);
+    fields = html`<fieldset><legend>${t.doseTimingDelivery}</legend>${renderTimerRows(view, draft, disabled, update)}</fieldset>`;
   } else {
-    fields = html`${dailyField()}${renderWindowRows(view, draft, disabled, update)}`;
+    fields = html`<fieldset><legend>${t.doseTiming}</legend>${renderWindowRows(view, draft, disabled, update)}</fieldset>
+      <fieldset><legend>${t.doseDelivery}</legend>${dailyField()}</fieldset>`;
   }
 
   const { schedule, payloadPoints, dailyMl, validFields, incomplete } = evaluateDraft(draft);
@@ -337,25 +339,28 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
       onSuccess: () => view.setPumpScheduleDraft(ch.channel, undefined),
     });
   };
-  return html`<h3>${t.scheduleDraft}</h3>
-    ${isOn ? nothing : html`<p class="hint">${t.staysPaused}</p>`}
-    <fieldset><legend>${t.type}</legend>
-      <div class="seg">${MODES.map((mode) => html`<button type="button"
-        class=${`opt ${draft.type === mode ? 'sel' : ''}`}
-        aria-pressed=${draft.type === mode} ?disabled=${disabled}
-        @click=${() => update({ type: mode })}>${modeName(view, mode)}</button>`)}</div>
-      <p class="hint">${t.modeHelp[draft.type]}</p>
-    </fieldset>
+  return html`<div><p class="hint">${t.scheduleHint}</p>
+      ${isOn ? nothing : html`<p class="hint">${t.staysPaused}</p>`}</div>
+    <div>
+      <label>${t.type}
+        <select ?disabled=${disabled} aria-describedby="dose-mode-help"
+          @change=${(event: Event) => update({ type: (event.currentTarget as HTMLSelectElement).value as PumpMode })}>
+          ${MODES.map((mode) => html`<option value=${mode} .selected=${live(draft.type === mode)}>${modeName(view, mode)}</option>`)}
+        </select>
+      </label>
+      <p id="dose-mode-help" class="hint">${t.modeHelp[draft.type]}</p>
+    </div>
     <fieldset ?disabled=${disabled}>
       <legend>${t.days}</legend>
       ${weekdayGrid(view, draft.frequency, (frequency) => update({ frequency }))}
     </fieldset>
-    ${fields}
+    <div class=${draft.type === 'single' || draft.type === 'auto' ? 'grid2' : 'stack'}>${fields}</div>
     ${!validFields ? html`<p class="field-error" role="alert">${t.fixFields}</p>`
       : typeof plan === 'string' ? html`<p class=${incomplete ? 'hint' : 'field-error'} role="status">${plan}</p>`
       : plan ? preview(view, schedule, plan) : nothing}
     <footer class="draft-actions">
       ${delivered ? html`<strong>${delivered}</strong>` : nothing}
+      ${plan && typeof plan !== 'string' && plan.rounded ? html`<p class="warn">${t.roundedDose(view.fmt(schedule.daily_ml))}</p>` : nothing}
       ${stale ? html`<p class="warn" role="alert">${t.pumpScheduleStale}</p>`
         : dirty ? html`<p class="hint" role="status">${t.draftPending}</p>` : nothing}
       <div class="actions">
@@ -550,10 +555,10 @@ function channelView(view: View, ch: Channel, index: number, legacy: boolean): T
           <span><strong>${name}</strong>${liquid ? html`<small>${t.pump(ch.channel)}</small>` : nothing}</span>
           <span>${level}</span>
           ${low ? html`<span class="warn">${t.lowVolume}</span>` : nothing}
+          ${next ? html`<span class="next-dose next-event">${next}</span>` : nothing}
           <span class="dose-status"><span>${status}</span>${todayText ? html`<span>${todayText}</span>` : nothing}</span>
-          ${next ? html`<span class="next-dose">${next}</span>` : nothing}
+          <span class="channel-settings-cue">${icon('tune')} ${t.settingsOf}</span>
         </span>
-        <span class="channel-settings-icon">${icon('tune')}</span>
       </button>
       ${view.switchButton(t.switchLabel(ch.channel), on,
         schedule === null || (!written && !on) || view.actionState(e.schedule) === 'pending',

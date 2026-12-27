@@ -103,7 +103,7 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
     ${mode}
     ${temporaryOn ? nothing : manual
       ? renderManualLight(view, layout, sliderLights, anyOn)
-      : autoState === 'on' ? storedLight(view, layout)
+      : autoState === 'on' ? html`<section class="settings-section"><h3>${t.lightSaved}</h3>${storedLight(view, layout)}</section>`
       : html`<p class="note">${t.lightModeUnknown}</p>`}
     ${lights.map((id) => view.feedback(id))}
     ${!temporaryOn ? notice : nothing}
@@ -146,7 +146,11 @@ function scheduleEditor(view: View, layout: LightLayout): TemplateResult {
           @click=${() => view.chooseCurveTab(curve)}>${curve ? t.customLightCurve : t.lightPeriods}${tabDirty ? html`<span class="tab-dot" aria-hidden="true"></span>` : nothing}</button>`;
       })}
     </div></div>` : nothing}
-    ${storedLight(view, layout, true)}
+    <section class="settings-section">
+      <h3>${t.lightSaved}</h3>
+      ${storedLight(view, layout, true)}
+    </section>
+    <p class="hint">${t.scheduleHint}</p>
     ${both ? html`
       <div id="periods-panel" role="tabpanel" aria-labelledby="periods-tab" ?hidden=${showCurve}>
         ${showCurve ? nothing : lightEditor(view, layout)}

@@ -73,7 +73,7 @@ export function nextDose(view: View, schedule: SavedSchedule, legacy: boolean): 
 }
 
 export function preview(view: View, schedule: SavedSchedule, plan: Plan) {
-  const { doses, total, rounded, estimated } = plan;
+  const { doses, total, estimated } = plan;
   const { t } = view;
   const fixed = schedule.type === 'timer';
   const sum = view.fmt(total, 2);
@@ -84,6 +84,5 @@ export function preview(view: View, schedule: SavedSchedule, plan: Plan) {
     ${estimated ? html`<div class="hint">${t.estimate}</div>` : nothing}
     <strong>${summary}</strong>
     ${doses.length > 8 ? html`<details><summary>${t.allTimes} · ${clock(doses[0].at)}–${clock(doses[doses.length - 1].at)}</summary>${times}</details>` : times}
-    ${rounded ? html`<p class="warn">${t.roundedDose(view.fmt(schedule.daily_ml))}</p>` : nothing}
   </div>`;
 }

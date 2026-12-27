@@ -192,6 +192,7 @@ const ICON = {
   copy: svg`<rect x="8" y="8" width="12" height="13" rx="2"></rect><path d="M5 16H4a1 1 0 0 1-1-1V5a2 2 0 0 1 2-2h10a1 1 0 0 1 1 1v1"></path>`,
   expand: svg`<path d="m6 9 6 6 6-6"></path>`,
   back: svg`<path d="M15 18l-6-6 6-6"></path>`,
+  edit: svg`<path d="M4 20l4-1L20 7l-3-3L5 16zM14 7l3 3"></path>`,
   tune: svg`<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"></path>
     <circle cx="16" cy="6" r="2"></circle><circle cx="10" cy="12" r="2"></circle><circle cx="18" cy="18" r="2"></circle>`,
   minus: svg`<path d="M5 12h14"></path>`,

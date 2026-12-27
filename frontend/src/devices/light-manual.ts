@@ -156,9 +156,11 @@ export function renderManualLight(view: View, layout: LightLayout, ids: readonly
   const canAdjust = lights.every(({ id, levels }) => view.available(id) && levels !== undefined && view.actionState(id) !== 'pending');
   const value = Math.round(peak(lights, true));
   return html`
-    ${masterBrightness(view, lights, canAdjust, value)}
-    ${lights.map((light) => channelSliders(view, layout, light, anyOn))}
-    ${estimatedPower(view, lights, layout.power_profile)}
+    <section class="settings-section">
+      ${masterBrightness(view, lights, canAdjust, value)}
+      ${lights.map((light) => channelSliders(view, layout, light, anyOn))}
+      ${estimatedPower(view, lights, layout.power_profile)}
+    </section>
     ${colorTemperature(view, lights, layout, canAdjust, value)}
     ${colorPresets(view, lights[0], layout.color_presets, canAdjust)}`;
 }

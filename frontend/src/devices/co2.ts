@@ -83,7 +83,7 @@ function summary(view: View, periods: Periods, preview = false) {
   return html`<div class="co2-summary">
     ${preview ? nothing : html`
       <strong class="co2-summary-state">${t.co2Now(!!active)}</strong>
-      <div class="co2-summary-next">${active ? t.co2Until(active.end) : t.co2NextStart(next?.start ?? enabled[0].start, !next)}</div>`}
+      <div class="co2-summary-next next-event">${active ? t.co2Until(active.end) : t.co2NextStart(next?.start ?? enabled[0].start, !next)}</div>`}
     <div class="hint">${t.co2Total(Math.floor(total / 60), total % 60)}${preview || enabled.length !== periods.length
       ? ` · ${t.co2Count(enabled.length, periods.length)}` : nothing}</div>
   </div>
@@ -172,28 +172,34 @@ export class Co2Editor {
     const invalid = errors.some(Boolean) || periods.length > MAX_PERIODS;
     const resend = !this.draft && periods.some((p) => p.enabled);
     const add = () => this.stage(expected, [...periods, { start: '', end: '', enabled: false }]);
-    return html`<div><h3>${t.scheduleDraft}</h3><p class="hint">${t.co2EditHint}</p></div>
+    return html`<div><h3>${t.scheduleDraft}</h3><p class="hint">${t.scheduleHint}</p><p class="hint">${t.co2EditHint}</p></div>
       ${periods.map((_, i) => this.editRow(view, expected, periods, i, errors[i]))}
       ${periods.length < MAX_PERIODS ? html`<div class="actions"><button ?disabled=${this.pending} @click=${add}>${t.co2Add}</button></div>`
         : html`<p class=${periods.length > MAX_PERIODS ? 'warn' : 'hint'}>${t.co2Limit}</p>`}
       ${!invalid && periods.length ? summary(view, periods, true) : nothing}
       ${stale ? html`<p class="warn" role="alert">${t.co2Stale}</p>` : nothing}
       ${this.draft && !periods.length ? html`<p class="warn">${t.co2Empty}</p>` : nothing}
-      <div class="actions">
-        ${this.draft ? html`<button ?disabled=${this.pending} @click=${() => this.stage(current, current)}>${t.co2Discard}</button>` : nothing}
-        <button class="primary" ?disabled=${this.pending || stale || invalid || (!this.draft && !resend)}
-          @click=${() => this.apply(view, expected, periods)}>${this.pending ? t.saving : resend ? t.co2Resend : t.saveSchedule}</button>
-      </div>`;
+      <footer class="draft-actions">
+        <p class="hint" role="status">${this.draft ? t.draftPending : t.draftClean}</p>
+        <div class="actions">
+          ${this.draft ? html`<button ?disabled=${this.pending} @click=${() => this.stage(current, current)}>${t.co2Discard}</button>` : nothing}
+          <button class="primary" ?disabled=${this.pending || stale || invalid || (!this.draft && !resend)}
+            @click=${() => this.apply(view, expected, periods)}>${this.pending ? t.saving : resend ? t.co2Resend : t.saveSchedule}</button>
+        </div>
+      </footer>`;
   }
 
-  private overview(view: View, periods: readonly Required<Co2Period>[]) {
+  private overview(view: View, layout: Co2Layout, periods: readonly Required<Co2Period>[]) {
     const { t } = view;
-    if (!periods.length) return html`${summary(view, periods)}<div class="actions"><button data-settings-trigger="co2-add" @click=${() => {
+    const override = layout.supports_override ? this.overrideSection(view, layout, false) : nothing;
+    if (!periods.length) return html`${summary(view, periods)}<p class="hint">${t.co2Notice}</p>${override}<div class="actions"><button data-settings-trigger="co2-add" @click=${() => {
       if (!this.draft) this.stage(periods, [{ start: '', end: '', enabled: false }]);
       view.open(undefined, 'co2-add');
     }}>${this.draft ? t.scheduleDraft : t.co2Add}</button></div>`;
     return html`${summary(view, periods)}
       <p class="hint">${t.co2Notice}</p>
+      ${override}
+      ${layout.supports_override ? nothing : html`<p class="hint">${t.immediateHint}</p>`}
       ${periods.map((p, i) => {
         const name = label(view, p, i);
         const updated = periods.map((row, j) => j === i ? { ...row, enabled: !row.enabled } : row);
@@ -219,8 +225,7 @@ export class Co2Editor {
     if (unavailable) return html`${head}<p class="warn">${t.co2Unavailable}</p>`;
     return html`${head}
       ${!settings && this.draft ? html`<p class="warn">${t.co2Dirty}</p>` : nothing}
-      ${settings ? this.editor(view, periods) : this.overview(view, periods)}
-      ${!settings && layout.supports_override ? this.overrideSection(view, layout, unavailable) : nothing}
+      ${settings ? this.editor(view, periods) : this.overview(view, layout, periods)}
       ${this.error ? html`<p class="warn" role="alert">${this.error}</p>` : nothing}
       ${this.pending || (settings && this.saved && this.saved.length === periods.length
         && this.saved.every((row, i) => row.start === periods[i].start && row.end === periods[i].end && row.enabled === periods[i].enabled))
@@ -238,7 +243,7 @@ export class Co2Editor {
     }
     return html`${view.head(subtitle, available)}
       ${available && linkedName ? this.linkedSummary(view, syncedScenes, delay) : nothing}
-      ${layout.parts.co2_manual ? view.switchControl(view.t.co2Manual, layout.parts.co2_manual, view.t.co2ManualHint) : nothing}
+      ${layout.parts.co2_manual ? html`<p class="hint">${view.t.immediateHint}</p>${view.switchControl(view.t.co2Manual, layout.parts.co2_manual, view.t.co2ManualHint)}` : nothing}
       <p class="hint">${view.t.co2Notice}</p>`;
   }
 
@@ -278,9 +283,9 @@ export class Co2Editor {
     }
     return html`<div class="co2-summary">
       <strong class="co2-summary-state">${t.co2Now(!!active)}</strong>
-      ${active ? html`<div class="co2-summary-next">${t.co2Until(active.until)}</div>`
-        : next || tomorrow ? html`<div class="co2-summary-next">${t.co2NextStart((next ?? tomorrow)!.startStr, !next)}</div>`
-          : later ? html`<div class="co2-summary-next">${t.co2NextDay(t.weekdays[later.day][1], later.start)}</div>` : nothing}
+      ${active ? html`<div class="co2-summary-next next-event">${t.co2Until(active.until)}</div>`
+        : next || tomorrow ? html`<div class="co2-summary-next next-event">${t.co2NextStart((next ?? tomorrow)!.startStr, !next)}</div>`
+          : later ? html`<div class="co2-summary-next next-event">${t.co2NextDay(t.weekdays[later.day][1], later.start)}</div>` : nothing}
       ${!shifted.length ? html`<div class="hint">${t.co2None}</div>` : nothing}
       <div class="hint">${[...new Set(segments.map((segment) => segment.title))].join(' · ')}</div>
     </div>
@@ -309,7 +314,9 @@ export class Co2Editor {
     };
     return html`<section class="settings-section" aria-label=${t.co2Override}>
       <h3>${t.co2Override}</h3>
-      ${active ? html`<p class="note" role="status">${t.co2OverrideActive(remaining, active.on)}</p>` : nothing}
+      ${active ? html`<p class="note" role="status">${t.co2OverrideActive(remaining, active.on)}</p>
+        <div class="actions"><button class="primary" ?disabled=${disabled} @click=${cancelOverride}>${t.co2OverrideCancel}</button></div>` : nothing}
+      <p class="hint">${t.immediateHint}</p>
       <label>${t.co2OverrideMinutes}
         <input type="number" min="1" max="180" step="1" .value=${live(this.overrideMinutes)}
           aria-label=${t.co2OverrideMinutes} aria-invalid=${!valid}
@@ -332,7 +339,6 @@ export class Co2Editor {
       <div class="actions override-actions">
         <button ?disabled=${disabled || !valid} @click=${() => startOverride(true)}>${t.co2OverrideOn}</button>
         <button ?disabled=${disabled || !valid} @click=${() => startOverride(false)}>${t.co2OverrideOff}</button>
-        ${active ? html`<button class="primary" ?disabled=${disabled} @click=${cancelOverride}>${t.co2OverrideCancel}</button>` : nothing}
       </div>
       ${view.feedback('co2_override')}
     </section>`;

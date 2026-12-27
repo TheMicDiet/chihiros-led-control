@@ -90,7 +90,7 @@ export function storedLight(view: View, layout: LightLayout, compact = false): T
       if (!compact && p !== todayPeriod) {
         return html`<details class="disclosure"><summary>${hours}</summary>${levels}</details>`;
       }
-      return html`<div><strong>${hours}</strong>${levels}${p === todayPeriod ? preview(view, p) : nothing}</div>`;
+      return html`<div class=${p === todayPeriod ? 'schedule-active' : nothing}><strong>${hours}</strong>${levels}${p === todayPeriod ? preview(view, p) : nothing}</div>`;
     })}
   </section>`;
 }
@@ -282,6 +282,7 @@ export function lightEditor(view: View, layout: LightLayout) {
     ${layout.supports_weekdays && periods.length < 7 ? html`<div class="actions"><button
       ?disabled=${periods.some((p) => !p.weekdays.length)} @click=${add}>${t.addLightPeriod}</button></div>` : nothing}
     ${dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing}
+    <div class="draft-actions">
     ${dirty ? html`<div class="actions"><button ?disabled=${pending} @click=${() => {
       const msg = saved?.length ? t.discardLightDraft : t.discardUnsavedLightDraft;
       const label = saved?.length ? t.useSavedLight : t.discardDraft;
@@ -295,5 +296,6 @@ export function lightEditor(view: View, layout: LightLayout) {
       feedbackKey: 'light_schedule',
       onSuccess: () => view.setLightSceneDraft(undefined),
     })}
+    </div>
   </section>`;
 }

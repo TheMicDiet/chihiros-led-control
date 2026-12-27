@@ -160,7 +160,6 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
     : null;
   return html`<section class="settings-section">
     <p class="hint">${t.scheduleHint}</p>
-    ${savedText ? html`<p class="hint">${savedText}</p>` : nothing}
     <label>${t.stirScheduleChannel}
       <select aria-label=${t.stirScheduleChannel} .value=${live(String(selectedChannel.channel))} ?disabled=${saving}
         @change=${(event: Event) => {
@@ -174,6 +173,8 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
         })}
       </select>
     </label>
+    ${savedText ? html`<p class="hint">${savedText}</p>` : nothing}
+    ${saved?.active && saved.points.length ? html`<p class="next-event">${nextRun(view, saved)}</p>` : nothing}
     <div class="switchrow">
       <div class="grow"><strong>${t.stirScheduleActive}</strong></div>
       ${view.switchButton(t.stirScheduleActive, draft.active, !view.available(selectedChannel.entities.switch ?? firstSwitch),
@@ -330,9 +331,10 @@ export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview
       </section>
       ${linked ? nothing : masterSection(view, layout, linked, master, masterName)}`;
   }
-  return html`${view.head(t.stirChannels(channels.length), channels.some((ch) => view.available(ch.entities.switch)))}
-    ${linked ? html`<p class="hint">${master ? html`${t.master(masterName ?? master)} · ` : nothing}${t.stirScheduleFromPump}</p>` : nothing}
-    <p class="hint">${t.commanded}</p>
+  return html`${view.head(linked && master ? t.master(masterName ?? master) : t.stirChannels(channels.length),
+    channels.some((ch) => view.available(ch.entities.switch)))}
+    <div>${linked ? html`<p class="hint">${t.stirScheduleFromPump}</p>` : nothing}
+      <p class="hint">${t.commanded} ${t.immediateHint}</p></div>
     ${repeat(channels, (ch) => ch.channel, (ch) => {
       const id = ch.entities.speed;
       const speedObj = view.state(id);
@@ -375,7 +377,7 @@ export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview
             @change=${() => view.commitNumber(id)}>` : html`<span></span>`}
           <output>${speed === null ? '—' : view.fmt(speed, 0)}</output>
         </div>
-        ${next ? html`<strong>${next}</strong>` : nothing}
+        ${next ? html`<strong class="next-event">${next}</strong>` : nothing}
         ${timelineSegments.length ? view.timeline(timelineSegments, '#7c3aed') : nothing}
         ${view.feedback(id)}
         ${!linked && view.stirScheduleDraft?.channel === ch.channel && scheduleDirty(view, layout)

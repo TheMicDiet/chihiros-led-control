@@ -157,7 +157,7 @@ function renderScheduleSection(
       <button @click=${() => stage([...draft, { start: '12:00', end: '18:00', speed: '60', temperature: defaultTemp, weekdays: 127 }])}>${t.fanScheduleAdd}</button>
     </div>` : nothing}
     ${stale ? html`<p class="warn" role="alert">${t.fanScheduleStale}</p>` : nothing}
-    <div class="actions">
+    <div class="actions draft-actions">
       <button class="primary" ?disabled=${!available || !allValid || stale} @click=${save}>${t.fanScheduleSave}</button>
       ${local ? html`<button @click=${() => view.setFanScheduleDraft(undefined)}>${t.discardDraft}</button>` : nothing}
     </div>
@@ -286,6 +286,26 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
   }) : nothing;
   return html`
     ${view.head('', available)}
+    ${temp !== null || ambientTemp !== null || humidity !== null || auto || timed ? html`<div class="big fan-readings">
+      ${temp !== null ? html`<div><button type="button" class="metric" @click=${() => view.moreInfo(p.fan_temperature_celsius)}>
+        <span class="hint">${t.heaterWater}</span>
+        <span class="value">${view.fmt(temp)}</span><span class="unit">${unit}</span>
+      </button></div>` : nothing}
+      ${ambientTemp !== null ? html`<div class="fan-secondary"><button type="button" class="metric" @click=${() => view.moreInfo(p.fan_ambient_temperature_celsius)}>
+        <span class="hint">${t.fanAmbientTemp}</span>
+        <span class="value">${view.fmt(ambientTemp)}</span><span class="unit">${ambientUnit}</span>
+      </button></div>` : nothing}
+      ${humidity !== null ? html`<div class="fan-secondary"><button type="button" class="metric" @click=${() => view.moreInfo(p.fan_humidity_percent)}>
+        <span class="hint">${t.fanHumidity}</span>
+        <span class="value">${view.fmt(humidity)}</span><span class="unit">${humidityUnit}</span>
+      </button></div>` : nothing}
+      ${auto || timed ? html`<div class="fan-speed-reading fan-secondary">
+        <span class="hint">${timed ? t.scheduledSpeed : t.fanScheduleSpeed}</span>
+        ${auto ? html`<strong>${t.fanModeAuto}</strong>` : activeCount === 1
+          ? html`<span><span class="value">${view.fmt(scheduledSpeed, 0)}</span><span class="unit">%</span></span>`
+          : html`<span class="value">–</span>`}
+      </div>` : nothing}
+    </div>` : nothing}
     ${presets.length ? html`<div class="mode-picker" role="group" aria-label=${t.fan}>
       <span class="hint">${setupTimed ? t.fanSetupModeHint : t.modeImmediate}</span>
       <div class="chips">
@@ -300,26 +320,6 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
             }}>${setup ? t.fanSetupTimed : presetLabel(view, preset)}</button>`;
         })}
       </div>
-    </div>` : nothing}
-    ${temp !== null || ambientTemp !== null || humidity !== null || auto || timed ? html`<div class="big fan-readings">
-      ${temp !== null ? html`<div><button type="button" class="metric" @click=${() => view.moreInfo(p.fan_temperature_celsius)}>
-        <span class="hint">${t.heaterWater}</span>
-        <span class="value">${view.fmt(temp)}</span><span class="unit">${unit}</span>
-      </button></div>` : nothing}
-      ${ambientTemp !== null ? html`<div><button type="button" class="metric" @click=${() => view.moreInfo(p.fan_ambient_temperature_celsius)}>
-        <span class="hint">${t.fanAmbientTemp}</span>
-        <span class="value">${view.fmt(ambientTemp)}</span><span class="unit">${ambientUnit}</span>
-      </button></div>` : nothing}
-      ${humidity !== null ? html`<div><button type="button" class="metric" @click=${() => view.moreInfo(p.fan_humidity_percent)}>
-        <span class="hint">${t.fanHumidity}</span>
-        <span class="value">${view.fmt(humidity)}</span><span class="unit">${humidityUnit}</span>
-      </button></div>` : nothing}
-      ${auto || timed ? html`<div class="fan-speed-reading">
-        <span class="hint">${timed ? t.scheduledSpeed : t.fanScheduleSpeed}</span>
-        ${auto ? html`<strong>${t.fanModeAuto}</strong>` : activeCount === 1
-          ? html`<span><span class="value">${view.fmt(scheduledSpeed, 0)}</span><span class="unit">%</span></span>`
-          : html`<span class="value">–</span>`}
-      </div>` : nothing}
     </div>` : nothing}
     ${auto ? html`<section class="settings-section">
       ${renderThresholds(view, id)}

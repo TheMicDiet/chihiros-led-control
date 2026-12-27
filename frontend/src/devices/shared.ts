@@ -10,8 +10,22 @@ export function withUnit(view: View, label: string, id: EntityId): string {
   return unit ? `${label} (${unit})` : label;
 }
 
+function navigateDays(event: KeyboardEvent) {
+  const group = event.currentTarget as HTMLElement;
+  const focus = event.target as HTMLButtonElement;
+  const next = event.key === 'Home' ? group.firstElementChild
+    : event.key === 'End' ? group.lastElementChild
+    : event.key === 'ArrowRight' ? focus.nextElementSibling ?? group.firstElementChild
+    : event.key === 'ArrowLeft' ? focus.previousElementSibling ?? group.lastElementChild : null;
+  if (next instanceof HTMLButtonElement) {
+    event.preventDefault();
+    next.focus();
+  }
+}
+
 export function weekdayGrid(view: View, mask: number, change: (mask: number) => void) {
-  return html`<div class="weekdays" role="group" aria-label=${view.t.days}>${view.t.weekdays.map(([label, name], index) => {
+  return html`<div class="weekdays" role="group" aria-label=${view.t.days}
+    @keydown=${navigateDays}>${view.t.weekdays.map(([label, name], index) => {
     const bit = 0x40 >> index;
     const last = mask === bit;
     return html`<button type="button" aria-label=${name} aria-pressed=${(mask & bit) !== 0}

@@ -28,16 +28,24 @@ class FanTemperatureHistory extends LitElement {
   static styles = css`
     :host { display: block; border-top: 1px solid var(--divider-color); padding-top: 12px; }
     h3 { margin: 0; font-size: 16px; font-weight: 600; }
-    p { margin: 8px 0 0; font-size: 13px; color: var(--secondary-text-color); }
-    svg { display: block; width: 100%; height: 100px; margin-top: 10px; overflow: visible; }
+    p { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+    .plot { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; margin-top: 12px; }
+    .scale, .axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; }
+    .scale { flex-direction: column; text-align: end; justify-content: space-between; }
+    .scale:has(:only-child) { justify-content: center; }
+    .axis { grid-column: 2; }
+    svg { display: block; width: 100%; height: 100px; overflow: visible; }
     line { stroke: var(--divider-color); }
-    polyline { fill: none; stroke: var(--primary-color); stroke-width: 2; vector-effect: non-scaling-stroke; }
-    circle { fill: var(--primary-color); }
-    .axis { display: flex; justify-content: space-between; color: var(--secondary-text-color); font-size: 12px; }
+    polyline { fill: none; stroke: var(--accent-ink); stroke-width: 2; vector-effect: non-scaling-stroke; }
+    circle { fill: var(--accent-ink); }
     dl { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 8px 0 0; }
     dl div { min-width: 0; }
-    dt { color: var(--secondary-text-color); font-size: 12px; }
+    dt { color: var(--muted); font-size: 12px; }
     dd { margin: 0; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    button { min-height: 44px; color: var(--accent-ink); background: transparent; border: 0; padding: 4px 0;
+      font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+    button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+    button:hover { text-decoration: underline; }
   `;
 
   private home?: HomeAssistant;
@@ -144,14 +152,22 @@ class FanTemperatureHistory extends LitElement {
     return html`<section aria-label=${this.labels.fanHistory}>
       <h3>${this.labels.fanHistory}</h3>
       ${this.failed ? html`<p role="status">${this.labels.fanHistoryUnavailable}</p>` : this.result && !points.length
-        ? html`<p>${this.labels.fanHistoryEmpty}</p>` : points.length ? html`
-          <svg viewBox="0 0 300 100" preserveAspectRatio="none" role="img" aria-label=${this.labels.fanHistory}>
-            <line x1="0" y1="99" x2="300" y2="99"></line>
+        ? html`<p>${this.labels.fanHistoryEmpty} ${this.labels.fanHistoryHint}</p>
+          <button type="button" @click=${() => this.view.moreInfo(this.entity)}>${this.labels.fanHistoryOpenSensor}</button>` : points.length ? html`
+          <div class="plot">
+          <div class="scale" aria-hidden="true">
+            <span>${format(ceiling)}</span>${floor === ceiling ? nothing : html`<span>${format(floor)}</span>`}
+          </div>
+          <svg viewBox="0 0 300 100" preserveAspectRatio="none" role="img"
+            aria-label=${`${this.labels.fanHistory}. ${points.map((point) => `${this.view.formatTime(point.start)}: ${format(point.mean)}`).join('; ')}`}>
+            ${[5, 50, 95].map((y) => svg`<line x1="0" y1=${y} x2="300" y2=${y}></line>`)}
             ${groups.map((group) => group.length === 1
               ? svg`<circle cx=${group[0].x} cy=${group[0].y} r="2"></circle>`
               : svg`<polyline points=${group.map((point) => `${point.x},${point.y}`).join(' ')}></polyline>`)}
           </svg>
-          <div class="axis" aria-hidden="true"><span>${this.view.formatTime(start)}</span><span>${this.view.formatTime(end)}</span></div>
+          <div class="axis" aria-hidden="true"><span>${this.view.formatTime(start)}</span>
+            <span>${this.view.formatTime(start + DAY / 2)}</span><span>${this.view.formatTime(end)}</span></div>
+          </div>
           <dl>
             ${low !== undefined ? html`<div><dt>${this.labels.fanHistoryMin}</dt><dd>${format(low)}</dd></div>` : nothing}
             ${high !== undefined ? html`<div><dt>${this.labels.fanHistoryMax}</dt><dd>${format(high)}</dd></div>` : nothing}

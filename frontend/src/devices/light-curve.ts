@@ -39,40 +39,47 @@ function renderCurveGrid(end: number, minute: number) {
   };
 }
 
-function graph(view: View, series: readonly { name: string; points: Points }[], minute: number, step: number) {
-  const end = minute > DAY || series.some(({ points }) => points.some(([time]) => time > DAY)) ? MAX_MINUTE : DAY;
+function graph(view: View, series: readonly { name: string; points: Points }[], minute: number, step: number,
+  times: readonly number[], previous?: number, nextPoint?: number) {
+  const last = times[times.length - 1];
+  const end = minute > DAY || last > DAY ? MAX_MINUTE : DAY;
   const { x, y, grid } = renderCurveGrid(end, minute);
   const readPointer = (ev: PointerEvent) => {
     const plot = ev.currentTarget as SVGSVGElement;
     if (ev.type === 'pointerdown') {
       if (ev.button !== 0 || !ev.isPrimary) return;
       plot.setPointerCapture(ev.pointerId);
+      // A vertical swipe cancels the pointer. Commit touch selection only on release.
+      if (ev.pointerType === 'touch') return;
       const marker = (ev.target as Element).getAttribute('data-minute');
       if (marker !== null) {
         view.chooseCurveMinute(Number(marker));
         return;
       }
-    } else if (!plot.hasPointerCapture(ev.pointerId)) return;
+    } else {
+      if (!plot.hasPointerCapture(ev.pointerId)) return;
+      if (ev.pointerType === 'touch' ? ev.type !== 'pointerup' : ev.type !== 'pointermove') return;
+    }
     const box = plot.getBoundingClientRect();
     const proportion = ((ev.clientX - box.left) * WIDTH / box.width - LEFT) / (RIGHT - LEFT);
     view.chooseCurveMinute(Math.max(0, Math.min(end, Math.round(proportion * end / step) * step)));
   };
-  const allTimes = [...new Set(series.flatMap(({ points }) => points.map(([time]) => time)))].sort((a, b) => a - b);
   const onKeyDown = (ev: KeyboardEvent) => {
     let next: number | undefined;
-    if (ev.key === 'ArrowLeft') next = Math.max(0, minute - step);
-    else if (ev.key === 'ArrowRight') next = Math.min(end, minute + step);
-    else if (ev.key === 'Home') next = allTimes[0] ?? 0;
-    else if (ev.key === 'End') next = allTimes[allTimes.length - 1] ?? end;
-    else if (ev.key === 'PageUp') next = allTimes.find((time) => time > minute);
-    else if (ev.key === 'PageDown') next = [...allTimes].reverse().find((time) => time < minute);
+    if (ev.key === 'ArrowLeft' || ev.key === 'ArrowDown') next = Math.max(0, minute - step);
+    else if (ev.key === 'ArrowRight' || ev.key === 'ArrowUp') next = Math.min(end, minute + step);
+    else if (ev.key === 'Home') next = times[0] ?? 0;
+    else if (ev.key === 'End') next = last ?? end;
+    else if (ev.key === 'PageUp') next = nextPoint;
+    else if (ev.key === 'PageDown') next = previous;
     if (next === undefined) return;
     ev.preventDefault();
     view.chooseCurveMinute(next);
   };
-  return html`<svg class="curve-chart" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img" tabindex="0"
-    aria-label=${`${view.t.curveGraph} · ${clock(minute)} · ${allTimes.length}`}
-    @pointerdown=${readPointer} @pointermove=${readPointer} @keydown=${onKeyDown}>
+  return html`<svg class="curve-chart" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="slider" tabindex="0"
+    aria-label=${view.t.curveGraph} aria-describedby="curve-keyboard-help"
+    aria-valuemin="0" aria-valuemax=${end} aria-valuenow=${minute} aria-valuetext=${clock(minute)}
+    @pointerdown=${readPointer} @pointermove=${readPointer} @pointerup=${readPointer} @keydown=${onKeyDown}>
     ${grid}
     ${series.map(({ name, points }) => svg`<g class="curve-series" data-channel=${name}>
       <polyline points=${points.map(([time, level]) => `${x(time)},${y(level)}`).join(' ')} />
@@ -178,19 +185,27 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
   const stage = (curve: LightCurve) => view.setLightCurveDraft(curve);
   const remove = () => stage(Object.fromEntries(Object.entries(draft)
     .map(([id, points]) => [id, points.filter(([time]) => time !== minute)] as const).filter(([, points]) => points.length)));
-  const pointCount = new Set(series.flatMap(({ points }) => points.map(([time]) => time))).size;
+  const times = [...new Set(series.flatMap(({ points }) => points.map(([time]) => time)))].sort((a, b) => a - b);
+  const index = times.findIndex((time) => time >= minute);
+  const previous = times[(index < 0 ? times.length : index) - 1];
+  const next = index < 0 ? undefined : times[times[index] === minute ? index + 1 : index];
   const totalPoints = series.reduce((sum, item) => sum + item.points.length, 0);
   const confirm = attrs?.saved_kind !== 'curve' || view.state(p.light_temporary_light)?.state === 'on'
     || view.state(p.light_acclimatization)?.state === 'on';
   return html`<section class="stack">
-    ${graph(view, series, minute, step)}
+    ${graph(view, series, minute, step, times, previous, next)}
+    <p class="hint" id="curve-keyboard-help">${t.curveKeyboardHelp}</p>
     <div class="curve-selection">
       ${clockField(view, minute)}
-      <p class="hint">${t.curveDraftHelp}</p>
+      ${times.length ? html`<div class="actions">
+        <button ?disabled=${previous === undefined} @click=${() => previous !== undefined && view.chooseCurveMinute(previous)}>${t.curvePrevious}</button>
+        <button ?disabled=${next === undefined} @click=${() => next !== undefined && view.chooseCurveMinute(next)}>${t.curveNext}</button>
+      </div>` : nothing}
     </div>
+    <p class="hint">${t.curveDraftHelp}</p>
     ${view.curveTimeDraft !== undefined ? html`<p class="field-error" id="curve-time-error" role="alert">${t.curveTimeHelp}</p>` : nothing}
     ${step === 30 ? html`<p class="hint">${t.curveTimeRounded}</p>` : nothing}
-    ${step === 30 && pointCount > 14 ? html`<p class="warn" role="alert">${t.curvePointLimit(pointCount)}</p>` : nothing}
+    ${step === 30 && times.length > 14 ? html`<p class="warn" role="alert">${t.curvePointLimit(times.length)}</p>` : nothing}
     <div class="curve-sliders">
       ${series.map(({ id, name, level, has, canAdd }) => html`<label class="curve-slider" data-channel=${name}>
         <span>${channelName(view, name)}</span>
@@ -234,6 +249,7 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
       confirm: t.lightResetAutoConfirm, destructive: true, schedule: true, feedbackKey: 'light_curve_reset',
     })}
     ${dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing}
+    <div class="draft-actions">
     ${dirty ? html`<div class="actions"><button ?disabled=${saving} @click=${() => {
       const msg = saved ? t.discardCurveDraft : t.discardUnsavedCurveDraft;
       const label = saved ? t.restoreCurve : t.discardDraft;
@@ -247,5 +263,6 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
       feedbackKey: 'light_curve',
       onSuccess: () => view.setLightCurveDraft(undefined),
     })}
+    </div>
   </section>`;
 }

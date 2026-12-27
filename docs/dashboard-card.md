@@ -30,8 +30,9 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 ```
 
 - Follows HA number formatting; labels in English, German, and Hungarian.
-- Open **Settings** via the sliders icon (or tap a pump channel). The back arrow keeps unsaved edits in this card; reloading discards them.
-- Immediate settings send on blur; fix highlighted fields before saving.
+- Choose **Settings** beside the device name or tap a pump channel. **Back** keeps unsaved edits in this card; reloading discards them.
+- Immediate settings send when you leave a field. Schedule edits stay in the card until you save. Fix highlighted fields before saving.
+- On pump, stirrer, heater backlight and fan weekday controls, use Left/Right or Home/End to move focus and Space to select a day.
 - Timelines show the last saved schedule, not unapplied drafts.
 - **Sent to Home Assistant** appears briefly and is announced by screen readers when Home Assistant accepts a request. This does not confirm the hardware’s new state.
 - Use the copy icon to duplicate a lighting, heater, fan or CO₂ period or a stirrer timer. Choose new times or days before saving. Copied CO₂ periods start disabled. Heater and stirrer overlaps block saving; fan overlaps are advisory.
@@ -64,7 +65,8 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 - **VIVID III:** In Manual mode, expand **Fan** below the light controls to switch fan modes or set the speed. The fan readings stay visible when collapsed.
 - **Edit schedule → Lighting periods:** Today's levels are visible on the overview. Expand other days to see their levels. Edit from the overview in **Schedule** mode, when mode is unknown, or with unsaved edits (always in **Settings**). Expand a saved period to change it, or use **Add period** on weekday-capable lamps. **Use saved schedule** resets the draft. **Save and enable schedule** confirms before overwriting a curve, temporary light, or acclimatization.
 - **Intensity preview:** Each line matches the color beside its channel’s brightness field. Channels at the same level share a line with alternating colors. Drag either handle or use the arrow keys to change both fade durations together. The lamp does not change until you save.
-- **Edit schedule → Custom curve:** Drag or enter time (`HH:MM`) and adjust sliders; **Add point** / **Remove point** manage all channels at that time. **Preview curve** plays the draft on the card without writing to the lamp. **Reset Auto** clears the curve on the lamp without deleting lighting periods or the draft. **Use last sent curve** restores the local draft.
+- **Edit schedule → Custom curve:** Drag or enter a time (`HH:MM`) and adjust the sliders. Use **Previous point** and **Next point** to revisit exact times. With the chart focused, arrows move through time, Page Up/Down jump to the next/previous point, and Home/End select the first/last point.
+- **Add point** / **Remove point** manage all channels at the selected time. **Preview curve** plays the draft on the card without writing to the lamp. **Reset Auto** clears the curve on the lamp without deleting lighting periods or the draft. **Use last sent curve** restores the local draft.
 - **Settings:** Houses **Temporary light**, **Acclimatization**, and VIVID III fan/protection/indicator controls (immediate writes). See [lights](devices.md#lights) for rules and recovery.
 
 ## Heater
@@ -98,7 +100,7 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 <img src="images/dashboard/fan.png" width="408" alt="Cooling fan in Timed mode showing water and ambient temperatures, humidity, and a timeline with daytime and overnight periods.">
 
 - **Modes:** **Manual** (on/off + 0–100% speed), **Auto** (stop/start temperature thresholds + **Eco mode**), and **Timed** (daily/overnight speed and target temperature periods).
-- **Overview & charts:** Shows live water temperature (plus ambient temperature and humidity when reported) and the last 24 completed hourly Recorder readings (low/high/average).
+- **Overview & charts:** Water temperature appears first, followed by ambient temperature and humidity when reported. The chart plots hourly averages for the last 24 completed hours, leaving gaps where Recorder has no data. Until history is available, choose **Open temperature sensor** to inspect the current reading.
 - **Speed:** Manual shows the chosen percentage. Timed shows the scheduled speed when exactly one period is active. Auto uses the temperature thresholds. These are settings, not measured motor speeds.
 - **Auto temperatures:** Edit the stop and start temperatures, then select **Apply temperatures** to send both together. The stop temperature must be lower than the start temperature after rounding to whole degrees Celsius.
 - **Schedules:** Select **Set up Timed** for the first schedule, or **Edit schedule** in Timed mode. **Save and enable Timed** activates the draft. **Discard draft** reloads the latest saved periods (or the defaults if none are saved); if another client saves first, discard before saving again. **Clear schedule** removes all saved periods and returns to Manual after confirmation.
