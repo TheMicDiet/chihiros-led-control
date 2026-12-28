@@ -233,3 +233,15 @@ COMMANDER_CHANNELS = MappingProxyType({"red": 0, "green": 1, "blue": 2, "white":
 X300_CHANNELS = MappingProxyType({"white": 0, "warm": 1})
 TINY_TERRARIUM_EGG_CHANNELS = MappingProxyType({"red": 0, "green": 1})
 Z_LIGHT_TINY_CHANNELS = MappingProxyType({"white": 0, "warm": 1})
+NOVA_CHANNELS = MappingProxyType(
+    {
+        "red": 0,
+        "green": 1,
+        "cool_white": 2,
+        "uv": 3,
+        "violet": 4,
+        "blue": 5,
+        "warm_white": 6,
+        "royal_blue": 7,
+    }
+)

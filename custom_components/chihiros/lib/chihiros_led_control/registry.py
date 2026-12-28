@@ -6,6 +6,7 @@ from types import MappingProxyType
 
 from .models import (
     COMMANDER_CHANNELS,
+    NOVA_CHANNELS,
     RGB_CHANNELS,
     TINY_TERRARIUM_EGG_CHANNELS,
     WHITE_CHANNELS,
@@ -129,7 +130,7 @@ SUPPORTED_MODELS: tuple[DeviceModel, ...] = (
         protocol=LedProtocol.SEA_LED,
         channel_maxima={0: 115, 1: 130, 2: 200},
     ),
-    _led("SEA_LED", ("DYSEA",), WRGB_CHANNELS, protocol=LedProtocol.SEA_LED),
+    _led("NOVA", ("DYSEA",), NOVA_CHANNELS, protocol=LedProtocol.SEA_LED),
     _led("Commander X", ("DYONE",), WHITE_CHANNELS),
     _led("X300", ("DYTWO",), X300_CHANNELS),
     _led("WRGB II", ("DYWRGB",), RGB_CHANNELS),

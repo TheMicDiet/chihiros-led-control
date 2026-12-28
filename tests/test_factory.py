@@ -59,9 +59,8 @@ def _assert_sea_led_families() -> None:
 
 
 def _assert_rgb_and_white_families() -> None:
-    """Verify RGB+APLUS, RGB VIVID, white-only, X300, SEA_LED, and Commander 4 profiles."""
+    """Verify RGB+APLUS, RGB VIVID, white-only, X300, NOVA, and Commander 4 profiles."""
     rgb = {"red": 0, "green": 1, "blue": 2}
-    wrgb = {"white": 3, "red": 0, "green": 1, "blue": 2}
     for name in ("DYARGB1234567890", "DYRGBA+1234567890", "DYRGBA1234567890", "DYNARGB1234567890"):
         model = detect_model(name)
         assert (model.name, dict(model.color_channels)) == ("RGB+APLUS", rgb)
@@ -90,8 +89,17 @@ def _assert_rgb_and_white_families() -> None:
         {"white": 0, "warm": 1},
     )
     assert (detect_model("DYSEA1234567890").name, dict(detect_model("DYSEA1234567890").color_channels)) == (
-        "SEA_LED",
-        wrgb,
+        "NOVA",
+        {
+            "red": 0,
+            "green": 1,
+            "cool_white": 2,
+            "uv": 3,
+            "violet": 4,
+            "blue": 5,
+            "warm_white": 6,
+            "royal_blue": 7,
+        },
     )
 
     for name, expected in (
