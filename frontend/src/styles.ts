@@ -262,6 +262,10 @@ export const styles = css`
   [data-channel="blue"] { --channel-color: #4987dc; }
   [data-channel="warm"], [data-channel="warm_white"] { --channel-color: #bd7d19; }
   [data-channel="white"] { --channel-color: #8893a1; }
+  [data-channel="cool_white"] { --channel-color: #6ea8c9; }
+  [data-channel="uv"] { --channel-color: #6b4ce6; }
+  [data-channel="violet"] { --channel-color: #a155d6; }
+  [data-channel="royal_blue"] { --channel-color: #2659b8; }
   .curve-series polyline { fill: none; stroke: var(--channel-color); stroke-width: 2; pointer-events: none; }
   .curve-series circle { fill: var(--card-background-color); stroke: var(--channel-color); stroke-width: 2; }
   .curve-selection { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 12px; align-items: end; }

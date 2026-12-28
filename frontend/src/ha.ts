@@ -87,7 +87,6 @@ export interface EntityState {
     readonly rgb_color?: readonly number[];
     readonly rgbw_color?: readonly number[];
     readonly brightness?: number;
-    readonly color?: string;
     readonly friendly_name?: string;
     readonly unit_of_measurement?: string;
     readonly preset_mode?: string;

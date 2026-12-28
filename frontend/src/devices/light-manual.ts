@@ -34,7 +34,7 @@ function channelSliders(view: View, layout: LightLayout, light: ManualLight, ena
     const attrs = view.state(id)?.attributes;
     const label = color ? channelName(view, key) : attrs?.friendly_name?.replace(layout.name ?? '', '').trim() || id;
     const value = shown && Math.round(shown[index]);
-    return html`<div class="lightrow" data-channel=${color ? key : nothing}>
+    return html`<div class="lightrow" data-channel=${color || (layout.lights.length > 1 && key) ? key : nothing}>
       <label for=${`${id}-${index}`}>${label}</label>
       ${shown ? html`<input id=${`${id}-${index}`} type="range" min="0" max="100"
         style=${`--level:${value}%`} .value=${live(String(value))}

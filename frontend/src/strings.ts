@@ -142,7 +142,6 @@ export function buildMessages(card?: unknown, ha?: unknown) {
     fanScheduleStale: resolvedHa.exceptions.fan_schedule_stale.message,
     pumpScheduleStale: resolvedHa.exceptions.pump_schedule_stale.message,
     lampAuto: entity.switch.auto_mode.name,
-    warmWhite: entity.light.warm.name,
     temperatureProtection: entity.switch.temperature_protection.name,
     indicatorLed: entity.switch.indicator_led.name,
     fanEco: entity.switch.fan_eco_mode.name,
@@ -167,12 +166,6 @@ export function buildMessages(card?: unknown, ha?: unknown) {
     acclimatization: entity.switch.acclimatization.name,
     fan: entity.fan.fan.name,
     stirMasterPump: resolvedHa.options.step.init.data.master_address,
-    colors: {
-      R: entity.light.red.name,
-      G: entity.light.green.name,
-      B: entity.light.blue.name,
-      W: entity.light.white.name,
-    },
     channelNames: {
       red: entity.light.red.name,
       green: entity.light.green.name,
