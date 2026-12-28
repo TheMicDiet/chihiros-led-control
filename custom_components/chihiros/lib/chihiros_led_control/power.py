@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import math
-from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
+
+from .led_timing import curve_level
 
 
 @dataclass(frozen=True)
@@ -165,23 +166,8 @@ class LedPowerProfile:
             return
 
         curves = {channel: sorted(channel_points.items()) for channel, channel_points in by_channel.items()}
-        times = {channel: [minute for minute, _ in curve] for channel, curve in curves.items()}
         for minute in range(1440):
-            levels = {}
-            for channel, curve in curves.items():
-                if len(curve) == 1:
-                    levels[channel] = curve[0][1]
-                    continue
-                index = bisect_right(times[channel], minute)
-                start_time, start_level = curve[index - 1]
-                end_time, end_level = curve[index % len(curve)]
-                if index == 0:
-                    start_time -= 1440
-                elif index == len(curve):
-                    end_time += 1440
-                span = end_time - start_time
-                numerator = start_level * span + (end_level - start_level) * (minute - start_time)
-                levels[channel] = (numerator + span - 1) // span
+            levels = {channel: curve_level(curve, minute, round_up=True) for channel, curve in curves.items()}
             self.validate_levels(levels, lower_power_mode=lower_power_mode)
 
     def validate_levels(self, levels: Mapping[int, int], *, lower_power_mode: bool = False) -> None:

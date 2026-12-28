@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.core import callback
 from homeassistant.util import dt as dt_util
 
+from ..lib.chihiros_led_control.led_timing import curve_level, scene_factor
 from ..lib.chihiros_led_control.models import LedControllerMode, LedProtocol, LedSpec
 from ..lib.chihiros_led_control.protocol.heater import (
     HEATER_DEFAULT_POWER_WATTS,
@@ -352,27 +353,13 @@ class FakeLedSimulator:
         minute = now.hour * 60 + now.minute
         for scene in self._scene_settings:
             if self._scene_applies(scene, now) and scene.start <= minute < scene.end:
-                factor = (
-                    min(1.0, (minute - scene.start) / scene.ramp, (scene.end - minute) / scene.ramp)
-                    if scene.ramp
-                    else 1.0
-                )
+                factor = scene_factor(minute, scene.start, scene.end, scene.ramp)
                 return {color: round(level * factor) for color, level in scene.levels.items()}
         return dict.fromkeys(self._spec.channels, 0)
 
     def _curve_level(self, channel: int, minute: int) -> int:
         points = sorted({m % 1440: level for ch, m, level in self._auto_curve_points if ch == channel}.items())
-        if not points:
-            return 0
-        if len(points) == 1:
-            return points[0][1]
-        previous = points[-1][0] - 1440, points[-1][1]
-        for current in [*points, (points[0][0] + 1440, points[0][1])]:
-            if minute <= current[0]:
-                span = current[0] - previous[0]
-                return round(previous[1] + (current[1] - previous[1]) * (minute - previous[0]) / span)
-            previous = current
-        return points[-1][1]
+        return curve_level(points, minute)
 
     def _levels_at(self, now: datetime) -> dict[str, int]:
         if self._controller_mode is LedControllerMode.CUSTOM_CURVE:

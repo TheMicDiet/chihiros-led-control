@@ -817,10 +817,54 @@ async def test_estimated_power_sensor_updates_on_write(ha: HomeAssistant, proxy:
     await _call(ha, "light", "turn_off", entity_id=light)
     assert ha.states.get(power).state == "0"
 
-    await _call(ha, DOMAIN, "set_auto_curve", entry_id=entry.entry_id, curve={"0": [[480, 50]]})
-    assert ha.states.is_state(power, "unknown")
+    await _call(ha, DOMAIN, "set_auto_curve", entry_id=entry.entry_id, curve={"0": [[480, 100]]})
+    assert ha.states.is_state(power, "45")
+    assert ha.states.get(power).attributes["source"] == "curve"
     assert "available_levels" not in ha.states.get(power).attributes
     assert "raw_levels" not in ha.states.get(light).attributes
+    await _call(ha, DOMAIN, "set_schedule", entry_id=entry.entry_id, periods=[])
+    assert ha.states.is_state(power, "unknown")
+
+
+async def test_scheduled_power_and_acclimation(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Use the accepted step, not the baseline, and resolve the lamp's local weekday and fades."""
+    proxy.advertise(LIGHT, "DYWPR120-test", ScriptedResponder())
+    entry = await _add_device(ha, LIGHT)
+    power = _entity(ha, entry, "sensor", "estimated_power")
+    data = ha.data[DOMAIN][entry.entry_id]
+    periods = [
+        {
+            "start": "08:00",
+            "end": "20:00",
+            "weekdays": ["monday"],
+            "ramp_up_minutes": 60,
+            "levels": {"red": 120, "blue": 80},
+        },
+        {"start": "10:00", "end": "00:00", "weekdays": ["tuesday"], "brightness": 80},
+    ]
+    await _call(ha, DOMAIN, "set_schedule", entry_id=entry.entry_id, periods=periods)
+    assert ha.states.get(power).attributes["source"] == "scene"
+    write = data.light_schedule.last_sent
+    monday = datetime(2026, 1, 5, 8)
+    for offset, red, blue in ((30, 60, 40), (60, 120, 80), (690, 60, 40)):
+        assert write.levels_at(monday + timedelta(minutes=offset), data.device.colors) == {0: red, 2: blue}
+    assert write.levels_at(monday.replace(hour=20), data.device.colors) == {}
+    assert write.levels_at(monday.replace(day=6, hour=12), data.device.colors) == {3: 80}
+    assert write.levels_at(monday.replace(day=6, hour=23, minute=59), data.device.colors) == {}
+    assert write.levels_at(monday.replace(day=7, hour=12), data.device.colors) == {}
+    await _call(ha, "switch", "turn_on", entity_id=_entity(ha, entry, "switch", "light_acclimatization"))
+    step = data.light_schedule.last_sent
+    assert step.levels_at(monday.replace(hour=12), data.device.colors) == {0: 60, 2: 40}
+    await _call(ha, "switch", "turn_on", entity_id=_entity(ha, entry, "switch", "light_temporary_light"))
+    assert ha.states.get(power).attributes["source"] == "manual"
+    await _call(ha, "switch", "turn_off", entity_id=_entity(ha, entry, "switch", "light_temporary_light"))
+    assert ha.states.get(power).attributes["source"] == "scene"
+
+    await _call(ha, DOMAIN, "set_auto_curve", entry_id=entry.entry_id, curve={"0": [[1380, 120], [1500, 0]]})
+    curve = data.light_schedule.last_sent
+    assert curve.levels_at(monday.replace(hour=0), data.device.colors) == {0: 60}
+    assert curve.levels_at(monday.replace(hour=1), data.device.colors) == {0: 0}
+    assert curve.levels_at(monday.replace(hour=12), data.device.colors) == {0: 60}
 
 
 async def test_card_raw_blend_and_rejection(ha: HomeAssistant, proxy: PeripheralProxy) -> None:

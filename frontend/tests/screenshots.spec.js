@@ -107,6 +107,7 @@ test('capture dashboard documentation', async ({ page }) => {
   await expect(card('pump').getByText(/360 \/ 500 mL/)).toBeVisible();
   await expect(card('pump').getByText(/140 \/ 500 mL/)).toBeVisible();
   await expect(card('light').getByText(/Red 120%/)).toBeVisible();
+  await expect(card('light').getByText(/^\d+ \/ 72 W$/)).toBeVisible();
   await expect(card('light').getByText(/unsaved draft/)).toHaveCount(0);
   await expect(card('pump').getByRole('switch', { name: /Pump [12] schedule/, checked: true })).toHaveCount(2);
   await expect(card('fan').getByText(/22:00–06:00 · 30%/)).toBeVisible();
