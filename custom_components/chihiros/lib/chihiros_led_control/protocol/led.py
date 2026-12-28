@@ -239,7 +239,8 @@ def _parse_fan_notification(data: bytes | bytearray, firmware_version: int):
     """Parse a fan status notification payload."""
     if len(data) < 9:
         return None
-    return FanStatusNotification(firmware_version, (data[6] << 8) | data[7], data[8], bytes(data))
+    present = data[10] == 1 if len(data) > 11 else None
+    return FanStatusNotification(firmware_version, (data[6] << 8) | data[7], data[8], bytes(data), present)
 
 
 def _decode_schedule_levels(spec: LedSpec, level: int) -> dict[str, int]:

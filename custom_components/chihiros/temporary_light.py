@@ -14,6 +14,7 @@ from homeassistant.util import dt as dt_util
 
 from .coordinator import MODE_AUTO, MODE_MANUAL
 from .lib.chihiros_led_control.models import LedControllerMode, LedSpec
+from .models import ha_led_level
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -123,6 +124,12 @@ class TemporaryLight:
         self._brightness = None
         self._error = None
 
+    @staticmethod
+    def _validate_power(data: LedChihirosData, levels: dict[str, int]) -> None:
+        if (profile := data.device.power_profile) is not None:
+            colors = data.device.colors
+            profile.validate_levels({colors[name]: level for name, level in levels.items()})
+
     async def async_turn_on(self, data: LedChihirosData) -> None:
         """Set all channels temporarily, preserving the original restore target."""
         async with data.coordinator.async_device_command():
@@ -131,8 +138,13 @@ class TemporaryLight:
             brightness = draft.temporary_brightness
             spec = cast(LedSpec, data.device.model.spec)
             levels = {
-                color: spec.percent_to_level(channel, brightness) for color, channel in data.device.colors.items()
+                color: ha_led_level(spec, channel, brightness, power_limited=data.device.power_profile is not None)
+                for color, channel in data.device.colors.items()
             }
+            try:
+                self._validate_power(data, levels)
+            except ValueError as ex:
+                raise HomeAssistantError(f"Cannot apply temporary light: {ex}") from ex
             deadline = dt_util.utcnow() + timedelta(minutes=draft.temporary_minutes)
             extending = self.active
             if not extending:

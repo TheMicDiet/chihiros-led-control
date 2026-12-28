@@ -4,7 +4,7 @@
 
 [Lights](#lights) · [Dosing pumps](#dosing-pumps) · [Magnetic stirrers](#magnetic-stirrers) · [Heaters](#heaters) · [CO₂ controllers](#co2-controllers) · [Cooling fans](#cooling-fans)
 
-All `chihiros.*` services accept a `device_id` selector inside `data` (plus `entry_id`, `address`, or a single-device `target`). When only one Chihiros device is configured, the selector can be omitted.
+All `chihiros.*` services accept a `device_id` selector inside `data`. Except for `set_led_levels`, they also accept `entry_id`, `address`, or a single-device `target`, and the selector can be omitted when only one Chihiros device is configured.
 
 ## Lights
 
@@ -16,6 +16,8 @@ All `chihiros.*` services accept a `device_id` selector inside `data` (plus `ent
 - **Acclimatization:** Ramps a HA-saved scene schedule from a starting percentage over 1–12 weeks (checked at local midnight and restart). Temporary light pauses it. Manual commands, mode changes, or full schedule replacements cancel both Temporary light and Acclimatization. Switching to Manual leaves the reduced program on the lamp. On error, check `error` and call `switch.turn_on` to retry.
 
 ### Light actions
+
+- `chihiros.set_led_levels`: Set an exact manual blend on a power-limited lamp. Pass `device_id` and `levels` in RGB or RGBW order, for example `[68, 120, 100, 100]` on WRGB II Pro 120. Unsafe blends are rejected.
 
 - `chihiros.set_schedule`: Replaces the entire schedule (at most one period per weekday) and turns **Schedule** on. Pass `periods: []` to clear (`saved_kind: "cleared"`) without switching **Schedule** on (requires Temporary light to be off).
 - `chihiros.set_auto_curve`: Replaces the stored auto curve (`0x5A/0x06` format: channel ID → `[minutes, level]` percentage pairs; requires ≥1 point) and selects custom-curve mode.
@@ -39,7 +41,10 @@ data:
 
 ### Limits & state notes
 
-- **Units:** HA uses percentages (`0..255` brightness, `0..100` schedule/curve levels) and converts to each channel's raw max (e.g. `DYRGBV`: `[115, 130, 200]`). The library and CLI take raw model units.
+- **Units:** Native HA brightness uses `0..255`. On power-limited lamps, 100% still means raw 100; card sliders, schedules and curves also accept higher levels up to the channel limit. Other lamps scale `0..100` percentages to their channel maxima (e.g. `DYRGBV`: `[115, 130, 200]`). The library and CLI take raw model units.
+- **Power limits:** Native HA brightness scales the mix proportionally if needed. Exact manual levels, scenes and curves are checked without changing other channels. A complete blend can slightly exceed nominal watts if the app's rounded slider limit allows one channel to reach its requested level with the others held fixed. For example, `[140, 137, 2, 0]` on WRGB II Pro 120 displays 140 W and is accepted. Curves are checked every minute, including the fade across midnight.
+- **VIVID III:** The lamp reports whether a fan is connected, independently of its speed. Estimated power uses the app's 110 W display until a connected fan is reported, then the 180 W display. This changes the displayed watts, not the allowed channel levels. The estimated power sensor's `fan_present` attribute is unknown until reported.
+- **Estimated power:** Based on the last known manual blend or the schedule HA successfully sent, not a meter reading. In Schedule mode HA estimates the current blend every minute using local time, including fades, custom curves and acclimatization. Outside a known lighting period it shows 0 W. Unknown or partially written programs show no estimate. Changes made in the vendor app aren't detected.
 - **Scene encoding:** End time `00:00` encodes as `23:59`. Known firmware below 20 rejects scene replacement; custom curves remain separate.
 - **Lite controllers:** Everyday schedules only. A successful full replacement enables authoritative reconnect replay in memory.
 - **Restart state:** `switch.*_schedule` (or `switch.*_auto_mode` on older installs) restores the last successful HA mode command without sending it, or shows `unknown` if none exists or a failed write may have changed mode. VIVID III **Temperature Protection** and **Indicator LED** restore last known values as assumptions.

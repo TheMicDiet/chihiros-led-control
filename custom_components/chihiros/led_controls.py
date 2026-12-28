@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 from dataclasses import asdict, dataclass, fields
+from functools import cached_property
 from typing import Any
 
 from homeassistant.components.number import NumberEntity, NumberMode
@@ -19,7 +20,9 @@ from homeassistant.util.file import WriteError
 
 from .acclimation import Acclimation
 from .entity import chihiros_device_info, chihiros_unique_id
+from .lib.chihiros_led_control.led_timing import curve_level, scene_factor
 from .lib.chihiros_led_control.models import LedControllerMode, LedSpec
+from .lib.chihiros_led_control.schedule_validation import SCHEDULE_WEEKDAYS
 from .models import LedChihirosData
 from .storage import DeferredProgramStore
 from .temporary_light import TemporaryLight
@@ -41,6 +44,40 @@ class LightScheduleWrite:
 
     sent_at: datetime.datetime
     attributes: dict[str, Any]
+
+    @cached_property
+    def _daily_points(self) -> dict[int, list[tuple[int, int]]]:
+        """Index the confirmed curve once, including points beyond midnight."""
+        return {
+            int(channel): sorted({minute % 1440: level for minute, level in points}.items())
+            for channel, points in self.attributes["curve"].items()
+        }
+
+    def levels_at(self, now: datetime.datetime, channels: dict[str, int]) -> dict[int, int] | None:
+        """Resolve the actual HA write, including any acclimatization scaling, in app units."""
+        minute = now.hour * 60 + now.minute
+        if self.attributes.get("curve"):
+            return {ch: curve_level(points, minute) for ch, points in self._daily_points.items()}
+        if not (periods := self.attributes.get("periods")):
+            return None
+        weekday = SCHEDULE_WEEKDAYS[now.weekday()]
+        for period in periods:
+            days = period.get("weekdays")
+            if days and "everyday" not in days and weekday not in days:
+                continue
+            start = datetime.time.fromisoformat(period["start"])
+            end = datetime.time.fromisoformat(period["end"])
+            factor = scene_factor(
+                minute, start.hour * 60 + start.minute, end.hour * 60 + end.minute or 1439, period["ramp_up_minutes"]
+            )
+            if not factor:
+                return {}
+            levels = period["brightness"]
+            if isinstance(levels, int):
+                primary = channels["white"] if "white" in channels else min(channels.values())
+                return {primary: round(levels * factor)}
+            return {channels[name]: round(level * factor) for name, level in levels.items()}
+        return {}
 
 
 def light_schedule_store(hass: HomeAssistant, address: str) -> Store[dict[str, Any]]:

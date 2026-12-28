@@ -163,6 +163,20 @@
                 }
             }
         },
+        "set_led_levels": {
+            "name": "LED-Kanalwerte festlegen",
+            "description": "Legt die Kanäle einer Leuchte mit dynamischer Leistungsbegrenzung manuell fest.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Leuchte."
+                },
+                "levels": {
+                    "name": "Kanalwerte",
+                    "description": "Rohwerte für Rot, Grün, Blau und (falls vorhanden) Weiß in dieser Reihenfolge. Kombinationen über der Leistungsgrenze werden abgelehnt."
+                }
+            }
+        },
         "set_schedule": {
             "name": "Beleuchtungsplan ersetzen",
             "description": "Ersetzt den gespeicherten Beleuchtungsplan (pro Wochentag ein Zeitraum). Eine leere Liste löscht den Zeitplan.",
@@ -173,7 +187,7 @@
                 },
                 "periods": {
                     "name": "Zeiträume",
-                    "description": "Gib Helligkeit und Kanalwerte in Prozent (0–100) im YAML-Modus ein. Eine leere Liste löscht den Zeitplan."
+                    "description": "Dynamische Leistungsmodelle verwenden App-Werte bis zum jeweiligen Kanalmaximum; andere Modelle verwenden Prozent (0–100). Im YAML-Modus eingeben. Eine leere Liste löscht den Zeitplan."
                 }
             }
         },
@@ -197,7 +211,7 @@
                 },
                 "curve": {
                     "name": "Lichtkurve",
-                    "description": "Liste je Kanal-ID: [[Minuten seit Mitternacht, Prozentwert], …]. Minuten: 0–1439, bei tagesübergreifenden Kurven bis 2880. Helligkeit: 0–100 %."
+                    "description": "Liste je Kanal-ID: [[Minuten seit Mitternacht, Wert], …]. Minuten: 0–1439, bei tagesübergreifenden Kurven bis 2880. Dynamische Leistungsmodelle verwenden App-Werte bis zum jeweiligen Kanalmaximum; andere Modelle Prozent (0–100)."
                 }
             }
         },
@@ -765,6 +779,9 @@
             },
             "co2_temporary_override": {
                 "name": "Temporäre CO2-Übersteuerung"
+            },
+            "estimated_power": {
+                "name": "Geschätzte Leistung"
             },
             "fan_speed": {
                 "name": "Lüfterdrehzahl"

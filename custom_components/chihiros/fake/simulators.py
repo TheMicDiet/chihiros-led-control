@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.core import callback
 from homeassistant.util import dt as dt_util
 
+from ..lib.chihiros_led_control.led_timing import curve_level, scene_factor
 from ..lib.chihiros_led_control.models import LedControllerMode, LedProtocol, LedSpec
 from ..lib.chihiros_led_control.protocol.heater import (
     HEATER_DEFAULT_POWER_WATTS,
@@ -174,10 +175,11 @@ class _SimScene:
 class FakeLedSimulator:
     """Simulates LED schedule output, ramps, curves, and snapshots over ``FakeTransport``."""
 
-    def __init__(self, transport: FakeTransport, spec: LedSpec) -> None:
+    def __init__(self, transport: FakeTransport, spec: LedSpec, *, power_limited: bool = False) -> None:
         """Bind the simulator to its owning transport and LED specification."""
         self._transport = transport
         self._spec = spec
+        self._power_limited = power_limited
         self._ordered = sorted(spec.channels.items(), key=lambda item: item[1])
         self._color_by_channel = {channel: color for color, channel in self._ordered}
         self._brightness: dict[str, int] = dict.fromkeys(spec.channels, 0)
@@ -190,10 +192,15 @@ class FakeLedSimulator:
     @property
     def simulated_levels(self) -> dict[str, int]:
         """Return simulated output as percentages, never hardware measurements."""
-        return {
-            color: round(self._brightness[color] * 100 / self._spec.max_level(channel))
-            for color, channel in self._ordered
-        }
+        return {color: self._percent(channel, self._brightness[color]) for color, channel in self._ordered}
+
+    def _percent(self, channel: int, level: int) -> int:
+        if self._power_limited:
+            return level
+        return min(100, round(level * 100 / self._spec.max_level(channel)))
+
+    def _level(self, channel: int, percent: int) -> int:
+        return percent if self._power_limited else self._spec.percent_to_level(channel, percent)
 
     def _handle_mode_subcommand(self, subcommand: int) -> None:
         if subcommand == 11:
@@ -279,7 +286,7 @@ class FakeLedSimulator:
             self._handle_scene(payload)
         elif cmd == 0x5A and mode == 15 and len(payload) >= 1:
             rpm = payload[0] * 20
-            return (bytes([0x5B, 27, 0, 0, 0, 0x0B, (rpm >> 8) & 0xFF, rpm & 0xFF, 25, 0]),)
+            return (bytes([0x5B, 27, 0, 0, 0, 0x0B, (rpm >> 8) & 0xFF, rpm & 0xFF, 25, 0, 1, 0]),)
         return ()
 
     def after_batch(self) -> Sequence[bytes]:
@@ -300,9 +307,7 @@ class FakeLedSimulator:
         self._brightness.update(store.manual_levels)
         temporary_brightness = store.temporary.attributes.get("brightness")
         if store.temporary.active and isinstance(temporary_brightness, int):
-            self._brightness = {
-                color: self._spec.percent_to_level(channel, temporary_brightness) for color, channel in self._ordered
-            }
+            self._brightness = {color: self._level(channel, temporary_brightness) for color, channel in self._ordered}
         self._auto_mode = mode == "auto" and not store.temporary.active
         self._publish(dt_util.now())
 
@@ -310,7 +315,7 @@ class FakeLedSimulator:
         last = store.last_sent.attributes if store.last_sent else {}
         if store.saved_kind == "curve":
             self._auto_curve_points = [
-                (int(channel), minute, self._spec.percent_to_level(int(channel), level))
+                (int(channel), minute, self._level(int(channel), level))
                 for channel, points in last["curve"].items()
                 for minute, level in points
             ]
@@ -321,14 +326,14 @@ class FakeLedSimulator:
             self._scene_settings = [self._restore_scene(last["period"])]
 
     def _restore_scene(self, period: dict[str, Any]) -> _SimScene:
-        brightness = period["brightness"]
+        brightness = period["levels"] if "levels" in period else period["brightness"]
         levels = dict.fromkeys(self._spec.channels, 0)
         if isinstance(brightness, int):
             primary = "white" if "white" in self._spec.channels else self._ordered[0][0]
-            levels[primary] = self._spec.percent_to_level(self._spec.channels[primary], brightness)
+            levels[primary] = self._level(self._spec.channels[primary], brightness)
         else:
             for color, level in brightness.items():
-                levels[color] = self._spec.percent_to_level(self._spec.channels[color], level)
+                levels[color] = self._level(self._spec.channels[color], level)
         start_time = time.fromisoformat(period["start"])
         end_time = time.fromisoformat(period["end"])
         weekdays = [WeekdaySelect(day) for day in period.get("weekdays", ["everyday"])]
@@ -348,27 +353,13 @@ class FakeLedSimulator:
         minute = now.hour * 60 + now.minute
         for scene in self._scene_settings:
             if self._scene_applies(scene, now) and scene.start <= minute < scene.end:
-                factor = (
-                    min(1.0, (minute - scene.start) / scene.ramp, (scene.end - minute) / scene.ramp)
-                    if scene.ramp
-                    else 1.0
-                )
+                factor = scene_factor(minute, scene.start, scene.end, scene.ramp)
                 return {color: round(level * factor) for color, level in scene.levels.items()}
         return dict.fromkeys(self._spec.channels, 0)
 
     def _curve_level(self, channel: int, minute: int) -> int:
         points = sorted({m % 1440: level for ch, m, level in self._auto_curve_points if ch == channel}.items())
-        if not points:
-            return 0
-        if len(points) == 1:
-            return points[0][1]
-        previous = points[-1][0] - 1440, points[-1][1]
-        for current in [*points, (points[0][0] + 1440, points[0][1])]:
-            if minute <= current[0]:
-                span = current[0] - previous[0]
-                return round(previous[1] + (current[1] - previous[1]) * (minute - previous[0]) / span)
-            previous = current
-        return points[-1][1]
+        return curve_level(points, minute)
 
     def _levels_at(self, now: datetime) -> dict[str, int]:
         if self._controller_mode is LedControllerMode.CUSTOM_CURVE:
@@ -399,7 +390,7 @@ class FakeLedSimulator:
             level = min(
                 100,
                 max(
-                    (round(levels[color] * 100 / self._spec.max_level(ch)) for color, ch in self._ordered),
+                    (self._percent(ch, levels[color]) for color, ch in self._ordered),
                     default=0,
                 ),
             )

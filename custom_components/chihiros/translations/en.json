@@ -277,6 +277,9 @@
             "co2_temporary_override": {
                 "name": "CO2 temporary override"
             },
+            "estimated_power": {
+                "name": "Estimated power"
+            },
             "fan_speed": {
                 "name": "Fan speed"
             },
