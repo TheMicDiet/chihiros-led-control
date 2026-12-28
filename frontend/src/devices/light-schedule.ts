@@ -282,7 +282,7 @@ export function lightEditor(view: View, layout: LightLayout) {
     ${periods.map((period, i) => {
       const editor = periodEditor(view, layout, periods, i, owners, power[i]);
       if (i === 0 || !saved?.[i]) return editor;
-      const error = problem(view, layout, period);
+      const error = problem(view, layout, period) ?? (power[i]?.over ? t.overPowerBudget : undefined);
       return html`<details class="disclosure">
         <summary>${t.period(i + 1)} · ${daySummary(view, period)} · ${period.start}–${endOf(period)}
           ${error ? html`<span class="field-error">${error}</span>` : nothing}

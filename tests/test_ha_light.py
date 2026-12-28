@@ -1054,3 +1054,28 @@ async def test_turn_on_after_temporary_light_off_syncs_native_color(ha: HomeAssi
     assert state.attributes["raw_levels"] == {"red": 40, "green": 40, "blue": 40, "white": 40}
     assert state.attributes["rgbw_color"] == (255, 255, 255, 255)
     assert state.attributes["brightness"] == 102
+
+
+async def test_device_entities_exposes_power_profile_limits_and_minimum_watts(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Card layout carries static budget limits and gates minimum_watts on linear curves."""
+    from custom_components.chihiros import frontend
+
+    registry = er.async_get(ha)
+    proxy.advertise(LIGHT, "DYWPRO60-test", ScriptedResponder())
+    pro_entry = await _add_device(ha, LIGHT)
+    pro_device_id = registry.async_get(_entity(ha, pro_entry, "light", "rgbw")).device_id
+    pro_profile = frontend.device_entities(ha, pro_device_id)["power_profile"]
+    assert pro_profile["max_power"] == 68
+    assert pro_profile["max_show_power"] == 72
+    assert "minimum_watts" in pro_profile
+
+    vivid_addr = "AA:BB:CC:00:00:99"
+    proxy.advertise(vivid_addr, "DYVVD3-test", ScriptedResponder())
+    vivid_entry = await _add_device(ha, vivid_addr)
+    vivid_device_id = registry.async_get(_entity(ha, vivid_entry, "light", "rgbw")).device_id
+    vivid_profile = frontend.device_entities(ha, vivid_device_id)["power_profile"]
+    assert vivid_profile["max_power"] == 152
+    assert vivid_profile["max_show_power"] == 110
+    assert "minimum_watts" not in vivid_profile

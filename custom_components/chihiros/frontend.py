@@ -124,6 +124,8 @@ def _light_options(data: LedChihirosData) -> dict[str, Any]:
     profile = data.device.power_profile
     return {
         "power_profile": {
+            "max_power": profile.max_power,
+            "max_show_power": profile.active_limits(fan_present=data.device.fan_present)[1],
             "power_loss": profile.power_loss,
             "factor": 1.0 + profile.power_constant,
             "raw_budget": profile.max_led_power(),
@@ -133,7 +135,7 @@ def _light_options(data: LedChihirosData) -> dict[str, Any]:
             },
             **(
                 {"minimum_watts": {name: profile.channels[ch].minimum_watts for name, ch in channels.items()}}
-                if profile.lower_power is None
+                if not any(curve.linear for curve in profile.channels.values())
                 else {}
             ),
         }

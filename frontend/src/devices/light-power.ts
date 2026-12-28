@@ -12,8 +12,10 @@ export interface DraftPower {
 // stay local; the driver still checks the complete program before writing it.
 export function draftPower(view: View, layout: LightLayout, levels: LightLevels): DraftPower | undefined {
   const profile = layout.power_profile;
+  if (!profile) return undefined;
   const limits = view.state(layout.parts.estimated_power)?.attributes;
-  if (!profile || !limits?.max_power || !limits.max_show_power) return undefined;
+  const maxPower = limits?.max_power ?? profile.max_power;
+  const maxShowPower = limits?.max_show_power ?? profile.max_show_power;
   let raw = 0;
   for (const name of layout.scene_channels) {
     const level = levels[name] ?? 0;
@@ -33,11 +35,11 @@ export function draftPower(view: View, layout: LightLayout, levels: LightLevels)
     }
   }
   const used = raw > 0 ? Math.ceil((raw + profile.power_loss) * profile.factor) : 0;
-  const basis = limits.display_basis ?? limits.max_power;
-  const scaled = basis !== limits.max_power ? Math.ceil(used * (basis / limits.max_power)) : used;
+  const basis = limits?.display_basis ?? maxPower;
+  const scaled = basis !== maxPower ? Math.ceil(used * (basis / maxPower)) : used;
   return {
-    watts: Math.ceil(scaled / basis * limits.max_show_power),
-    budget: limits.max_show_power,
+    watts: Math.ceil(scaled / basis * maxShowPower),
+    budget: maxShowPower,
     over,
   };
 }

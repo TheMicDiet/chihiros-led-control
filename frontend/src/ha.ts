@@ -191,6 +191,8 @@ export type StirrerLayout = Layout<"stirrer"> & {
 export type LightLayout = Layout<"light"> & {
   readonly channel_maxima?: LightLevels | null;
   readonly power_profile?: {
+    readonly max_power: number;
+    readonly max_show_power: number;
     readonly power_loss: number;
     readonly factor: number;
     readonly raw_budget: number;

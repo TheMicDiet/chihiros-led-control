@@ -127,7 +127,7 @@ function colorTemperature(view: View, lights: readonly ManualLight[], layout: Li
   const anchors = layout.cct_anchors;
   if (!anchors || anchors.length < 2) return nothing;
   const { t } = view;
-  const scale = value / 100;
+  const scale = Math.min(1, value / 100);
   let match = -1;
   let best = Infinity;
   if (value > 0) for (const [index, { kelvin, levels }] of anchors.entries()) {
