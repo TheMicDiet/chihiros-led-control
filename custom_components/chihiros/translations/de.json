@@ -167,7 +167,7 @@
                 },
                 "periods": {
                     "name": "Zeiträume",
-                    "description": "Gib Helligkeit und Kanalwerte in Prozent (0–100) im YAML-Modus ein. Eine leere Liste löscht den Zeitplan."
+                    "description": "Dynamische Leistungsmodelle verwenden App-Werte bis zum jeweiligen Kanalmaximum; andere Modelle verwenden Prozent (0–100). Im YAML-Modus eingeben. Eine leere Liste löscht den Zeitplan."
                 }
             }
         },
@@ -181,7 +181,7 @@
                 },
                 "curve": {
                     "name": "Lichtkurve",
-                    "description": "Liste je Kanal-ID: [[Minuten seit Mitternacht, Prozentwert], …]. Minuten: 0–1439, bei tagesübergreifenden Kurven bis 2880. Helligkeit: 0–100 %."
+                    "description": "Liste je Kanal-ID: [[Minuten seit Mitternacht, Wert], …]. Minuten: 0–1439, bei tagesübergreifenden Kurven bis 2880. Dynamische Leistungsmodelle verwenden App-Werte bis zum jeweiligen Kanalmaximum; andere Modelle Prozent (0–100)."
                 }
             }
         },

@@ -118,7 +118,8 @@ class ChihirosLowerPowerModeSwitch(ChihirosCoordinatorEntity, SwitchEntity, Rest
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Enable the reduced power budget."""
         try:
-            self._device.set_lower_power_mode(True)
+            async with self.coordinator.async_device_command():
+                self._device.set_lower_power_mode(True)
         except ValueError as ex:
             raise HomeAssistantError(str(ex)) from ex
         self._attr_is_on = True
@@ -127,7 +128,8 @@ class ChihirosLowerPowerModeSwitch(ChihirosCoordinatorEntity, SwitchEntity, Rest
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Restore the full power budget."""
-        self._device.set_lower_power_mode(False)
+        async with self.coordinator.async_device_command():
+            self._device.set_lower_power_mode(False)
         self._attr_is_on = False
         self.async_write_ha_state()
         self.coordinator.async_update_listeners()

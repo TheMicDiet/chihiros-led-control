@@ -92,13 +92,13 @@ function integer(value: number, max: number): boolean {
 }
 
 // Keep invalid numeric input local until valid.
-function complete(p: LightPeriod): boolean {
-  return !!p.start && !!p.end && integer(p.ramp_up_minutes, 255) && (typeof p.brightness === 'number'
-    ? integer(p.brightness, 100) : Object.values(p.brightness).every((level) => integer(level, 100)));
+function complete(layout: LightLayout, p: LightPeriod): boolean {
+  return !!p.start && !!p.end && integer(p.ramp_up_minutes, 255)
+    && Object.entries(levelsFor(layout, p)).every(([key, level]) => integer(level, layout.channel_maxima?.[key] ?? 100));
 }
 
-function problem(view: View, p: LightPeriod): string | undefined {
-  if (!complete(p)) return view.t.invalidLightField;
+function problem(view: View, layout: LightLayout, p: LightPeriod): string | undefined {
+  if (!complete(layout, p)) return view.t.invalidLightField;
   if (!p.weekdays.length) return view.t.atLeastOneDay;
   const duration = minutes(endOf(p)) - minutes(p.start);
   if (duration <= 0 || p.start === p.end) return view.t.invalidLightTime;
@@ -126,7 +126,7 @@ function periodEditor(view: View, layout: LightLayout, periods: readonly LightPe
   const p = periods[index];
   const title = t.period(index + 1);
   const levels = levelsFor(layout, p);
-  const error = problem(view, p);
+  const error = problem(view, layout, p);
   const change = (patch: Partial<LightPeriod>) => stage(view, periods.map((item, i) => i === index ? { ...p, ...patch } : item));
   // Repair reused DOM after a row removal without overwriting an edit on unrelated renders.
   const timeField = (key: 'start' | 'end', label: string) => html`<label>${label}
@@ -164,7 +164,7 @@ function periodEditor(view: View, layout: LightLayout, periods: readonly LightPe
     <div class="grid3">${timeField('start', t.start)}${timeField('end', t.end)}
       ${numberField(t.ramp, p.ramp_up_minutes, 255, (ramp_up_minutes) => change({ ramp_up_minutes }))}</div>
     <div class="scene-levels">${layout.scene_channels.map((key) =>
-      numberField(`${channelName(view, key)} (%)`, levels[key] ?? 0, 100, (value) => {
+      numberField(`${channelName(view, key)} (%)`, levels[key] ?? 0, layout.channel_maxima?.[key] ?? 100, (value) => {
         const brightness = Object.fromEntries(layout.scene_channels.map((k) => [k, k === key ? value : levels[k] ?? 0]));
         change({ brightness });
       }))}</div>
@@ -193,7 +193,7 @@ export function lightEditor(view: View, layout: LightLayout) {
     const weekdays = DAYS.filter((day) => !periods.some((p) => daysOf(p).includes(day)));
     stage(view, [...periods, { ...periods[periods.length - 1], weekdays }]);
   };
-  const invalid = periods.some((p) => problem(view, p));
+  const invalid = periods.some((p) => problem(view, layout, p));
   const owners = layout.supports_weekdays ? DAYS.map((day) => periods.findIndex((p) => daysOf(p).includes(day))) : [];
   const needsConfirm = attrs?.saved_kind === 'curve'
     || view.state(layout.parts.light_temporary_light)?.state === 'on'

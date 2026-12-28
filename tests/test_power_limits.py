@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 from datetime import datetime
 
@@ -31,7 +32,7 @@ def test_power_profile_resolution_and_cloud_overrides() -> None:
 
 @pytest.mark.unit
 def test_used_power_calc_matches_app_formula() -> None:
-    """Forward power, ceil rounding, display wattage, and linear inverse match Chihiros app."""
+    """Forward power and display wattage match the app; available levels remain safe."""
     pro30 = POWER_PROFILES["DYWPRO30"]
     # Zero levels produce zero used and display wattage.
     zero = pro30.estimate_power({0: 0, 1: 0, 2: 0, 3: 0})
@@ -51,18 +52,10 @@ def test_used_power_calc_matches_app_formula() -> None:
     avail = pro30.available_levels({0: 140, 2: 140, 3: 100})
     assert 0 < avail[1] < 140
 
-    # Linear inverse matches exact app formula for channel 1 given remaining budget.
-    est_partial = pro30.estimate_power({0: 140, 2: 140, 3: 100})
-    ch1 = pro30.channels[1]
-    p1 = ch1.v1 * (ch1.i100 / 100.0)
-    p100 = ch1.v100 * ch1.i100
-    p_max = ch1.v_max * ch1.i_max
-    budget = est_partial.remaining_raw_watts
-    if budget >= p100:
-        expected_ch1 = min(140, 100 + round((budget - p100) / ((p_max - p100) / 40.0)))
-    else:
-        expected_ch1 = 1 + round((budget - p1) / ((p100 - p1) / 99.0))
-    assert avail[1] == expected_ch1
+    levels = {0: 140, 1: avail[1], 2: 140, 3: 100}
+    assert not pro30.estimate_power(levels).exceeds_limit
+    levels[1] += 1
+    assert pro30.estimate_power(levels).exceeds_limit
 
 
 @pytest.mark.unit
@@ -157,3 +150,66 @@ async def test_turn_on_stays_within_power_limit(name: str) -> None:
     assert device.power_estimate is not None
     assert not device.power_estimate.exceeds_limit
     await device.disconnect()
+
+
+@pytest.mark.component
+async def test_partial_writes_share_one_budget() -> None:
+    """Queued partial updates must include the preceding write in their budget."""
+    ble = ScriptedTransport(realtime=False, name="DYWPR120-test")
+    lamp = ChihirosDevice(ScriptedBLEDevice(ble.name, ble.address), detect_model(ble.name), transport=ble)
+    hold = ble.pause("write", mode=7)
+    first = asyncio.create_task(lamp.set_brightness({"red": 140}))
+    await hold.wait()
+    second = asyncio.create_task(lamp.set_brightness({"green": 140}))
+    hold.release.set()
+    await first
+    with pytest.raises(ValueError, match="exceed power limit"):
+        await second
+    assert lamp.channel_levels == {"red": 140, "green": 0, "blue": 0, "white": 0}
+    writes = [frame[6:-1] for frame in ble.writes if frame[5] == 7]
+    assert sorted(writes[:-1]) == [b"\x01\x00", b"\x02\x00", b"\x03\x00"]
+    assert writes[-1] == b"\x00\x8c"
+    await lamp.disconnect()
+
+
+@pytest.mark.component
+async def test_manual_estimate_requires_known_levels() -> None:
+    """A submitted but interrupted write, reconnect or automatic program loses the estimate."""
+    ble = ScriptedTransport(realtime=False, name="DYWPR120-test")
+    lamp = ChihirosDevice(ScriptedBLEDevice(ble.name, ble.address), detect_model(ble.name), transport=ble)
+    await lamp.turn_on()
+    hold = ble.pause("write", mode=7)
+    pending = asyncio.create_task(lamp.turn_off())
+    await hold.wait()
+    pending.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+    assert lamp.power_estimate is None
+    await lamp.turn_off()
+    assert lamp.power_estimate.display_watts == 0
+    await lamp.disconnect()
+    await lamp.query_status()
+    assert lamp.power_estimate is None
+    await lamp.turn_on()
+    await lamp.enable_auto_mode()
+    assert lamp.power_estimate is None
+    assert lamp.available_levels is None
+    await lamp.disconnect()
+
+
+@pytest.mark.component
+async def test_unverified_overdrive_and_incomplete_curve_rejected() -> None:
+    """Neither an unprofiled alias nor an incremental point can bypass validation."""
+    for name in ("DYNCRGB-test", "DYWPR120-test"):
+        ble = ScriptedTransport(realtime=False, name=name)
+        lamp = ChihirosDevice(ScriptedBLEDevice(name, ble.address), detect_model(name), transport=ble)
+        if name.startswith("DYNCRGB"):
+            with pytest.raises(ValueError, match="100"):
+                await lamp.set_brightness({"red": 101})
+        else:
+            with pytest.raises(ValueError, match="complete curve"):
+                await lamp.set_auto_point(0, 480, 140)
+            with pytest.raises(ValueError, match="128W / 127W"):
+                await lamp.set_brightness([140, 137, 2, 0])
+        assert not ble.writes
+        await lamp.disconnect()

@@ -380,19 +380,22 @@ class ChihirosLedPowerSensor(ChihirosCoordinatorEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return raw, PSU-adjusted, and dynamic per-channel budget details."""
+        profile = self._device.power_profile
+        assert profile is not None
+        lower = self._device.lower_power_mode
+        maximum, display = profile.active_limits(lower_power_mode=lower)
+        limits = {"max_power": maximum, "max_show_power": display, "lower_power_mode": lower}
         estimate = self._device.power_estimate
         if estimate is None:
-            return {}
+            return limits
         available = self._device.available_levels or {}
         id_to_name = {channel_id: name for name, channel_id in self._device.colors.items()}
         return {
             "used_watts": estimate.used_watts,
             "raw_watts": round(estimate.raw_watts, 2),
-            "max_power": estimate.max_power,
-            "max_show_power": estimate.max_show_power,
+            **limits,
             "max_led_power": round(estimate.max_led_power, 2),
             "remaining_raw_watts": round(estimate.remaining_raw_watts, 2),
-            "lower_power_mode": self._device.lower_power_mode,
             "available_levels": {id_to_name[ch]: lvl for ch, lvl in available.items() if ch in id_to_name},
         }
 

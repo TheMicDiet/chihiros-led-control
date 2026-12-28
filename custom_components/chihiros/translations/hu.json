@@ -139,7 +139,7 @@
                 },
                 "periods": {
                     "name": "Időszakok",
-                    "description": "Add meg a fényerőt és a csatornaértékeket százalékban (0–100) YAML módban. Üres lista törli az ütemezést."
+                    "description": "A dinamikus teljesítményű modellek az alkalmazás csatornánkénti maximumig terjedő értékeit, a többiek százalékot (0–100) használnak. YAML módban add meg. Üres lista törli az ütemezést."
                 }
             }
         },
@@ -153,7 +153,7 @@
                 },
                 "curve": {
                     "name": "Fénygörbe",
-                    "description": "Csatornaazonosítónkénti lista: [[éjfél óta eltelt perc, százalék], …]. Perc: 0–1439 (éjszakán átnyúló görbéknél 2880-ig). Fényerő: 0–100%."
+                    "description": "Csatornaazonosítónkénti lista: [[éjfél óta eltelt perc, érték], …]. Perc: 0–1439 (éjszakán átnyúló görbéknél 2880-ig). A dinamikus teljesítményű modellek az alkalmazás csatornánkénti maximumig terjedő értékeit, a többiek százalékot (0–100) használnak."
                 }
             }
         },

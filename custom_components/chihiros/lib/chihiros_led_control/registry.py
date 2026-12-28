@@ -170,9 +170,10 @@ SUPPORTED_MODELS: tuple[DeviceModel, ...] = (
         channel_maxima={0: 130, 1: 130, 2: 145, 3: 250},
     ),
     _led("C II", ("DYNC2N",), WHITE_CHANNELS, protocol=LedProtocol.SEA_LED),
+    _led("C II RGB", ("DYNCRGB",), RGB_CHANNELS, protocol=LedProtocol.SEA_LED),
     _led(
         "C II RGB",
-        ("DYNCRGP", "DYNCRGB"),
+        ("DYNCRGP",),
         RGB_CHANNELS,
         protocol=LedProtocol.SEA_LED,
         channel_maxima={0: 140, 1: 140, 2: 140},

@@ -1021,7 +1021,8 @@ class ChihirosCard extends LitElement implements View {
       const attributes = this.state(id)?.attributes;
       const source = attributes?.rgbw_color ?? attributes?.rgb_color;
       const brightness = attributes?.brightness ?? 255;
-      const components = edit?.components?.slice() ?? source?.map((v) => Math.round(v * brightness / 255));
+      const components = this.deviceLayout?.kind === "light" && this.deviceLayout.channel_maxima
+        ? undefined : edit?.components?.slice() ?? source?.map((v) => Math.round(v * brightness / 255));
       edit = { value: [...values], components };
       this.lightEdits.set(id, edit);
     }
@@ -1036,6 +1037,10 @@ class ChihirosCard extends LitElement implements View {
     const pcts = edit.value;
     if ((edit.components ?? pcts).every((p) => p === 0)) {
       this.submitEdit(this.lightEdits, id, edit, "light", "turn_off", {});
+      return;
+    }
+    if (this.deviceLayout?.kind === "light" && this.deviceLayout.channel_maxima) {
+      this.submitEdit(this.lightEdits, id, edit, "chihiros", "set_led_levels", { levels: pcts });
       return;
     }
     const modes = this.state(id)?.attributes.supported_color_modes;

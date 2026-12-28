@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from .coordinator import ChihirosDataUpdateCoordinator
 from .dosing import DosingCalibrationTracker, DosingDailyTotals, DosingProgrammingTracker
+from .lib.chihiros_led_control.models import LedSpec
 from .lib.chihiros_led_control.protocol.stirrer import STIRRER_SPEED_DEFAULT
 from .runtime import (
     BaseChihirosClient,
@@ -25,6 +26,11 @@ if TYPE_CHECKING:
     from .heater_schedule import HeaterScheduleStore
     from .led_controls import LightScheduleStore
     from .standalone_fan import FanScheduleStore
+
+
+def ha_led_level(spec: LedSpec, channel: int, percent: int, *, power_limited: bool) -> int:
+    """Convert HA percentages to raw levels without exposing dynamic overdrive."""
+    return percent if power_limited else spec.percent_to_level(channel, percent)
 
 
 @dataclass

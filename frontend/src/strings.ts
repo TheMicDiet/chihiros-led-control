@@ -128,6 +128,8 @@ export function buildMessages(card?: unknown, ha?: unknown) {
     lampAuto: entity.switch.auto_mode.name,
     warmWhite: entity.light.warm.name,
     temperatureProtection: entity.switch.temperature_protection.name,
+    estimatedPower: entity.sensor.estimated_power.name,
+    lowerPowerMode: entity.switch.lower_power_mode.name,
     indicatorLed: entity.switch.indicator_led.name,
     fanEco: entity.switch.fan_eco_mode.name,
     fanAlertTemp: entity.number.fan_alert_temperature.name,

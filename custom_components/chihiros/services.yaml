@@ -53,6 +53,25 @@ dose_ml:
           mode: box
           unit_of_measurement: mL
 
+set_led_levels:
+  name: Set LED channel levels
+  description: Set an exact manual blend on a light with dynamic power limits.
+  fields:
+    device_id:
+      name: Device
+      required: true
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    levels:
+      name: Channel levels
+      description: Raw levels in red, green, blue and (if present) white order. Over-budget blends are rejected.
+      required: true
+      example: [68, 120, 100, 100]
+      selector:
+        object:
+
 set_schedule:
   name: Set schedule
   description: Replace schedule periods on a Chihiros light (one period per weekday). Pass [] to clear the schedule.
@@ -66,7 +85,7 @@ set_schedule:
             - integration: chihiros
     periods:
       name: Periods
-      description: Schedule periods to write (pass [] to clear). Brightness and channel levels are percentages (0-100). Use YAML mode.
+      description: Schedule periods to write (pass [] to clear). Dynamic power models use raw app levels up to each channel's model maximum; other models use percentages (0-100). Use YAML mode.
       required: true
       example:
         - start: "08:00"
@@ -91,7 +110,8 @@ set_auto_curve:
     Replace the device's stored auto curve with per-channel time/level points
     using the vendor app's 0x5A/0x06 encoding. Each point is a [minutes, level]
     pair; minutes are since midnight (0-1439, up to 2880 for cross-day curves),
-    levels are percentages (0-100), converted to each channel's model maximum.
+    dynamic power models use raw app levels up to each channel's model maximum;
+    other models use percentages (0-100), converted to model units.
     The stored curve is cleared and custom-curve mode selected before writing.
     Custom curves remain distinct from sunrise/sunset scenes, including on
     firmware 20 and later. Use YAML mode.
@@ -105,7 +125,7 @@ set_auto_curve:
             - integration: chihiros
     curve:
       name: Curve
-      description: Per-channel point lists, channel id to [[minutes, percentage], ...].
+      description: Per-channel point lists, channel id to [[minutes, level], ...].
       required: true
       example:
         0:

@@ -77,6 +77,7 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
       <div class="actions"><button data-settings-trigger="schedule"
         @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button></div>
     </section>` : nothing}
+    ${p.lower_power_mode ? view.switchControl(t.lowerPowerMode, p.lower_power_mode) : nothing}
     ${fanSettings(view, layout)}`;
 
   const anyOn = lights.some((id) => view.state(id)?.state === 'on');
@@ -90,6 +91,9 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
   const sliderLights = combinedLight ? [combinedLight] : lights;
   const subtitle = temporaryOn ? t.temporaryActive : acclimOn ? t.acclimatization
     : manual && powerKnown ? (anyOn ? t.lampOn : t.lampOff) : '';
+  const power = view.state(p.estimated_power);
+  const watts = view.value(p.estimated_power);
+  const budget = power?.attributes.max_show_power;
   const fan = p.fan;
   const fanState = view.state(fan);
   const rpm = view.value(p.fan_rpm);
@@ -106,6 +110,9 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
     ${view.head(subtitle, anyAvailable, powerKnown && manual && !temporaryOn
       ? view.switchButton(t.lamp, anyOn, !anyAvailable, () => view.lampPower(lights, anyOn)) : undefined)}
     ${mode}
+    ${power ? html`<div class="big"><span>${t.estimatedPower}</span>
+      <strong>${watts === null ? '—' : view.fmt(watts, 0)}${budget ? ` / ${view.fmt(budget, 0)}` : ''} W</strong>
+    </div>` : nothing}
     ${temporaryOn ? nothing : manual
       ? repeat(sliderLights, (id) => id, (id) => lightSliders(view, layout, id, anyOn))
       : autoState === 'on' ? storedLight(view, layout)
@@ -241,7 +248,12 @@ function lightSliders(view: View, layout: LightLayout, id: string, enabled: bool
   const labels = rgb
     ? (white ? ['R', 'G', 'B', 'W'] as const : ['R', 'G', 'B'] as const).map((color) => view.t.colors[color])
     : [state.attributes.friendly_name?.replace(layout.name ?? '', '').trim() || id];
-  const pcts = pending ?? (on && brightness != null && (!rgb || (components && components.length >= labels.length))
+  const names = layout.scene_channels;
+  const raw = state.attributes.raw_levels;
+  const limits = view.state(layout.parts.estimated_power)?.attributes.available_levels;
+  const maximum = (index: number) => limits?.[names[index]] ?? layout.channel_maxima?.[names[index]] ?? 100;
+  const pcts = pending ?? (raw ? names.map((name) => raw[name])
+    : on && brightness != null && (!rgb || (components && components.length >= labels.length))
     ? rgb
       ? components!.slice(0, labels.length).map((component) => Math.round(component / 255 * brightness / 255 * 100))
       : [Math.round(brightness / 255 * 100)]
@@ -250,8 +262,9 @@ function lightSliders(view: View, layout: LightLayout, id: string, enabled: bool
   const channel = !rgb && layout.lights.length > 1 ? state.attributes.color : undefined;
   return html`${labels.map((label, index) => html`<div class="lightrow" data-channel=${channel ?? nothing}>
     <label for=${`${id}-${index}`}>${label}</label>
-    ${pcts && pcts[index] != null ? html`<input id=${`${id}-${index}`} type="range" min="0" max="100"
-      style=${`--level:${pcts[index]}%;${rgb ? `--tone:${tones[index]}` : ''}`} .value=${live(String(pcts[index]))} ?disabled=${!enabled || !view.available(id)}
+    ${pcts && pcts[index] != null ? html`<input id=${`${id}-${index}`} type="range" min="0" max=${maximum(index)}
+      style=${`--level:${100 * pcts[index] / Math.max(1, maximum(index))}%;${rgb ? `--tone:${tones[index]}` : ''}`}
+      .value=${live(String(pcts[index]))} ?disabled=${!enabled || !view.available(id) || !maximum(index)}
       aria-label=${`${view.heading} · ${view.t.brightness(label)}`}
       @input=${(event: Event) => view.previewLight(id, pcts, index, Number((event.currentTarget as HTMLInputElement).value))}
       @change=${() => view.commitLight(id)}>` : html`<span></span>`}

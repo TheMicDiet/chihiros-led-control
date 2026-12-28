@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -74,7 +74,7 @@ class ChihirosDevice(BaseChihirosDevice):
         self._schedule_lock = asyncio.Lock()
         self._power_profile: LedPowerProfile | None = get_power_profile(self.name)
         self._lower_power_mode = False
-        self._channel_levels: dict[int, int] = dict.fromkeys(self.model.color_channels.values(), 0)
+        self._channel_levels: dict[int, int] = {}
 
     @property
     def power_profile(self) -> LedPowerProfile | None:
@@ -84,7 +84,11 @@ class ChihirosDevice(BaseChihirosDevice):
     @property
     def channel_levels(self) -> dict[str, int]:
         """Return the optimistically tracked raw channel levels keyed by channel name."""
-        return {name: self._channel_levels.get(channel_id, 0) for name, channel_id in self.model.color_channels.items()}
+        return {
+            name: self._channel_levels[ch]
+            for name, ch in self.model.color_channels.items()
+            if ch in self._channel_levels
+        }
 
     @property
     def lower_power_mode(self) -> bool:
@@ -95,21 +99,23 @@ class ChihirosDevice(BaseChihirosDevice):
         """Select between normal and reduced power limits on dual-budget models."""
         if self._power_profile is None or not self._power_profile.supports_lower_power_mode:
             raise ValueError(f"Model does not support lower power mode: {self.model.name}")
-        if enabled:
+        if self._schedule_lock.locked():
+            raise ValueError("Cannot change the power budget during a light write")
+        if enabled and self._channel_levels:
             self._power_profile.validate_levels(self._channel_levels, lower_power_mode=True)
         self._lower_power_mode = enabled
 
     @property
     def power_estimate(self) -> PowerEstimate | None:
         """Return the estimated power usage for the tracked channel levels."""
-        if self._power_profile is None:
+        if self._power_profile is None or not self._channel_levels:
             return None
         return self._power_profile.estimate_power(self._channel_levels, lower_power_mode=self._lower_power_mode)
 
     @property
     def available_levels(self) -> dict[int, int] | None:
         """Return the dynamic per-channel ceiling given the current channel levels."""
-        if self._power_profile is None:
+        if self._power_profile is None or not self._channel_levels:
             return None
         return self._power_profile.available_levels(self._channel_levels, lower_power_mode=self._lower_power_mode)
 
@@ -182,6 +188,7 @@ class ChihirosDevice(BaseChihirosDevice):
 
     def _start_schedule_edit(self, controller_mode: LedControllerMode) -> None:
         """Revoke replay authority when a schedule-changing write may have reached GATT."""
+        self._channel_levels.clear()
         self._schedule_revision += 1
         self._owned_schedule = None
         self._controller_mode = controller_mode
@@ -245,6 +252,7 @@ class ChihirosDevice(BaseChihirosDevice):
 
     async def _connection_prelude(self) -> Sequence[bytes]:
         """Replay library-owned Lite auto schedules even when unchanged."""
+        self._channel_levels.clear()
         prelude = list(await super()._connection_prelude())
         if self._auto_mode and self._should_replay_owned_schedule():
             prelude.extend(self._schedule_setup())
@@ -360,25 +368,47 @@ class ChihirosDevice(BaseChihirosDevice):
         keeping both in one paced transaction avoids racing auto mode.
         """
         brightness_by_channel = self._normalize_brightness(brightness)
-        candidate_levels = {**self._channel_levels, **brightness_by_channel}
-        self._validate_power_limit(candidate_levels)
-        commands_to_send = [
-            commands.create_switch_to_manual_mode_command(self.get_next_msg_id()),
-            *(
-                commands.create_set_brightness_command(
-                    self.get_next_msg_id(), color_id, self.model.spec.to_wire_level(color_id, brightness_level)
-                )
-                for color_id, brightness_level in brightness_by_channel.items()
-            ),
-        ]
         async with self._schedule_lock:
+            if self._power_profile is not None:
+                # Always transmit the complete validated blend, even on a reconnect/retry.
+                # With no known manual blend, explicitly turn omitted channels off.
+                if len(brightness_by_channel) != len(self.model.color_channels):
+                    base = self._channel_levels or dict.fromkeys(self.model.color_channels.values(), 0)
+                    brightness_by_channel = base | brightness_by_channel
+                self._validate_power_limit(brightness_by_channel)
+            commands_to_send = [commands.create_switch_to_manual_mode_command(self.get_next_msg_id())]
+            for channel, level in self._ordered_levels(brightness_by_channel):
+                commands_to_send.append(
+                    commands.create_set_brightness_command(
+                        self.get_next_msg_id(), channel, self.model.spec.to_wire_level(channel, level)
+                    )
+                )
             with self._observe_mode_write() as mark_submitted:
-                await self._send_command(commands_to_send, 3, boundary=self._manual_write_boundary(mark_submitted))
+                await self._send_command(
+                    commands_to_send, 3, boundary=self._manual_write_boundary(mark_submitted, changing_levels=True)
+                )
             self._auto_mode = False
             self._channel_levels.update(brightness_by_channel)
 
-    def _manual_write_boundary(self, before_write: Callable[[], None]) -> WriteBoundary | None:
+    def _ordered_levels(self, levels: dict[int, int]) -> Iterable[tuple[int, int]]:
+        """Apply decreases before increases so a safe blend change stays within budget."""
+        if self._power_profile is None:
+            return levels.items()
+        if not self._channel_levels:
+            return sorted(levels.items(), key=lambda item: item[1] > 100)
+        return sorted(levels.items(), key=lambda item: item[1] > self._channel_levels[item[0]])
+
+    def _manual_write_boundary(
+        self, before_write: Callable[[], None], *, changing_levels: bool = False
+    ) -> WriteBoundary | None:
         """Observe a manual-mode write; Lite reconnects must not replay the auto schedule first."""
+        if changing_levels and self._power_profile is not None:
+
+            def invalidate() -> None:
+                before_write()
+                self._channel_levels.clear()
+
+            return WriteBoundary(0, invalidate, self._connection_prelude)
         replay = self._auto_mode and self._should_replay_owned_schedule()
         return self._mode_write_boundary(before_write, prelude=super()._connection_prelude if replay else None)
 
@@ -519,16 +549,16 @@ class ChihirosDevice(BaseChihirosDevice):
     ) -> None:
         """Add a scene in raw model units without claiming full schedule authority."""
         self._validate_scene_support()
-        brightness = self._brightness_parameter_values(max_brightness)
-        cmd = commands.create_add_auto_setting_command(
-            self.get_next_msg_id(),
-            sunrise.time(),
-            sunset.time(),
-            brightness,
-            ramp_up_in_minutes,
-            self._scene_weekdays(weekdays),
-        )
         async with self._schedule_lock:
+            brightness = self._brightness_parameter_values(max_brightness)
+            cmd = commands.create_add_auto_setting_command(
+                self.get_next_msg_id(),
+                sunrise.time(),
+                sunset.time(),
+                brightness,
+                ramp_up_in_minutes,
+                self._scene_weekdays(weekdays),
+            )
             await self._send_schedule_edit(cmd, LedControllerMode.SCENE)
 
     async def replace_settings(self, settings: Sequence[LedSchedule]) -> None:
@@ -590,6 +620,8 @@ class ChihirosDevice(BaseChihirosDevice):
         prefer :meth:`set_auto_curve` when writing more than one point.
         """
         self._validate_auto_point(channel, minutes, level)
+        if self._power_profile is not None:
+            raise ValueError("Power-limited lights require a complete curve via set_auto_curve")
         cmd = commands.create_auto_point_command(
             self.get_next_msg_id(),
             channel,
@@ -611,6 +643,8 @@ class ChihirosDevice(BaseChihirosDevice):
             if channel_counts[channel] > 1440:
                 raise ValueError(f"Auto curve channel {channel} supports at most 1440 points")
         async with self._schedule_lock:
+            if self._power_profile is not None:
+                self._power_profile.validate_curve(points, lower_power_mode=self._lower_power_mode)
             commands_to_send = [
                 *self._schedule_setup(LedControllerMode.CUSTOM_CURVE),
                 *(
@@ -649,6 +683,7 @@ class ChihirosDevice(BaseChihirosDevice):
         """Sync time and enable scenes or explicitly selected custom curves."""
         async with self._schedule_lock:
             with self._observe_mode_write() as mark_submitted:
+                self._channel_levels.clear()
                 await self._enable_auto_mode_locked(timestamp, controller_mode or self._controller_mode, mark_submitted)
             self._auto_mode = True
 

@@ -12,6 +12,7 @@ const HA_ENTITY_KEYS = {
   number: ["fan_alert_temperature", "fan_start_temperature", "fan_stop_temperature", "heater_protection_temperature"],
   select: ["co2_master_light", "heater_mode"],
   sensor: [
+    "estimated_power",
     "fan_ambient_temperature",
     "fan_humidity",
     "fan_temperature",
@@ -25,6 +26,7 @@ const HA_ENTITY_KEYS = {
     "heater_automatic_power",
     "heater_backlight",
     "indicator_led",
+    "lower_power_mode",
     "pump_schedule",
     "temperature_protection",
   ],

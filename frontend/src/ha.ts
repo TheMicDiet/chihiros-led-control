@@ -79,6 +79,9 @@ export interface EntityState {
     readonly supported_color_modes?: readonly string[];
     readonly rgb_color?: readonly number[];
     readonly rgbw_color?: readonly number[];
+    readonly raw_levels?: LightLevels;
+    readonly available_levels?: LightLevels;
+    readonly max_show_power?: number;
     readonly brightness?: number;
     readonly color?: string;
     readonly friendly_name?: string;
@@ -175,6 +178,7 @@ export type StirrerLayout = Layout<"stirrer"> & {
   readonly available_pumps?: readonly { readonly address: string; readonly name: string }[];
 };
 export type LightLayout = Layout<"light"> & {
+  readonly channel_maxima?: LightLevels | null;
   readonly scene_channel?: string;
   readonly scene_channels: readonly string[];
   readonly curve_channels?: Readonly<Record<string, number>>;

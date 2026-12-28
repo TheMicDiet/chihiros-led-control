@@ -23,6 +23,11 @@ Commands below are independent examples. [Lights](#lights) · [Dosing pumps](#do
 
 LED brightness uses **raw per-channel model units**, not percentages (e.g. `DYRGBV` max is `115 130 200`; generic profiles use `0..100`).
 
+On power-limited models, check a blend offline with `chihirosctl power-status DYWPR120 68 120 100 100`.
+The guard rejects any raw draw above budget, even if the app allows it: `140 137 2 0` displays 140 W but needs 128 W against a 127 W budget.
+Use `--lower-power` with `power-status` or `set-brightness` for the VIVID III reduced budget.
+A single-level manual CLI write turns omitted channels off on these models. In the library, partial writes reuse known manual levels and otherwise write zero for omitted channels. Use `set_auto_curve` instead of incremental `set_auto_point` so the entire blend can be checked.
+
 ```bash
 chihirosctl turn-on "$device"
 chihirosctl turn-off "$device"

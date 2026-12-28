@@ -23,6 +23,7 @@ from ..lib.chihiros_led_control.devices import (
     ChihirosMagStirrer,
 )
 from ..lib.chihiros_led_control.models import DeviceKind, DeviceModel, DosingPumpSpec, LedSpec
+from ..lib.chihiros_led_control.power import get_power_profile
 from ..lib.chihiros_led_control.registry import detect_model
 from .simulators import FakeHeaterSimulator, FakeLedSimulator
 from .transport import DosingFakeResponder, FakeTransport, FanFakeResponder
@@ -102,7 +103,7 @@ def _build_fake_transport(info: FakeChihirosDeviceInfo, pump_count: int) -> Fake
     kind = info.model.device_kind
     if kind is DeviceKind.LED and isinstance(info.model.spec, LedSpec):
         transport = FakeTransport()
-        sim = FakeLedSimulator(transport, info.model.spec)
+        sim = FakeLedSimulator(transport, info.model.spec, power_limited=get_power_profile(info.name) is not None)
         transport.on_frame = sim.on_frame
         transport.after_batch = sim.after_batch
         transport.simulator = sim

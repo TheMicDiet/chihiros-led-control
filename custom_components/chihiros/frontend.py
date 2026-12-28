@@ -117,6 +117,11 @@ def _light_options(data: LedChihirosData) -> dict[str, Any]:
     minimum = data.device.model.spec.scene_min_firmware
     firmware = data.coordinator.data.get(ATTR_FIRMWARE_VERSION)
     return {
+        "channel_maxima": (
+            {name: data.device.model.spec.max_level(ch) for name, ch in channels.items()}
+            if data.device.power_profile is not None
+            else None
+        ),
         "scene_channel": primary,
         "scene_channels": sorted(channels, key=channels.__getitem__),
         "curve_channels": dict(channels),

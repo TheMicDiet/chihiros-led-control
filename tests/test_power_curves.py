@@ -1,0 +1,63 @@
+"""Power safety for custom curves through the public LED device API."""
+
+from __future__ import annotations
+
+import pytest
+
+from chihiros_led_control.devices import ChihirosDevice
+from chihiros_led_control.registry import detect_model
+from chihiros_led_control.testing import ScriptedBLEDevice, ScriptedTransport
+
+
+def _device(name: str) -> tuple[ChihirosDevice, ScriptedTransport]:
+    transport = ScriptedTransport(realtime=False, name=name)
+    device = ChihirosDevice(
+        ScriptedBLEDevice(transport.name, transport.address), detect_model(name), transport=transport
+    )
+    return device, transport
+
+
+@pytest.mark.component
+@pytest.mark.parametrize(
+    "points",
+    [
+        [(channel, 480, 140) for channel in range(4)],
+        [(0, 480, 140), (0, 720, 0), (1, 481, 140), (1, 721, 0), (2, 482, 140), (3, 483, 140)],
+        [(0, 1430, 140), (0, 720, 0), (1, 10, 140), (1, 730, 0), (2, 20, 140), (3, 30, 140)],
+    ],
+    ids=["simultaneous", "staggered", "midnight"],
+)
+async def test_unsafe_curve_rejected_before_writes(points: list[tuple[int, int, int]]) -> None:
+    """Reject simultaneous and interpolated peaks before resetting the lamp."""
+    device, transport = _device("DYWPRO30-test")
+    with pytest.raises(ValueError, match="exceed power limit"):
+        await device.set_auto_curve(points)
+    assert not transport.writes
+    await device.disconnect()
+
+
+@pytest.mark.component
+@pytest.mark.parametrize("minute", [480, 1920, 2880])
+async def test_duplicate_daily_points_rejected_before_writes(minute: int) -> None:
+    """Reject conflicting levels for the same minute of the daily cycle."""
+    device, transport = _device("DYWPRO30-test")
+    first = minute % 1440
+    with pytest.raises(ValueError, match="Duplicate"):
+        await device.set_auto_curve([(0, first, 20), (0, minute, 30)])
+    assert not transport.writes
+    await device.disconnect()
+
+
+@pytest.mark.component
+async def test_safe_curve_and_lower_power_mode() -> None:
+    """Apply the selected VIVID III budget to the entire curve."""
+    device, transport = _device("DYVVD3-test")
+    points = [(0, 480, 130), (1, 481, 100), (2, 482, 100)]
+    device.set_lower_power_mode(True)
+    with pytest.raises(ValueError, match="exceed power limit"):
+        await device.set_auto_curve(points)
+    assert not transport.writes
+    device.set_lower_power_mode(False)
+    await device.set_auto_curve(points)
+    assert transport.writes
+    await device.disconnect()

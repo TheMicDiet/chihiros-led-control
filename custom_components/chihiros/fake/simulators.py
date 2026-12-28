@@ -174,10 +174,11 @@ class _SimScene:
 class FakeLedSimulator:
     """Simulates LED schedule output, ramps, curves, and snapshots over ``FakeTransport``."""
 
-    def __init__(self, transport: FakeTransport, spec: LedSpec) -> None:
+    def __init__(self, transport: FakeTransport, spec: LedSpec, *, power_limited: bool = False) -> None:
         """Bind the simulator to its owning transport and LED specification."""
         self._transport = transport
         self._spec = spec
+        self._power_limited = power_limited
         self._ordered = sorted(spec.channels.items(), key=lambda item: item[1])
         self._color_by_channel = {channel: color for color, channel in self._ordered}
         self._brightness: dict[str, int] = dict.fromkeys(spec.channels, 0)
@@ -190,10 +191,15 @@ class FakeLedSimulator:
     @property
     def simulated_levels(self) -> dict[str, int]:
         """Return simulated output as percentages, never hardware measurements."""
-        return {
-            color: round(self._brightness[color] * 100 / self._spec.max_level(channel))
-            for color, channel in self._ordered
-        }
+        return {color: self._percent(channel, self._brightness[color]) for color, channel in self._ordered}
+
+    def _percent(self, channel: int, level: int) -> int:
+        if self._power_limited:
+            return level
+        return min(100, round(level * 100 / self._spec.max_level(channel)))
+
+    def _level(self, channel: int, percent: int) -> int:
+        return percent if self._power_limited else self._spec.percent_to_level(channel, percent)
 
     def _handle_mode_subcommand(self, subcommand: int) -> None:
         if subcommand == 11:
@@ -300,9 +306,7 @@ class FakeLedSimulator:
         self._brightness.update(store.manual_levels)
         temporary_brightness = store.temporary.attributes.get("brightness")
         if store.temporary.active and isinstance(temporary_brightness, int):
-            self._brightness = {
-                color: self._spec.percent_to_level(channel, temporary_brightness) for color, channel in self._ordered
-            }
+            self._brightness = {color: self._level(channel, temporary_brightness) for color, channel in self._ordered}
         self._auto_mode = mode == "auto" and not store.temporary.active
         self._publish(dt_util.now())
 
@@ -310,7 +314,7 @@ class FakeLedSimulator:
         last = store.last_sent.attributes if store.last_sent else {}
         if store.saved_kind == "curve":
             self._auto_curve_points = [
-                (int(channel), minute, self._spec.percent_to_level(int(channel), level))
+                (int(channel), minute, self._level(int(channel), level))
                 for channel, points in last["curve"].items()
                 for minute, level in points
             ]
@@ -321,14 +325,14 @@ class FakeLedSimulator:
             self._scene_settings = [self._restore_scene(last["period"])]
 
     def _restore_scene(self, period: dict[str, Any]) -> _SimScene:
-        brightness = period["brightness"]
+        brightness = period["levels"] if "levels" in period else period["brightness"]
         levels = dict.fromkeys(self._spec.channels, 0)
         if isinstance(brightness, int):
             primary = "white" if "white" in self._spec.channels else self._ordered[0][0]
-            levels[primary] = self._spec.percent_to_level(self._spec.channels[primary], brightness)
+            levels[primary] = self._level(self._spec.channels[primary], brightness)
         else:
             for color, level in brightness.items():
-                levels[color] = self._spec.percent_to_level(self._spec.channels[color], level)
+                levels[color] = self._level(self._spec.channels[color], level)
         start_time = time.fromisoformat(period["start"])
         end_time = time.fromisoformat(period["end"])
         weekdays = [WeekdaySelect(day) for day in period.get("weekdays", ["everyday"])]
@@ -399,7 +403,7 @@ class FakeLedSimulator:
             level = min(
                 100,
                 max(
-                    (round(levels[color] * 100 / self._spec.max_level(ch)) for color, ch in self._ordered),
+                    (self._percent(ch, levels[color]) for color, ch in self._ordered),
                     default=0,
                 ),
             )

@@ -22,15 +22,15 @@ function levelAt(points: Points, minute: number): number {
   return Math.round(level + (target - level) * (minute - start) / (end - start));
 }
 
-function renderCurveGrid(end: number, minute: number) {
+function renderCurveGrid(end: number, minute: number, maximum: number) {
   const x = (time: number) => LEFT + (RIGHT - LEFT) * time / end;
-  const y = (level: number) => BOTTOM - (BOTTOM - TOP) * level / 100;
+  const y = (level: number) => BOTTOM - (BOTTOM - TOP) * level / maximum;
   const ticks = Array.from({ length: 5 }, (_, i) => end * i / 4);
   return {
     x,
     y,
     grid: svg`<g class="curve-grid">
-      ${[0, 25, 50, 75, 100].map((level) => svg`<line x1=${LEFT} x2=${RIGHT} y1=${y(level)} y2=${y(level)} />
+      ${Array.from({ length: 5 }, (_, i) => maximum * i / 4).map((level) => svg`<line x1=${LEFT} x2=${RIGHT} y1=${y(level)} y2=${y(level)} />
         <text x="34" y=${y(level)} text-anchor="end" dominant-baseline="central">${level}%</text>`)}
       ${ticks.map((time) => svg`<line x1=${x(time)} x2=${x(time)} y1=${TOP} y2=${BOTTOM} />
         <text x=${x(time)} y=${BOTTOM + 21} text-anchor="middle">${clock(time)}</text>`)}
@@ -39,9 +39,18 @@ function renderCurveGrid(end: number, minute: number) {
   };
 }
 
-function graph(view: View, series: readonly { name: string; points: Points }[], minute: number, step: number) {
+function curveMaximum(layout: LightLayout, series: readonly { name: string; points: Points }[]): number {
+  let maximum = 100;
+  for (const { name, points } of series) {
+    maximum = Math.max(maximum, layout.channel_maxima?.[name] ?? 100);
+    for (const [, level] of points) maximum = Math.max(maximum, level);
+  }
+  return Math.ceil(maximum / 100) * 100;
+}
+
+function graph(view: View, layout: LightLayout, series: readonly { name: string; points: Points }[], minute: number, step: number) {
   const end = minute > DAY || series.some(({ points }) => points.some(([time]) => time > DAY)) ? MAX_MINUTE : DAY;
-  const { x, y, grid } = renderCurveGrid(end, minute);
+  const { x, y, grid } = renderCurveGrid(end, minute, curveMaximum(layout, series));
   const readPointer = (ev: PointerEvent) => {
     const plot = ev.currentTarget as SVGSVGElement;
     if (ev.type === 'pointerdown') {
@@ -126,7 +135,7 @@ export function savedCurveGraph(view: View, layout: LightLayout) {
     .filter(({ points }) => points.length > 0);
   if (!series.length) return nothing;
   const end = series.some(({ points }) => points.some(([time]) => time > DAY)) ? MAX_MINUTE : DAY;
-  const { x, y, grid } = renderCurveGrid(end, view.minuteOfDay);
+  const { x, y, grid } = renderCurveGrid(end, view.minuteOfDay, curveMaximum(layout, series));
   return html`<svg class="curve-chart" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img"
     aria-label=${view.t.lightCurve}>
     ${grid}
@@ -164,7 +173,7 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
   const confirm = attrs?.saved_kind !== 'curve' || view.state(p.light_temporary_light)?.state === 'on'
     || view.state(p.light_acclimatization)?.state === 'on';
   return html`<section class="stack">
-    ${graph(view, series, minute, step)}
+    ${graph(view, layout, series, minute, step)}
     <div class="curve-selection">
       ${clockField(view, minute)}
       <p class="hint">${t.curveDraftHelp}</p>
@@ -175,12 +184,12 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
     <div class="curve-sliders">
       ${series.map(({ id, name, level, has, canAdd }) => html`<label class="curve-slider" data-channel=${name}>
         <span>${channelName(view, name)}</span>
-        <input type="range" min="0" max="100" step="1" style=${live(`--level:${level}%`)} .value=${live(String(level))}
+        <input type="range" min="0" max=${layout.channel_maxima?.[name] ?? 100} step="1" style=${live(`--level:${level / (layout.channel_maxima?.[name] ?? 100) * 100}%`)} .value=${live(String(level))}
           aria-label=${channelName(view, name)} ?disabled=${saving || (!has && !canAdd)}
           @input=${(ev: Event) => {
             const input = ev.currentTarget as HTMLInputElement;
             view.curvePreview.set(id, input.valueAsNumber);
-            input.style.setProperty('--level', `${input.value}%`);
+            input.style.setProperty('--level', `${input.valueAsNumber / Number(input.max) * 100}%`);
             const output = input.nextElementSibling as HTMLOutputElement;
             output.value = `${input.value}%`;
           }}

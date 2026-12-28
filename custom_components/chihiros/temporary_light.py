@@ -14,6 +14,7 @@ from homeassistant.util import dt as dt_util
 
 from .coordinator import MODE_AUTO, MODE_MANUAL
 from .lib.chihiros_led_control.models import LedControllerMode, LedSpec
+from .models import ha_led_level
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -131,7 +132,8 @@ class TemporaryLight:
             brightness = draft.temporary_brightness
             spec = cast(LedSpec, data.device.model.spec)
             levels = {
-                color: spec.percent_to_level(channel, brightness) for color, channel in data.device.colors.items()
+                color: ha_led_level(spec, channel, brightness, power_limited=data.device.power_profile is not None)
+                for color, channel in data.device.colors.items()
             }
             deadline = dt_util.utcnow() + timedelta(minutes=draft.temporary_minutes)
             extending = self.active

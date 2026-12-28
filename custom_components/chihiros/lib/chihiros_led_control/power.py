@@ -1,16 +1,17 @@
-"""Dynamic power-limit models and exact vendor-app parity calculations for LED devices."""
+"""LED power models with app-compatible estimates and conservative safety limits."""
 
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from bisect import bisect_right
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 
 
 @dataclass(frozen=True)
 class ChannelPowerCurve:
-    """Per-channel voltage/current calibration curve matching Chihiros ``usedPowerCalc``."""
+    """Per-channel calibration used by the app's forward ``usedPowerCalc``."""
 
     v1: float
     v100: float
@@ -38,7 +39,7 @@ class ChannelPowerCurve:
         return voltage * current
 
     def max_level_for_budget(self, budget: float) -> int:
-        """Return dynamic channel ceiling using the app's linear power inverse."""
+        """Return the app's approximate linear inverse, which is not a safety ceiling."""
         p1 = self.v1 * (self.i100 / 100.0)
         p100 = self.v100 * self.i100
         p_max = self.v_max * self.i_max
@@ -55,7 +56,7 @@ class ChannelPowerCurve:
 
 @dataclass(frozen=True)
 class PowerEstimate:
-    """Power-usage snapshot matching the vendor app's ``usedPowerCalc`` and ``showPowerUsed``."""
+    """Power-usage snapshot using the app's forward and display calculations."""
 
     raw_watts: float
     used_watts: int
@@ -124,11 +125,64 @@ class LedPowerProfile:
         )
 
     def available_levels(self, levels: Mapping[int, int], *, lower_power_mode: bool = False) -> dict[int, int]:
-        """Return the dynamic per-channel maximum given all other channels' current levels."""
+        """Return safe channel ceilings, or zero when other channels already exceed the budget.
+
+        Unlike the app's approximate linear inverse, these ceilings use the forward power curve.
+        """
         max_led = self.max_led_power(lower_power_mode=lower_power_mode)
         per_channel = {ch: curve.power_at(levels.get(ch, 0)) for ch, curve in self.channels.items()}
-        remaining = max_led - sum(per_channel.values())
-        return {ch: curve.max_level_for_budget(remaining + per_channel[ch]) for ch, curve in self.channels.items()}
+        result = {}
+        for ch, curve in self.channels.items():
+            other_power = sum(power for other, power in per_channel.items() if other != ch)
+            low, high = 0, curve.max_level
+            while low < high:
+                mid = (low + high + 1) // 2
+                if other_power + curve.power_at(mid) <= max_led:
+                    low = mid
+                else:
+                    high = mid - 1
+            result[ch] = low
+        return result
+
+    def validate_curve(self, points: Sequence[tuple[int, int, int]], *, lower_power_mode: bool = False) -> None:
+        """Reject ambiguous points and unsafe daily interpolated raw channel levels.
+
+        Times wrap at midnight as in the simulator. Interpolated levels are rounded
+        upward to conservatively cover the simulator's nearest-integer rounding.
+        Individual channel, time and level limits are validated by the driver.
+        """
+        by_channel: dict[int, dict[int, int]] = {}
+        for channel, minute, level in points:
+            channel_points = by_channel.setdefault(channel, {})
+            minute %= 1440
+            if minute in channel_points:
+                raise ValueError(f"Duplicate auto curve point for channel {channel} at minute {minute}")
+            channel_points[minute] = level
+
+        # Most curves fit even if every channel peaks at once.
+        peaks = {channel: max(values.values()) for channel, values in by_channel.items()}
+        if not self.estimate_power(peaks, lower_power_mode=lower_power_mode).exceeds_limit:
+            return
+
+        curves = {channel: sorted(channel_points.items()) for channel, channel_points in by_channel.items()}
+        times = {channel: [minute for minute, _ in curve] for channel, curve in curves.items()}
+        for minute in range(1440):
+            levels = {}
+            for channel, curve in curves.items():
+                if len(curve) == 1:
+                    levels[channel] = curve[0][1]
+                    continue
+                index = bisect_right(times[channel], minute)
+                start_time, start_level = curve[index - 1]
+                end_time, end_level = curve[index % len(curve)]
+                if index == 0:
+                    start_time -= 1440
+                elif index == len(curve):
+                    end_time += 1440
+                span = end_time - start_time
+                numerator = start_level * span + (end_level - start_level) * (minute - start_time)
+                levels[channel] = (numerator + span - 1) // span
+            self.validate_levels(levels, lower_power_mode=lower_power_mode)
 
     def validate_levels(self, levels: Mapping[int, int], *, lower_power_mode: bool = False) -> None:
         """Raise ``ValueError`` if ``levels`` exceed the active power limit."""

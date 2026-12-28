@@ -45,7 +45,7 @@ async def test_light_curve_manual_override_and_unload(ha: HomeAssistant, proxy: 
     auto = _entity(ha, entry, "switch", "auto_mode")
 
     await _call(ha, DOMAIN, "set_auto_curve", entry_id=entry.entry_id, curve={"0": [[480, 50]]})
-    assert _payloads(ble, 6) == ["00 08 00 46"]
+    assert _payloads(ble, 6) == ["00 08 00 32"]
     assert ha.states.is_state(auto, "on")
     await _call(ha, "light", "turn_on", entity_id=light, rgbw_color=[255, 0, 0, 128])
     assert _payloads(ble, 7) == ["00 64", "01 00", "02 00", "03 33"]
@@ -258,11 +258,13 @@ async def test_temporary_light_manual_restore_and_override(ha: HomeAssistant, pr
     assert ha.states.get(temporary).attributes["restore_target"]["mode"] == "manual"
     await _call(ha, "number", "set_value", entity_id=brightness, value=65)
     assert ha.states.get(temporary).attributes["brightness"] == 35
-    assert sorted(_payloads(ble, 7)[-4:]) == ["00 31", "01 31", "02 31", "03 31"]
+    assert sorted(_payloads(ble, 7)[-4:]) == ["00 23", "01 23", "02 23", "03 23"]
     await _call(ha, "switch", "turn_on", entity_id=temporary)
     assert ha.states.get(temporary).attributes["brightness"] == 65
     await _call(ha, "switch", "turn_off", entity_id=temporary)
-    assert _payloads(ble, 7)[-4:] == original
+    restored = _payloads(ble, 7)[-4:]
+    assert sorted(restored) == sorted(original)
+    assert restored[-1] == "00 64"  # Reduce green, blue and white before raising red.
     await _call(ha, "switch", "turn_on", entity_id=temporary)
     await _call(ha, "light", "turn_off", entity_id=light)
     assert ha.states.is_state(temporary, "off")
@@ -411,7 +413,7 @@ async def test_acclimatization_preserves_program(ha: HomeAssistant, proxy: Perip
     original = _payloads(ble, 25)
     await _call(ha, "number", "set_value", entity_id=_entity(ha, entry, "number", "light_acclim_start"), value=25)
     await _call(ha, "switch", "turn_on", entity_id=acclim)
-    assert _payloads(ble, 25)[-2].startswith("08 0f 13 1e 0f 40 1c 0e 00 15")
+    assert _payloads(ble, 25)[-2].startswith("08 0f 13 1e 0f 40 14 0a 00 0f")
     assert ha.states.get(sent).attributes["periods"][1]["brightness"] == 25
     auto = _entity(ha, entry, "switch", "auto_mode")
     assert ha.states.get(auto).attributes["saved_periods"][1]["brightness"] == 100
@@ -567,7 +569,7 @@ async def test_acclimatization_catches_up_after_restart(tmp_path: Path) -> None:
         )
         await _call(ha, "switch", "turn_on", entity_id=acclim)
         assert ha.states.get(acclim).attributes["percent"] == 50
-    for days, expected, state in ((7, 84, "on"), (7, None, "on"), (14, 112, "off")):
+    for days, expected, state in ((7, 60, "on"), (7, None, "on"), (14, 80, "off")):
         _age_lamp_plan(tmp_path, "acclimation", started=(dt_util.now().date() - timedelta(days=days)).isoformat())
         ble.writes.clear()
         async with _running_ha(tmp_path, peripheral) as ha:
@@ -590,11 +592,11 @@ async def test_fake_light_schedule_and_overrides_follow_local_clock(ha: HomeAssi
     monday = datetime(2026, 1, 5, 8)
     sunset = monday.replace(hour=20)
     await lamp.replace_settings([LedSchedule(monday, sunset, {"red": 80, "white": 60}, 60, [WeekdaySelect.monday])])
-    for minute, red in ((0, 0), (30, 29), (60, 57), (690, 29), (720, 0), (1500, 0)):
+    for minute, red in ((0, 0), (30, 40), (60, 80), (690, 40), (720, 0), (1500, 0)):
         sim.async_advance_minute(monday + timedelta(minutes=minute))
         assert sim.simulated_levels["red"] == red
     sim.async_advance_minute(monday.replace(hour=10))
-    assert sim.simulated_levels == {"red": 57, "green": 0, "blue": 0, "white": 43}
+    assert sim.simulated_levels == {"red": 80, "green": 0, "blue": 0, "white": 60}
     assert [(p.hour, p.minute) for p in lamp.last_schedule_snapshot_notification.points] == [
         (8, 0),
         (9, 0),
@@ -603,10 +605,10 @@ async def test_fake_light_schedule_and_overrides_follow_local_clock(ha: HomeAssi
     ]
     await lamp.set_brightness({"red": 25})
     sim.async_advance_minute(monday)
-    assert sim.simulated_levels["red"] == 18
+    assert sim.simulated_levels["red"] == 25
     await lamp.set_auto_curve([(0, 480, 20), (0, 600, 80)])
     sim.async_advance_minute(monday.replace(hour=9))
-    assert sim.simulated_levels["red"] == 36
+    assert sim.simulated_levels["red"] == 50
     await lamp.reset_settings()
     assert not any(sim.simulated_levels.values())
     assert lamp.last_schedule_snapshot_notification.points == ()
@@ -800,7 +802,8 @@ async def test_estimated_power_sensor_updates_on_write(ha: HomeAssistant, proxy:
     entry = await _add_device(ha, LIGHT)
     light = _entity(ha, entry, "light", "rgbw")
     power = _entity(ha, entry, "sensor", "estimated_power")
-    assert ha.states.get(power).state == "0"
+    assert ha.states.is_state(power, "unknown")
+    assert "raw_levels" not in ha.states.get(light).attributes
 
     await _call(ha, "light", "turn_on", entity_id=light, rgbw_color=[255, 0, 0, 0], brightness=255)
     # Native HA 0..255 maps to 0..100 on power-limited models -> raw 100 -> 45 W displayed.
@@ -813,6 +816,31 @@ async def test_estimated_power_sensor_updates_on_write(ha: HomeAssistant, proxy:
 
     await _call(ha, "light", "turn_off", entity_id=light)
     assert ha.states.get(power).state == "0"
+
+    await _call(ha, DOMAIN, "set_auto_curve", entry_id=entry.entry_id, curve={"0": [[480, 50]]})
+    assert ha.states.is_state(power, "unknown")
+    assert "available_levels" not in ha.states.get(power).attributes
+    assert "raw_levels" not in ha.states.get(light).attributes
+
+
+async def test_card_raw_blend_and_rejection(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Card writes preserve overdrive and reject invalid blends before changing the lamp."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYWPR120-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    light = _entity(ha, entry, "light", "rgbw")
+    device_id = er.async_get(ha).async_get(light).device_id
+    await _call(ha, DOMAIN, "set_led_levels", device_id=device_id, levels=[68, 120, 100, 100])
+    expected = {"red": 68, "green": 120, "blue": 100, "white": 100}
+    assert ha.states.get(light).attributes["raw_levels"] == expected
+    assert ha.states.is_state(_entity(ha, entry, "sensor", "estimated_power"), "138")
+    ble.writes.clear()
+    with pytest.raises(HomeAssistantError, match="exceed power limit"):
+        await _call(ha, DOMAIN, "set_led_levels", device_id=device_id, levels=[140] * 4)
+    assert not ble.writes
+    await _call(ha, "light", "turn_off", entity_id=light)
+    await _call(ha, "light", "turn_on", entity_id=light)
+    assert ha.states.get(light).attributes["raw_levels"] == expected
 
 
 async def test_native_full_white_stays_within_power_limit(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
@@ -851,3 +879,11 @@ async def test_vivid3_lower_power_mode_switch(ha: HomeAssistant, proxy: Peripher
     with pytest.raises(HomeAssistantError, match="exceed power limit"):
         await _call(ha, "switch", "turn_on", entity_id=lower)
     assert ha.states.is_state(lower, "off")
+
+    await _call(ha, "light", "turn_off", entity_id=light)
+    await _call(ha, "switch", "turn_on", entity_id=lower)
+    await _call(ha, "light", "turn_on", entity_id=light)
+    levels = ha.states.get(light).attributes["raw_levels"]
+    assert 0 < levels["red"] == levels["green"] == levels["blue"] < 77
+    assert levels["white"] == 0
+    assert ha.states.get(power).attributes["used_watts"] <= 92

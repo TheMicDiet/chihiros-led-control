@@ -819,7 +819,9 @@ test('light schedule separates weekday RGBW levels, active schedule and later dr
   await expect(save).toBeDisabled();
   await lightField(lamp, 'Ramp (min)', 30);
   await expect(lamp.getByText('Sunrise 08:00–08:30 · Sunset 09:30–10:00')).toBeVisible();
-  await lightField(lamp, 'Red (%)', 101);
+  await lightField(lamp, 'Red (%)', 130);
+  await expect(save).toBeEnabled();
+  await lightField(lamp, 'Red (%)', 131);
   await expect(save).toBeDisabled();
   for (const [name, level] of Object.entries({ Red: 75, Blue: 62, White: 30 })) {
     await lightField(lamp, `${name} (%)`, level);
@@ -930,7 +932,7 @@ test('lamp schedule tabs separate modes and edit the curve locally', async ({ pa
   await time.blur();
   await expect(time).toHaveValue('09:00');
   await red.press('End');
-  await expect(red).toHaveValue('100');
+  await expect(red).toHaveValue('130');
 
   await time.fill('25:30');
   await time.blur();
@@ -946,7 +948,7 @@ test('lamp schedule tabs separate modes and edit the curve locally', async ({ pa
   await confirmDialog(lamp, true);
   await expect(lamp.getByRole('status').filter({ hasText: 'Schedule saved.' })).toHaveCount(1);
   await expect(lamp.getByText('Home Assistant last sent a custom curve. 1 point.')).toBeVisible();
-  expect((await state(p.last_schedule_sent)).attributes.curve).toEqual({ 0: [[540, 100]] });
+  expect((await state(p.last_schedule_sent)).attributes.curve).toEqual({ 0: [[540, 130]] });
   await time.fill('09:00');
   await time.blur();
   await remove.click();
@@ -954,7 +956,7 @@ test('lamp schedule tabs separate modes and edit the curve locally', async ({ pa
   const restore = lamp.getByRole('button', { name: 'Use last sent curve' });
   await restore.click();
   await confirmDialog(lamp, true);
-  await expect(red).toHaveValue('100');
+  await expect(red).toHaveValue('130');
   await expect(restore).toHaveCount(0);
   await back.click();
   await expect(lamp.getByText(/unsaved draft changes/)).toHaveCount(0);
@@ -967,6 +969,28 @@ test('lamp schedule tabs separate modes and edit the curve locally', async ({ pa
   await lamp.getByRole('button', { name: 'Save and enable schedule' }).click();
   await confirmDialog(lamp, true);
   await expect(lamp.locator('.light-plan')).toBeVisible();
+});
+
+test('manual lamp overdrive uses raw levels and shows the remaining power budget', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  const lamp = await card(page, 'Test wrgb');
+  const p = devices.wrgb.layout.parts;
+  await service('light', 'turn_on', { entity_id: p.rgbw, rgbw_color: [255, 0, 0, 0], brightness: 255 });
+  const red = lamp.getByRole('slider', { name: /Red brightness/ });
+  await expect(red).toHaveValue('100');
+  await expect(red).toHaveAttribute('max', '140');
+  await red.press('End');
+  await expect.poll(async () => (await state(p.rgbw)).attributes.raw_levels.red).toBe(140);
+  await expect(lamp.getByText('140%', { exact: true })).toBeVisible();
+  await expect(lamp.getByText('33 / 72 W', { exact: true })).toBeVisible();
+  const green = lamp.getByRole('slider', { name: /Green brightness/ });
+  await green.press('End');
+  await expect.poll(async () => (await state(p.rgbw)).attributes.raw_levels.green).toBe(140);
+  await expect(red).toHaveValue('140');
+  const blue = lamp.getByRole('slider', { name: /Blue brightness/ });
+  await expect.poll(async () => Number(await blue.getAttribute('max'))).toBeLessThan(100);
+  await expect(lamp.getByText('Estimated power', { exact: true })).toBeVisible();
+  await lamp.scrollIntoViewIfNeeded();
 });
 
 test('dual-mode lamp flags the dirty tab and offers Discard draft when no saved scene exists', async ({ page }) => {
