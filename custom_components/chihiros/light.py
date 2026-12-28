@@ -251,6 +251,8 @@ class ChihirosRGBLightEntity(
         has_explicit_target = ATTR_BRIGHTNESS in kwargs or ATTR_RGBW_COLOR in kwargs or ATTR_RGB_COLOR in kwargs
         if not has_explicit_target and self._last_raw_levels is not None:
             await self._send_raw_channels(self._last_raw_levels)
+            if self._device.power_profile is not None:
+                self._sync_native_color_from_levels(self._last_raw_levels)
             self._attr_is_on = True
             self.async_write_ha_state()
             _LOGGER.debug("Turned on: %s", self.name)
@@ -306,17 +308,26 @@ class ChihirosRGBLightEntity(
         if not any(levels):
             await self.async_turn_off()
             return
-        await self._send_raw_channels(dict(zip(names, levels, strict=True)), fit=False)
+        raw = dict(zip(names, levels, strict=True))
+        await self._send_raw_channels(raw, fit=False)
         # Native HA colours cannot express overdrive. Keep the ratios and expose
         # exact levels separately for the card.
-        peak = max(100, max(levels))
-        color = tuple(round(level * 255 / peak) for level in levels)
+        self._sync_native_color_from_levels(raw)
+        self._attr_is_on = True
+        self.async_write_ha_state()
+
+    def _sync_native_color_from_levels(self, levels: dict[str, int]) -> None:
+        """Keep HA's native brightness and RGB(W) color aligned with raw channel levels."""
+        names = ("red", "green", "blue", "white") if self._has_white else ("red", "green", "blue")
+        ordered = [levels.get(name, 0) for name in names]
+        peak = max(ordered, default=0)
+        if peak <= 0:
+            return
+        color = tuple(round(level * 255 / peak) for level in ordered)
         self._attr_rgb_color = color[:3]
         if self._has_white:
             self._attr_rgbw_color = color
-        self._attr_brightness = 255
-        self._attr_is_on = True
-        self.async_write_ha_state()
+        self._attr_brightness = min(255, max(1, round(peak * 255 / 100)))
 
     def _scale_channel(self, channel: str, value: int, master_brightness: int) -> int:
         """Convert HA colour/brightness units to this channel's raw model units."""

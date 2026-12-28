@@ -941,9 +941,17 @@ async def test_card_raw_blend_and_rejection(ha: HomeAssistant, proxy: Peripheral
     entry = await _add_device(ha, LIGHT)
     light = _entity(ha, entry, "light", "rgbw")
     device_id = er.async_get(ha).async_get(light).device_id
+    await _call(ha, DOMAIN, "set_led_levels", device_id=device_id, levels=[20, 0, 0, 0])
+    dim = ha.states.get(light)
+    assert dim.attributes["raw_levels"] == {"red": 20, "green": 0, "blue": 0, "white": 0}
+    assert dim.attributes["brightness"] == 51
+    assert dim.attributes["rgbw_color"] == (255, 0, 0, 0)
     await _call(ha, DOMAIN, "set_led_levels", device_id=device_id, levels=[68, 120, 100, 100])
     expected = {"red": 68, "green": 120, "blue": 100, "white": 100}
-    assert ha.states.get(light).attributes["raw_levels"] == expected
+    overdrive = ha.states.get(light)
+    assert overdrive.attributes["raw_levels"] == expected
+    assert overdrive.attributes["brightness"] == 255
+    assert overdrive.attributes["rgbw_color"] == (144, 255, 212, 212)
     assert ha.states.is_state(_entity(ha, entry, "sensor", "estimated_power"), "138")
     ble.writes.clear()
     with pytest.raises(HomeAssistantError, match="exceed power limit"):
@@ -1009,3 +1017,40 @@ async def test_vivid3_fan_presence_updates_power_and_preserves_restore(
     assert ha.states.get(power).state != present_watts
     await _call(ha, "switch", "turn_off", entity_id=temporary)
     assert ha.states.get(light).attributes["raw_levels"] == original
+
+
+async def test_card_presets_and_cct_use_native_ha_scale() -> None:
+    """Power-limited maxima must not distort VIVID III presets or hide RGB CCT anchors."""
+    from custom_components.chihiros.led_card_profiles import lamp_card_options
+    from custom_components.chihiros.lib.chihiros_led_control.registry import detect_model
+
+    vivid = detect_model("DYVVD3-test")
+    vivid_opts = lamp_card_options("DYVVD3-test", vivid, vivid.color_channels)
+    assert vivid_opts["color_presets"]["flesh"] == {"red": 74, "green": 100, "blue": 92, "white": 90}
+
+    for code in ("DYSL60", "DYNCRGP", "DYNXSP"):
+        model = detect_model(f"{code}-test")
+        assert "cct_anchors" in lamp_card_options(f"{code}-test", model, model.color_channels), code
+
+    vivid2 = detect_model("DYRGBV-test")
+    assert "cct_anchors" not in lamp_card_options("DYRGBV-test", vivid2, vivid2.color_channels)
+
+
+async def test_turn_on_after_temporary_light_off_syncs_native_color(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Bare turn_on restores temporary raw levels and keeps native HA color/brightness aligned."""
+    proxy.advertise(LIGHT, "DYWPRO60-test", ScriptedResponder())
+    entry = await _add_device(ha, LIGHT)
+    light = _entity(ha, entry, "light", "rgbw")
+    temporary = _entity(ha, entry, "switch", "light_temporary_light")
+    brightness = _entity(ha, entry, "number", "light_temporary_brightness")
+
+    await _call(ha, "light", "turn_on", entity_id=light, rgbw_color=[255, 0, 0, 0], brightness=255)
+    await _call(ha, "number", "set_value", entity_id=brightness, value=40)
+    await _call(ha, "switch", "turn_on", entity_id=temporary)
+    await _call(ha, "light", "turn_off", entity_id=light)
+    await _call(ha, "light", "turn_on", entity_id=light)
+
+    state = ha.states.get(light)
+    assert state.attributes["raw_levels"] == {"red": 40, "green": 40, "blue": 40, "white": 40}
+    assert state.attributes["rgbw_color"] == (255, 255, 255, 255)
+    assert state.attributes["brightness"] == 102
