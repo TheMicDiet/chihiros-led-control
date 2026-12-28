@@ -85,7 +85,7 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 
 <img src="images/dashboard/co2.png" width="408" alt="CO₂ schedule with two enabled periods, 08:00–12:00 and 15:00–20:00, totaling nine hours daily.">
 
-- **Overview:** Saved daily periods, total time, and a countdown to the next scheduled change in HA's local time. **Scheduled on/off** describes the program, not the physical valve. The controller does not report valve position or CO₂ concentration.
+- **Overview:** The timeline shows enabled periods and marks the current time in Home Assistant’s local time zone. The countdown shows how long the current period has left or when the next one starts. **Scheduled on/off** describes the program, not the physical valve. The controller does not report valve position or CO₂ concentration.
 - **Edit schedule (classic):** Edit times without stopping active periods; new periods start disabled. **Save schedule** applies the full list (confirms when clearing all). Turning off a saved period updates the draft too; **Discard draft** reloads the latest schedule. After an interrupted update, use **Finish clearing all periods**.
 - **APRO (`DYAPRCO2`) & linked (`DYNCO2` / `DYNSCO2`):** APRO shows **Temporary override** (1–180 min with quick presets), with remaining time and **Cancel override** while active. Linked controllers show a manual valve toggle, the master light, delay offset, and shifted timeline with link/unlink and **Sync now** in **Settings**. A positive offset shifts both start and end later; a negative offset shifts both earlier.
 - See [CO₂ schedule recovery](devices.md#schedule-recovery).

@@ -468,7 +468,8 @@ test('CO₂ can pause a saved period without applying or dropping an invalid dra
   await page.clock.setFixedTime(new Date('2026-12-21T16:30:00Z'));
   await service('switch', 'turn_on', { entity_id: parts.co2_schedule });
   await expect(co2.getByRole('switch', { name: /09:00–17:00/, checked: true })).toBeVisible();
-  await expect(co2.getByText('Until 17:00 · in 30 min')).toBeVisible();
+  await expect(co2.getByText('Scheduled on until 17:00')).toBeVisible();
+  await expect(co2.getByText('30 min left')).toBeVisible();
   const edit = co2.getByRole('button', { name: 'Edit schedule', exact: true });
   await edit.click();
   await expect(co2.getByText('Draft only — save to update the device.')).toBeVisible();
@@ -1467,13 +1468,16 @@ test('CO₂ confirms a complete draft, validates gaps and preserves concurrent e
   await save.click();
   await expect(co2.getByText('Schedule saved.')).toBeVisible();
   await back.click();
-  await expect(co2.getByText('Scheduled on', { exact: true })).toBeVisible();
-  await expect(co2.getByText('Until 12:00 · in 1 h', { exact: true })).toBeVisible();
+  await expect(co2.getByText('Scheduled on until 12:00', { exact: true })).toBeVisible();
+  await expect(co2.getByText('1 h left', { exact: true })).toBeVisible();
+  const timeline = co2.getByRole('img');
+  await expect(timeline).toHaveAccessibleName('08:00–12:00, 15:00–20:00, Now: 11:00');
   await expect(co2.getByText('Valve position unknown')).toBeVisible();
   await expect(co2.getByText('08:00–12:00', { exact: true })).toBeVisible();
   await expect(co2.getByText('15:00–20:00', { exact: true })).toBeVisible();
   await first.click();
   await expect(co2.getByText('5 h daily', { exact: true })).toBeVisible();
+  await expect(timeline).toHaveAccessibleName('15:00–20:00, Now: 11:00');
   await edit.click();
   await co2.getByLabel('Period 1 · Start').fill('07:30');
   await service('chihiros', 'set_co2_schedule', {
@@ -2031,7 +2035,8 @@ test('DYNCO2 linked-light card manages linking, offset validation, live sync, an
   await expect(co2.getByText(`Linked to ${masterLight.name} · -60 min`)).toBeVisible();
   await expect(co2.getByText(/08:00–17:00/)).toBeVisible();
   await expect(co2.getByRole('img', { name: /08:00–17:00/ })).toBeVisible();
-  await expect(co2.getByText('Until 17:00 · in 5 h 30 min', { exact: true })).toBeVisible();
+  await expect(co2.getByText('Scheduled on until 17:00', { exact: true })).toBeVisible();
+  await expect(co2.getByText('5 h 30 min left', { exact: true })).toBeVisible();
 
   await settings.click();
   await syncNow.click();
@@ -2058,7 +2063,8 @@ test('linked CO₂ counts down across midnight and skips unscheduled days', asyn
   await service('chihiros', 'set_co2_master', {
     device_id: devices.newCo2.id, master_address: 'FA:CE:C0:00:00:02', delay_minutes: 60,
   });
-  await expect(co2.getByText('Until 00:30 · in 15 min', { exact: true })).toBeVisible();
+  await expect(co2.getByText('Scheduled on until 00:30', { exact: true })).toBeVisible();
+  await expect(co2.getByText('15 min left', { exact: true })).toBeVisible();
   await page.clock.setFixedTime(new Date('2026-12-26T21:30:00Z')); // Saturday UTC
   await page.reload();
   await expect(co2.getByText('Next start: Monday at 22:00 · in 48 h 30 min', { exact: true })).toBeVisible();

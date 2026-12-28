@@ -70,8 +70,17 @@ function problem(view: View, periods: Periods, index: number): string | undefine
   if (clash >= 0) return view.t.co2Conflict(label(view, periods[clash], clash));
 }
 
+function scheduledOn(view: View, end: string): TemplateResult {
+  const remaining = (minutes(end) - view.minuteOfDay + 1440) % 1440;
+  return html`<div class="co2-current">
+    <strong>${view.t.co2Until(end)}</strong>
+    <span class="hint">${view.t.co2Countdown(remaining, true)}</span>
+  </div>`;
+}
+
 function transition(view: View, label: string, remaining: number): TemplateResult {
-  return html`<p class="next-event">${`${label} · ${view.t.co2Countdown(remaining)}`}</p>`;
+  return html`<strong>${view.t.co2NowOff}</strong>
+    <p class="hint">${`${label} · ${view.t.co2Countdown(remaining, false)}`}</p>`;
 }
 
 /** A card-local draft never writes time entities or pauses a running period. */
@@ -177,15 +186,11 @@ export class Co2Editor {
     return html`<p class="hint">${view.t.co2Notice}</p>`;
   }
 
-  private scheduledStatus(view: View, on: boolean) {
-    return html`<strong class="co2-summary-state" ?data-on=${on}>${view.t.co2Now(on)}</strong>
-      ${this.valveNotice(view)}`;
-  }
-
   private summary(view: View, periods: Periods, preview = false) {
     const { t, minuteOfDay: now } = view;
     const enabled = periods.filter((p) => p.enabled).sort((a, b) => minutes(a.start) - minutes(b.start));
-    if (!enabled.length) return preview ? html`<p class="hint">${t.co2None}</p>` : this.scheduledStatus(view, false);
+    if (!enabled.length) return preview ? html`<p class="hint">${t.co2None}</p>`
+      : html`<div class="co2-summary"><strong>${t.co2NowOff}</strong>${this.valveNotice(view)}</div>`;
     let duration;
     if (!view.compact) {
       const total = enabled.reduce((sum, p) => sum + minutes(p.end) - minutes(p.start), 0);
@@ -196,10 +201,13 @@ export class Co2Editor {
     const next = enabled.find((p) => minutes(p.start) > now);
     const start = next?.start ?? enabled[0].start;
     return html`<div class="co2-summary">
-      ${this.scheduledStatus(view, !!active)}
-      ${active ? transition(view, t.co2Until(active.end), minutes(active.end) - now)
+      ${active ? scheduledOn(view, active.end)
         : transition(view, t.co2NextStart(start, !next), (minutes(start) - now + 1440) % 1440)}
+      ${view.compact ? nothing : view.timeline(enabled.map(({ start, end }) => ({
+        start: minutes(start), end: minutes(end), title: `${start}–${end}`,
+      })))}
       ${duration ? html`<span class="hint">${duration}</span>` : nothing}
+      ${this.valveNotice(view)}
     </div>`;
   }
 
@@ -295,16 +303,16 @@ export class Co2Editor {
       }
     }
     return html`<div class="co2-summary">
-      ${this.scheduledStatus(view, !!active)}
-      ${active ? transition(view, t.co2Until(active.until), (minutes(active.until) - now + 1440) % 1440)
+      ${active ? scheduledOn(view, active.until)
         : next ? transition(view, t.co2NextStart(next.startStr, false), next.start - now)
           : tomorrow ? transition(view, t.co2NextStart(tomorrow.startStr, true), tomorrow.start - now + 1440)
             : later ? transition(view, t.co2NextDay(t.weekdays[later.day][1], later.start),
-              later.offset * 1440 + minutes(later.start) - now) : nothing}
+              later.offset * 1440 + minutes(later.start) - now) : html`<strong>${t.co2NowOff}</strong>`}
+      ${segments.length ? view.timeline(segments) : nothing}
       ${!shifted.length ? html`<div class="hint">${t.co2None}</div>` : nothing}
       ${!view.compact && segments.length ? html`<div class="hint">${[...new Set(segments.map((segment) => segment.title))].join(' · ')}</div>` : nothing}
-    </div>
-    ${view.timeline(segments)}`;
+      ${this.valveNotice(view)}
+    </div>`;
   }
 
   private overrideSection(view: View, layout: Co2Layout, unavailable: boolean): TemplateResult {
