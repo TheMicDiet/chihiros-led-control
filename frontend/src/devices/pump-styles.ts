@@ -25,10 +25,8 @@ export const pumpStyles = css`
   .pump-dose-tick { position: absolute; top: -3px; width: 10px; height: 10px;
     background: var(--liquid); transform: translateX(-50%); border-radius: 50%;
     outline: 1px solid color-mix(in srgb, var(--liquid) 35%, var(--primary-text-color)); }
-  .pump-now { position: absolute; top: -5px; width: 2px; height: 14px;
-    background: var(--primary-text-color); transform: translateX(-50%); }
-  .pump-timeline-labels { display: flex; justify-content: space-between; gap: 6px;
-    margin-top: 7px; color: var(--muted); font-size: 12px; }
+  .pump-now { top: -7px; height: 18px; }
+  .pump-timeline .hours { margin-top: 9px; }
   ha-card[compact] .reservoir { width: 30px; height: 56px; }
   ha-card[compact] .reservoir-reading { font-size: 15px; }
   ha-card[compact] .supply { min-width: 36px; }

@@ -4,7 +4,7 @@ import { live } from 'lit/directives/live.js';
 import type { EntityId, FanLayout, FanPeriod } from '../ha';
 import { icon, minutes, type FanPeriodDraft, type View } from '../ui';
 import { dailySchedule, scheduleChart } from './schedule-chart';
-import { sceneConflicts, sceneEnd, weekdayGrid, withUnit } from './shared';
+import { formatDays, sceneConflicts, sceneEnd, weekdayGrid, withUnit } from './shared';
 
 const MAX_FAN_PERIODS = 5;
 const DEFAULT_FAN_TEMP_C = 25;
@@ -330,10 +330,16 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
         <output>${view.fmt(percentage, 0)}%</output>
       </div>` : nothing}` : nothing}
     ${schedule ? html`<section class="fan-plan">
-      ${view.compact ? nothing : scheduleChart(view, schedule, '%')}
-      ${schedule.periods.map((period) => schedule.active.includes(period)
+      ${view.compact && schedule.today.length ? nothing : scheduleChart(view, schedule, '%')}
+      ${schedule.today.map((period) => schedule.active.includes(period)
         ? html`<p class="schedule-active" aria-current="true">${t.now}: <strong>${period.title}</strong></p>`
         : html`<p class="hint">${period.title}</p>`)}
+      ${schedule.periods.some((p) => p.weekdays !== 127) ? html`<details class="disclosure">
+        <summary>${t.fanWeekly}</summary>
+        ${schedule.periods.map((p) => html`<p class="hint">
+          <strong>${formatDays(view, p.weekdays ?? 127)}</strong> · ${p.title}
+        </p>`)}
+      </details>` : nothing}
     </section>` : nothing}
     ${timed ? html`<div class="actions"><button data-settings-trigger="schedule"
       @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button></div>` : nothing}

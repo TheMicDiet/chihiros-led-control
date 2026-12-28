@@ -5,6 +5,19 @@ import { minutes, type Segment, type View } from '../ui';
 export const clock = (minute: number): string =>
   `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 
+export const timelineHours = html`<div class="hours">
+  <span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span>
+</div>`;
+
+export function formatDays(view: View, frequency: number | null): string {
+  if (!frequency) return '';
+  if ((frequency & 127) === 127) return view.t.lightDaily;
+  return view.t.weekdays
+    .filter((_, index) => (frequency & (0x40 >> index)) !== 0)
+    .map(([label]) => label)
+    .join(', ');
+}
+
 export function withUnit(view: View, label: string, id: EntityId): string {
   const unit = view.unit(id);
   return unit ? `${label} (${unit})` : label;

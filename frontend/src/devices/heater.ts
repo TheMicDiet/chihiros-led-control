@@ -184,25 +184,24 @@ function renderManualPower(view: View, p: HeaterLayout['parts']): TemplateResult
   const available = view.available(id);
   const level = Math.max(0, Math.min(100, (configured ?? 0) / 20));
   return html`<div class="settings-section">
-    <div class="lightrow">
-      <label for="heater-power-slider">${t.heaterConfiguredPower}</label>
-      <input id="heater-power-slider" type="range" min="0" max="2000" step="10"
-        aria-label=${t.heaterConfiguredPower} .value=${live(String(configured ?? 0))}
-        style=${`--level:${level}%`} ?disabled=${!available}
+    <details class="disclosure">
+      <summary>${t.heaterAdjustPower} · ${view.fmt(configured, 0)} W</summary>
+      <input type="range" min="0" max="2000" step="10"
+        aria-label=${t.heaterConfiguredPower} aria-valuetext=${`${view.fmt(configured, 0)} W`}
+        .value=${live(String(configured ?? 0))} style=${`--level:${level}%`} ?disabled=${!available}
         @input=${(ev: Event) => view.previewNumber(id, Number((ev.currentTarget as HTMLInputElement).value))}
         @change=${() => view.commitNumber(id)}>
-      <output>${view.fmt(configured, 0)} W</output>
-    </div>
-    <div class="power-presets" role="group" aria-label=${t.heaterConfiguredPower}>
-      ${[200, 400, 800, 1200, 1600, 2000].map((watts) => {
-        const current = configured === watts;
-        return html`<button type="button" class="opt ${current ? 'sel' : ''}" aria-pressed=${current}
-          ?disabled=${!available || view.actionState('heater_power_preset') === 'pending'}
-          @click=${() => {
-            if (!current) view.run(id, 'number.set_value', { value: watts }, { feedbackKey: 'heater_power_preset' });
-          }}>${watts} W</button>`;
-      })}
-    </div>
+      <div class="power-presets" role="group" aria-label=${t.heaterConfiguredPower}>
+        ${[200, 400, 800, 1200, 1600, 2000].map((watts) => {
+          const current = configured === watts;
+          return html`<button type="button" class="opt ${current ? 'sel' : ''}" aria-pressed=${current}
+            ?disabled=${!available || view.actionState('heater_power_preset') === 'pending'}
+            @click=${() => {
+              if (!current) view.run(id, 'number.set_value', { value: watts }, { feedbackKey: 'heater_power_preset' });
+            }}>${watts} W</button>`;
+        })}
+      </div>
+    </details>
     ${view.feedback('heater_power_preset')}
   </div>`;
 }

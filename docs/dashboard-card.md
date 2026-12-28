@@ -34,7 +34,7 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 - Open schedules from the overview. For device settings, use the gear where available or tap a pump channel. **Back** returns to the overview and keeps unsaved edits in this card; reloading discards them.
 - Immediate settings send when you leave a field. Schedule edits stay in the card until you save. Fix highlighted fields before saving.
 - On pump, stirrer, heater backlight and fan weekday controls, use Left/Right or Home/End to move focus and Space to select a day.
-- Timelines show the last saved schedule, not unapplied drafts. The vertical marker shows the current time.
+- Timelines show the last saved schedule, not unapplied drafts. A dashed vertical line marks the current time.
 - **Updating…** appears while a command is pending. When it clears, check the device readings or any error shown on the card.
 - Use the copy icon to duplicate a lighting, heater, fan or CO₂ period or a stirrer timer. Choose new times or days before saving. Copied CO₂ periods start disabled. Heater and stirrer overlaps block saving; fan overlaps are advisory.
 - Switching modes on the overview takes effect immediately. **Edit schedule** opens a draft without switching modes.
@@ -48,7 +48,7 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 - **Reservoir:** Shows estimated liquid left, today's dosed volume, and refill estimate. The dots below each channel mark today's planned doses, not confirmed deliveries. Use **Refilled** (with confirmation) for a full refill or edit **In the container now** for a partial refill.
 - **Next dose:** Calculated from the active saved schedule in Home Assistant's time zone, not a draft. Split doses on pumps with unknown rounding are marked estimated. A low-volume warning appears below 20% if alerts are enabled.
 - **Dose now:** Confirms liquid and exact amount before sending a single non-retried manual dose. If HA can't confirm the result, check the pump before dosing again.
-- **Edit schedule** beside **Dose now:** Pick **Once daily**, **Hourly**, **Fixed times** (≤4 doses), or **Windows** (≤2 windows). Review the calculated daily total beside Save, especially when the pump rounds doses down. **Discard draft** restores the saved schedule. Saving keeps a paused channel paused.
+- **Edit schedule** beside **Dose now:** Pick **Once daily**, **Hourly**, **Fixed times** (≤4 doses), or **Windows** (≤2 windows). The summary beside Save shows the calculated daily amount and, for equal doses, the count and amount per dose. Check for rounding before saving. **Discard draft** restores the saved schedule. Saving keeps a paused channel paused.
 - If another client changes the schedule or pauses the channel while you edit, discard the stale draft and review the latest schedule before saving again.
 - **Dose delay** in channel settings applies to the whole pump, not just the selected channel.
 - **Channel settings:** Tap the liquid name or reservoir to open **Container**, **Manual dosing**, liquid name (clear to reset), and **Maintenance**. These controls are separate from the schedule draft.
@@ -63,7 +63,7 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 
 - **Modes:** **Manual** shows power and channel sliders; **Schedule** runs the stored program (neither is highlighted until HA records a successful mode command). Switching modes does not send drafts.
 - **Daylight chart:** In Schedule mode, the colored lines show the saved program, not measured light. The dashed line marks the current time. For lighting periods, the key shows each channel’s programmed level before any acclimatization reduction.
-- **Manual:** **Master brightness** scales the current mix without changing channel ratios. **Color presets** on WRGB II Pro, VIVID III, and Universal WRGB change the mix while keeping the current master brightness. Turn the lamp on before choosing a preset. Compatible RGB lamps also offer **Color temperature** (3000–13000 K). **Estimated light power** is calculated from commanded levels on lamps with known power profiles, not measured at the outlet.
+- **Manual:** **Master brightness** scales the current mix without changing channel ratios. On WRGB II Pro, VIVID III, and Universal WRGB, turn the lamp on and expand **Color presets** to change the mix while keeping the current master brightness. Compatible RGB lamps also offer **Color temperature** (3000–13000 K). **Estimated light power** is calculated from commanded levels on lamps with known power profiles, not measured at the outlet.
 - **VIVID III:** In Manual mode, expand **Fan** below the light controls to switch fan modes or set the speed. The fan readings stay visible when collapsed.
 - **Edit schedule → Lighting periods:** Open the editor in any mode, including during temporary light. In **Schedule** mode, the overview shows today's levels; expand other days to see theirs. Expand a saved period to change it, or use **Add period** on weekday-capable lamps. **Use saved schedule** resets the draft. **Save and enable schedule** confirms before overwriting a curve, temporary light, or acclimatization.
 - **Intensity preview:** Each line matches the color beside its channel’s brightness field. Channels at the same level share a line with alternating colors. Drag either handle or use the arrow keys to change both fade durations together. The lamp does not change until you save.
@@ -75,7 +75,7 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 
 <img src="images/dashboard/heater.png" width="408" alt="Heater in Auto with the water temperature and the last schedule sent by Home Assistant.">
 
-- **Overview:** Live **Water temperature** and **Current power**; highlighted mode is the last one HA selected. **Manual** shows **−**/**+** target buttons plus a configured power slider and preset buttons (leaves the stored schedule intact). **Auto** shows the saved schedule. Expand **Auto defaults** to update the shared target and power without leaving Auto.
+- **Overview:** Live **Water temperature** and **Current power**; highlighted mode is the last one HA selected. In **Manual**, use **−**/**+** to change the target or expand **Adjust power** for the slider and presets. The stored schedule stays intact. **Auto** shows the saved schedule. Expand **Auto defaults** to update the shared target and power without leaving Auto.
 - **Temperature:** Compare the water reading with the target above the mode selector. **Last 24 hours** shows hourly averages from Home Assistant Recorder; gaps mean missing readings.
 - **Schedule:** The stepped line shows saved targets over the day. The dashed marker shows the current time, with a dot on the active target. Gaps use the Auto defaults. The next change skips adjacent periods with the same target.
 - **Edit schedule:** Compare saved vs draft periods (up to 5 non-overlapping; overnight allowed, midnight end encodes as `23:59`). **Save and enable Auto** replaces the program. To clear, remove all periods and choose **Clear schedule and select Auto**.
@@ -85,7 +85,7 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 
 <img src="images/dashboard/co2.png" width="408" alt="CO₂ schedule with two enabled periods, 08:00–12:00 and 15:00–20:00, totaling nine hours daily.">
 
-- **Overview:** Saved daily periods, total time, and a countdown to the next scheduled change in HA's local time. **Scheduled on/off** describes the program, not the physical valve. Tap the info icon for details. The controller does not report valve position or CO₂ concentration.
+- **Overview:** Saved daily periods, total time, and a countdown to the next scheduled change in HA's local time. **Scheduled on/off** describes the program, not the physical valve. The controller does not report valve position or CO₂ concentration.
 - **Edit schedule (classic):** Edit times without stopping active periods; new periods start disabled. **Save schedule** applies the full list (confirms when clearing all). Turning off a saved period updates the draft too; **Discard changes** reloads if another client changed the schedule. After an interrupted update, use **Finish clearing all periods**.
 - **APRO (`DYAPRCO2`) & linked (`DYNCO2` / `DYNSCO2`):** APRO shows **Temporary override** (1–180 min with quick presets), with remaining time and **Cancel override** while active. Linked controllers show a manual valve toggle, the master light, delay offset, and shifted timeline with link/unlink and **Sync now** in **Settings**. A positive offset shifts both start and end later; a negative offset shifts both earlier.
 - See [CO₂ schedule recovery](devices.md#schedule-recovery).
@@ -94,7 +94,7 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 
 <img src="images/dashboard/stirrer.png" width="408" alt="Magnetic stirrer linked to the Fertilizer Doser, with Macronutrients at speed 14 and Micronutrients at speed 20.">
 
-- **Overview:** Per-channel switch and speed (0–20), plus the next standalone timer's day, time and duration. **Last command: On/Off** reflects HA's last request, not motor state.
+- **Overview:** Each channel shows a switch, **Set speed** (0–20) and the next standalone timer's day, time and duration. The speed is a setting, not a reading. **Last command: On/Off** reflects HA's last request, not motor state.
 - **Channel names:** A linked channel follows the matching pump’s liquid name unless you give the stirrer channel its own name. Clear that field to follow the pump again. If the liquid name is blank or unavailable, or you unlink the pump, the card shows your custom name or the channel number.
 - **Edit channel timers:** Open the editor from a standalone channel on the overview. Set run durations in **seconds** (1–999 s), then **Save timer schedule** or **Discard draft**. **Reset channel** clears that channel’s saved timers.
 - **Settings:** Rename channels and set **Pre-run** (0–999 s before a scheduled dose or timer point). Expand **Pump linking** to link a dosing pump and copy its saved schedule. Once linked, use **Sync now** or **Unlink pump** to restore saved [standalone timers](devices.md#timer-schedules).
@@ -106,7 +106,7 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 - **Modes:** **Manual** (on/off + 0–100% speed), **Auto** (stop/start temperature thresholds + **Eco mode**), and **Timed** (daily/overnight speed and target temperature periods).
 - **Overview & charts:** Water temperature appears first, followed by ambient temperature and humidity when reported. The chart plots hourly averages for the last 24 completed hours, leaving gaps where Recorder has no data. Until history is available, choose **Open temperature sensor** to inspect the current reading.
 - **Speed:** Manual shows the chosen percentage. Timed shows the scheduled speed when exactly one period is active. Auto uses the temperature thresholds. These are settings, not measured motor speeds.
-- **Timed schedule:** The stepped line shows today’s programmed speed on a 0–100% scale. Blank stretches have no scheduled period. The dot marks the active speed, and the next change includes temperature-only changes. Each period lists its speed and temperature.
+- **Timed schedule:** The stepped line shows today’s programmed speed on a 0–100% scale. Blank stretches have no scheduled period. The dot marks the active speed, and the next change includes temperature-only changes. The list includes overnight periods that started yesterday. For weekday-specific programs, expand **Weekly schedule** to see all periods and their start days.
 - **Auto temperatures:** Edit the stop and start temperatures, then select **Apply temperatures** to send both together. The stop temperature must be lower than the start temperature after rounding to whole degrees Celsius.
 - **Schedules:** Select **Set up Timed** for the first schedule, or **Edit schedule** in Timed mode. **Save and enable Timed** activates the draft. **Discard draft** reloads the latest saved periods (or the defaults if none are saved); if another client saves first, discard before saving again. **Clear schedule** removes all saved periods and returns to Manual after confirmation.
 - **Settings:** **Alert** and **Calibration temperature** live in **Settings**.

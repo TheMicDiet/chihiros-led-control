@@ -15,7 +15,7 @@ import {
 } from '../ui';
 import './pump-calibration';
 import { calculate, doseTimeline, nextDose, preview } from './pump-plan';
-import { clock, weekdayGrid, withUnit } from './shared';
+import { clock, formatDays, weekdayGrid, withUnit } from './shared';
 
 // My Chihiros 2.8.59 _ColorSelectWidget.getColors; the zero-based index is sent unchanged.
 const CHANNEL_COLORS = ['#98ff98', '#ff007f', '#ddff00', '#ff7f50', '#e6e6fa', '#0000ff', '#89ffff', '#00ffff',
@@ -30,15 +30,6 @@ type Point = SavedSchedule['points'][number];
 
 function modeName(view: View, type: string): string {
   return view.t.doseModes[type as keyof typeof view.t.doseModes] ?? type;
-}
-
-function formatDays(view: View, frequency: number | null): string {
-  if (!frequency) return '';
-  if ((frequency & 127) === 127) return view.t.lightDaily;
-  return view.t.weekdays
-    .filter((_, index) => (frequency & (0x40 >> index)) !== 0)
-    .map(([label]) => label)
-    .join(', ');
 }
 
 function savedPlan(view: View, saved: SavedSchedule, legacy: boolean, editable: boolean): string {
@@ -317,8 +308,12 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
   const { schedule, payloadPoints, dailyMl, validFields, incomplete } = evaluateDraft(draft);
   const plan = validFields ? calculate(view, schedule, layout.legacy_pump) : null;
   const canSave = !disabled && !stale && validFields && plan !== null && typeof plan !== 'string' && payloadPoints.length > 0 && dailyMl !== null;
-  const delivered = plan && typeof plan !== 'string'
-    ? `${plan.estimated ? '≈ ' : ''}${t.total(view.fmt(plan.total, 2))}` : '';
+  const total = plan && typeof plan !== 'string' ? view.fmt(plan.total, 2) : '';
+  const estimate = plan && typeof plan !== 'string' && plan.estimated ? '≈ ' : '';
+  const delivered = total ? `${estimate}${t.perDay(total)}` : '';
+  const summary = plan && typeof plan !== 'string' && plan.doses.length > 1
+    && plan.doses.every(({ ml }) => ml === plan.doses[0].ml)
+    ? `${delivered} · ${plan.doses.length} × ${view.fmt(plan.doses[0].ml, 3)} mL` : delivered;
   const save = () => {
     if (!canSave || dailyMl === null) return;
     view.run(e.schedule, 'chihiros.set_dosing_schedule', {
@@ -332,7 +327,7 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
     }, {
       schedule: true,
       feedbackKey,
-      confirm: isOn ? `${view.value(e.liquid) || t.pump(ch.channel)} · ${delivered}\n\n${t.catchUpConfirm}` : undefined,
+      confirm: isOn ? `${view.value(e.liquid) || t.pump(ch.channel)} · ${estimate}${t.total(total)}\n\n${t.catchUpConfirm}` : undefined,
       success: isOn ? t.scheduleSaved : t.savedPaused,
       onSuccess: () => view.setPumpScheduleDraft(ch.channel, undefined),
     });
@@ -357,7 +352,8 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
       : typeof plan === 'string' ? html`<p class=${incomplete ? 'hint' : 'field-error'} role="status">${plan}</p>`
       : plan ? preview(view, schedule, plan) : nothing}
     <footer class="draft-actions">
-      ${delivered ? html`<strong>${delivered}</strong>` : nothing}
+      ${summary ? html`<strong role="status">${summary}</strong>` : nothing}
+      ${plan && typeof plan !== 'string' && plan.estimated ? html`<p class="hint">${t.estimate}</p>` : nothing}
       ${plan && typeof plan !== 'string' && plan.rounded ? html`<p class="warn">${t.roundedDose(view.fmt(schedule.daily_ml))}</p>` : nothing}
       ${stale ? html`<p class="warn" role="alert">${t.pumpScheduleStale}</p>`
         : dirty ? html`<p class="hint" role="status">${t.draftPending}</p>` : nothing}

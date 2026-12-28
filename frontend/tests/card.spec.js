@@ -287,8 +287,7 @@ test('pump 2 hourly validates and displays the quantized delivered volume', asyn
   await setScheduleField(pump, 'Daily dose (mL)', '4.7');
   await expect(save).toBeDisabled();
   await setScheduleField(pump, 'Daily dose (mL)', '5');
-  await expect(pump.getByText('24 × 0.2 mL = 4.8 mL', { exact: false })).toBeVisible();
-  await expect(pump.locator('.draft-actions')).toContainText('Daily total: 4.8 mL');
+  await expect(pump.locator('.draft-actions')).toContainText('4.8 mL/day · 24 × 0.2 mL');
   await expect(pump.locator('.draft-actions').getByText(/5 mL requested/)).toBeVisible();
   await pump.locator('summary').click();
   const times = pump.locator('.dose-times span');
@@ -297,7 +296,7 @@ test('pump 2 hourly validates and displays the quantized delivered volume', asyn
   await expect(times.last()).toHaveText('23:17');
   await expect(save).toBeEnabled();
   await setScheduleField(pump, 'Daily dose (mL)', '4.8');
-  await expect(pump.getByText('24 × 0.2 mL = 4.8 mL', { exact: false })).toBeVisible();
+  await expect(pump.locator('.draft-actions')).toContainText('4.8 mL/day · 24 × 0.2 mL');
   await expect(pump.getByText(/5 mL requested/)).toHaveCount(0);
   await expect(pump.getByText(/4.8 mL requested/)).toHaveCount(0);
   const saved = await savePausedSchedule(pump, e, 'auto');
@@ -328,6 +327,8 @@ test('pump 2 fixed times adds blank rows, rejects duplicates, and removes doses'
   await setScheduleField(pump, 'Dose 2 · Dose (mL)', '0.8');
   await expect(save).toBeDisabled();
   await setScheduleField(pump, 'Dose 2 · Time', '18:45');
+  await expect(pump.locator('.draft-actions strong')).toHaveText('2 mL/day');
+  await expect(pump.locator('.dose-times span')).toHaveText(['08:15 · 1.2 mL', '18:45 · 0.8 mL']);
   const saved = await savePausedSchedule(pump, e, 'timer', 2);
   expect(saved.frequency).toBe(0x40);
   expect(saved.daily_ml).toBe(2);
@@ -354,7 +355,7 @@ test('pump 2 windows validate dose times and limits, and remove windows', async 
   await setScheduleField(pump, 'Window 1 · Doses', '3');
   await expect(save).toBeDisabled();
   await setScheduleField(pump, 'Window 1 · End', '20:00');
-  await expect(pump.getByText('3 × 1.6 mL = 4.8 mL', { exact: false })).toBeVisible();
+  await expect(pump.locator('.draft-actions')).toContainText('4.8 mL/day · 3 × 1.6 mL');
   const times = pump.locator('.dose-times');
   await expect(times).toContainText('08:00');
   await expect(times).toContainText('14:00');
@@ -396,7 +397,7 @@ test('generic pump keeps estimated window timing without DYDOSE rounding', async
   await setScheduleField(pump, 'Window 1 · End', '20:00');
   await setScheduleField(pump, 'Window 1 · Doses', '3');
   await expect(pump.getByText('Estimated schedule')).toBeVisible();
-  await expect(pump.getByText('3 × 1.667 mL ≈ 5 mL')).toBeVisible();
+  await expect(pump.locator('.draft-actions')).toContainText('≈ 5 mL/day · 3 × 1.667 mL');
   await expect(pump.locator('.dose-times span')).toHaveText(['08:00', '12:00', '16:00']);
   await expect(pump.getByText(/5 mL requested/)).toHaveCount(0);
 });
@@ -734,8 +735,12 @@ test('stirrer reports both channel commands rather than motor motion', async ({ 
   const stirrer = await card(page, 'Test stirrer');
   const first = stirrer.getByRole('switch', { name: /Channel 1/ });
   await expect(stirrer.getByText('Last command: Off', { exact: true })).toHaveCount(2);
+  await expect(stirrer.getByText('Set speed', { exact: false })).toHaveCount(2);
+  await expect(stirrer.getByRole('slider', { name: 'Channel 1 Set speed' })).toBeVisible();
   await first.click();
   await expect(stirrer.getByText('Last command: On', { exact: true })).toBeVisible();
+  await expect(stirrer.getByRole('slider', { name: 'Channel 1 Speed' })).toBeVisible();
+  await expect(stirrer.getByText('Set speed', { exact: false })).toHaveCount(2);
   await expect(stirrer.getByText('Last command: Off', { exact: true })).toBeVisible();
   await first.click();
   await expect(first).toHaveAttribute('aria-checked', 'false');
@@ -937,10 +942,14 @@ test('lamp color presets preserve brightness and only appear on profiled lamps',
 
   for (const lamp of [rgb, x300]) {
     await expect(lamp.getByRole('slider', { name: 'Master brightness' })).toBeVisible();
-    await expect(lamp.getByRole('heading', { name: 'Color presets' })).toHaveCount(0);
+    await expect(lamp.getByText('Color presets', { exact: true })).toHaveCount(0);
   }
   const shrimp = wrgb.getByRole('button', { name: 'Shrimp', exact: true });
   const master = wrgb.getByRole('slider', { name: 'Master brightness' });
+  const presets = wrgb.getByText('Color presets', { exact: true });
+  await expect(master).toBeVisible();
+  await expect(shrimp).toBeHidden();
+  await presets.press('Enter');
   await service('light', 'turn_off', { entity_id });
   await expect(shrimp).toBeDisabled();
   await expect(wrgb.getByRole('button', { name: 'All channels', exact: true })).toHaveCount(0);
@@ -958,6 +967,10 @@ test('lamp color presets preserve brightness and only appear on profiled lamps',
     });
     await expect(master).toHaveValue(percent);
   }
+  await presets.press('Enter');
+  await expect(shrimp).toBeHidden();
+  await presets.press('Enter');
+  await expect(shrimp).toBeVisible();
 });
 
 async function lightField(lamp, name, value, period = 1) {
@@ -1453,16 +1466,7 @@ test('CO₂ confirms a complete draft, validates gaps and preserves concurrent e
   await back.click();
   await expect(co2.getByText('Scheduled on', { exact: true })).toBeVisible();
   await expect(co2.getByText('Until 12:00 · in 1 h', { exact: true })).toBeVisible();
-  const valveHelp = co2.getByRole('button', { name: 'About CO₂ valve position' });
-  const valveNotice = co2.getByText('Controller does not report valve position.');
-  await expect(valveHelp).toHaveAccessibleDescription('Controller does not report valve position.');
-  await expect(valveHelp).toHaveAttribute('aria-expanded', 'false');
-  await expect(valveNotice).toBeHidden();
-  await valveHelp.press('Enter');
-  await expect(valveHelp).toHaveAttribute('aria-expanded', 'true');
-  await expect(valveNotice).toBeVisible();
-  await valveHelp.press('Space');
-  await expect(valveNotice).toBeHidden();
+  await expect(co2.getByText('Controller does not report valve position.')).toBeVisible();
   await expect(co2.getByRole('img', { name: /08:00–12:00, 15:00–20:00/ })).toBeVisible();
   await first.click();
   await expect(co2.getByText('5 h daily · 1 of 2 enabled', { exact: true })).toBeVisible();
@@ -1621,6 +1625,16 @@ test('standalone cooling fan opens Timed setup, saves weekdays, and confirms cle
   await page.clock.setFixedTime(new Date('2026-12-21T15:00:00Z'));
   await page.reload();
   await expect(fan.getByText(/Next change: Sun.*22:00/)).toBeVisible();
+  await page.clock.setFixedTime(new Date('2026-12-22T11:00:00Z')); // Tuesday: neither period runs.
+  await page.reload();
+  await expect(fan.getByText('No periods today')).toBeVisible();
+  await expect(fan.getByText(/Next change: Sun.*22:00/)).toBeVisible();
+  await expect(fan.getByRole('img', { name: /Scheduled speed/ })).toHaveCount(0);
+  const overnight = fan.getByText(/Sun · 22:00–12:00 · 30%/);
+  await expect(overnight).toBeHidden();
+  await fan.getByText('Weekly schedule', { exact: true }).click();
+  await expect(overnight).toBeVisible();
+  await expect(fan.getByText(/Mon · 12:00–14:00 · 30%/)).toBeVisible();
   await edit.click();
   await clear.click();
   await confirmDialog(fan, true);
@@ -1891,8 +1905,7 @@ test('APRO CO₂ override works even with zero periods configured', async ({ pag
   await expect(duration).toHaveValue('60');
   await override.getByRole('button', { name: 'Turn off' }).click();
   await expect(override.getByText(/Override active \(OFF\)/)).toBeVisible();
-  await expect(apro.getByRole('button', { name: 'About CO₂ valve position' }))
-    .toHaveAccessibleDescription('Controller does not report valve position.');
+  await expect(apro.getByText('Controller does not report valve position.')).toBeVisible();
   await expect(cancel).toBeVisible();
   await cancel.click();
   await expect(apro.getByText('Temporary override cancelled.')).toBeVisible();
@@ -1925,8 +1938,7 @@ test('DYNCO2 linked-light card manages linking, offset validation, live sync, an
   expect(masterEntity).toBeTruthy();
 
   await expect(co2.getByText('Not linked to a light yet. Open Settings to link a master light.')).toBeVisible();
-  await expect(co2.getByRole('button', { name: 'About CO₂ valve position' }))
-    .toHaveAccessibleDescription('Controller does not report valve position.');
+  await expect(co2.getByText('Controller does not report valve position.')).toBeVisible();
   await expect(co2.getByRole('button', { name: 'Add period' })).toHaveCount(0);
   await expect(co2.getByRole('switch', { name: /Period \d+/ })).toHaveCount(0);
   await expect(co2.getByRole('button', { name: 'Save schedule' })).toHaveCount(0);
@@ -2196,11 +2208,20 @@ test('heater exposes manual power presets, auto defaults, and scheduled backligh
   const p = devices.heater.layout.parts;
   await heater.getByRole('button', { name: 'Manual', exact: true }).click();
   const preset400 = heater.getByRole('button', { name: '400 W', exact: true });
+  const adjustPower = heater.locator('summary').filter({ hasText: 'Adjust power' });
+  await expect(adjustPower).toContainText(`${Number((await state(p.heater_power)).state)} W`);
+  await expect(heater.getByRole('button', { name: 'Raise target temperature' })).toBeVisible();
+  await expect(preset400).toBeHidden();
+  await adjustPower.press('Enter');
   await expect(preset400).toBeVisible();
   await preset400.click();
   await expect.poll(async () => Number((await state(p.heater_power)).state)).toBe(400);
+  await adjustPower.press('Enter');
+  await expect(adjustPower).toContainText('400 W');
+  await expect(preset400).toBeHidden();
 
   await heater.getByRole('button', { name: 'Auto', exact: true }).click();
+  await expect(adjustPower).toHaveCount(0);
   const autoPowerInput = heater.getByLabel('Auto defaults · Configured power');
   const defaults = heater.getByText('Auto defaults', { exact: true });
   await expect(defaults).toBeVisible();

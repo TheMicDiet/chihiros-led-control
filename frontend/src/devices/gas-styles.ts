@@ -5,19 +5,6 @@ export const gasStyles = css`
     display: grid;
     gap: 6px;
   }
-  .co2-status-row {
-    display: flex;
-    align-items: center;
-    min-width: 0;
-  }
-  .co2-help {
-    padding: 0;
-    border: 0;
-    border-radius: 50%;
-    background: transparent;
-    color: var(--muted);
-  }
-  .co2-help > svg { width: 18px; height: 18px; }
   .co2-summary-state[data-on] { color: var(--instrument); }
   .co2-summary-state {
     font-size: 22px;

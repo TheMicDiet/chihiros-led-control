@@ -84,15 +84,15 @@ function colorPresets(view: View, light: ManualLight, presets: LightLayout['colo
   if (!presets || !colorMode) return nothing;
   const level = levels && Math.max(...levels);
   const brightness = level ? Math.max(1, Math.round(level * 255 / 100)) : 0;
-  return html`<section class="settings-section">
-    <h3>${view.t.lightColorPresets}</h3>
+  return html`<details class="disclosure settings-section">
+    <summary>${view.t.lightColorPresets}</summary>
     <div class="chips">${Object.entries(presets).map(([name, mix]) => html`<button class="opt"
       ?disabled=${!enabled || !brightness}
       @click=${() => {
         view.selectLightKelvin(undefined);
         view.run(id, 'light.turn_on', { brightness, [colorMode]: keys.map((key) => Math.round(mix[key] * 255 / 100)) });
       }}>${view.t.lightPresetNames[name] ?? name}</button>`)}</div>
-  </section>`;
+  </details>`;
 }
 
 function colorTemperature(view: View, lights: readonly ManualLight[], layout: LightLayout, enabled: boolean, value: number) {

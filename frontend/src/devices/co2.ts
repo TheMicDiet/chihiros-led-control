@@ -81,7 +81,6 @@ export class Co2Editor {
   private error?: string;
   private saved?: Periods;
   private overrideMinutes = '30';
-  private valveHelpOpen = false;
   private masterDraft?: { address: string; delay: string };
 
   constructor(private readonly update: () => void, private readonly save: Save) {}
@@ -174,24 +173,13 @@ export class Co2Editor {
       </footer>`;
   }
 
-  private valveHelp(view: View) {
-    return html`<button type="button" class="icon co2-help" aria-label=${view.t.co2ValveHelp}
-      aria-expanded=${this.valveHelpOpen} aria-controls="co2-valve-help" aria-describedby="co2-valve-help"
-      @click=${() => { this.valveHelpOpen = !this.valveHelpOpen; this.update(); }}>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle>
-        <path d="M12 11v5m0-8h.01"></path></svg>
-    </button>`;
-  }
-
   private valveNotice(view: View) {
-    return html`<p class="hint" id="co2-valve-help" ?hidden=${!this.valveHelpOpen}>${view.t.co2Notice}</p>`;
+    return html`<p class="hint">${view.t.co2Notice}</p>`;
   }
 
   private scheduledStatus(view: View, on: boolean) {
-    return html`<div class="co2-status-row">
-      <strong class="co2-summary-state" ?data-on=${on}>${view.t.co2Now(on)}</strong>
-      ${this.valveHelp(view)}
-    </div>${this.valveNotice(view)}`;
+    return html`<strong class="co2-summary-state" ?data-on=${on}>${view.t.co2Now(on)}</strong>
+      ${this.valveNotice(view)}`;
   }
 
   private summary(view: View, periods: Periods, preview = false) {
@@ -246,9 +234,9 @@ export class Co2Editor {
     const { periods, unavailable, recovery } = savedProgram(view, layout);
     const head = settings ? view.settingsHead(view.heading, t.editLightSchedule)
       : view.head(periods.length || recovery ? '' : t.noPeriods, !unavailable);
-    if (recovery) return html`${head}<p class="warn" role="alert">${t.co2RecoverHint}</p>
+    if (recovery) return html`${head}${settings ? nothing : this.valveNotice(view)}<p class="warn" role="alert">${t.co2RecoverHint}</p>
       ${view.command(t.co2Recover, recovery, 'switch.turn_off', {}, { confirm: t.co2RecoverConfirm, disabled: this.pending })}`;
-    if (unavailable) return html`${head}<p class="warn">${t.co2Unavailable}</p>`;
+    if (unavailable) return html`${head}${settings ? nothing : this.valveNotice(view)}<p class="warn">${t.co2Unavailable}</p>`;
     return html`${head}
       ${!settings && this.draft ? html`<p class="warn">${t.co2Dirty}</p>` : nothing}
       ${settings ? this.editor(view, periods) : this.overview(view, layout, periods)}
@@ -268,7 +256,7 @@ export class Co2Editor {
       return html`${view.settingsHead()}${this.masterLightSection(view, layout, !available)}`;
     }
     const hasSchedule = available && !!linkedName;
-    return html`${view.head(subtitle, available, hasSchedule ? undefined : this.valveHelp(view))}
+    return html`${view.head(subtitle, available)}
       ${hasSchedule ? this.linkedSummary(view, syncedScenes, delay) : this.valveNotice(view)}
       ${layout.parts.co2_manual ? view.switchControl(view.t.co2Manual, layout.parts.co2_manual, view.t.co2ManualHint) : nothing}`;
   }

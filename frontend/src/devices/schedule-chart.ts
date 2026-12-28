@@ -45,7 +45,9 @@ export function dailySchedule(periods: TargetPeriod[], day: number, now: number)
   const spans = periods.flatMap((p) => daySegments(p.start, p.end, p.weekdays ?? 127, day, p.title)
     .map(({ start, end }) => ({ start, end, period: p }))).sort((a, b) => a.start - b.start);
   const active = spans.filter((s) => s.start <= now && now < s.end).map((s) => s.period);
-  return { periods, day, now, spans, active };
+  // An overnight period can occupy both ends of today, but needs just one label.
+  const today = periods.filter((p) => spans.some((s) => s.period === p));
+  return { periods, day, now, spans, active, today };
 }
 
 export function scheduleChart(view: View, schedule: ReturnType<typeof dailySchedule>, unit: string) {
@@ -54,7 +56,8 @@ export function scheduleChart(view: View, schedule: ReturnType<typeof dailySched
   const fan = unit === '%';
   const changes = changesOn(periods, day);
   const next = nextChange(view, periods, changes, now, day);
-  const heading = html`<div class="schedule-chart-head"><h3>${fan ? t.fanSchedule : t.scheduleTitle}</h3>
+  const title = !spans.length ? t.fanEmptyToday : fan ? t.fanSchedule : t.scheduleTitle;
+  const heading = html`<div class="schedule-chart-head"><h3>${title}</h3>
     ${next !== undefined ? html`<span class="hint">${next}</span>` : nothing}
   </div>`;
   if (!spans.length) return heading;
@@ -78,7 +81,7 @@ export function scheduleChart(view: View, schedule: ReturnType<typeof dailySched
   const denseLevels = levels.some((target, i) => i > 0 && y(levels[i - 1]) - y(target) < 17);
   const times = denseTimes || ticks.length === 1 ? [0, 720, 1440] : ticks;
   const labels = denseLevels ? [low, high] : levels;
-  const titles = periods.filter((p) => spans.some((s) => s.period === p)).map((p) => p.title);
+  const titles = schedule.today.map((p) => p.title);
   const summary = `${fan ? t.scheduledSpeed : t.heaterSaved}: ${titles.join(', ')}, ${t.now}: ${clock(now)}`;
   return html`<section class="schedule-plot">
     ${heading}

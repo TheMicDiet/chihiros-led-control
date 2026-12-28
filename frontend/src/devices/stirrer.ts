@@ -372,7 +372,7 @@ export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview
             aria-label=${`${title} ${label}`} title=${label}
             @input=${(event: Event) => view.previewNumber(id, Number((event.currentTarget as HTMLInputElement).value))}
             @change=${() => view.commitNumber(id)}>` : html`<span></span>`}
-          <output for=${`${id}-speed`}>${speed === null ? '—' : view.fmt(speed, 0)}<small> / ${max}</small></output>
+          <output for=${`${id}-speed`}><small>${t.setSpeed} </small>${speed === null ? '—' : view.fmt(speed, 0)}<small> / ${max}</small></output>
         </div>
         ${next ? html`<strong class="next-event">${next}</strong>` : nothing}
         ${timelineSegments.length ? view.timeline(timelineSegments) : nothing}

@@ -175,14 +175,14 @@ test('capture dashboard documentation', async ({ page }) => {
   await page.mouse.move(0, 0);
   await editor.screenshot({ ...options, path: join(output, 'pump-settings.png') });
 
-  // The actual daily amount must be visible even when the preview is below the fold.
+  // The delivered daily amount remains visible alongside the save action.
   await page.setViewportSize({ width: 360, height: 800 });
   await page.reload();
   await editPump.click();
   const dailyDose = editor.getByLabel('Daily dose (mL)');
   await dailyDose.click();
   await dailyDose.fill('5.2');
-  await expect(editor.getByText('Daily total: 5.1 mL')).toBeInViewport();
+  await expect(editor.getByText('5.1 mL/day · 3 × 1.7 mL')).toBeInViewport();
   await editor.getByRole('button', { name: 'Save schedule' }).click();
   const dialog = editor.getByRole('dialog');
   await expect(dialog).toContainText('Macronutrients');

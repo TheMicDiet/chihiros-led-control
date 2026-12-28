@@ -1,7 +1,7 @@
 import { html, nothing } from 'lit';
 import type { SavedSchedule } from '../ha';
 import type { View } from '../ui';
-import { clock } from './shared';
+import { clock, timelineHours } from './shared';
 
 type Dose = { at: number; ml: number };
 type Plan = { doses: Dose[]; total: number; rounded: boolean; estimated: boolean };
@@ -78,21 +78,16 @@ export function doseTimeline(view: View, frequency: number, plan: Plan) {
       ${plan.doses.map(({ at }) => html`<span class="pump-dose-tick" style=${`left:${at / 14.4}%`}></span>`)}
       <span class="pump-now" style=${`left:${minute / 14.4}%`}></span>
     </div>
-    <div class="pump-timeline-labels"><span>00:00</span><span>12:00</span><span>24:00</span></div>
+    ${timelineHours}
   </div>`;
 }
 
 export function preview(view: View, schedule: SavedSchedule, plan: Plan) {
-  const { doses, total, estimated } = plan;
+  const { doses } = plan;
   const { t } = view;
   const fixed = schedule.type === 'timer';
-  const sum = view.fmt(total, 2);
-  const summary = fixed || doses.length === 1 ? t.total(sum)
-    : `${doses.length} × ${view.fmt(doses[0].ml, 3)} mL ${estimated ? '≈' : '='} ${sum} mL`;
   const times = html`<div class="dose-times">${doses.map(({ at, ml }) => html`<span>${clock(at)}${fixed ? ` · ${view.fmt(ml)} mL` : ''}</span>`)}</div>`;
-  return html`<div class="dose-preview" role="status">
-    ${estimated ? html`<div class="hint">${t.estimate}</div>` : nothing}
-    <strong>${summary}</strong>
+  return html`<div class="dose-preview">
     ${doses.length > 8 ? html`<details><summary>${t.allTimes} · ${clock(doses[0].at)}–${clock(doses[doses.length - 1].at)}</summary>${times}</details>` : times}
   </div>`;
 }

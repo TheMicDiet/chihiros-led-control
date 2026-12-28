@@ -13,7 +13,7 @@ export const thermalStyles = css`
   .schedule-level, .schedule-tick { position: absolute; white-space: nowrap; }
   .schedule-level { right: calc(100% + 10px); transform: translateY(-50%); }
   .schedule-tick { top: calc(100% + 4px); }
-  .schedule-now { position: absolute; inset-block: 0; border-left: 1px dashed var(--primary-text-color); }
+  .schedule-now { inset-block: 0; }
   .schedule-now i { position: absolute; width: 8px; height: 8px; border-radius: 50%; transform: translate(-55%, -50%);
     background: var(--instrument); border: 2px solid var(--card-background-color); }
   .fan-plan { display: grid; gap: 4px; font-size: 14px; }

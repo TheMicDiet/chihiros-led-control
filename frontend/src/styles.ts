@@ -372,9 +372,11 @@ export const styles = css`
   .stepper small { display: block; font-size: 12px; color: var(--secondary-text-color); }
   .stepper strong { font-size: 16px; }
   .timeline { direction: ltr; position: relative; margin-top: 4px; }
-  .timeline::after { content: ''; position: absolute; left: var(--now); top: -4px; height: 18px;
-    width: 2px; margin-left: -1px; border-radius: 2px; background: currentColor;
-    box-shadow: 0 0 0 1px var(--card-background-color); }
+  .timeline::after, .pump-now, .schedule-now {
+    position: absolute; border-left: 1px dashed var(--primary-text-color); pointer-events: none;
+  }
+  .timeline::after { content: ''; left: var(--now); top: -4px; height: 18px; }
+  .timeline::after, .pump-now { filter: drop-shadow(1px 0 var(--card-background-color)); }
   .bar, .meter .track { position: relative; height: 7px; border-radius: 4px;
     background: var(--rail); overflow: hidden; }
   .timeline .bar { height: 10px; }
@@ -384,6 +386,10 @@ export const styles = css`
     font-size: 12px; margin-top: 6px; color: var(--muted); }
   .hours :first-child { text-align: left; }
   .hours :last-child { text-align: right; }
+  @container (max-width: 290px) {
+    .hours { grid-template-columns: 1fr 2fr 1fr; }
+    .hours :nth-child(even) { display: none; }
+  }
   .meterhead { display: flex; justify-content: space-between; font-size: 13px; color: var(--secondary-text-color); }
   .meterhead strong { color: var(--primary-text-color); }
   .meter .track { margin-top: 6px; }

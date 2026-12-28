@@ -7,6 +7,7 @@ import { renderHeater } from "./devices/heater";
 import { renderLight } from "./devices/light";
 import { renderPump } from "./devices/pump";
 import { renderStirrer } from "./devices/stirrer";
+import { clock, timelineHours } from "./devices/shared";
 import type { DeviceLayout, EntityId, EntityState, HomeAssistant, LightCurve, LightPeriod, ServiceData } from "./ha";
 import { watchRegistry, type RegistrySubscription } from "./registry";
 import { messages } from "./strings";
@@ -910,12 +911,11 @@ class ChihirosCard extends LitElement implements View {
       }
     }
     const minute = this.minuteOfDay;
-    const time = `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
-    const now = `${this.t.now}: ${time}`;
+    const now = `${this.t.now}: ${clock(minute)}`;
     const summary = [...segments.map((s) => s.title), now].filter(Boolean).join(", ");
     return html`<div class="timeline" role="img" aria-label=${summary} style="--now:${minute / 14.4}%">
       <div class="bar">${pieces}</div>
-      <div class="hours"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
+      ${timelineHours}
     </div>`;
   }
 
