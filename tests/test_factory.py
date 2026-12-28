@@ -151,7 +151,7 @@ def test_detect_model_led_families() -> None:
 
 
 def test_detect_model_fallbacks_and_unsupported_collisions() -> None:
-    """Unknown, legacy Commander 1, fallback resolution, and unsupported chiller collisions work."""
+    """Unknown, Commander X (DYCOM), fallback resolution, and unsupported chiller collisions work."""
     assert detect_model("UNKNOWN").fallback is True
     assert needs_device_type("UNKNOWN") is True
     dycom = detect_model("DYCOM123456789")

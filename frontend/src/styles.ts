@@ -132,6 +132,7 @@ export const styles = css`
   .override-actions button { white-space: nowrap; }
   .light-plan { display: grid; gap: 10px; font-size: 14px; }
   .scene-levels { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; align-items: end; }
+  .scene-levels:has(:nth-child(5)) { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }
   @container (max-width: 355px) {
     .scene-levels:has(:nth-child(4)) { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
@@ -145,8 +146,12 @@ export const styles = css`
   [data-channel="red"] { --channel-color: #da4a57; }
   [data-channel="green"] { --channel-color: #32904f; }
   [data-channel="blue"] { --channel-color: #4987dc; }
-  [data-channel="warm"] { --channel-color: #bd7d19; }
+  [data-channel="warm"], [data-channel="warm_white"] { --channel-color: #bd7d19; }
   [data-channel="white"] { --channel-color: #8893a1; }
+  [data-channel="cool_white"] { --channel-color: #6ea8c9; }
+  [data-channel="uv"] { --channel-color: #6b4ce6; }
+  [data-channel="violet"] { --channel-color: #a155d6; }
+  [data-channel="royal_blue"] { --channel-color: #2659b8; }
   .curve-chart:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; border-radius: 8px; }
   .curve-series polyline { fill: none; stroke: var(--channel-color); stroke-width: 2; pointer-events: none; }
   .curve-series circle { fill: var(--card-background-color); stroke: var(--channel-color); stroke-width: 2; }
@@ -221,6 +226,7 @@ export const styles = css`
     --track: linear-gradient(to right, var(--fill) var(--level), var(--divider-color) var(--level));
     appearance: none; margin: 0; padding: 0; border: 0; background: transparent; cursor: pointer;
   }
+  .lightrow[data-channel] input[type=range] { --tone: var(--channel-color); }
   .lightrow.muted input[type=range] { --tone: color-mix(in srgb, var(--secondary-text-color) 65%, var(--divider-color)); }
   .lightrow input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: 4px; background: var(--track); }
   .lightrow input[type=range]::-moz-range-track { height: 6px; border-radius: 4px; background: var(--track); }

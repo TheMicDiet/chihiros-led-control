@@ -247,7 +247,8 @@ function lightSliders(view: View, layout: LightLayout, id: string, enabled: bool
       : [Math.round(brightness / 255 * 100)]
     : state.state === 'off' ? labels.map(() => 0) : undefined);
   const tones = ['#d94b49', '#219462', '#4285dc', '#8893a1'];
-  return html`${labels.map((label, index) => html`<div class="lightrow">
+  const channel = !rgb && layout.lights.length > 1 ? state.attributes.color : undefined;
+  return html`${labels.map((label, index) => html`<div class="lightrow" data-channel=${channel ?? nothing}>
     <label for=${`${id}-${index}`}>${label}</label>
     ${pcts && pcts[index] != null ? html`<input id=${`${id}-${index}`} type="range" min="0" max="100"
       style=${`--level:${pcts[index]}%;${rgb ? `--tone:${tones[index]}` : ''}`} .value=${live(String(pcts[index]))} ?disabled=${!enabled || !view.available(id)}

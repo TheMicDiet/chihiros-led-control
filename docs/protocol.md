@@ -46,7 +46,7 @@ def checksum(frame_without_checksum: bytes) -> int:
 
 ### Manual Brightness (`0x5a / 0x07`)
 
-Payload: `[channel, brightness]`. Channels: `0` = Red (or white on mono models), `1` = Green, `2` = Blue, `3` = White (true WRGB). Each channel is sent in its own frame, e.g. channel `0` at 100%: `5a 01 07 00 20 07 00 64 45`.
+Payload: `[channel, brightness]`. Channels: `0` = Red (or white on mono models), `1` = Green, `2` = Blue, `3` = White (true WRGB); 8-channel NOVA (`DYSEA`) maps `0..7` to `red`, `green`, `cool_white`, `uv`, `violet`, `blue`, `warm_white`, `royal_blue`. Each channel is sent in its own frame, e.g. channel `0` at 100%: `5a 01 07 00 20 07 00 64 45`.
 
 Library inputs use **raw model units** (default max 100; `DYRGBV` / `DYNV` / `DYNVVD` use RGB maxima `[115, 130, 200]`, sent unchanged). `NewASeriesLed` / `MagneticLed` (`DYNCM` max `125`; `DYDD` / `DYCXD` / `DYECO` max `[125, 125]`) scale as `floor(requested * 100 / max)` except `0 → 0` and `1 → 1`. Home Assistant converts percentages (`0..255` / `0..100`) to each channel's raw max.
 
@@ -95,8 +95,8 @@ Other observed `0x5a / 0x05` first parameters:
 
 Setup sequence: `5a/05 [05, ff, ff]` (reset) → `5a/05 [03, ff, ff]` (custom-curve mode) → point frames (30 ms apart, verbatim payload):
 
-- **SeaLed family** (`DYNLED`, `DYSEA`, `DYNVVD`/`DYNV`, `DYNARGB`, `DYNWRGB`/`DYNW90`, `DYNA2`, `DYNC2`): `[channel, hour, minute, level]`. A single-channel `DYNA2` capture confirmed this 4-byte format and showed no post-save notification; app-side interpolation is not replicated.
-- **BleLed / NewBleLed family** (`DYLED`, `DYCOM`, `DYONE`, `DYTWO`, `DYWRGB`, `DYRGBV`, ...): `[channel, time_index, level]` where `time_index = minutes // 30` (remainder >14 rounds up; up to 96 slots / 48 h).
+- **SeaLed family** (`DYNLED`, `DYSEA`, `DYNVVD`/`DYNV`, `DYNARGB`, `DYNWRGB`/`DYNW90`, `DYNA2`, `DYNC2`, `DYCOM`, ...): `[channel, hour, minute, level]`. A single-channel `DYNA2` capture confirmed this 4-byte format and showed no post-save notification; app-side interpolation is not replicated.
+- **BleLed / NewBleLed family** (`DYLED`, `DYONE`, `DYTWO`, `DYWRGB`, `DYRGBV`, ...): `[channel, time_index, level]` where `time_index = minutes // 30` (remainder >14 rounds up; up to 96 slots / 48 h).
 
 ### Weekday Bitmask & Set Time (`0x5a / 0x09`)
 

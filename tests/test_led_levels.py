@@ -98,6 +98,26 @@ async def test_explicit_scaled_model_manual_points_and_snapshot() -> None:
         await _verify_scaled_model(scale)
 
 
+@pytest.mark.component
+async def test_sea_led_scaled_and_vivid_wire_encoding() -> None:
+    """SeaLed scaled (DYDD, DYNCM) and extended-range (DYNVVD) models emit 4-byte points and proper wire levels."""
+    for name, channel, requested, expected_wire in (
+        ("DYDD-test", 1, 125, 100),
+        ("DYDD-test", 0, 1, 1),
+        ("DYNCM-test", 0, 90, 72),
+        ("DYNVVD-test", 2, 200, 200),
+    ):
+        transport = ScriptedTransport(realtime=False, name=name)
+        device = ChihirosDevice(
+            ScriptedBLEDevice(transport.name, transport.address), detect_model(name), transport=transport
+        )
+        await device.set_brightness({channel: requested})
+        await device.set_auto_point(channel, 8 * 60 + 15, requested)
+        assert [frame[6:8] for frame in transport.writes if frame[5] == 7] == [bytes([channel, expected_wire])]
+        assert [frame[6:10] for frame in transport.writes if frame[5] == 6] == [bytes([channel, 8, 15, expected_wire])]
+        await device.disconnect()
+
+
 @pytest.mark.unit
 def test_led_spec_validation_defaults_and_percentage_conversion() -> None:
     """Booleans fail, non-extended models keep max100, and percentages respect channel maxima."""

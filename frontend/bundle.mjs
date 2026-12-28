@@ -8,7 +8,7 @@ const output = new URL("../custom_components/chihiros/www/chihiros-card.js", imp
 const HA_ENTITY_KEYS = {
   button: ["calibrate_pump"],
   fan: ["fan"],
-  light: ["red", "green", "blue", "white", "warm"],
+  light: ["red", "green", "blue", "white", "warm", "cool_white", "uv", "violet", "warm_white", "royal_blue"],
   number: ["fan_alert_temperature", "fan_start_temperature", "fan_stop_temperature", "heater_protection_temperature"],
   select: ["co2_master_light", "heater_mode"],
   sensor: [

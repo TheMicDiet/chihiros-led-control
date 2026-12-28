@@ -62,8 +62,8 @@ async def test_entity_names_follow_the_user_language(ha: HomeAssistant, proxy: P
 
 
 async def test_custom_commander_name_preserves_advertised_identity(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """A user-chosen name cannot change the hardware family or advertised identity."""
-    advertised = "UNKNOWN-test"
+    """A user-chosen name cannot change the hardware family or Lite schedule capability."""
+    advertised = "MDTM-test"
     proxy.advertise(LIGHT, advertised, ScriptedResponder())
     cached = async_ble_device_from_address(ha, LIGHT, True)
     flow = ha.config_entries.flow
@@ -81,6 +81,7 @@ async def test_custom_commander_name_preserves_advertised_identity(ha: HomeAssis
     assert async_ble_device_from_address(ha, LIGHT, True).name == advertised
     device = ha.data[DOMAIN][entry.entry_id].device
     assert set(device.colors) == {"red", "green", "blue"}
+    assert not device.supports_weekdays
 
 
 async def test_coordinator_refreshes_only_on_availability_changes(ha: HomeAssistant, proxy: PeripheralProxy) -> None:

@@ -47,14 +47,15 @@ async def async_setup_entry(
     device = chihiros_data.device
     _LOGGER.debug("Setup chihiros entry: %s", device.address)
     channels = device.colors
-    has_rgb = "red" in channels and "green" in channels and "blue" in channels
-    # RGB/WRGB devices expose a single unified entity that writes every colour
-    # channel in one BLE transaction, so per-channel entities are not created for
-    # them (per-channel writes collide on the wire). White-only and partial
-    # colour models still get one brightness entity per channel.
+    has_unified_rgb = set(channels) in ({"red", "green", "blue"}, {"red", "green", "blue", "white"})
+    # Pure RGB and WRGB devices expose a single unified entity that writes every
+    # colour channel in one BLE transaction, so per-channel entities are not
+    # created for them (per-channel writes collide on the wire). White-only,
+    # partial colour, and multi-channel (>4 ch, e.g. NOVA) models get one
+    # brightness entity per channel.
     entities = (
         [ChihirosRGBLightEntity(chihiros_data)]
-        if has_rgb
+        if has_unified_rgb
         else [ChihirosLightEntity(chihiros_data, color=color) for color in channels]
     )
     async_add_entities(entities)
