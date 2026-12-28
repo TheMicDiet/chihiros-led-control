@@ -355,6 +355,7 @@ var qe=globalThis,Ze=qe.ShadowRoot&&(qe.ShadyCSS===void 0||qe.ShadyCSS.nativeSha
   .power-presets .opt { padding: 6px 8px; text-align: center; }
   .light-plan { display: grid; gap: var(--space-tight); }
   .scene-levels { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; align-items: end; }
+  .scene-levels:has(:nth-child(5)) { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }
   @container (max-width: 355px) {
     .scene-levels:has(:nth-child(4)) { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
@@ -371,7 +372,7 @@ var qe=globalThis,Ze=qe.ShadowRoot&&(qe.ShadyCSS===void 0||qe.ShadyCSS.nativeSha
   [data-channel="red"] { --channel-color: #da4a57; }
   [data-channel="green"] { --channel-color: #32904f; }
   [data-channel="blue"] { --channel-color: #4987dc; }
-  [data-channel="warm"] { --channel-color: #bd7d19; }
+  [data-channel="warm"], [data-channel="warm_white"] { --channel-color: #bd7d19; }
   [data-channel="white"] { --channel-color: #8893a1; }
   .curve-series polyline { fill: none; stroke: var(--channel-color); stroke-width: 2; pointer-events: none; }
   .curve-series circle { fill: var(--card-background-color); stroke: var(--channel-color); stroke-width: 2; }

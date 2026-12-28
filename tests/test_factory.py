@@ -7,7 +7,7 @@ import pytest
 from chihiros_led_control import ChihirosDosingPump, ChihirosFan, ChihirosMagStirrer
 from chihiros_led_control.exceptions import UnsupportedDeviceError
 from chihiros_led_control.factory import create_device, detect_model, needs_device_type, resolve_model
-from chihiros_led_control.models import DeviceKind, LedFeature, LedProtocol
+from chihiros_led_control.models import DeviceKind, LedFeature, LedLevelScale, LedProtocol
 from chihiros_led_control.registry import FALLBACK
 
 pytestmark = pytest.mark.unit
@@ -45,6 +45,11 @@ def _assert_sea_led_families() -> None:
         "DYNCRGB1234567890": "C II RGB",
         "DYU5501234567890": "Universal WRGB",
         "DYU15001234567890": "Universal WRGB",
+        "DYMNC1234567890": "Magnetic Light 2",
+        "DYNXSP1234567890": "VIVID mini",
+        "DYFISHDL1234567890": "FSeries",
+        "DYOFIS1234567890": "FSeries",
+        "DYLITE1234567890": "LED DIMMER Lite",
     }
     for name, expected in sea_led_cases.items():
         model = detect_model(name)
@@ -54,9 +59,8 @@ def _assert_sea_led_families() -> None:
 
 
 def _assert_rgb_and_white_families() -> None:
-    """Verify RGB+APLUS, RGB VIVID, white-only, X300, SEA_LED, and Commander 4 profiles."""
+    """Verify RGB+APLUS, RGB VIVID, white-only, X300, NOVA, and Commander 4 profiles."""
     rgb = {"red": 0, "green": 1, "blue": 2}
-    wrgb = {"white": 3, "red": 0, "green": 1, "blue": 2}
     for name in ("DYARGB1234567890", "DYRGBA+1234567890", "DYRGBA1234567890", "DYNARGB1234567890"):
         model = detect_model(name)
         assert (model.name, dict(model.color_channels)) == ("RGB+APLUS", rgb)
@@ -85,8 +89,38 @@ def _assert_rgb_and_white_families() -> None:
         {"white": 0, "warm": 1},
     )
     assert (detect_model("DYSEA1234567890").name, dict(detect_model("DYSEA1234567890").color_channels)) == (
-        "SEA_LED",
-        wrgb,
+        "NOVA",
+        {
+            "red": 0,
+            "green": 1,
+            "cool_white": 2,
+            "uv": 3,
+            "violet": 4,
+            "blue": 5,
+            "warm_white": 6,
+            "royal_blue": 7,
+        },
+    )
+
+    for name, expected in (
+        ("DYDD1234567890", "Tiny Terrarium Egg"),
+        ("DYCXD1234567890", "Magnetic Light"),
+        ("DYECO1234567890", "ECO Ping"),
+    ):
+        model = detect_model(name)
+        assert (model.name, dict(model.color_channels), model.spec.protocol, model.spec.level_scale) == (
+            expected,
+            {"red": 0, "green": 1},
+            LedProtocol.SEA_LED,
+            LedLevelScale.MAGNETIC,
+        )
+
+    a2_max = detect_model("DYNCM1234567890")
+    assert (a2_max.name, dict(a2_max.color_channels), a2_max.spec.protocol, a2_max.spec.level_scale) == (
+        "A2 Max",
+        {"white": 0},
+        LedProtocol.SEA_LED,
+        LedLevelScale.NEW_A_SERIES,
     )
 
 
@@ -117,10 +151,17 @@ def test_detect_model_led_families() -> None:
 
 
 def test_detect_model_fallbacks_and_unsupported_collisions() -> None:
-    """Unknown, legacy Commander 1, fallback resolution, and unsupported chiller collisions work."""
+    """Unknown, Commander X (DYCOM), fallback resolution, and unsupported chiller collisions work."""
     assert detect_model("UNKNOWN").fallback is True
     assert needs_device_type("UNKNOWN") is True
-    assert needs_device_type("DYCOM123456789") is True
+    dycom = detect_model("DYCOM123456789")
+    assert (dycom.name, dict(dycom.color_channels), dycom.spec.protocol) == (
+        "Commander X",
+        {"white": 0},
+        LedProtocol.SEA_LED,
+    )
+    assert needs_device_type("DYCOM123456789") is False
+    assert not dycom.supports_weekdays
     assert detect_model("DYCHIL-123") is FALLBACK
 
     resolved = resolve_model("UNKNOWN", FALLBACK, "rgb")

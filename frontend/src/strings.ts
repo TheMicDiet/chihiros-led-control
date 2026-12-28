@@ -173,6 +173,18 @@ export function buildMessages(card?: unknown, ha?: unknown) {
       B: entity.light.blue.name,
       W: entity.light.white.name,
     },
+    channelNames: {
+      red: entity.light.red.name,
+      green: entity.light.green.name,
+      blue: entity.light.blue.name,
+      white: entity.light.white.name,
+      warm: entity.light.warm.name,
+      cool_white: entity.light.cool_white.name,
+      uv: entity.light.uv.name,
+      violet: entity.light.violet.name,
+      warm_white: entity.light.warm_white.name,
+      royal_blue: entity.light.royal_blue.name,
+    } as Record<string, string>,
     pump: (n: number) => fmt(entity.text.pump_liquid.name, { pump: n }),
     switchLabel: (n: number) => fmt(entity.switch.pump_schedule.name, { pump: n }),
     // Template helpers backed by {placeholder} strings in frontend/locales/*.json.

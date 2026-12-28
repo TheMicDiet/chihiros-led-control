@@ -98,6 +98,26 @@ async def test_explicit_scaled_model_manual_points_and_snapshot() -> None:
         await _verify_scaled_model(scale)
 
 
+@pytest.mark.component
+async def test_sea_led_scaled_and_vivid_wire_encoding() -> None:
+    """SeaLed scaled (DYDD, DYNCM) and extended-range (DYNVVD) models emit 4-byte points and proper wire levels."""
+    for name, channel, requested, expected_wire in (
+        ("DYDD-test", 1, 125, 100),
+        ("DYDD-test", 0, 1, 1),
+        ("DYNCM-test", 0, 90, 72),
+        ("DYNVVD-test", 2, 200, 200),
+    ):
+        transport = ScriptedTransport(realtime=False, name=name)
+        device = ChihirosDevice(
+            ScriptedBLEDevice(transport.name, transport.address), detect_model(name), transport=transport
+        )
+        await device.set_brightness({channel: requested})
+        await device.set_auto_point(channel, 8 * 60 + 15, requested)
+        assert [frame[6:8] for frame in transport.writes if frame[5] == 7] == [bytes([channel, expected_wire])]
+        assert [frame[6:10] for frame in transport.writes if frame[5] == 6] == [bytes([channel, 8, 15, expected_wire])]
+        await device.disconnect()
+
+
 @pytest.mark.unit
 def test_led_spec_validation_defaults_and_percentage_conversion() -> None:
     """Booleans fail, non-extended models keep max100, and percentages respect channel maxima."""
@@ -106,7 +126,7 @@ def test_led_spec_validation_defaults_and_percentage_conversion() -> None:
     with pytest.raises(ValueError):
         LedSpec(WHITE_CHANNELS).validate_level(0, True)
 
-    for name in ("DYNVVD-test", "DYNV-test", "DYDD-test", "DYCOM-test", "DYA-test"):
+    for name in ("DYCOM-test", "DYA-test"):
         spec = detect_model(name).spec
         assert isinstance(spec, LedSpec)
         assert all(spec.max_level(channel) == 100 for channel in spec.channels.values())
@@ -114,8 +134,21 @@ def test_led_spec_validation_defaults_and_percentage_conversion() -> None:
             spec.to_wire_level(next(iter(spec.channels.values())), 101)
         assert parse_notification(_snapshot(101), spec).points == ()
 
-    vivid = detect_model("DYRGBV-test").spec
-    for channel, maximum in ((0, 115), (1, 130), (2, 200)):
-        assert vivid.percent_to_level(channel, 0) == 0
-        assert vivid.percent_to_level(channel, 100) == maximum
-        assert vivid.percent_to_level(channel, 50) == (maximum + 1) // 2
+    for name in ("DYDD-test", "DYCXD-test", "DYECO-test"):
+        spec = detect_model(name).spec
+        assert isinstance(spec, LedSpec)
+        assert spec.level_scale is LedLevelScale.MAGNETIC
+        assert [spec.max_level(channel) for channel in spec.channels.values()] == [125, 125]
+
+    a2_max = detect_model("DYNCM-test").spec
+    assert isinstance(a2_max, LedSpec)
+    assert a2_max.level_scale is LedLevelScale.NEW_A_SERIES
+    assert a2_max.max_level(0) == 125
+
+    for name in ("DYRGBV-test", "DYNVVD-test", "DYNV-test"):
+        vivid = detect_model(name).spec
+        assert isinstance(vivid, LedSpec)
+        for channel, maximum in ((0, 115), (1, 130), (2, 200)):
+            assert vivid.percent_to_level(channel, 0) == 0
+            assert vivid.percent_to_level(channel, 100) == maximum
+            assert vivid.percent_to_level(channel, 50) == (maximum + 1) // 2

@@ -630,6 +630,21 @@
             "warm": {
                 "name": "Meleg fehér"
             },
+            "cool_white": {
+                "name": "Hideg fehér"
+            },
+            "uv": {
+                "name": "UV"
+            },
+            "violet": {
+                "name": "Ibolya"
+            },
+            "warm_white": {
+                "name": "Meleg fehér"
+            },
+            "royal_blue": {
+                "name": "Királykék"
+            },
             "rgb": {
                 "name": "RGB"
             },

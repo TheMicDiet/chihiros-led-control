@@ -800,3 +800,44 @@ async def test_fake_vivid_snapshot_scales_levels_by_channel_maximum() -> None:
     # 58/115 = 50%, 65/130 = 50%, 100/200 = 50% (not clamped raw 100).
     levels = [max(point.levels.values()) for point in lamp.last_schedule_snapshot_notification.points]
     assert levels and max(levels) == 50
+
+
+async def test_nova_eight_channel_entities_and_temporary_light(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """8-channel NOVA (DYSEA) exposes per-channel lights, temporary light, schedules, and curves."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYSEA-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    registry = er.async_get(ha)
+    nova_channels = ("red", "green", "cool_white", "uv", "violet", "blue", "warm_white", "royal_blue")
+    assert registry.async_get_entity_id("light", DOMAIN, f"{LIGHT}_rgb") is None
+    assert registry.async_get_entity_id("light", DOMAIN, f"{LIGHT}_rgbw") is None
+
+    for index, channel in enumerate(nova_channels):
+        entity_id = _entity(ha, entry, "light", channel)
+        ble.writes.clear()
+        await _call(ha, "light", "turn_on", entity_id=entity_id, brightness=255)
+        assert _payloads(ble, 7) == [f"{index:02x} 64"]
+
+    temp = _entity(ha, entry, "switch", "light_temporary_light")
+    assert ha.states.get(temp).attributes["can_start"] is True
+    ble.writes.clear()
+    await _call(ha, "switch", "turn_on", entity_id=temp)
+    assert _payloads(ble, 7) == [f"{index:02x} 32" for index in range(8)]
+    ble.writes.clear()
+    await _call(ha, "switch", "turn_off", entity_id=temp)
+    assert _payloads(ble, 7) == [f"{index:02x} 64" for index in range(8)]
+
+    ble.writes.clear()
+    nova_levels = {ch: (i + 1) * 10 for i, ch in enumerate(nova_channels)}
+    await _call(
+        ha,
+        DOMAIN,
+        "set_schedule",
+        entry_id=entry.entry_id,
+        periods=[{"start": "08:00", "end": "16:00", "levels": nova_levels}],
+    )
+    assert _payloads(ble, 25) == ["08 00 10 00 00 7f 0a 14 1e 28 32 3c 46 50"]
+
+    ble.writes.clear()
+    await _call(ha, DOMAIN, "set_auto_curve", entry_id=entry.entry_id, curve={"7": [[480, 80]]})
+    assert _payloads(ble, 6) == ["07 08 00 50"]

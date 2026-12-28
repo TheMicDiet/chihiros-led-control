@@ -26,7 +26,39 @@
       "connectable": true
     },
     {
+      "local_name": "DYCXD*",
+      "connectable": true
+    },
+    {
+      "local_name": "DYECO*",
+      "connectable": true
+    },
+    {
+      "local_name": "DYMNC*",
+      "connectable": true
+    },
+    {
       "local_name": "DYNA2*",
+      "connectable": true
+    },
+    {
+      "local_name": "DYNCM*",
+      "connectable": true
+    },
+    {
+      "local_name": "DYLITE*",
+      "connectable": true
+    },
+    {
+      "local_name": "DYFISHDL*",
+      "connectable": true
+    },
+    {
+      "local_name": "DYOFIS*",
+      "connectable": true
+    },
+    {
+      "local_name": "DYNXSP*",
       "connectable": true
     },
     {

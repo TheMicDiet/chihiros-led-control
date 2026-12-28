@@ -11,9 +11,7 @@ const daysOf = (p: LightPeriod) => p.weekdays.includes('everyday') ? DAYS : p.we
 const endOf = (p: LightPeriod) => p.end === '00:00' ? '23:59' : p.end;
 
 export function channelName(view: View, key: string): string {
-  const { colors, warmWhite } = view.t;
-  const names: Record<string, string> = { red: colors.R, green: colors.G, blue: colors.B, white: colors.W, warm: warmWhite };
-  return names[key] ?? key;
+  return view.t.channelNames[key] ?? key;
 }
 
 function levelsFor(layout: LightLayout, period: LightPeriod): LightLevels {
