@@ -128,9 +128,7 @@ class LedPowerProfile:
         max_led = self.max_led_power(lower_power_mode=lower_power_mode)
         per_channel = {ch: curve.power_at(levels.get(ch, 0)) for ch, curve in self.channels.items()}
         remaining = max_led - sum(per_channel.values())
-        return {
-            ch: curve.max_level_for_budget(remaining + per_channel[ch]) for ch, curve in self.channels.items()
-        }
+        return {ch: curve.max_level_for_budget(remaining + per_channel[ch]) for ch, curve in self.channels.items()}
 
     def validate_levels(self, levels: Mapping[int, int], *, lower_power_mode: bool = False) -> None:
         """Raise ``ValueError`` if ``levels`` exceed the active power limit."""
@@ -156,9 +154,7 @@ def _profile(
     lower_power: int | None = None,
     lower_show_power: int | None = None,
 ) -> LedPowerProfile:
-    channels = {
-        index: ChannelPowerCurve(*params) for index, params in enumerate(curves)
-    }
+    channels = {index: ChannelPowerCurve(*params) for index, params in enumerate(curves)}
     return LedPowerProfile(
         max_power=max_power,
         max_show_power=max_show_power,
@@ -175,7 +171,10 @@ def _profile(
 POWER_PROFILES: MappingProxyType[str, LedPowerProfile] = MappingProxyType(
     {
         "DYWPRO30": _profile(
-            36, 37, 0.09, 2.0,
+            36,
+            37,
+            0.09,
+            2.0,
             (
                 (11.65, 19.03, 21.46, 0.427, 0.585, 140),
                 (18.59, 25.01, 26.45, 0.495, 0.628, 140),
@@ -184,7 +183,10 @@ POWER_PROFILES: MappingProxyType[str, LedPowerProfile] = MappingProxyType(
             ),
         ),
         "DYWPRO45": _profile(
-            52, 54, 0.0, 3.4,
+            52,
+            54,
+            0.0,
+            3.4,
             (
                 (12.97, 19.25, 21.44, 0.687, 0.952, 140),
                 (18.91, 25.2, 26.46, 0.744, 0.917, 140),
@@ -193,7 +195,10 @@ POWER_PROFILES: MappingProxyType[str, LedPowerProfile] = MappingProxyType(
             ),
         ),
         "DYWPRO60": _profile(
-            68, 72, 0.0, 5.05,
+            68,
+            72,
+            0.0,
+            5.05,
             (
                 (13.41, 19.57, 22.07, 0.799, 1.155, 140),
                 (18.73, 25.75, 26.98, 1.033, 1.251, 140),
@@ -202,7 +207,10 @@ POWER_PROFILES: MappingProxyType[str, LedPowerProfile] = MappingProxyType(
             ),
         ),
         "DYWPRO80": _profile(
-            90, 98, 0.0, 6.01,
+            90,
+            98,
+            0.0,
+            6.01,
             (
                 (14.22, 19.74, 22.05, 1.135, 1.747, 140),
                 (19.05, 25.68, 27.85, 1.354, 1.879, 140),
@@ -211,7 +219,10 @@ POWER_PROFILES: MappingProxyType[str, LedPowerProfile] = MappingProxyType(
             ),
         ),
         "DYWPRO90": _profile(
-            100, 108, 0.0, 5.01,
+            100,
+            108,
+            0.0,
+            5.01,
             (
                 (14.51, 20.2, 21.86, 1.254, 1.675, 140),
                 (19.03, 25.81, 27.37, 1.468, 1.884, 140),
@@ -220,7 +231,10 @@ POWER_PROFILES: MappingProxyType[str, LedPowerProfile] = MappingProxyType(
             ),
         ),
         "DYWPR120": _profile(
-            127, 138, 0.0, 7.5,
+            127,
+            138,
+            0.0,
+            7.5,
             (
                 (14.45, 20.08, 21.87, 1.626, 2.238, 140),
                 (18.97, 25.44, 27.62, 1.85, 2.617, 140),
@@ -229,7 +243,10 @@ POWER_PROFILES: MappingProxyType[str, LedPowerProfile] = MappingProxyType(
             ),
         ),
         "DYSL60": _profile(
-            50, 50, 0.0, 3.94,
+            50,
+            50,
+            0.0,
+            3.94,
             (
                 (14.89, 20.38, 21.95, 0.69, 0.9, 139),
                 (19.88, 26.72, 28.24, 0.871, 1.12, 115),
@@ -237,7 +254,10 @@ POWER_PROFILES: MappingProxyType[str, LedPowerProfile] = MappingProxyType(
             ),
         ),
         "DYNCRGP": _profile(
-            17, 20, 0.0, 1.564,
+            17,
+            20,
+            0.0,
+            1.564,
             (
                 (13.09, 18.16, 19.8, 0.29, 0.392, 140),
                 (18.88, 23.01, 25.5, 0.308, 0.532, 140),
@@ -245,7 +265,10 @@ POWER_PROFILES: MappingProxyType[str, LedPowerProfile] = MappingProxyType(
             ),
         ),
         "DYNXSP": _profile(
-            75, 75, 0.23, 0.92,
+            75,
+            75,
+            0.23,
+            0.92,
             (
                 (12.31, 18.67, 21.01, 1.024, 1.46, 140),
                 (19.52, 25.02, 26.53, 1.131, 1.548, 140),
@@ -253,7 +276,10 @@ POWER_PROFILES: MappingProxyType[str, LedPowerProfile] = MappingProxyType(
             ),
         ),
         "DYMNC": _profile(
-            15, 15, 0.0, 0.24,
+            15,
+            15,
+            0.0,
+            0.24,
             (
                 (1.22, 2.46, 4.19, 1.0, 1.1, 140),
                 (1.63, 3.64, 5.78, 1.0, 1.1, 140),
@@ -262,7 +288,10 @@ POWER_PROFILES: MappingProxyType[str, LedPowerProfile] = MappingProxyType(
             ),
         ),
         "DYU550": _profile(
-            23, 28, 0.0, 0.81,
+            23,
+            28,
+            0.0,
+            0.81,
             (
                 (14.7, 19.01, 21.01, 0.338, 0.472, 140),
                 (20.01, 25.4, 28.01, 0.36, 0.55, 140),
@@ -271,7 +300,10 @@ POWER_PROFILES: MappingProxyType[str, LedPowerProfile] = MappingProxyType(
             ),
         ),
         "DYU600": _profile(
-            23, 29, 0.0, 0.08,
+            23,
+            29,
+            0.0,
+            0.08,
             (
                 (14.7, 19.2, 20.9, 0.35, 0.48, 140),
                 (20.01, 25.4, 28.01, 0.373, 0.553, 140),
@@ -280,7 +312,10 @@ POWER_PROFILES: MappingProxyType[str, LedPowerProfile] = MappingProxyType(
             ),
         ),
         "DYU700": _profile(
-            29, 33, 0.0, 0.68,
+            29,
+            33,
+            0.0,
+            0.68,
             (
                 (14.7, 18.5, 20.9, 0.424, 0.641, 140),
                 (20.01, 24.7, 28.47, 0.478, 0.9, 140),
@@ -289,7 +324,10 @@ POWER_PROFILES: MappingProxyType[str, LedPowerProfile] = MappingProxyType(
             ),
         ),
         "DYU800": _profile(
-            30, 36, 0.0, 0.35,
+            30,
+            36,
+            0.0,
+            0.35,
             (
                 (14.7, 18.9, 21.01, 0.44, 0.64, 140),
                 (20.01, 24.7, 28.2, 0.48, 0.876, 140),
@@ -298,7 +336,10 @@ POWER_PROFILES: MappingProxyType[str, LedPowerProfile] = MappingProxyType(
             ),
         ),
         "DYU920": _profile(
-            43, 55, 0.0, 0.58,
+            43,
+            55,
+            0.0,
+            0.58,
             (
                 (14.7, 19.1, 21.5, 0.626, 0.98, 140),
                 (20.01, 25.26, 28.5, 0.689, 1.197, 140),
@@ -307,7 +348,10 @@ POWER_PROFILES: MappingProxyType[str, LedPowerProfile] = MappingProxyType(
             ),
         ),
         "DYU1000": _profile(
-            47, 59, 0.0, 0.94,
+            47,
+            59,
+            0.0,
+            0.94,
             (
                 (14.7, 19.33, 21.5, 0.654, 0.971, 140),
                 (20.01, 25.6, 28.7, 0.714, 1.188, 140),
@@ -316,7 +360,10 @@ POWER_PROFILES: MappingProxyType[str, LedPowerProfile] = MappingProxyType(
             ),
         ),
         "DYU1200": _profile(
-            74, 91, 0.0, 0.61,
+            74,
+            91,
+            0.0,
+            0.61,
             (
                 (14.7, 20.4, 21.59, 1.06, 1.35, 140),
                 (20.01, 26.1, 28.9, 1.14, 1.83, 140),
@@ -325,7 +372,10 @@ POWER_PROFILES: MappingProxyType[str, LedPowerProfile] = MappingProxyType(
             ),
         ),
         "DYU1500": _profile(
-            83, 100, 0.0, 0.79,
+            83,
+            100,
+            0.0,
+            0.79,
             (
                 (14.6, 20.6, 22.2, 1.25, 1.71, 140),
                 (20.01, 25.7, 29.01, 1.17, 2.07, 140),
@@ -334,7 +384,10 @@ POWER_PROFILES: MappingProxyType[str, LedPowerProfile] = MappingProxyType(
             ),
         ),
         "DYVVD3": _profile(
-            152, 180, 0.0, 0.62,
+            152,
+            180,
+            0.0,
+            0.62,
             (
                 (13.2, 19.6, 20.01, 2.085, 2.444, 130, 140),
                 (19.4, 25.6, 26.7, 2.363, 3.017, 130, 140),
