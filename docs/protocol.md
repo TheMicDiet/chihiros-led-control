@@ -48,7 +48,7 @@ def checksum(frame_without_checksum: bytes) -> int:
 
 Payload: `[channel, brightness]`. Channels: `0` = Red (or white on mono models), `1` = Green, `2` = Blue, `3` = White (true WRGB). Each channel is sent in its own frame, e.g. channel `0` at 100%: `5a 01 07 00 20 07 00 64 45`.
 
-Library inputs use **raw model units** (default max 100; `DYRGBV` uses RGB maxima `[115, 130, 200]` sent unchanged). `NewASeriesLed` / `MagneticLed` scale as `floor(requested * 100 / max)` except `0 → 0` and `1 → 1`. Home Assistant converts percentages (`0..255` / `0..100`) to each channel's raw max.
+Library inputs use **raw model units** (default max 100; `DYRGBV` / `DYNV` / `DYNVVD` use RGB maxima `[115, 130, 200]`, sent unchanged). `NewASeriesLed` / `MagneticLed` (`DYNCM` max `125`; `DYDD` / `DYCXD` / `DYECO` max `[125, 125]`) scale as `floor(requested * 100 / max)` except `0 → 0` and `1 → 1`. Home Assistant converts percentages (`0..255` / `0..100`) to each channel's raw max.
 
 ### Auto Mode (`0x5a / 0x05`)
 
