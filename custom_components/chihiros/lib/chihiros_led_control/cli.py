@@ -25,7 +25,8 @@ from .devices import (
     ChihirosMagStirrer,
 )
 from .factory import detect_model, get_device_from_address
-from .models import DeviceKind, LedControllerMode
+from .models import DeviceKind, LedControllerMode, LedSpec
+from .power import get_power_profile
 from .protocol.co2 import CO2_MAX_WINDOWS, Co2Window, validate_schedule_window, validate_schedule_windows
 from .protocol.dosing import (
     DOSE_VOLUME_MAX_ML,
@@ -232,9 +233,75 @@ def turn_off(device_address: str) -> None:
 
 
 @app.command()
-def set_brightness(device_address: str, brightness: Annotated[list[int], typer.Argument()]) -> None:
+def set_brightness(
+    device_address: str,
+    brightness: Annotated[list[int], typer.Argument()],
+    lower_power: Annotated[
+        bool,
+        typer.Option("--lower-power", help="Validate against the model's reduced power budget (e.g. Vivid 3)."),
+    ] = False,
+) -> None:
     """Set brightness of a light."""
-    _run(device_address, DeviceKind.LED, lambda dev: dev.set_brightness(brightness))
+
+    async def _apply(dev: ChihirosDevice) -> None:
+        if lower_power:
+            dev.set_lower_power_mode(True)
+        await dev.set_brightness(brightness)
+
+    _run(device_address, DeviceKind.LED, _apply)
+
+
+def _validate_cli_power_levels(
+    device_name: str,
+    brightness: list[int] | None,
+    *,
+    lower_power: bool,
+) -> tuple[dict[int, int], dict[int, str]]:
+    """Validate CLI inputs for ``power_status`` and return protocol-indexed levels and names."""
+    profile = get_power_profile(device_name)
+    if profile is None:
+        raise typer.BadParameter(f"No dynamic power profile for model: {device_name}")
+    if lower_power and not profile.supports_lower_power_mode:
+        raise typer.BadParameter(f"Model does not support lower power mode: {device_name}")
+    model = detect_model(device_name)
+    spec = model.spec if isinstance(model.spec, LedSpec) else None
+    raw_levels = brightness or [0] * len(profile.channels)
+    if len(raw_levels) != len(profile.channels):
+        raise typer.BadParameter(f"Expected {len(profile.channels)} channel levels, got {len(raw_levels)}")
+    levels: dict[int, int] = {}
+    for ch, lvl in enumerate(raw_levels):
+        if spec is not None:
+            try:
+                spec.validate_level(ch, lvl)
+            except ValueError as ex:
+                raise typer.BadParameter(str(ex)) from ex
+        levels[ch] = lvl
+    return levels, {channel_id: name for name, channel_id in model.color_channels.items()}
+
+
+@app.command()
+def power_status(
+    device_name: Annotated[str, typer.Argument(help="Advertised model name or prefix, e.g. DYWPR120.")],
+    brightness: Annotated[list[int] | None, typer.Argument(help="Channel levels in protocol order.")] = None,
+    lower_power: Annotated[
+        bool,
+        typer.Option("--lower-power", help="Use the model's reduced power budget (e.g. Vivid 3)."),
+    ] = False,
+) -> None:
+    """Estimate power usage and dynamic per-channel ceilings offline."""
+    levels, id_to_name = _validate_cli_power_levels(device_name, brightness, lower_power=lower_power)
+    profile = get_power_profile(device_name)
+    assert profile is not None
+    model = detect_model(device_name)
+    est = profile.estimate_power(levels, lower_power_mode=lower_power)
+    avail = profile.available_levels(levels, lower_power_mode=lower_power)
+    typer.echo(f"model: {model.name} ({device_name})")
+    typer.echo(f"display_watts: {est.display_watts} / {est.max_show_power} W")
+    typer.echo(f"used_watts: {est.used_watts} / {est.max_power} W")
+    typer.echo(f"raw_watts: {est.raw_watts:.2f} / {est.max_led_power:.2f} W")
+    typer.echo(f"exceeds_limit: {est.exceeds_limit}")
+    avail_str = ", ".join(f"{id_to_name.get(ch, str(ch))}={lvl}" for ch, lvl in avail.items())
+    typer.echo(f"available_levels: {avail_str}")
 
 
 @app.command()

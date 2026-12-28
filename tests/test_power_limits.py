@@ -116,6 +116,30 @@ async def test_device_option_a_enforcement_and_overdrive() -> None:
     await device.disconnect()
 
 
+@pytest.mark.unit
+def test_cli_power_status() -> None:
+    """CLI power-status prints exact app wattage and dynamic available levels."""
+    pytest.importorskip("typer")
+    from typer.testing import CliRunner
+
+    from chihiros_led_control.cli import app
+
+    runner = CliRunner()
+    result = runner.invoke(app, ["power-status", "DYWPR120", "100", "100", "100", "100"])
+    assert result.exit_code == 0, result.output
+    assert "display_watts: 138 / 138 W" in result.output
+    assert "used_watts: 127 / 127 W" in result.output
+    assert "exceeds_limit: False" in result.output
+
+    vvd3 = runner.invoke(app, ["power-status", "DYVVD3", "100", "100", "100", "0", "--lower-power"])
+    assert vvd3.exit_code == 0, vvd3.output
+    assert "110 W" in vvd3.output
+    assert "exceeds_limit: True" in vvd3.output
+
+    unsupported = runner.invoke(app, ["power-status", "DYWRGB", "100", "100", "100"])
+    assert unsupported.exit_code != 0
+
+
 @pytest.mark.component
 @pytest.mark.parametrize(
     "name",

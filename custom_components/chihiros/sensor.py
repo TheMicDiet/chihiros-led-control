@@ -335,6 +335,8 @@ def _accessory_sensors(chihiros_data: ChihirosData) -> list[SensorEntity]:
     entities: list[SensorEntity] = []
     if isinstance(chihiros_data, LedChihirosData):
         entities.append(ChihirosLastScheduleWriteSensor(chihiros_data))
+        if chihiros_data.device.power_profile is not None:
+            entities.append(ChihirosLedPowerSensor(chihiros_data))
     if has_led_feature(chihiros_data.device, LedFeature.FAN):
         entities.extend(
             ChihirosNotificationSensor(chihiros_data, description, entity_category=None)
@@ -352,6 +354,47 @@ def _accessory_sensors(chihiros_data: ChihirosData) -> list[SensorEntity]:
         )
         entities.append(ChihirosHeaterAlarmSensor(chihiros_data))
     return entities
+
+
+class ChihirosLedPowerSensor(ChihirosCoordinatorEntity, SensorEntity):
+    """Estimated wattage sensor for dynamic-power LED models."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "estimated_power"
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 0
+
+    def __init__(self, data: LedChihirosData) -> None:
+        """Initialize the estimated power sensor."""
+        super().__init__(data, "estimated_power")
+        self._device = data.device
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the displayed wattage matching the vendor app."""
+        estimate = self._device.power_estimate
+        return None if estimate is None else estimate.display_watts
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return raw, PSU-adjusted, and dynamic per-channel budget details."""
+        estimate = self._device.power_estimate
+        if estimate is None:
+            return {}
+        available = self._device.available_levels or {}
+        id_to_name = {channel_id: name for name, channel_id in self._device.colors.items()}
+        return {
+            "used_watts": estimate.used_watts,
+            "raw_watts": round(estimate.raw_watts, 2),
+            "max_power": estimate.max_power,
+            "max_show_power": estimate.max_show_power,
+            "max_led_power": round(estimate.max_led_power, 2),
+            "remaining_raw_watts": round(estimate.remaining_raw_watts, 2),
+            "lower_power_mode": self._device.lower_power_mode,
+            "available_levels": {id_to_name[ch]: lvl for ch, lvl in available.items() if ch in id_to_name},
+        }
 
 
 async def _async_request_initial_status(coordinator: ChihirosDataUpdateCoordinator) -> None:

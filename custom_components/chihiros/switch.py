@@ -8,6 +8,7 @@ from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -56,6 +57,8 @@ async def async_setup_entry(
         entities.extend(light_control_entities(chihiros_data, "switch"))
         if has_led_feature(chihiros_data.device, LedFeature.TEMPERATURE_PROTECTION):
             entities.extend(_vivid3_switches(chihiros_data))
+        if (profile := chihiros_data.device.power_profile) is not None and profile.supports_lower_power_mode:
+            entities.append(ChihirosLowerPowerModeSwitch(chihiros_data))
     if entities:
         async_add_entities(entities)
 
@@ -85,6 +88,49 @@ def _vivid3_switches(data: LedChihirosData) -> list[SwitchEntity]:
         ChihirosVivid3Switch(data, "temp_protect", device.set_temp_protect, "temperature_protection"),
         ChihirosVivid3Switch(data, "bluetooth_led", device.set_bluetooth_led, "indicator_led"),
     ]
+
+
+class ChihirosLowerPowerModeSwitch(ChihirosCoordinatorEntity, SwitchEntity, RestoreEntity):
+    """Client-side reduced power-limit switch for dual-budget LEDs (e.g. VIVID III)."""
+
+    _attr_has_entity_name = True
+    _attr_is_on = False
+    _attr_should_poll = False
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_translation_key = "lower_power_mode"
+
+    def __init__(self, data: LedChihirosData) -> None:
+        """Initialize the lower-power mode switch."""
+        super().__init__(data, "lower_power_mode")
+        self._device = data.device
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the last known state without failing if no prior state exists."""
+        await super().async_added_to_hass()
+        if (last_state := await self.async_get_last_state()) and last_state.state in (STATE_ON, STATE_OFF):
+            enabled = last_state.state == STATE_ON
+            try:
+                self._device.set_lower_power_mode(enabled)
+            except ValueError:
+                enabled = False
+            self._attr_is_on = enabled
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Enable the reduced power budget."""
+        try:
+            self._device.set_lower_power_mode(True)
+        except ValueError as ex:
+            raise HomeAssistantError(str(ex)) from ex
+        self._attr_is_on = True
+        self.async_write_ha_state()
+        self.coordinator.async_update_listeners()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Restore the full power budget."""
+        self._device.set_lower_power_mode(False)
+        self._attr_is_on = False
+        self.async_write_ha_state()
+        self.coordinator.async_update_listeners()
 
 
 class ChihirosVivid3Switch(ChihirosCoordinatorEntity, SwitchEntity, RestoreEntity):

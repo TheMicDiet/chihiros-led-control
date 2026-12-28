@@ -569,6 +569,9 @@
             "temperature_protection": {
                 "name": "Hővédelem"
             },
+            "lower_power_mode": {
+                "name": "Csökkentett teljesítménymód"
+            },
             "indicator_led": {
                 "name": "Jelző LED"
             },
@@ -665,6 +668,9 @@
             },
             "co2_temporary_override": {
                 "name": "CO2 ideiglenes felülbírálás"
+            },
+            "estimated_power": {
+                "name": "Becsült teljesítmény"
             },
             "fan_speed": {
                 "name": "Ventilátor fordulatszám"

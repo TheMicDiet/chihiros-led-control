@@ -134,6 +134,7 @@ class ChihirosLightEntity(
                 self._data.light_schedule.supersede(self._data, levels)
         except Exception as ex:
             raise HomeAssistantError(f"Failed to set brightness for {self.name}") from ex
+        self.coordinator.async_update_listeners()
 
 
 class ChihirosRGBLightEntity(
@@ -226,6 +227,7 @@ class ChihirosRGBLightEntity(
         self._attr_is_on = False
         # Keep _attr_brightness at its last level so toggling back on restores it.
         self.async_write_ha_state()
+        self.coordinator.async_update_listeners()
         _LOGGER.debug("Turned off: %s", self.name)
 
     def _scale_channel(self, channel: str, value: int, master_brightness: int) -> int:
@@ -262,3 +264,4 @@ class ChihirosRGBLightEntity(
                 self._data.light_schedule.supersede(self._data, channels)
         except Exception as ex:
             raise HomeAssistantError(f"Failed to set brightness for {self.name}") from ex
+        self.coordinator.async_update_listeners()

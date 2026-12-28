@@ -569,6 +569,9 @@
             "temperature_protection": {
                 "name": "Überhitzungsschutz"
             },
+            "lower_power_mode": {
+                "name": "Reduzierter Leistungsmodus"
+            },
             "indicator_led": {
                 "name": "Status-LED"
             },
@@ -665,6 +668,9 @@
             },
             "co2_temporary_override": {
                 "name": "Temporäre CO2-Übersteuerung"
+            },
+            "estimated_power": {
+                "name": "Geschätzte Leistung"
             },
             "fan_speed": {
                 "name": "Lüfterdrehzahl"

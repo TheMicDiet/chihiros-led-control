@@ -791,3 +791,49 @@ async def test_nova_eight_channel_entities_and_temporary_light(ha: HomeAssistant
     ble.writes.clear()
     await _call(ha, DOMAIN, "set_auto_curve", entry_id=entry.entry_id, curve={"7": [[480, 80]]})
     assert _payloads(ble, 6) == ["07 08 00 50"]
+
+
+async def test_estimated_power_sensor_updates_on_write(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Power-limited LEDs expose an estimated_power sensor updated by light writes."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYWPR120-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    light = _entity(ha, entry, "light", "rgbw")
+    power = _entity(ha, entry, "sensor", "estimated_power")
+    assert ha.states.get(power).state == "0"
+
+    await _call(ha, "light", "turn_on", entity_id=light, rgbw_color=[255, 0, 0, 0], brightness=182)
+    # Red raw = ceil(255 * 182 * 140 / (255 * 255)) = 100 -> 45 W displayed.
+    state = ha.states.get(power)
+    assert state.state == "45"
+    assert state.attributes["max_power"] == 127
+    assert state.attributes["max_show_power"] == 138
+    assert "available_levels" in state.attributes
+
+    await _call(ha, "light", "turn_off", entity_id=light)
+    assert ha.states.get(power).state == "0"
+
+
+async def test_vivid3_lower_power_mode_switch(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """DYVVD3 exposes a lower_power_mode switch that adjusts limits and guards active draw."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYVVD3-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    light = _entity(ha, entry, "light", "rgbw")
+    power = _entity(ha, entry, "sensor", "estimated_power")
+    lower = _entity(ha, entry, "switch", "lower_power_mode")
+
+    assert ha.states.is_state(lower, "off")
+    assert ha.states.get(power).attributes["max_power"] == 152
+    assert ha.states.get(power).attributes["max_show_power"] == 180
+
+    await _call(ha, "switch", "turn_on", entity_id=lower)
+    assert ha.states.is_state(lower, "on")
+    assert ha.states.get(power).attributes["max_power"] == 92
+    assert ha.states.get(power).attributes["max_show_power"] == 110
+
+    await _call(ha, "switch", "turn_off", entity_id=lower)
+    await _call(ha, "light", "turn_on", entity_id=light, rgbw_color=[255, 255, 255, 0], brightness=196)
+    with pytest.raises(HomeAssistantError, match="exceed power limit"):
+        await _call(ha, "switch", "turn_on", entity_id=lower)
+    assert ha.states.is_state(lower, "off")
