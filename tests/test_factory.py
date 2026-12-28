@@ -7,7 +7,7 @@ import pytest
 from chihiros_led_control import ChihirosDosingPump, ChihirosFan, ChihirosMagStirrer
 from chihiros_led_control.exceptions import UnsupportedDeviceError
 from chihiros_led_control.factory import create_device, detect_model, needs_device_type, resolve_model
-from chihiros_led_control.models import DeviceKind, LedFeature, LedProtocol
+from chihiros_led_control.models import DeviceKind, LedFeature, LedLevelScale, LedProtocol
 from chihiros_led_control.registry import FALLBACK
 
 pytestmark = pytest.mark.unit
@@ -45,6 +45,11 @@ def _assert_sea_led_families() -> None:
         "DYNCRGB1234567890": "C II RGB",
         "DYU5501234567890": "Universal WRGB",
         "DYU15001234567890": "Universal WRGB",
+        "DYMNC1234567890": "Magnetic Light 2",
+        "DYNXSP1234567890": "VIVID mini",
+        "DYFISHDL1234567890": "FSeries",
+        "DYOFIS1234567890": "FSeries",
+        "DYLITE1234567890": "LED DIMMER Lite",
     }
     for name, expected in sea_led_cases.items():
         model = detect_model(name)
@@ -87,6 +92,27 @@ def _assert_rgb_and_white_families() -> None:
     assert (detect_model("DYSEA1234567890").name, dict(detect_model("DYSEA1234567890").color_channels)) == (
         "SEA_LED",
         wrgb,
+    )
+
+    for name, expected in (
+        ("DYDD1234567890", "Tiny Terrarium Egg"),
+        ("DYCXD1234567890", "Magnetic Light"),
+        ("DYECO1234567890", "ECO Ping"),
+    ):
+        model = detect_model(name)
+        assert (model.name, dict(model.color_channels), model.spec.protocol, model.spec.level_scale) == (
+            expected,
+            {"red": 0, "green": 1},
+            LedProtocol.SEA_LED,
+            LedLevelScale.MAGNETIC,
+        )
+
+    a2_max = detect_model("DYNCM1234567890")
+    assert (a2_max.name, dict(a2_max.color_channels), a2_max.spec.protocol, a2_max.spec.level_scale) == (
+        "A2 Max",
+        {"white": 0},
+        LedProtocol.SEA_LED,
+        LedLevelScale.NEW_A_SERIES,
     )
 
 

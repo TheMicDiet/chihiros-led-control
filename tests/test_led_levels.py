@@ -106,7 +106,7 @@ def test_led_spec_validation_defaults_and_percentage_conversion() -> None:
     with pytest.raises(ValueError):
         LedSpec(WHITE_CHANNELS).validate_level(0, True)
 
-    for name in ("DYNVVD-test", "DYNV-test", "DYDD-test", "DYCOM-test", "DYA-test"):
+    for name in ("DYCOM-test", "DYA-test"):
         spec = detect_model(name).spec
         assert isinstance(spec, LedSpec)
         assert all(spec.max_level(channel) == 100 for channel in spec.channels.values())
@@ -114,8 +114,21 @@ def test_led_spec_validation_defaults_and_percentage_conversion() -> None:
             spec.to_wire_level(next(iter(spec.channels.values())), 101)
         assert parse_notification(_snapshot(101), spec).points == ()
 
-    vivid = detect_model("DYRGBV-test").spec
-    for channel, maximum in ((0, 115), (1, 130), (2, 200)):
-        assert vivid.percent_to_level(channel, 0) == 0
-        assert vivid.percent_to_level(channel, 100) == maximum
-        assert vivid.percent_to_level(channel, 50) == (maximum + 1) // 2
+    for name in ("DYDD-test", "DYCXD-test", "DYECO-test"):
+        spec = detect_model(name).spec
+        assert isinstance(spec, LedSpec)
+        assert spec.level_scale is LedLevelScale.MAGNETIC
+        assert [spec.max_level(channel) for channel in spec.channels.values()] == [125, 125]
+
+    a2_max = detect_model("DYNCM-test").spec
+    assert isinstance(a2_max, LedSpec)
+    assert a2_max.level_scale is LedLevelScale.NEW_A_SERIES
+    assert a2_max.max_level(0) == 125
+
+    for name in ("DYRGBV-test", "DYNVVD-test", "DYNV-test"):
+        vivid = detect_model(name).spec
+        assert isinstance(vivid, LedSpec)
+        for channel, maximum in ((0, 115), (1, 130), (2, 200)):
+            assert vivid.percent_to_level(channel, 0) == 0
+            assert vivid.percent_to_level(channel, 100) == maximum
+            assert vivid.percent_to_level(channel, 50) == (maximum + 1) // 2
