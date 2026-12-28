@@ -161,7 +161,7 @@ export interface View {
   fmt(value: unknown, digits?: number): string;
   formatTime(timestamp: number): string;
   formatDateTime(iso: string): string | null;
-  head(sub: string, available: boolean, control?: TemplateResult): TemplateResult;
+  head(sub: string | TemplateResult, available: boolean, control?: TemplateResult): TemplateResult;
   settingsHead(heading?: string, sub?: string): TemplateResult;
   switchButton(label: string, on: boolean, disabled: boolean, onClick: () => void): TemplateResult;
   timeline(segments: readonly Segment[]): TemplateResult | typeof nothing;

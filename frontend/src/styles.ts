@@ -55,9 +55,19 @@ export const styles = css`
     --accent-ink: color-mix(in srgb, var(--primary-color) 55%, var(--primary-text-color));
     --error-ink: color-mix(in srgb, var(--error-color) 60%, var(--primary-text-color));
     --rail: color-mix(in srgb, var(--primary-text-color) 12%, var(--card-background-color));
-    --instrument: color-mix(in srgb, var(--primary-color) 75%, var(--primary-text-color));
+    --instrument: var(--device-light, var(--primary-color));
+    --device-ink: color-mix(in srgb, var(--instrument) 55%, var(--primary-text-color));
+    --device-tint: color-mix(in srgb, var(--instrument) 13%, var(--card-background-color));
   }
-  .device-mark { display: flex; flex: none; color: var(--primary-color); }
+  ha-card[data-dark] { --instrument: var(--device-dark, var(--primary-color)); }
+  ha-card[data-kind=light]   { --device-light: #b7791f; --device-dark: #f2bf62; }
+  ha-card[data-kind=pump]    { --device-light: #0d9488; --device-dark: #51d4c3; }
+  ha-card[data-kind=stirrer] { --device-light: #805ad5; --device-dark: #bb9afa; }
+  ha-card[data-kind=co2]     { --device-light: #27864a; --device-dark: #6bd793; }
+  ha-card[data-kind=heater]  { --device-light: #d65c3a; --device-dark: #ff9778; }
+  ha-card[data-kind=fan]     { --device-light: #2878c8; --device-dark: #78baff; }
+  .device-mark { display: flex; flex: none; color: color-mix(in srgb, var(--instrument) 45%, var(--muted)); }
+  .active-reading { color: var(--device-ink); }
   .device-mark svg { width: 25px; height: 25px; fill: none; stroke: currentColor;
     stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .head { min-height: 44px; }
@@ -226,8 +236,7 @@ export const styles = css`
   .mode-picker .chips:has(.opt:nth-child(3):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .mode-picker .opt { padding: 5px 6px; background: transparent; border-color: transparent;
     color: var(--muted); text-wrap: balance; }
-  .mode-picker .chips .opt.sel { background-color: var(--card-background-color); color: var(--accent-ink);
-    border-color: var(--instrument); }
+  .mode-picker .opt.sel { color: var(--accent-ink); }
   .tab-dot { display: inline-block; width: 7px; height: 7px; margin-inline-start: 6px; border-radius: 50%;
     background: var(--warning-color); vertical-align: middle; }
   .power-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-control); }
@@ -319,15 +328,15 @@ export const styles = css`
   .ramp-times { font-size: var(--type-axis); color: var(--muted); }
   .ramp-graph { position: relative; height: 80px; margin: 18px 10px 14px; }
   .ramp-graph svg { display: block; width: 100%; height: 100%; overflow: visible; }
-  .ramp-graph polygon { fill: var(--selection); }
-  .ramp-graph svg > polyline { fill: none; stroke: var(--primary-color); stroke-width: 2; }
+  .ramp-graph polygon { fill: var(--device-tint); }
+  .ramp-graph svg > polyline { fill: none; stroke: var(--instrument); stroke-width: 2; }
   .ramp-graph :is(polyline, path) { vector-effect: non-scaling-stroke; }
   .ramp-graph[data-multi] { height: 110px; margin: 24px 10px 16px 46px; }
   .ramp-graph[data-multi] + .ramp-times { margin-inline-start: 30px; }
   .ramp-tick { position: absolute; right: calc(100% + 10px); transform: translateY(-50%); white-space: nowrap;
     font-size: var(--type-axis); color: var(--muted); }
   .ramp-grid { stroke: var(--divider-color); }
-  .ramp-guides { stroke: var(--primary-color); stroke-dasharray: 4 3; }
+  .ramp-guides { stroke: var(--instrument); stroke-dasharray: 4 3; }
   .scene-levels [data-channel]::before { content: ''; display: inline-block; width: 10px; height: 10px;
     margin-inline-end: 5px; border-radius: 50%; background: var(--channel-color, currentColor); }
   .switchrow strong { display: block; font-size: var(--type-body); }

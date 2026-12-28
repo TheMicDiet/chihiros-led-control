@@ -114,6 +114,7 @@ export interface DosingPoint {
 export type ServiceData = Record<string, boolean | string | number | readonly number[] | readonly LightPeriod[] | readonly Co2Period[] | readonly DosingPoint[] | readonly { readonly start: string; readonly minutes: number }[] | readonly { readonly start: string; readonly end: string; readonly speed: number; readonly weekdays: number }[] | readonly { readonly start: string; readonly end: string; readonly temperature_c: number }[] | LightCurve | { readonly schedule: SavedSchedule | null; readonly active: boolean }>;
 
 export interface HomeAssistant {
+  readonly themes?: { readonly darkMode: boolean };
   readonly states: Readonly<Record<string, EntityState | undefined>>;
   readonly entities?: Readonly<Record<string, { readonly device_id?: string | null; readonly platform?: string }>>;
   readonly devices?: Readonly<Record<string, {

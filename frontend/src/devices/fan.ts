@@ -283,7 +283,8 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
       ${timed ? html`<div class="fan-speed-reading">
         <span class="hint">${t.scheduledSpeed}</span>
         ${active?.length === 1
-          ? html`<span><span class="value">${view.fmt(active[0].target, 0)}</span><span class="unit">%</span></span>`
+          ? html`<span class=${available && active[0].target > 0 ? 'active-reading' : nothing}>
+              <span class="value">${view.fmt(active[0].target, 0)}</span><span class="unit">%</span></span>`
           : html`<span class="value">–</span>`}
       </div>` : nothing}
     </div>` : nothing}

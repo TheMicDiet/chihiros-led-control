@@ -298,6 +298,7 @@ class ChihirosCard extends LitElement implements View {
     const temperatureUnitsChanged = (this.deviceLayout?.kind === "fan" || this.deviceLayout?.kind === "heater") &&
       previous?.config?.unit_system?.temperature !== home.config?.unit_system?.temperature;
     if (!previous || previous.connected !== home.connected || timePrefsChanged || formatChanged || temperatureUnitsChanged ||
+        previous.themes?.darkMode !== home.themes?.darkMode ||
         this.tracked.some((id) => previous.states[id] !== home.states[id])) {
       this.requestUpdate();
     }
@@ -472,7 +473,8 @@ class ChihirosCard extends LitElement implements View {
   }
 
   protected render(): TemplateResult {
-    return html`<ha-card ?compact=${this.compact} ?overview=${!this.settings} data-kind=${this.deviceLayout?.kind ?? nothing}>
+    return html`<ha-card ?compact=${this.compact} ?overview=${!this.settings}
+      data-kind=${this.deviceLayout?.kind ?? nothing} ?data-dark=${this.home?.themes?.darkMode}>
       ${this.home?.connected === false ? html`<p class="warn">${this.t.disconnected}</p>` : nothing}
       ${this.body()}
       <span class="receipt" role="status">${this.servicePending && this.home?.connected !== false ? this.t.updating : nothing}</span>
@@ -649,7 +651,7 @@ class ChihirosCard extends LitElement implements View {
     return true;
   }
 
-  head(sub: string, available: boolean, control?: TemplateResult): TemplateResult {
+  head(sub: string | TemplateResult, available: boolean, control?: TemplateResult): TemplateResult {
     const kind = this.deviceLayout?.kind;
     return html`<header class="head">
       ${kind && kind !== "other" ? html`<span class="device-mark">${icon(kind)}</span>` : nothing}

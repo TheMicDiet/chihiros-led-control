@@ -401,7 +401,8 @@ export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' 
   const alarmList = (view.state(p.heater_alarms)?.attributes.alarms as readonly string[] | undefined)
     ?? (alarm && alarm !== 'ok' ? alarm.split(',').map((item) => item.trim()).filter(Boolean) : []);
   const status = power === null ? (temperature === null ? t.waitingReadings : t.waitingPower)
-    : `${power > 0 ? t.heating : t.idle} · ${t.currentPower}: ${view.fmt(power, 0)} W`;
+    : html`${power > 0 ? html`<strong class="active-reading">${t.heating}</strong>` : t.idle}
+        · ${t.currentPower}: ${view.fmt(power, 0)} W`;
   return html`
     ${view.head(status, view.available(tempId))}
     ${alarmList.map((key) => {
