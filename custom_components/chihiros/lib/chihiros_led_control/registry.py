@@ -168,7 +168,7 @@ SUPPORTED_MODELS: tuple[DeviceModel, ...] = (
         WRGB_CHANNELS,
         protocol=LedProtocol.SEA_LED,
     ),
-    _led("Commander 1", ("DYCOM",), COMMANDER_CHANNELS, needs_device_type=True),
+    _led("Commander X", ("DYCOM",), WHITE_CHANNELS, protocol=LedProtocol.SEA_LED),
     _led("Commander 4", ("DYLED",), WRGB_CHANNELS),
     _led("Commander 4", ("DYNLED",), WRGB_CHANNELS, protocol=LedProtocol.SEA_LED),
     DYDOSE_PUMP,

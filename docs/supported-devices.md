@@ -5,7 +5,7 @@ See [devices.md](devices.md) for Home Assistant controls and [cli.md](cli.md) fo
 ## [Lights](devices.md#lights)
 
 - A Series, A2 Max, C II (RGB, White), ECO Ping, FSeries, LED DIMMER Lite, New C
-- Commander 1, Commander 4, Commander X
+- Commander 4, Commander X
 - [LED A2](https://www.chihirosaquaticstudio.com/products/chihiros-a-ii-built-in-bluetooth), Magnetic Light, Magnetic Light 2, Tiny Terrarium Egg, Z Light TINY
 - RGB+APLUS, RGB VIVID, RGB VIVID II, NOVA (8-channel marine), Universal WRGB, VIVID mini
 - [WRGB II](https://www.chihirosaquaticstudio.com/products/chihiros-wrgb-ii-led-built-in-bluetooth) (Regular, Pro, Slim; Pro is true WRGB)
