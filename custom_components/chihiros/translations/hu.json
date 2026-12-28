@@ -683,9 +683,6 @@
             "temperature_protection": {
                 "name": "Hővédelem"
             },
-            "lower_power_mode": {
-                "name": "Csökkentett teljesítménymód"
-            },
             "indicator_led": {
                 "name": "Jelző LED"
             },

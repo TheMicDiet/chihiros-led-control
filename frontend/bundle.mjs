@@ -27,7 +27,6 @@ const HA_ENTITY_KEYS = {
     "heater_automatic_power",
     "heater_backlight",
     "indicator_led",
-    "lower_power_mode",
     "pump_schedule",
     "temperature_protection",
   ],

@@ -407,7 +407,7 @@ class ChihirosLedPowerSensor(ChihirosCoordinatorEntity, SensorEntity):
         if levels is not None:
             profile = self._device.power_profile
             assert profile is not None
-            self._scheduled = profile.estimate_power(levels, lower_power_mode=self._device.lower_power_mode)
+            self._scheduled = profile.estimate_power(levels, fan_present=self._device.fan_present)
 
     @property
     def _estimate(self) -> PowerEstimate | None:
@@ -426,9 +426,10 @@ class ChihirosLedPowerSensor(ChihirosCoordinatorEntity, SensorEntity):
         """Return raw, PSU-adjusted, and dynamic per-channel budget details."""
         profile = self._device.power_profile
         assert profile is not None
-        lower = self._device.lower_power_mode
-        maximum, display = profile.active_limits(lower_power_mode=lower)
-        limits = {"max_power": maximum, "max_show_power": display, "lower_power_mode": lower}
+        basis, display = profile.active_limits(fan_present=self._device.fan_present)
+        limits = {"max_power": profile.max_power, "display_basis": basis, "max_show_power": display}
+        if profile.lower_power is not None:
+            limits["fan_present"] = self._device.fan_present
         estimate = self._estimate
         if estimate is None:
             return limits

@@ -683,9 +683,6 @@
             "temperature_protection": {
                 "name": "Überhitzungsschutz"
             },
-            "lower_power_mode": {
-                "name": "Reduzierter Leistungsmodus"
-            },
             "indicator_led": {
                 "name": "Status-LED"
             },

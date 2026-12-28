@@ -286,7 +286,7 @@ class FakeLedSimulator:
             self._handle_scene(payload)
         elif cmd == 0x5A and mode == 15 and len(payload) >= 1:
             rpm = payload[0] * 20
-            return (bytes([0x5B, 27, 0, 0, 0, 0x0B, (rpm >> 8) & 0xFF, rpm & 0xFF, 25, 0]),)
+            return (bytes([0x5B, 27, 0, 0, 0, 0x0B, (rpm >> 8) & 0xFF, rpm & 0xFF, 25, 0, 1, 0]),)
         return ()
 
     def after_batch(self) -> Sequence[bytes]:

@@ -75,13 +75,13 @@ def _fit_power_limit(device: LedChihirosClient, channels: dict[str, int]) -> dic
     if profile is None:
         return channels
     by_id = {device.colors[name]: level for name, level in channels.items()}
-    if not profile.estimate_power(by_id, lower_power_mode=device.lower_power_mode).exceeds_limit:
+    if not profile.estimate_power(by_id).exceeds_limit:
         return channels
     lo, hi = 0.0, 1.0
     for _ in range(24):
         mid = (lo + hi) / 2
         candidate = {ch: int(level * mid) for ch, level in by_id.items()}
-        if profile.estimate_power(candidate, lower_power_mode=device.lower_power_mode).exceeds_limit:
+        if profile.estimate_power(candidate).exceeds_limit:
             hi = mid
         else:
             lo = mid

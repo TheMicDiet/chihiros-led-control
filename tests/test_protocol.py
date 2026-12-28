@@ -194,14 +194,20 @@ def test_parse_led_runtime_fan_and_invalid_notifications() -> None:
 
     fan = bytearray.fromhex("5b 1b 10 00 01 0b 02 58 19 00 01 00 00 00 00 00 48 22")
     assert parse_led_notification(fan) == FanStatusNotification(
-        firmware_version=27, fan_rpm=600, temperature_celsius=25, raw=bytes(fan)
+        firmware_version=27, fan_rpm=600, temperature_celsius=25, raw=bytes(fan), fan_present=True
     )
     assert parse_led_notification(bytearray.fromhex("5b 1b 10 00 01 0b 07 bc 19 00 01 00 00 00 00 00 57 22")) == (
-        FanStatusNotification(firmware_version=27, fan_rpm=1980, temperature_celsius=25)
+        FanStatusNotification(firmware_version=27, fan_rpm=1980, temperature_celsius=25, fan_present=True)
     )
     assert parse_led_notification(bytearray.fromhex("5b 1b 10 00 01 0b 00 1e 18 00 01 00 00 00 00 00 00 22")) == (
-        FanStatusNotification(firmware_version=27, fan_rpm=30, temperature_celsius=24)
+        FanStatusNotification(firmware_version=27, fan_rpm=30, temperature_celsius=24, fan_present=True)
     )
+
+    absent = bytearray(fan)
+    absent[10] = 0
+    assert parse_led_notification(absent).fan_present is False
+    assert parse_led_notification(fan[:11]).fan_present is None
+    assert parse_led_notification(fan[:10]).fan_present is None
 
     assert parse_led_notification(bytes([0x5B, 0, 2, 0, 0, 0, 0])) is None
     assert parse_led_notification(bytes([0x00, 0, 3, 0, 0, 0, 0, 0])) is None

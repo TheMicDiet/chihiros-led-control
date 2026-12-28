@@ -89,6 +89,7 @@ export interface EntityState {
     readonly raw_levels?: LightLevels;
     readonly available_levels?: LightLevels;
     readonly max_power?: number;
+    readonly display_basis?: number;
     readonly max_show_power?: number;
     readonly brightness?: number;
     readonly friendly_name?: string;
@@ -193,6 +194,7 @@ export type LightLayout = Layout<"light"> & {
     readonly power_loss: number;
     readonly power_constant: number;
     readonly watts: Readonly<Record<string, readonly number[]>>;
+    readonly minimum_watts?: Readonly<Record<string, readonly number[]>>;
   } | null;
   readonly scene_channel?: string;
   readonly scene_channels: readonly string[];

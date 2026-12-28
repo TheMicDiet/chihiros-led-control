@@ -40,8 +40,8 @@ function channelSliders(view: View, layout: LightLayout, light: ManualLight, ena
     const attrs = view.state(id)?.attributes;
     const label = color ? channelName(view, key) : attrs?.friendly_name?.replace(layout.name ?? '', '').trim() || id;
     const value = shown && Math.round(shown[index]);
-    const maximum = view.state(layout.parts.estimated_power)?.attributes.available_levels?.[key]
-      ?? layout.channel_maxima?.[key] ?? 100;
+    const maximum = Math.max(value ?? 0, view.state(layout.parts.estimated_power)?.attributes.available_levels?.[key]
+      ?? layout.channel_maxima?.[key] ?? 100);
     return html`<div class="lightrow" data-channel=${color || (layout.lights.length > 1 && key) ? key : nothing}>
       <label for=${`${id}-${index}`}>${label}</label>
       ${shown ? html`<input id=${`${id}-${index}`} type="range" min="0" max=${maximum}

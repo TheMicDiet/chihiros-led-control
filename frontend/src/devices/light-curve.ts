@@ -25,9 +25,8 @@ function dailyLevel(points: Points, minute: number): number {
     if (before > start) { start = before; low = level; }
     if (after < end) { end = after; high = level; }
   }
-  // Match Python's nearest-even rounding at half levels.
-  const value = (low * (end - time) + high * (time - start)) / (end - start);
-  return value % 2 === 0.5 ? Math.floor(value) : Math.round(value);
+  // Match the device's nearest rounding, with half levels rounded up.
+  return Math.round((low * (end - time) + high * (time - start)) / (end - start));
 }
 
 // Interpolate the draft for the editor only, not the data sent to the lamp.

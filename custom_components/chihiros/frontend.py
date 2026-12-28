@@ -130,6 +130,13 @@ def _light_options(data: LedChihirosData) -> dict[str, Any]:
                 name: [profile.channels[ch].power_at(level) for level in range(profile.channels[ch].max_level + 1)]
                 for name, ch in channels.items()
             },
+            **(
+                {
+                    "minimum_watts": {name: profile.channels[ch].minimum_watts for name, ch in channels.items()}
+                }
+                if profile.lower_power is None
+                else {}
+            ),
         }
         if profile is not None
         else None,

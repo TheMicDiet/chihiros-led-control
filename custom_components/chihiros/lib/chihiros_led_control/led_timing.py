@@ -12,8 +12,8 @@ def scene_factor(minute: int, start: int, end: int, ramp: int) -> float:
     return min(1.0, (minute - start) / ramp, (end - minute) / ramp) if ramp else 1.0
 
 
-def curve_level(points: Sequence[tuple[int, int]], minute: int, *, round_up: bool = False) -> int:
-    """Interpolate sorted daily points across midnight, rounding up for safety checks."""
+def curve_level(points: Sequence[tuple[int, int]], minute: int) -> int:
+    """Interpolate daily points across midnight, rounding half levels upward."""
     if not points:
         return 0
     if len(points) == 1:
@@ -27,4 +27,4 @@ def curve_level(points: Sequence[tuple[int, int]], minute: int, *, round_up: boo
         end += 1440
     span = end - start
     numerator = low * span + (high - low) * (minute - start)
-    return (numerator + span - 1) // span if round_up else round(numerator / span)
+    return (numerator + span // 2) // span

@@ -23,6 +23,7 @@ class FanStatusNotification:
     fan_rpm: int
     temperature_celsius: int
     raw: bytes = field(default=b"", compare=False)
+    fan_present: bool | None = None
 
 
 @dataclass(frozen=True)

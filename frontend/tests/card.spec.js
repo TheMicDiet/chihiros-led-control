@@ -907,7 +907,7 @@ test('lamp master dimmer preserves the RGBW mix and only RGB offers color temper
   expect((await state(wrgbLight)).attributes.rgbw_color).toEqual([255, 128, 64, 32]);
   await expect(wrgb.getByRole('slider', { name: 'Color temperature' })).toHaveCount(0);
   await service('light', 'turn_on', { entity_id: wrgbLight, brightness: 255, rgbw_color: [255, 255, 255, 255] });
-  await expect(wrgb.getByText('72 / 72 W', { exact: true })).toBeVisible();
+  await expect(wrgb.getByText('74 / 72 W', { exact: true })).toBeVisible();
   await expect(master).toBeEnabled();
   await master.press('Home');
   await expect.poll(async () => (await state(wrgbLight)).state).toBe('off');
@@ -1075,7 +1075,8 @@ test('VIVID III manual fan panel preserves lamp controls and displays Fahrenheit
   await presets.press('Enter');
   await expect(nature).toBeVisible();
   await presets.press('Enter');
-  await expect(fan.getByText(/^\d+ \/ 180 W$/)).toBeVisible();
+  const fanPower = await state(devices.fan.layout.parts.estimated_power);
+  await expect(fan.getByText(new RegExp(`^\\d+ / ${fanPower.attributes.max_show_power} W$`))).toBeVisible();
   const temporary = fan.getByRole('button', { name: /^Temporary light ·/ });
   await expect(temporary).toBeVisible();
   await expect(disclosure).toContainText('50%');
@@ -1426,6 +1427,7 @@ test('manual lamp overdrive uses raw levels and shows the remaining power budget
   await green.press('End');
   await expect.poll(async () => (await state(p.rgbw)).attributes.raw_levels.green).toBe(140);
   await expect(red).toHaveValue('140');
+  expect(Number(await red.getAttribute('max'))).toBeGreaterThanOrEqual(140);
   const blue = lamp.getByRole('slider', { name: /Blue brightness/ });
   await expect.poll(async () => Number(await blue.getAttribute('max'))).toBeLessThan(100);
   await expect(lamp.getByText('Estimated power', { exact: true })).toBeVisible();
@@ -1451,6 +1453,38 @@ test('dual-mode lamp flags the dirty tab and offers Discard draft when no saved 
   await lamp.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(lamp.getByText(/unsaved draft changes/)).toHaveCount(0);
   expect((await state(p.auto_mode)).attributes.saved_curve).toEqual({ 0: [[540, 50]] });
+});
+
+test('manual and scene editors accept a vendor-reachable over-budget blend', async ({ page }) => {
+  const { layout } = devices.wrgb;
+  // WRGB II Pro 60 at all 100s is just above 68 W before display scaling.
+  await service('light', 'turn_on', { entity_id: layout.parts.rgbw, brightness: 255, rgbw_color: [255, 255, 255, 0] });
+  const lamp = await card(page, 'Test wrgb');
+  const white = lamp.getByRole('slider', { name: /White brightness/ });
+  await expect(white).toHaveAttribute('max', '100');
+  await white.press('End');
+  await expect.poll(async () => (await state(layout.parts.rgbw)).attributes.raw_levels)
+    .toEqual({ red: 100, green: 100, blue: 100, white: 100 });
+  await expect(lamp.getByText('74 / 72 W', { exact: true })).toBeVisible();
+  await lamp.getByRole('button', { name: 'Edit schedule', exact: true }).click();
+  await lamp.getByRole('tab', { name: 'Lighting periods', exact: true }).click();
+  await lightField(lamp, 'Start', '09:00');
+  await lightField(lamp, 'End', '18:00');
+  for (const label of ['Red', 'Green', 'Blue', 'White']) await lightField(lamp, `${label} (%)`, 100);
+  await expect(lamp.getByText(/Power limit exceeded/)).toHaveCount(0);
+  await expect(lamp.getByRole('button', { name: 'Save and enable schedule' })).toBeEnabled();
+});
+
+test('daily lamp preview rounds half levels up', async ({ page }) => {
+  const lamp = await card(page, 'Test wrgb');
+  await service('chihiros', 'set_auto_curve', {
+    device_id: devices.wrgb.id, curve: { 0: [[480, 0], [482, 1]] },
+  });
+  await lamp.getByRole('button', { name: 'Edit schedule', exact: true }).click();
+  const time = lamp.getByRole('textbox', { name: 'Time', exact: true });
+  await time.fill('08:01');
+  await time.blur();
+  await expect(lamp.getByRole('slider', { name: 'Red', exact: true })).toHaveValue('1');
 });
 
 test('lamp schedule drafts preview peak and interpolated power without writing', async ({ page }) => {

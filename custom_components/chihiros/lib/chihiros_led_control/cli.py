@@ -233,68 +233,39 @@ def turn_off(device_address: str) -> None:
 
 
 @app.command()
-def set_brightness(
-    device_address: str,
-    brightness: Annotated[list[int], typer.Argument()],
-    lower_power: Annotated[
-        bool,
-        typer.Option("--lower-power", help="Validate against the model's reduced power budget (e.g. Vivid 3)."),
-    ] = False,
-) -> None:
+def set_brightness(device_address: str, brightness: Annotated[list[int], typer.Argument()]) -> None:
     """Set brightness of a light."""
-
-    async def _apply(dev: ChihirosDevice) -> None:
-        if lower_power:
-            dev.set_lower_power_mode(True)
-        await dev.set_brightness(brightness)
-
-    _run(device_address, DeviceKind.LED, _apply)
-
-
-def _validate_cli_power_levels(
-    device_name: str,
-    brightness: list[int] | None,
-    *,
-    lower_power: bool,
-) -> tuple[dict[int, int], dict[int, str]]:
-    """Validate CLI inputs for ``power_status`` and return protocol-indexed levels and names."""
-    profile = get_power_profile(device_name)
-    if profile is None:
-        raise typer.BadParameter(f"No dynamic power profile for model: {device_name}")
-    if lower_power and not profile.supports_lower_power_mode:
-        raise typer.BadParameter(f"Model does not support lower power mode: {device_name}")
-    model = detect_model(device_name)
-    spec = model.spec if isinstance(model.spec, LedSpec) else None
-    raw_levels = brightness or [0] * len(profile.channels)
-    if len(raw_levels) != len(profile.channels):
-        raise typer.BadParameter(f"Expected {len(profile.channels)} channel levels, got {len(raw_levels)}")
-    levels: dict[int, int] = {}
-    for ch, lvl in enumerate(raw_levels):
-        if spec is not None:
-            try:
-                spec.validate_level(ch, lvl)
-            except ValueError as ex:
-                raise typer.BadParameter(str(ex)) from ex
-        levels[ch] = lvl
-    return levels, {channel_id: name for name, channel_id in model.color_channels.items()}
+    _run(device_address, DeviceKind.LED, lambda dev: dev.set_brightness(brightness))
 
 
 @app.command()
 def power_status(
     device_name: Annotated[str, typer.Argument(help="Advertised model name or prefix, e.g. DYWPR120.")],
     brightness: Annotated[list[int] | None, typer.Argument(help="Channel levels in protocol order.")] = None,
-    lower_power: Annotated[
+    fan_present: Annotated[
         bool,
-        typer.Option("--lower-power", help="Use the model's reduced power budget (e.g. Vivid 3)."),
+        typer.Option("--fan-present", help="Preview the VIVID III display with its fan connected."),
     ] = False,
 ) -> None:
     """Estimate power usage and dynamic per-channel ceilings offline."""
-    levels, id_to_name = _validate_cli_power_levels(device_name, brightness, lower_power=lower_power)
     profile = get_power_profile(device_name)
-    assert profile is not None
+    if profile is None:
+        raise typer.BadParameter(f"No dynamic power profile for model: {device_name}")
+    if fan_present and profile.lower_power is None:
+        raise typer.BadParameter(f"No fan-dependent display for model: {device_name}")
     model = detect_model(device_name)
-    est = profile.estimate_power(levels, lower_power_mode=lower_power)
-    avail = profile.available_levels(levels, lower_power_mode=lower_power)
+    assert isinstance(model.spec, LedSpec)
+    levels = dict(enumerate(brightness or ()))
+    if levels and len(levels) != len(profile.channels):
+        raise typer.BadParameter(f"Expected {len(profile.channels)} channel levels, got {len(levels)}")
+    try:
+        for ch, level in levels.items():
+            model.spec.validate_level(ch, level)
+    except ValueError as ex:
+        raise typer.BadParameter(str(ex)) from ex
+    id_to_name = {channel: name for name, channel in model.color_channels.items()}
+    est = profile.estimate_power(levels, fan_present=fan_present)
+    avail = profile.available_levels(levels)
     typer.echo(f"model: {model.name} ({device_name})")
     typer.echo(f"display_watts: {est.display_watts} / {est.max_show_power} W")
     typer.echo(f"used_watts: {est.used_watts} / {est.max_power} W")

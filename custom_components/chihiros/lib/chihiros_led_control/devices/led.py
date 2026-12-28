@@ -73,7 +73,6 @@ class ChihirosDevice(BaseChihirosDevice):
         self._owned_schedule: tuple[bytes, ...] | None = None
         self._schedule_lock = asyncio.Lock()
         self._power_profile: LedPowerProfile | None = get_power_profile(self.name)
-        self._lower_power_mode = False
         self._channel_levels: dict[int, int] = {}
 
     @property
@@ -91,38 +90,29 @@ class ChihirosDevice(BaseChihirosDevice):
         }
 
     @property
-    def lower_power_mode(self) -> bool:
-        """Return whether reduced power-limit mode is active (e.g. Vivid 3 silent mode)."""
-        return self._lower_power_mode
-
-    def set_lower_power_mode(self, enabled: bool) -> None:
-        """Select between normal and reduced power limits on dual-budget models."""
-        if self._power_profile is None or not self._power_profile.supports_lower_power_mode:
-            raise ValueError(f"Model does not support lower power mode: {self.model.name}")
-        if self._schedule_lock.locked():
-            raise ValueError("Cannot change the power budget during a light write")
-        if enabled and self._channel_levels:
-            self._power_profile.validate_levels(self._channel_levels, lower_power_mode=True)
-        self._lower_power_mode = enabled
+    def fan_present(self) -> bool | None:
+        """Return the last reported fan connection state, independently of RPM."""
+        status = self.last_fan_status_notification
+        return status.fan_present if status is not None else None
 
     @property
     def power_estimate(self) -> PowerEstimate | None:
         """Return the estimated power usage for the tracked channel levels."""
         if self._power_profile is None or not self._channel_levels:
             return None
-        return self._power_profile.estimate_power(self._channel_levels, lower_power_mode=self._lower_power_mode)
+        return self._power_profile.estimate_power(self._channel_levels, fan_present=self.fan_present)
 
     @property
     def available_levels(self) -> dict[int, int] | None:
         """Return the dynamic per-channel ceiling given the current channel levels."""
         if self._power_profile is None or not self._channel_levels:
             return None
-        return self._power_profile.available_levels(self._channel_levels, lower_power_mode=self._lower_power_mode)
+        return self._power_profile.available_levels(self._channel_levels)
 
     def _validate_power_limit(self, levels: Mapping[int, int]) -> None:
-        """Reject channel combinations exceeding the model's active power budget."""
+        """Reject channel combinations outside the model's power envelope."""
         if self._power_profile is not None:
-            self._power_profile.validate_levels(levels, lower_power_mode=self._lower_power_mode)
+            self._power_profile.validate_levels(levels)
 
     @property
     def schedule_revision(self) -> int:
@@ -450,7 +440,7 @@ class ChihirosDevice(BaseChihirosDevice):
         target = 0
         for level in range(max_uniform, 0, -1):
             candidate = dict.fromkeys(self.model.color_channels.values(), level)
-            if not self._power_profile.estimate_power(candidate, lower_power_mode=self._lower_power_mode).exceeds_limit:
+            if not self._power_profile.estimate_power(candidate).exceeds_limit:
                 target = level
                 break
         await self.set_brightness(dict.fromkeys(self.model.color_channels, target))
@@ -677,7 +667,7 @@ class ChihirosDevice(BaseChihirosDevice):
                 raise ValueError(f"Auto curve channel {channel} supports at most 1440 points")
         async with self._schedule_lock:
             if self._power_profile is not None:
-                self._power_profile.validate_curve(points, lower_power_mode=self._lower_power_mode)
+                self._power_profile.validate_curve(points)
             commands_to_send = [
                 *self._schedule_setup(LedControllerMode.CUSTOM_CURVE),
                 *(

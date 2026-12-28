@@ -180,9 +180,6 @@
             "temperature_protection": {
                 "name": "Temperature protection"
             },
-            "lower_power_mode": {
-                "name": "Lower power mode"
-            },
             "indicator_led": {
                 "name": "Indicator LED"
             },

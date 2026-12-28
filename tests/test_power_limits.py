@@ -1,4 +1,4 @@
-"""Dynamic power-limit math, overdrive ranges, and Option A enforcement tests."""
+"""Dynamic power math, vendor slider limits and overdrive range tests."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from bleak_retry_connector import BleakError
 
 from chihiros_led_control.devices import ChihirosDevice
 from chihiros_led_control.devices.led import LedSchedule
-from chihiros_led_control.power import POWER_PROFILES, get_power_profile
+from chihiros_led_control.power import POWER_PROFILES, ChannelPowerCurve, get_power_profile
 from chihiros_led_control.registry import detect_model
 from chihiros_led_control.testing import ScriptedBLEDevice, ScriptedTransport
 
@@ -50,34 +50,69 @@ def test_used_power_calc_matches_app_formula() -> None:
     assert est.display_watts == expected_display
     assert not est.exceeds_limit
 
+    # The linear inverse can be more restrictive than the forward curve.
     avail = pro30.available_levels({0: 140, 2: 140, 3: 100})
-    assert 0 < avail[1] < 140
-
-    levels = {0: 140, 1: avail[1], 2: 140, 3: 100}
-    assert not pro30.estimate_power(levels).exceeds_limit
-    levels[1] += 1
-    assert pro30.estimate_power(levels).exceeds_limit
+    assert avail[1] == 22
+    assert not pro30.estimate_power({0: 140, 1: 23, 2: 140, 3: 100}).exceeds_limit
 
 
 @pytest.mark.unit
-def test_vivid3_dual_budget_and_curve_key_separation() -> None:
-    """DYVVD3 uses curve_max_level=140 for ch 0-2 while clamping maxima to 130/130/145/250."""
-    vvd3 = POWER_PROFILES["DYVVD3"]
-    assert vvd3.supports_lower_power_mode
-    assert [vvd3.channels[i].max_level for i in range(4)] == [130, 130, 145, 250]
-    assert [vvd3.channels[i]._effective_curve_max for i in range(4)] == [140, 140, 140, 250]
+def test_slider_inverse_rounds_half_levels_up() -> None:
+    """The first level has a hard minimum; both inverse segments use Dart rounding."""
+    curve = ChannelPowerCurve(1, 1, 1, 100, 140, 140)
+    assert curve.max_level_for_budget(0.99) == 0
+    assert curve.max_level_for_budget(1.0) == 1
+    assert curve.max_level_for_budget(1.5) == 2
+    assert curve.max_level_for_budget(100.5) == 101
+    assert curve.max_level_for_budget(139.5) == 140
 
-    normal = vvd3.estimate_power({0: 130, 1: 100, 2: 100, 3: 0}, lower_power_mode=False)
-    lower = vvd3.estimate_power({0: 130, 1: 100, 2: 100, 3: 0}, lower_power_mode=True)
-    assert (normal.max_power, normal.max_show_power) == (152, 180)
-    assert (lower.max_power, lower.max_show_power) == (92, 110)
-    assert not normal.exceeds_limit
-    assert lower.exceeds_limit
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("blend", "watts"),
+    [
+        ((100, 100, 100, 100), 138),
+        ((68, 120, 100, 100), 138),
+        ((140, 137, 2, 0), 140),
+        ((58, 140, 140, 11), None),
+        ((47, 100, 100, 140), None),
+        ((100, 0, 0, 0), 45),
+        ((0, 100, 0, 0), 60),
+        ((0, 0, 100, 0), 31),
+        ((100, 0, 0, 100), 67),
+        ((50, 50, 50, 50), 67),
+    ],
+)
+def test_wrgb_pro_120_reported_blends(blend: tuple[int, ...], watts: int | None) -> None:
+    """Match the accepted blends and recorded wattages from issue #177."""
+    estimate = POWER_PROFILES["DYWPR120"].estimate_power(dict(enumerate(blend)))
+    assert not estimate.exceeds_limit
+    if watts is not None:
+        assert estimate.display_watts == watts
+
+
+@pytest.mark.unit
+def test_vivid3_linear_power_and_fan_display() -> None:
+    """Fan detection changes only the display scale, never the available channels."""
+    vivid = POWER_PROFILES["DYVVD3"]
+    assert vivid.available_levels({}) == {0: 130, 1: 130, 2: 145, 3: 250}
+    levels = {0: 130, 1: 100, 2: 100, 3: 0}
+    assert vivid.available_levels(levels)[3] == 50
+    assert not vivid.estimate_power({**levels, 3: 50}).exceeds_limit
+    assert vivid.estimate_power({**levels, 3: 51}).exceeds_limit
+    normal = vivid.estimate_power(levels, fan_present=True)
+    lower = vivid.estimate_power(levels, fan_present=False)
+    assert vivid.estimate_power(levels) == lower
+    assert normal.raw_watts == lower.raw_watts == pytest.approx(138.8256)
+    assert normal.used_watts == lower.used_watts == 140
+    assert (normal.display_watts, normal.max_show_power) == (166, 180)
+    assert (lower.display_watts, lower.max_show_power) == (102, 110)
+    assert not normal.exceeds_limit and not lower.exceeds_limit
 
 
 @pytest.mark.component
-async def test_device_option_a_enforcement_and_overdrive() -> None:
-    """Option A rejects over-budget writes before BLE transmission and allows safe overdrive."""
+async def test_device_enforcement_and_overdrive() -> None:
+    """Reject over-budget writes before BLE transmission and allow safe overdrive."""
     transport = ScriptedTransport(realtime=False, name="DYWPRO30-test")
     device = ChihirosDevice(
         ScriptedBLEDevice(transport.name, transport.address),
@@ -103,11 +138,29 @@ async def test_device_option_a_enforcement_and_overdrive() -> None:
         await device.replace_settings([LedSchedule(now, end, max_brightness=[140, 140, 140, 140])])
     assert len(transport.writes) == writes_before
 
-    # Non-dual-budget models reject set_lower_power_mode.
-    with pytest.raises(ValueError, match="lower power mode"):
-        device.set_lower_power_mode(True)
-
     await device.disconnect()
+
+
+@pytest.mark.component
+async def test_rounded_slider_blend_and_scene_without_redistribution() -> None:
+    """Accept an app-reachable final step, but not the next step or arbitrary overdrive."""
+    ble = ScriptedTransport(realtime=False, name="DYWPR120-test")
+    lamp = ChihirosDevice(ScriptedBLEDevice(ble.name, ble.address), detect_model(ble.name), transport=ble)
+    await lamp.set_brightness([140, 137, 0, 0])
+    assert lamp.available_levels[2] == 2
+    await lamp.set_brightness({"blue": 2})
+    assert lamp.channel_levels == {"red": 140, "green": 137, "blue": 2, "white": 0}
+    assert lamp.power_estimate.display_watts == 140
+    start, end = datetime(2026, 1, 1, 8), datetime(2026, 1, 1, 16)
+    await lamp.replace_settings([LedSchedule(start, end, max_brightness=[140, 137, 2, 0])])
+    assert any(frame[5] == 25 and frame[12:16] == bytes([140, 137, 2, 0]) for frame in ble.writes)
+    ble.writes.clear()
+    with pytest.raises(ValueError, match="exceed power limit"):
+        await lamp.set_brightness([140, 137, 3, 0])
+    with pytest.raises(ValueError, match="exceed power limit"):
+        await lamp.replace_settings([LedSchedule(start, end, max_brightness=[140, 137, 3, 0])])
+    assert not ble.writes
+    await lamp.disconnect()
 
 
 @pytest.mark.unit
@@ -125,10 +178,12 @@ def test_cli_power_status() -> None:
     assert "used_watts: 127 / 127 W" in result.output
     assert "exceeds_limit: False" in result.output
 
-    vvd3 = runner.invoke(app, ["power-status", "DYVVD3", "100", "100", "100", "0", "--lower-power"])
-    assert vvd3.exit_code == 0, vvd3.output
-    assert "110 W" in vvd3.output
-    assert "exceeds_limit: True" in vvd3.output
+    args = ["power-status", "DYVVD3", "100", "100", "100", "0"]
+    for flags, display in (([], "94 / 110 W"), (["--fan-present"], "152 / 180 W")):
+        vvd3 = runner.invoke(app, args + flags)
+        assert vvd3.exit_code == 0, vvd3.output
+        assert f"display_watts: {display}" in vvd3.output
+        assert "exceeds_limit: False" in vvd3.output
 
     unsupported = runner.invoke(app, ["power-status", "DYWRGB", "100", "100", "100"])
     assert unsupported.exit_code != 0
@@ -242,7 +297,5 @@ async def test_unverified_overdrive_and_incomplete_curve_rejected() -> None:
         else:
             with pytest.raises(ValueError, match="complete curve"):
                 await lamp.set_auto_point(0, 480, 140)
-            with pytest.raises(ValueError, match="128W / 127W"):
-                await lamp.set_brightness([140, 137, 2, 0])
         assert not ble.writes
         await lamp.disconnect()

@@ -1,10 +1,12 @@
-"""LED power models with app-compatible estimates and conservative safety limits."""
+"""LED power estimates and channel limits matching the My Chihiros controls."""
 
 from __future__ import annotations
 
 import math
+from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from functools import cached_property
 from types import MappingProxyType
 
 from .led_timing import curve_level
@@ -20,39 +22,47 @@ class ChannelPowerCurve:
     i100: float
     i_max: float
     max_level: int
-    curve_max_level: int | None = None
-
-    @property
-    def _effective_curve_max(self) -> int:
-        return self.max_level if self.curve_max_level is None else self.curve_max_level
+    linear: bool = False
 
     def power_at(self, level: int) -> float:
         """Return estimated raw LED power in Watts at ``level``."""
         if level <= 0:
             return 0.0
+        if self.linear:
+            # NewVivid3 uses only the 100% calibration, even in overdrive.
+            return self.v100 * self.i100 / 100.0 * level
         if level <= 100:
             voltage = self.v1 + (self.v100 - self.v1) / 99.0 * (level - 1)
             current = self.i100 / 100.0 * level
             return voltage * current
-        span = self._effective_curve_max - 100
+        span = self.max_level - 100
         voltage = self.v100 + (self.v_max - self.v100) / span * (level - 100)
         current = self.i100 + (self.i_max - self.i100) / span * (level - 100)
         return voltage * current
 
-    def max_level_for_budget(self, budget: float) -> int:
-        """Return the app's approximate linear inverse, which is not a safety ceiling."""
-        p1 = self.v1 * (self.i100 / 100.0)
+    @cached_property
+    def minimum_watts(self) -> tuple[float, ...]:
+        """Minimum slider budget per level; also used by the dashboard's draft previews."""
+        if self.linear:
+            return tuple(self.power_at(level) for level in range(self.max_level + 1))
+        p1 = self.power_at(1)
         p100 = self.v100 * self.i100
-        p_max = self.v_max * self.i_max
-        slope_low = (p100 - p1) / 99.0
-        slope_high = (p_max - p100) / (self._effective_curve_max - 100)
-        if p1 > budget:
-            return 0
-        if budget >= p_max:
-            return self.max_level
-        if budget >= p100:
-            return min(self.max_level, 100 + round((budget - p100) / slope_high))
-        return 1 + round((budget - p1) / slope_low)
+        low = (p100 - p1) / 99
+        high = (self.v_max * self.i_max - p100) / (self.max_level - 100)
+        # Invert the app's two linear segments at their half steps. Exact
+        # ties advance to the next level (Dart round), except the hard p1 gate.
+        return (
+            0.0,
+            p1,
+            *(p1 + (level - 1.5) * low for level in range(2, 101)),
+            *(p100 + (level - 100.5) * high for level in range(101, self.max_level + 1)),
+        )
+
+    def max_level_for_budget(self, budget: float) -> int:
+        """Return the highest selectable slider level with the other channels fixed."""
+        if self.linear:
+            return min(self.max_level, max(0, math.floor(budget / self.power_at(1))))
+        return bisect_right(self.minimum_watts, budget, lo=1) - 1
 
 
 @dataclass(frozen=True)
@@ -66,11 +76,7 @@ class PowerEstimate:
     max_show_power: int
     max_led_power: float
     remaining_raw_watts: float
-
-    @property
-    def exceeds_limit(self) -> bool:
-        """Return whether the raw LED draw exceeds the active power budget."""
-        return self.raw_watts > self.max_led_power
+    exceeds_limit: bool
 
 
 @dataclass(frozen=True)
@@ -89,67 +95,60 @@ class LedPowerProfile:
         """Freeze channel calibration curves."""
         object.__setattr__(self, "channels", MappingProxyType(dict(self.channels)))
 
-    @property
-    def supports_lower_power_mode(self) -> bool:
-        """Return whether this model has a secondary reduced power budget (e.g. Vivid 3)."""
-        return self.lower_power is not None and self.lower_show_power is not None
+    def active_limits(self, *, fan_present: bool | None = None) -> tuple[int, int]:
+        """Return the display scale. VIVID III assumes no fan until it reports one."""
+        if not fan_present and self.lower_power is not None and self.lower_show_power is not None:
+            return self.lower_power, self.lower_show_power
+        return self.max_power, self.max_show_power
 
-    def active_limits(self, *, lower_power_mode: bool = False) -> tuple[int, int]:
-        """Return the active ``(max_power, max_show_power)`` pair."""
-        if lower_power_mode and self.lower_power is not None and self.lower_show_power is not None:
-            return (self.lower_power, self.lower_show_power)
-        return (self.max_power, self.max_show_power)
+    def max_led_power(self) -> float:
+        """Return the nominal LED load before PSU overhead and fixed loss."""
+        return self.max_power / (1.0 + self.power_constant) - self.power_loss
 
-    def max_led_power(self, *, lower_power_mode: bool = False) -> float:
-        """Return maximum raw LED load in Watts before PSU overhead and fixed loss."""
-        active_max, _ = self.active_limits(lower_power_mode=lower_power_mode)
-        return active_max / (1.0 + self.power_constant) - self.power_loss
+    def _exceeds_limit(self, levels: Mapping[int, int], remaining: float) -> bool:
+        # A complete blend has no edit order. Above the nominal budget accept
+        # only if some positive channel could have been selected last. Its
+        # predecessors must fit because that slider requires a positive budget.
+        if remaining >= 0:
+            return False
+        for ch, curve in self.channels.items():
+            level = levels.get(ch, 0)
+            if curve.linear or not level:
+                continue
+            if level <= curve.max_level_for_budget(remaining + curve.power_at(level)):
+                return False
+        return True
 
-    def estimate_power(self, levels: Mapping[int, int], *, lower_power_mode: bool = False) -> PowerEstimate:
-        """Compute total, PSU-adjusted, and displayed power matching the vendor app."""
-        active_max, active_show = self.active_limits(lower_power_mode=lower_power_mode)
-        max_led = active_max / (1.0 + self.power_constant) - self.power_loss
+    def estimate_power(self, levels: Mapping[int, int], *, fan_present: bool | None = None) -> PowerEstimate:
+        """Compute LED load, PSU draw and the independently scaled app display."""
+        basis, display_max = self.active_limits(fan_present=fan_present)
+        max_led = self.max_led_power()
         total_led = sum(curve.power_at(levels.get(ch, 0)) for ch, curve in self.channels.items())
-        if total_led > 0.0:
-            used_watts = math.ceil((total_led + self.power_loss) * (1.0 + self.power_constant))
-        else:
-            used_watts = 0
-        display_watts = math.ceil(used_watts / active_max * active_show) if active_max > 0 else 0
+        used_watts = math.ceil((total_led + self.power_loss) * (1.0 + self.power_constant)) if total_led else 0
+        # The VIVID III ring rescales the already-rounded usage before showing watts.
+        scaled = math.ceil(used_watts * (basis / self.max_power)) if basis != self.max_power else used_watts
+        display_watts = math.ceil(scaled / basis * display_max)
         return PowerEstimate(
             raw_watts=total_led,
             used_watts=used_watts,
             display_watts=display_watts,
-            max_power=active_max,
-            max_show_power=active_show,
+            max_power=self.max_power,
+            max_show_power=display_max,
             max_led_power=max_led,
             remaining_raw_watts=max_led - total_led,
+            exceeds_limit=self._exceeds_limit(levels, max_led - total_led),
         )
 
-    def available_levels(self, levels: Mapping[int, int], *, lower_power_mode: bool = False) -> dict[int, int]:
-        """Return safe channel ceilings, or zero when other channels already exceed the budget.
+    def available_levels(self, levels: Mapping[int, int]) -> dict[int, int]:
+        """Return app slider ceilings without redistributing the other channels."""
+        watts = {ch: curve.power_at(levels.get(ch, 0)) for ch, curve in self.channels.items()}
+        remaining = self.max_led_power() - sum(watts.values())
+        return {ch: curve.max_level_for_budget(remaining + watts[ch]) for ch, curve in self.channels.items()}
 
-        Unlike the app's approximate linear inverse, these ceilings use the forward power curve.
-        """
-        max_led = self.max_led_power(lower_power_mode=lower_power_mode)
-        per_channel = {ch: curve.power_at(levels.get(ch, 0)) for ch, curve in self.channels.items()}
-        result = {}
-        for ch, curve in self.channels.items():
-            other_power = sum(power for other, power in per_channel.items() if other != ch)
-            low, high = 0, curve.max_level
-            while low < high:
-                mid = (low + high + 1) // 2
-                if other_power + curve.power_at(mid) <= max_led:
-                    low = mid
-                else:
-                    high = mid - 1
-            result[ch] = low
-        return result
-
-    def validate_curve(self, points: Sequence[tuple[int, int, int]], *, lower_power_mode: bool = False) -> None:
+    def validate_curve(self, points: Sequence[tuple[int, int, int]]) -> None:
         """Reject ambiguous points and unsafe daily interpolated raw channel levels.
 
-        Times wrap at midnight as in the simulator. Interpolated levels are rounded
-        upward to conservatively cover the simulator's nearest-integer rounding.
+        Times and levels use the same daily interpolation as the power sensor.
         Individual channel, time and level limits are validated by the driver.
         """
         by_channel: dict[int, dict[int, int]] = {}
@@ -162,17 +161,17 @@ class LedPowerProfile:
 
         # Most curves fit even if every channel peaks at once.
         peaks = {channel: max(values.values()) for channel, values in by_channel.items()}
-        if not self.estimate_power(peaks, lower_power_mode=lower_power_mode).exceeds_limit:
+        if not self.estimate_power(peaks).exceeds_limit:
             return
 
         curves = {channel: sorted(channel_points.items()) for channel, channel_points in by_channel.items()}
         for minute in range(1440):
-            levels = {channel: curve_level(curve, minute, round_up=True) for channel, curve in curves.items()}
-            self.validate_levels(levels, lower_power_mode=lower_power_mode)
+            levels = {channel: curve_level(curve, minute) for channel, curve in curves.items()}
+            self.validate_levels(levels)
 
-    def validate_levels(self, levels: Mapping[int, int], *, lower_power_mode: bool = False) -> None:
-        """Raise ``ValueError`` if ``levels`` exceed the active power limit."""
-        estimate = self.estimate_power(levels, lower_power_mode=lower_power_mode)
+    def validate_levels(self, levels: Mapping[int, int]) -> None:
+        """Reject blends outside the model's app-compatible power envelope."""
+        estimate = self.estimate_power(levels)
         if estimate.exceeds_limit:
             raise ValueError(
                 f"Requested channel levels exceed power limit "
@@ -181,7 +180,7 @@ class LedPowerProfile:
             )
 
 
-_CurveParams = tuple[float, float, float, float, float, int] | tuple[float, float, float, float, float, int, int]
+_CurveParams = tuple[float, float, float, float, float, int]
 
 
 def _profile(
@@ -191,10 +190,11 @@ def _profile(
     power_loss: float,
     curves: tuple[_CurveParams, ...],
     *,
+    linear: bool = False,
     lower_power: int | None = None,
     lower_show_power: int | None = None,
 ) -> LedPowerProfile:
-    channels = {index: ChannelPowerCurve(*params) for index, params in enumerate(curves)}
+    channels = {index: ChannelPowerCurve(*params, linear=linear) for index, params in enumerate(curves)}
     return LedPowerProfile(
         max_power=max_power,
         max_show_power=max_show_power,
@@ -429,11 +429,12 @@ POWER_PROFILES: MappingProxyType[str, LedPowerProfile] = MappingProxyType(
             0.0,
             0.62,
             (
-                (13.2, 19.6, 20.01, 2.085, 2.444, 130, 140),
-                (19.4, 25.6, 26.7, 2.363, 3.017, 130, 140),
-                (23.4, 27.7, 29.01, 0.91, 1.272, 145, 140),
-                (23.5, 26.01, 29.01, 0.954, 2.657, 250, 250),
+                (13.2, 19.6, 20.01, 2.085, 2.444, 130),
+                (19.4, 25.6, 26.7, 2.363, 3.017, 130),
+                (23.4, 27.7, 29.01, 0.91, 1.272, 145),
+                (23.5, 26.01, 29.01, 0.954, 2.657, 250),
             ),
+            linear=True,
             lower_power=92,
             lower_show_power=110,
         ),

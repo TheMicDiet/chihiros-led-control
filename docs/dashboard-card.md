@@ -62,11 +62,11 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 <img src="images/dashboard/light.png" width="408" alt="WRGB II Pro in Manual mode with red at 120%, green at 80%, blue at 65%, white at 40% and estimated power against a 72 W budget.">
 
 - **Modes:** **Manual** shows power and channel sliders; **Schedule** runs the stored program (neither is highlighted until HA records a successful mode command). Switching modes does not send drafts.
-- **Power-limited lamps:** Manual sliders show the highest level each channel can reach while the others stay fixed. Lower another channel to free up power. Lighting periods and curves accept overdrive up to each channel's model limit, with the combined budget checked on save.
+- **Power-limited lamps:** Manual sliders use the app's rounded channel limits and leave the other channels unchanged. Lower another channel to free up power. A valid blend can display slightly more than the nominal wattage. Lighting periods and curves accept overdrive up to each channel's model limit, with the combined budget checked on save.
 - **Estimated power:** Shows estimated draw and budget in watts. In **Schedule** mode the estimate follows the last program HA sent, updating every minute through fades, curves and acclimatization. A dash means the current blend is unknown.
 - **Daylight chart:** In Schedule mode, the colored lines show the saved program, not measured light. The dashed line marks the current time. For lighting periods, the key shows each channel’s programmed level before any acclimatization reduction.
 - **Manual:** **Master brightness** scales the current mix. Use the individual channels to set overdrive. On WRGB II Pro, VIVID III, and Universal WRGB, turn the lamp on and expand **Color presets** to change the mix while keeping the current master brightness where the power budget allows. Compatible RGB lamps also offer **Color temperature** (3000–13000 K).
-- **VIVID III:** In Manual mode, expand **Fan** below the light controls to switch fan modes or set the speed. The fan readings stay visible when collapsed.
+- **VIVID III:** In Manual mode, expand **Fan** below the light controls to switch fan modes or set the speed. The fan readings stay visible when collapsed. The power display switches from 110 W to 180 W when the lamp reports a connected fan, even if it is stopped.
 - **Settings:** Houses **Temporary light**, **Acclimatization**, and VIVID III fan/protection/indicator controls (immediate writes). See [lights](devices.md#lights) for rules and recovery.
 
 ### Edit schedule

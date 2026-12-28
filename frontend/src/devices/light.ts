@@ -72,7 +72,6 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
         ${view.field(t.temporaryBrightness, p.light_temporary_brightness, 'number')}
       </div>
     </section>` : nothing}
-    ${p.lower_power_mode ? view.switchControl(t.lowerPowerMode, p.lower_power_mode) : nothing}
     ${fanSettings(view, layout)}`;
 
   const anyOn = lights.some((id) => view.state(id)?.state === 'on');

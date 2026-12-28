@@ -15,17 +15,24 @@ export function draftPower(view: View, layout: LightLayout, levels: LightLevels)
   const limits = view.state(layout.parts.estimated_power)?.attributes;
   if (!profile || !limits?.max_power || !limits.max_show_power) return undefined;
   let raw = 0;
+  const channels: { level: number; watts: number; minimum?: number }[] = [];
   for (const name of layout.scene_channels) {
-    const watts = profile.watts[name][levels[name] ?? 0];
-    if (watts === undefined) return undefined;
+    const level = levels[name] ?? 0;
+    const watts = profile.watts[name]?.[level];
+    const minimum = profile.minimum_watts?.[name]?.[level];
+    if (watts === undefined || (profile.minimum_watts && minimum === undefined)) return undefined;
     raw += watts;
+    channels.push({ level, watts, minimum });
   }
   const factor = 1 + profile.power_constant;
   const used = raw > 0 ? Math.ceil((raw + profile.power_loss) * factor) : 0;
+  const basis = limits.display_basis ?? limits.max_power;
+  const rawBudget = limits.max_power / factor - profile.power_loss;
   return {
-    watts: Math.ceil(used / limits.max_power * limits.max_show_power),
+    watts: Math.ceil(Math.ceil(used * basis / limits.max_power) / basis * limits.max_show_power),
     budget: limits.max_show_power,
-    over: raw > limits.max_power / factor - profile.power_loss,
+    over: raw > rawBudget && !channels.some(({ level, watts, minimum }) =>
+      level > 0 && minimum !== undefined && minimum <= (rawBudget - raw) + watts),
   };
 }
 

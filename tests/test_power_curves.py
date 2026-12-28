@@ -49,15 +49,29 @@ async def test_duplicate_daily_points_rejected_before_writes(minute: int) -> Non
 
 
 @pytest.mark.component
-async def test_safe_curve_and_lower_power_mode() -> None:
-    """Apply the selected VIVID III budget to the entire curve."""
+async def test_rounded_curve_across_midnight() -> None:
+    """Fractional levels round to nearest, not up, and exact ties advance both channels."""
+    device, transport = _device("DYWPR120-test")
+    # Odd-length fades never reach 137 green and 3 blue together.
+    points = [(0, 1439, 140), (1, 1439, 137), (1, 2, 136), (2, 1439, 2), (2, 2, 3)]
+    await device.set_auto_curve(points)
+    assert [frame[6:-1] for frame in transport.writes if frame[5] == 6][-1] == bytes([2, 0, 2, 3])
+    transport.writes.clear()
+    # With a two-minute fade, midnight is exactly halfway: 136.5 and 2.5.
+    with pytest.raises(ValueError, match="exceed power limit"):
+        await device.set_auto_curve([(ch, 1 if minute == 2 else minute, level) for ch, minute, level in points])
+    assert not transport.writes
+    await device.disconnect()
+
+
+@pytest.mark.component
+async def test_vivid_curve_uses_linear_budget() -> None:
+    """Use the VIVID III linear envelope even before receiving a fan report."""
     device, transport = _device("DYVVD3-test")
     points = [(0, 480, 130), (1, 481, 100), (2, 482, 100)]
-    device.set_lower_power_mode(True)
     with pytest.raises(ValueError, match="exceed power limit"):
-        await device.set_auto_curve(points)
+        await device.set_auto_curve([*points, (3, 483, 51)])
     assert not transport.writes
-    device.set_lower_power_mode(False)
-    await device.set_auto_curve(points)
-    assert transport.writes
+    await device.set_auto_curve([*points, (3, 483, 50)])
+    assert [frame[6:-1] for frame in transport.writes if frame[5] == 6][-1] == bytes([3, 8, 3, 50])
     await device.disconnect()
