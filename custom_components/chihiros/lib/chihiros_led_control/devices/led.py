@@ -82,6 +82,11 @@ class ChihirosDevice(BaseChihirosDevice):
         return self._power_profile
 
     @property
+    def channel_levels(self) -> dict[str, int]:
+        """Return the optimistically tracked raw channel levels keyed by channel name."""
+        return {name: self._channel_levels.get(channel_id, 0) for name, channel_id in self.model.color_channels.items()}
+
+    @property
     def lower_power_mode(self) -> bool:
         """Return whether reduced power-limit mode is active (e.g. Vivid 3 silent mode)."""
         return self._lower_power_mode

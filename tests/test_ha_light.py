@@ -48,7 +48,7 @@ async def test_light_curve_manual_override_and_unload(ha: HomeAssistant, proxy: 
     assert _payloads(ble, 6) == ["00 08 00 46"]
     assert ha.states.is_state(auto, "on")
     await _call(ha, "light", "turn_on", entity_id=light, rgbw_color=[255, 0, 0, 128])
-    assert _payloads(ble, 7) == ["00 8c", "01 00", "02 00", "03 47"]
+    assert _payloads(ble, 7) == ["00 64", "01 00", "02 00", "03 33"]
     assert (ha.states.get(light).state, ha.states.get(auto).state) == ("on", "off")
     assert "assumed_state" not in ha.states.get(light).attributes
     await _call(ha, "light", "turn_off", entity_id=light)
@@ -802,16 +802,30 @@ async def test_estimated_power_sensor_updates_on_write(ha: HomeAssistant, proxy:
     power = _entity(ha, entry, "sensor", "estimated_power")
     assert ha.states.get(power).state == "0"
 
-    await _call(ha, "light", "turn_on", entity_id=light, rgbw_color=[255, 0, 0, 0], brightness=182)
-    # Red raw = ceil(255 * 182 * 140 / (255 * 255)) = 100 -> 45 W displayed.
+    await _call(ha, "light", "turn_on", entity_id=light, rgbw_color=[255, 0, 0, 0], brightness=255)
+    # Native HA 0..255 maps to 0..100 on power-limited models -> raw 100 -> 45 W displayed.
     state = ha.states.get(power)
     assert state.state == "45"
     assert state.attributes["max_power"] == 127
     assert state.attributes["max_show_power"] == 138
+    assert ha.states.get(light).attributes["raw_levels"] == {"red": 100, "green": 0, "blue": 0, "white": 0}
     assert "available_levels" in state.attributes
 
     await _call(ha, "light", "turn_off", entity_id=light)
     assert ha.states.get(power).state == "0"
+
+
+async def test_native_full_white_stays_within_power_limit(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Native HA full white at 100% scales safely into max_power instead of failing."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYWPRO60-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    light = _entity(ha, entry, "light", "rgbw")
+    power = _entity(ha, entry, "sensor", "estimated_power")
+
+    await _call(ha, "light", "turn_on", entity_id=light, rgbw_color=[255, 255, 255, 255], brightness=255)
+    assert ha.states.get(light).attributes["raw_levels"] == {"red": 99, "green": 99, "blue": 99, "white": 99}
+    assert int(ha.states.get(power).state) <= 72
 
 
 async def test_vivid3_lower_power_mode_switch(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
