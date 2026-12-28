@@ -18,6 +18,7 @@ from ..models import (
     replay_auto_on_reconnect,
     supports_weekdays,
 )
+from ..power import LedPowerProfile, PowerEstimate, get_power_profile
 from ..protocol import led as commands
 from ..protocol.frame import create_command_encoding
 from ..protocol.notifications import (
@@ -71,6 +72,46 @@ class ChihirosDevice(BaseChihirosDevice):
         self._auto_mode = False
         self._owned_schedule: tuple[bytes, ...] | None = None
         self._schedule_lock = asyncio.Lock()
+        self._power_profile: LedPowerProfile | None = get_power_profile(self.name)
+        self._lower_power_mode = False
+        self._channel_levels: dict[int, int] = dict.fromkeys(self.model.color_channels.values(), 0)
+
+    @property
+    def power_profile(self) -> LedPowerProfile | None:
+        """Return the dynamic power profile for this device, if it enforces one."""
+        return self._power_profile
+
+    @property
+    def lower_power_mode(self) -> bool:
+        """Return whether reduced power-limit mode is active (e.g. Vivid 3 silent mode)."""
+        return self._lower_power_mode
+
+    def set_lower_power_mode(self, enabled: bool) -> None:
+        """Select between normal and reduced power limits on dual-budget models."""
+        if self._power_profile is None or not self._power_profile.supports_lower_power_mode:
+            raise ValueError(f"Model does not support lower power mode: {self.model.name}")
+        if enabled:
+            self._power_profile.validate_levels(self._channel_levels, lower_power_mode=True)
+        self._lower_power_mode = enabled
+
+    @property
+    def power_estimate(self) -> PowerEstimate | None:
+        """Return the estimated power usage for the tracked channel levels."""
+        if self._power_profile is None:
+            return None
+        return self._power_profile.estimate_power(self._channel_levels, lower_power_mode=self._lower_power_mode)
+
+    @property
+    def available_levels(self) -> dict[int, int] | None:
+        """Return the dynamic per-channel ceiling given the current channel levels."""
+        if self._power_profile is None:
+            return None
+        return self._power_profile.available_levels(self._channel_levels, lower_power_mode=self._lower_power_mode)
+
+    def _validate_power_limit(self, levels: Mapping[int, int]) -> None:
+        """Reject channel combinations exceeding the model's active power budget."""
+        if self._power_profile is not None:
+            self._power_profile.validate_levels(levels, lower_power_mode=self._lower_power_mode)
 
     @property
     def schedule_revision(self) -> int:
@@ -298,6 +339,8 @@ class ChihirosDevice(BaseChihirosDevice):
     def _brightness_parameter_values(self, brightness: int | Sequence[int] | Mapping[str | int, int]) -> list[int]:
         """Return auto schedule brightness parameters ordered by channel id."""
         brightness_by_channel = self._normalize_brightness(brightness)
+        full_levels = {**dict.fromkeys(self.model.color_channels.values(), 0), **brightness_by_channel}
+        self._validate_power_limit(full_levels)
         return [
             self.model.spec.to_wire_level(channel_id, brightness_by_channel[channel_id])
             if channel_id in brightness_by_channel
@@ -312,6 +355,8 @@ class ChihirosDevice(BaseChihirosDevice):
         keeping both in one paced transaction avoids racing auto mode.
         """
         brightness_by_channel = self._normalize_brightness(brightness)
+        candidate_levels = {**self._channel_levels, **brightness_by_channel}
+        self._validate_power_limit(candidate_levels)
         commands_to_send = [
             commands.create_switch_to_manual_mode_command(self.get_next_msg_id()),
             *(
@@ -325,6 +370,7 @@ class ChihirosDevice(BaseChihirosDevice):
             with self._observe_mode_write() as mark_submitted:
                 await self._send_command(commands_to_send, 3, boundary=self._manual_write_boundary(mark_submitted))
             self._auto_mode = False
+            self._channel_levels.update(brightness_by_channel)
 
     def _manual_write_boundary(self, before_write: Callable[[], None]) -> WriteBoundary | None:
         """Observe a manual-mode write; Lite reconnects must not replay the auto schedule first."""
@@ -338,13 +384,23 @@ class ChihirosDevice(BaseChihirosDevice):
         return min(self.model.color_channels, key=self.model.color_channels.__getitem__)
 
     async def turn_on(self) -> None:
-        """Turn on the light."""
-        await self.set_brightness(
-            {
-                color_name: self.model.spec.max_level(channel)
-                for color_name, channel in self.model.color_channels.items()
-            }
-        )
+        """Turn on the light to the highest safe uniform brightness."""
+        if self._power_profile is None:
+            await self.set_brightness(
+                {
+                    color_name: self.model.spec.max_level(channel)
+                    for color_name, channel in self.model.color_channels.items()
+                }
+            )
+            return
+        max_uniform = min(100, *(self.model.spec.max_level(ch) for ch in self.model.color_channels.values()))
+        target = 0
+        for level in range(max_uniform, 0, -1):
+            candidate = dict.fromkeys(self.model.color_channels.values(), level)
+            if not self._power_profile.estimate_power(candidate, lower_power_mode=self._lower_power_mode).exceeds_limit:
+                target = level
+                break
+        await self.set_brightness(dict.fromkeys(self.model.color_channels, target))
 
     async def turn_off(self) -> None:
         """Turn off the light."""
