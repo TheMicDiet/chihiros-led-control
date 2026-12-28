@@ -2,6 +2,7 @@ import { html, nothing, svg } from 'lit';
 import { live } from 'lit/directives/live.js';
 import type { LightCurve, LightLayout } from '../ha';
 import type { View } from '../ui';
+import { draftPower, powerPreview } from './light-power';
 import { channelName } from './light-schedule';
 import { clock } from './shared';
 
@@ -10,6 +11,24 @@ const MAX_MINUTE = DAY * 2;
 const MAX_POINTS = 1440;
 const LEFT = 40, RIGHT = 330, TOP = 12, BOTTOM = 152, WIDTH = 350, HEIGHT = 184;
 type Points = LightCurve[string];
+
+// Power-limited lamps repeat the curve daily, including the last-to-first fade.
+function dailyLevel(points: Points, minute: number): number {
+  if (!points.length) return 0;
+  const time = minute % DAY;
+  let start = -Infinity, end = Infinity, low = 0, high = 0;
+  for (const [at, level] of points) {
+    const current = at % DAY;
+    if (current === time) return level;
+    const before = current < time ? current : current - DAY;
+    const after = before + DAY;
+    if (before > start) { start = before; low = level; }
+    if (after < end) { end = after; high = level; }
+  }
+  // Match Python's nearest-even rounding at half levels.
+  const value = (low * (end - time) + high * (time - start)) / (end - start);
+  return value % 2 === 0.5 ? Math.floor(value) : Math.round(value);
+}
 
 // Interpolate the draft for the editor only, not the data sent to the lamp.
 function levelAt(points: Points, minute: number): number {
@@ -162,8 +181,12 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
   const series = Object.entries(channels).sort((a, b) => a[1] - b[1]).map(([name, id]) => {
     const points = [...(draft[id] ?? [])].sort(([a], [b]) => a - b);
     const has = points.some(([time]) => time === minute);
-    return { id, name, points, has, canAdd: points.length < MAX_POINTS, level: view.curvePreview.get(id) ?? levelAt(points, minute) };
+    const level = view.curvePreview.get(id) ?? (layout.power_profile ? dailyLevel(points, minute) : levelAt(points, minute));
+    return { id, name, points, has, canAdd: points.length < MAX_POINTS, level };
   });
+  const power = layout.power_profile && view.curveTimeDraft === undefined
+    ? draftPower(view, layout, Object.fromEntries(series.map(({ name, level }) => [name, level])))
+    : undefined;
   const missing = series.filter(({ has, canAdd }) => !has && canAdd);
   const stage = (curve: LightCurve) => view.setLightCurveDraft(curve);
   const remove = () => stage(Object.fromEntries(Object.entries(draft)
@@ -181,6 +204,7 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
     ${view.curveTimeDraft !== undefined ? html`<p class="field-error" id="curve-time-error" role="alert">${t.curveTimeHelp}</p>` : nothing}
     ${step === 30 ? html`<p class="hint">${t.curveTimeRounded}</p>` : nothing}
     ${step === 30 && pointCount > 14 ? html`<p class="warn" role="alert">${t.curvePointLimit(pointCount)}</p>` : nothing}
+    ${powerPreview(view, power, `${t.estimatedPower} · ${clock(minute)}`)}
     <div class="curve-sliders">
       ${series.map(({ id, name, level, has, canAdd }) => html`<label class="curve-slider" data-channel=${name}>
         <span>${channelName(view, name)}</span>
@@ -188,10 +212,7 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
           aria-label=${channelName(view, name)} ?disabled=${saving || (!has && !canAdd)}
           @input=${(ev: Event) => {
             const input = ev.currentTarget as HTMLInputElement;
-            view.curvePreview.set(id, input.valueAsNumber);
-            input.style.setProperty('--level', `${input.valueAsNumber / Number(input.max) * 100}%`);
-            const output = input.nextElementSibling as HTMLOutputElement;
-            output.value = `${input.value}%`;
+            view.previewCurveLevel(id, input.valueAsNumber);
           }}
           @change=${(ev: Event) => {
             const level = (ev.currentTarget as HTMLInputElement).valueAsNumber;
@@ -216,7 +237,7 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
       });
     }}>${saved ? t.restoreCurve : t.discardDraft}</button></div>` : nothing}
     ${view.command(t.applyCurve, apply, 'chihiros.set_auto_curve', { curve: draft }, {
-      disabled: saving || !totalPoints, primary: true,
+      disabled: saving || !totalPoints || !!power?.over, primary: true,
       confirm: confirm ? t.replaceConfirm : undefined, success: t.scheduleSaved, schedule: true,
       feedbackKey: 'light_curve',
       onSuccess: () => view.setLightCurveDraft(undefined),

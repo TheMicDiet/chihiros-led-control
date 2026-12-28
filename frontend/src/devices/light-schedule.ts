@@ -2,6 +2,7 @@ import { html, nothing, type TemplateResult } from 'lit';
 import { guard } from 'lit/directives/guard.js';
 import type { LightLayout, LightLevels, LightPeriod } from '../ha';
 import { savedCurveGraph } from './light-curve';
+import { draftPower, powerPreview, type DraftPower } from './light-power';
 import { icon, minutes, type View } from '../ui';
 import { live } from 'lit/directives/live.js';
 import { clock } from './shared';
@@ -121,7 +122,8 @@ function moveDay(view: View, periods: readonly LightPeriod[], index: number, day
   }), notice);
 }
 
-function periodEditor(view: View, layout: LightLayout, periods: readonly LightPeriod[], index: number, owners: readonly number[]) {
+function periodEditor(view: View, layout: LightLayout, periods: readonly LightPeriod[], index: number,
+  owners: readonly number[], power: DraftPower | undefined) {
   const { t } = view;
   const p = periods[index];
   const title = t.period(index + 1);
@@ -168,6 +170,7 @@ function periodEditor(view: View, layout: LightLayout, periods: readonly LightPe
         const brightness = Object.fromEntries(layout.scene_channels.map((k) => [k, k === key ? value : levels[k] ?? 0]));
         change({ brightness });
       }))}</div>
+    ${powerPreview(view, power, t.estimatedPeakPower)}
     ${error ? html`<p class="field-error" role="alert">${error}</p>` : fade}
   </article>`;
 }
@@ -193,7 +196,8 @@ export function lightEditor(view: View, layout: LightLayout) {
     const weekdays = DAYS.filter((day) => !periods.some((p) => daysOf(p).includes(day)));
     stage(view, [...periods, { ...periods[periods.length - 1], weekdays }]);
   };
-  const invalid = periods.some((p) => problem(view, layout, p));
+  const power = periods.map((p) => draftPower(view, layout, levelsFor(layout, p)));
+  const invalid = periods.some((p, index) => power[index]?.over || problem(view, layout, p));
   const owners = layout.supports_weekdays ? DAYS.map((day) => periods.findIndex((p) => daysOf(p).includes(day))) : [];
   const needsConfirm = attrs?.saved_kind === 'curve'
     || view.state(layout.parts.light_temporary_light)?.state === 'on'
@@ -202,7 +206,7 @@ export function lightEditor(view: View, layout: LightLayout) {
   return html`<section class="settings-section"><div><h3>${t.scheduleDraft}</h3>
     <p class="hint">${layout.supports_weekdays ? t.lightDays : t.lightDailyOnly}</p>
     ${layout.supports_weekdays ? html`<p class="hint day-notice" role="status">${view.lightDayNotice}</p>` : nothing}</div>
-    ${periods.map((_, i) => periodEditor(view, layout, periods, i, owners))}
+    ${periods.map((_, i) => periodEditor(view, layout, periods, i, owners, power[i]))}
     ${layout.supports_weekdays && periods.length < 7 ? html`<div class="actions"><button
       ?disabled=${periods.some((p) => !p.weekdays.length)} @click=${add}>${t.addLightPeriod}</button></div>` : nothing}
     ${dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing}

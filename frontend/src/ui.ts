@@ -96,6 +96,7 @@ export interface View {
   readonly curveTimeDraft?: string;
   readonly curveTab?: boolean;
   readonly curvePreview: Map<number, number>;
+  previewCurveLevel(id: number, level: number): void;
   readonly stirScheduleChannel?: number;
   readonly stirScheduleDraft?: StirScheduleDraft;
   setStirScheduleDraft(draft?: StirScheduleDraft): void;

@@ -157,7 +157,7 @@ export const styles = css`
   .curve-series circle { fill: var(--card-background-color); stroke: var(--channel-color); stroke-width: 2; }
   .curve-selection { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 12px; align-items: end; }
   .curve-sliders { display: grid; gap: 4px; }
-  .curve-slider { display: grid; grid-template-columns: minmax(3.2em, 1fr) minmax(0, 3fr) 4ch;
+  .curve-slider { display: grid; grid-template-columns: minmax(3.2em, 1fr) minmax(0, 3fr) 5ch;
     align-items: center; gap: 8px; }
   .curve-slider input[type="range"] {
     --fill: var(--channel-color);
@@ -169,7 +169,7 @@ export const styles = css`
   .curve-slider input[type="range"]::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -5px;
     background: var(--fill); border-radius: 50%; }
   .curve-slider input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; background: var(--fill); border: 0; border-radius: 50%; }
-  .curve-slider output { text-align: end; color: var(--primary-text-color); }
+  .curve-slider output { text-align: end; color: var(--primary-text-color); white-space: nowrap; }
   article .field-error { margin: 0; }
   .co2-summary { display: grid; gap: 4px; font-size: 14px; }
   .co2-summary .row { justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }

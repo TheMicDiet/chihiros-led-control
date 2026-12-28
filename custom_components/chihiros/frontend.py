@@ -116,7 +116,18 @@ def _light_options(data: LedChihirosData) -> dict[str, Any]:
     primary = "white" if "white" in channels else min(channels, key=channels.__getitem__)
     minimum = data.device.model.spec.scene_min_firmware
     firmware = data.coordinator.data.get(ATTR_FIRMWARE_VERSION)
+    profile = data.device.power_profile
     return {
+        "power_profile": {
+            "power_loss": profile.power_loss,
+            "power_constant": profile.power_constant,
+            "watts": {
+                name: [profile.channels[ch].power_at(level) for level in range(profile.channels[ch].max_level + 1)]
+                for name, ch in channels.items()
+            },
+        }
+        if profile is not None
+        else None,
         "channel_maxima": (
             {name: data.device.model.spec.max_level(ch) for name, ch in channels.items()}
             if data.device.power_profile is not None

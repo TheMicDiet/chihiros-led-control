@@ -81,6 +81,7 @@ export interface EntityState {
     readonly rgbw_color?: readonly number[];
     readonly raw_levels?: LightLevels;
     readonly available_levels?: LightLevels;
+    readonly max_power?: number;
     readonly max_show_power?: number;
     readonly brightness?: number;
     readonly color?: string;
@@ -179,6 +180,11 @@ export type StirrerLayout = Layout<"stirrer"> & {
 };
 export type LightLayout = Layout<"light"> & {
   readonly channel_maxima?: LightLevels | null;
+  readonly power_profile?: {
+    readonly power_loss: number;
+    readonly power_constant: number;
+    readonly watts: Readonly<Record<string, readonly number[]>>;
+  } | null;
   readonly scene_channel?: string;
   readonly scene_channels: readonly string[];
   readonly curve_channels?: Readonly<Record<string, number>>;

@@ -1015,6 +1015,42 @@ test('dual-mode lamp flags the dirty tab and offers Discard draft when no saved 
   expect((await state(p.auto_mode)).attributes.saved_curve).toEqual({ 0: [[540, 50]] });
 });
 
+test('lamp schedule drafts preview peak and interpolated power without writing', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 900 });
+  const lamp = await card(page, 'Test wrgb');
+  const { id, layout } = devices.wrgb;
+  const p = layout.parts;
+  const curve = { 0: [[480, 0], [600, 140]] };
+  await service('chihiros', 'set_auto_curve', { device_id: id, curve });
+  await lamp.getByRole('button', { name: 'Edit schedule', exact: true }).click();
+  const time = lamp.getByRole('textbox', { name: 'Time', exact: true });
+  await time.fill('09:00');
+  await time.blur();
+  await expect(lamp.getByText('Estimated power · 09:00')).toBeVisible();
+  await expect(lamp.getByText('16 / 72 W', { exact: true })).toBeVisible();
+  const red = lamp.getByRole('slider', { name: 'Red', exact: true });
+  await red.press('End');
+  await expect(lamp.getByText('33 / 72 W', { exact: true })).toBeVisible();
+  await lamp.getByRole('slider', { name: 'Green', exact: true }).press('End');
+  await lamp.getByRole('slider', { name: 'Blue', exact: true }).press('End');
+  await expect(lamp.getByText(/Power limit exceeded/)).toBeVisible();
+  await expect(lamp.getByRole('button', { name: 'Save and enable curve' })).toBeDisabled();
+  await lamp.getByRole('tab', { name: 'Lighting periods', exact: true }).click();
+  await lightField(lamp, 'Start', '09:00');
+  await lightField(lamp, 'End', '18:00');
+  for (const [name, level] of Object.entries({ Red: 120, Green: 80, Blue: 65, White: 40 })) {
+    await lightField(lamp, `${name} (%)`, level);
+  }
+  await expect(lamp.getByText('Estimated peak power')).toBeVisible();
+  await expect(lamp.getByText('60 / 72 W', { exact: true })).toBeVisible();
+  const save = lamp.getByRole('button', { name: 'Save and enable schedule' });
+  await expect(save).toBeEnabled();
+  await lightField(lamp, 'White (%)', 140);
+  await expect(lamp.getByText(/Power limit exceeded/)).toBeVisible();
+  await expect(save).toBeDisabled();
+  expect((await state(p.auto_mode)).attributes.saved_curve).toEqual(curve);
+});
+
 test('CO₂ periods appear and disappear without reloading the dashboard', async ({ page }) => {
   const co2 = await card(page, 'Test co2');
   const device_id = devices.co2.id;

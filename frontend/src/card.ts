@@ -896,6 +896,11 @@ class ChihirosCard extends LitElement implements View {
     this.run(id, `${id.split(".", 1)[0]}.${on ? "turn_off" : "turn_on"}`, {}, on ? { ...options, depends: [] } : options);
   }
 
+  previewCurveLevel(id: number, level: number): void {
+    this.curvePreview.set(id, level);
+    this.requestUpdate();
+  }
+
   chooseCurveMinute(minute: number): void {
     const changed = minute !== this.curveMinute || this.curveTimeDraft !== undefined;
     if (!changed) return;
