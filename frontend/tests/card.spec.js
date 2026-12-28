@@ -1624,6 +1624,20 @@ test('standalone cooling fan opens Timed setup, saves weekdays, and confirms cle
   await expect(timeline.locator('.schedule-now i')).toHaveCount(0);
   await expect(fan.getByText('Next: 22:00')).toBeVisible();
   await service('chihiros', 'set_fan_schedule', {
+    device_id: devices.coolingFan.id, periods: [{ start: '09:00', end: '12:00', speed: 0, weekdays: 127 }],
+  });
+  const stopped = fan.getByRole('img', { name: /09:00–12:00 · 0%/ });
+  await expect(stopped).toBeVisible();
+  const offsets = await stopped.evaluate((chart) => {
+    const baseline = chart.querySelector('svg').getBoundingClientRect().bottom;
+    const zero = [...chart.querySelectorAll('.schedule-level')].find((label) => label.textContent === '0%');
+    return [zero, chart.querySelector('.setpoint'), chart.querySelector('.schedule-now i')].map((node) => {
+      const rect = node.getBoundingClientRect();
+      return Math.abs(rect.top + rect.height / 2 - baseline);
+    });
+  });
+  expect(offsets).toEqual([expect.closeTo(0, 0), expect.closeTo(0, 0), expect.closeTo(0, 0)]);
+  await service('chihiros', 'set_fan_schedule', {
     device_id: devices.coolingFan.id, periods: [
       { start: '22:00', end: '12:00', speed: 30, temperature_c: 25, weekdays: 1 },
       { start: '12:00', end: '14:00', speed: 30, temperature_c: 26, weekdays: 64 },

@@ -64,7 +64,9 @@ export function scheduleChart(view: View, schedule: ReturnType<typeof dailySched
 
   const levels = fan ? [0, 50, 100] : [...new Set(periods.map((p) => p.target))].sort((a, b) => a - b);
   const low = levels[0], high = levels[levels.length - 1];
-  const y = (target: number) => high === low ? 40 : 10 + 56 * (high - target) / (high - low);
+  const y = fan
+    ? (speed: number) => 80 - 70 * speed / 100
+    : (target: number) => high === low ? 40 : 10 + 56 * (high - target) / (high - low);
   const paths: { start: number; end: number; line: string }[] = [];
   for (const { start, end, period } of spans) {
     const last = paths[paths.length - 1];
