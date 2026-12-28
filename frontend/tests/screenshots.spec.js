@@ -136,4 +136,30 @@ test('capture dashboard documentation', async ({ page }) => {
   await expect.poll(async () => (await editor.boundingBox()).y).toBeGreaterThanOrEqual(56);
   await page.mouse.move(0, 0);
   await editor.screenshot({ ...options, path: join(output, 'pump-settings.png') });
+
+  const lamp = card('light');
+  const edit = lamp.getByRole('button', { name: 'Edit schedule', exact: true });
+  await configureLamp(devices.light);
+  await edit.click();
+  await expect(lamp.getByText('Estimated peak power')).toHaveCount(2);
+  const lampHeight = await lamp.evaluate((el) => Math.ceil(el.getBoundingClientRect().height));
+  await page.setViewportSize({ width, height: lampHeight + 128 });
+  await page.mouse.move(0, 0);
+  await lamp.screenshot({ ...options, path: join(output, 'light-periods.png') });
+
+  const times = [420, 480, 600, 720, 900, 1050, 1140];
+  const levels = [
+    [0, 0, 0, 0], [25, 10, 20, 5], [95, 55, 60, 30], [120, 80, 65, 40],
+    [105, 65, 70, 30], [55, 25, 40, 15], [0, 0, 0, 0],
+  ];
+  const curve = Object.fromEntries([0, 1, 2, 3].map((ch) => [ch, times.map((minute, i) => [minute, levels[i][ch]])]));
+  await service('chihiros', 'set_auto_curve', { device_id: devices.light.id, curve });
+  await page.reload();
+  await edit.click();
+  const time = lamp.getByRole('textbox', { name: 'Time', exact: true });
+  await time.fill('12:00');
+  await time.blur();
+  await expect(lamp.getByText('60 / 72 W', { exact: true })).toBeVisible();
+  await page.mouse.move(0, 0);
+  await lamp.screenshot({ ...options, path: join(output, 'light-curve.png') });
 });

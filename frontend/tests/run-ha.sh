@@ -41,7 +41,7 @@ docker run -d --name "$container" -p "127.0.0.1:${port}:8123" \
 cd "$root/frontend"
 if [[ $spec == tests/screenshots.spec.js ]]; then
   HA_PORT="$port" CHIHIROS_SCREENSHOT_DIR="$config" npx playwright test "$spec" --workers=1
-  for image in overview pump pump-settings light heater co2 stirrer fan; do
+  for image in overview pump pump-settings light light-periods light-curve heater co2 stirrer fan; do
     cp "$config/$image.png" "$root/docs/images/dashboard/$image.png"
   done
 else

@@ -51,10 +51,19 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 - **Modes:** **Manual** shows power and channel sliders; **Schedule** runs the stored program (neither is highlighted until HA records a successful mode command). Switching modes does not send drafts.
 - **Power-limited lamps:** Manual sliders show the highest level each channel can reach while the others stay fixed. Lower another channel to free up power. Lighting periods and curves accept overdrive up to each channel's model limit, with the combined budget checked on save.
 - **Estimated power:** Shows estimated draw and budget in watts. In **Schedule** mode the estimate follows the last program HA sent, updating every minute through fades, curves and acclimatization. A dash means the current blend is unknown.
-- **While editing:** Each lighting period shows its estimated peak draw. In **Custom curve**, select a time to preview the interpolated draw there. Both previews update as you change levels without writing to the lamp. The complete program is checked on save.
-- **Edit schedule → Lighting periods:** Shown on overview in **Schedule** mode, when mode is unknown, or with unsaved edits (always in **Settings**). Assign days across periods (**Add period** on weekday-capable lamps). **Use saved schedule** resets the local draft without writing. **Save and enable schedule** confirms before overwriting a curve, temporary light, or acclimatization.
-- **Edit schedule → Custom curve:** Drag or enter time (`HH:MM`) and adjust sliders; **Add point** / **Remove point** manage all channels at that time. **Use last sent curve** resets the local draft.
 - **Settings:** Houses **Temporary light**, **Acclimatization**, and VIVID III fan/protection/indicator controls (immediate writes). See [lights](devices.md#lights) for rules and recovery.
+
+### Edit schedule
+
+Open **Edit schedule** from **Settings** or from the overview in **Schedule** mode, when the mode is unknown, or when you have unsaved edits. Both editors preview power as you change levels without writing to the lamp. The complete program is checked on save.
+
+**Lighting periods** shows the estimated peak draw for each period. Use **Add period** to assign different days on lamps with weekday support. **Use saved schedule** resets the local draft without writing. **Save and enable schedule** asks for confirmation before replacing a curve, temporary light, or acclimatization.
+
+<img src="images/dashboard/light-periods.png" width="408" alt="WRGB II Pro lighting periods with estimated peak power of 60 out of 72 W on weekdays and 41 out of 72 W on weekends.">
+
+**Custom curve** shows the estimated draw at the selected time. Drag across the graph or enter a time (`HH:MM`), then adjust the channel sliders. **Add point** and **Remove point** apply to all channels at that time. **Use last sent curve** resets the local draft.
+
+<img src="images/dashboard/light-curve.png" width="408" alt="WRGB II Pro custom curve editor at noon with red at 120% and estimated power of 60 out of 72 W.">
 
 ## Heater
 
