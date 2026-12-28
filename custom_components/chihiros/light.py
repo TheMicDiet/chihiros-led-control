@@ -75,13 +75,13 @@ def _fit_power_limit(device: LedChihirosClient, channels: dict[str, int]) -> dic
     if profile is None:
         return channels
     by_id = {device.colors[name]: level for name, level in channels.items()}
-    if not profile.estimate_power(by_id).exceeds_limit:
+    if not profile.exceeds_limit(by_id):
         return channels
     lo, hi = 0.0, 1.0
     for _ in range(24):
         mid = (lo + hi) / 2
         candidate = {ch: int(level * mid) for ch, level in by_id.items()}
-        if profile.estimate_power(candidate).exceeds_limit:
+        if profile.exceeds_limit(candidate):
             hi = mid
         else:
             lo = mid
@@ -250,7 +250,6 @@ class ChihirosRGBLightEntity(
         """Instruct the light to turn on."""
         has_explicit_target = ATTR_BRIGHTNESS in kwargs or ATTR_RGBW_COLOR in kwargs or ATTR_RGB_COLOR in kwargs
         if not has_explicit_target and self._last_raw_levels is not None:
-            # The active power budget may have changed while the light was off.
             await self._send_raw_channels(self._last_raw_levels)
             self._attr_is_on = True
             self.async_write_ha_state()

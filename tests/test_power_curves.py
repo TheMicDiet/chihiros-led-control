@@ -55,7 +55,7 @@ async def test_rounded_curve_across_midnight() -> None:
     # Odd-length fades never reach 137 green and 3 blue together.
     points = [(0, 1439, 140), (1, 1439, 137), (1, 2, 136), (2, 1439, 2), (2, 2, 3)]
     await device.set_auto_curve(points)
-    assert [frame[6:-1] for frame in transport.writes if frame[5] == 6][-1] == bytes([2, 0, 2, 3])
+    assert next(frame[6:-1] for frame in reversed(transport.writes) if frame[5] == 6) == bytes([2, 0, 2, 3])
     transport.writes.clear()
     # With a two-minute fade, midnight is exactly halfway: 136.5 and 2.5.
     with pytest.raises(ValueError, match="exceed power limit"):
@@ -73,5 +73,5 @@ async def test_vivid_curve_uses_linear_budget() -> None:
         await device.set_auto_curve([*points, (3, 483, 51)])
     assert not transport.writes
     await device.set_auto_curve([*points, (3, 483, 50)])
-    assert [frame[6:-1] for frame in transport.writes if frame[5] == 6][-1] == bytes([3, 8, 3, 50])
+    assert next(frame[6:-1] for frame in reversed(transport.writes) if frame[5] == 6) == bytes([3, 8, 3, 50])
     await device.disconnect()

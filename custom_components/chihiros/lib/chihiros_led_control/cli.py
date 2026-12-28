@@ -25,8 +25,8 @@ from .devices import (
     ChihirosMagStirrer,
 )
 from .factory import detect_model, get_device_from_address
-from .models import DeviceKind, LedControllerMode, LedSpec
-from .power import get_power_profile
+from .models import DeviceKind, LedControllerMode
+from .power_profiles import get_power_profile
 from .protocol.co2 import CO2_MAX_WINDOWS, Co2Window, validate_schedule_window, validate_schedule_windows
 from .protocol.dosing import (
     DOSE_VOLUME_MAX_ML,
@@ -254,18 +254,16 @@ def power_status(
     if fan_present and profile.lower_power is None:
         raise typer.BadParameter(f"No fan-dependent display for model: {device_name}")
     model = detect_model(device_name)
-    assert isinstance(model.spec, LedSpec)
     levels = dict(enumerate(brightness or ()))
     if levels and len(levels) != len(profile.channels):
         raise typer.BadParameter(f"Expected {len(profile.channels)} channel levels, got {len(levels)}")
-    try:
-        for ch, level in levels.items():
-            model.spec.validate_level(ch, level)
-    except ValueError as ex:
-        raise typer.BadParameter(str(ex)) from ex
+    for ch, level in levels.items():
+        maximum = profile.channels[ch].max_level
+        if not 0 <= level <= maximum:
+            raise typer.BadParameter(f"Brightness level for channel {ch} must be between 0 and {maximum}")
     id_to_name = {channel: name for name, channel in model.color_channels.items()}
     est = profile.estimate_power(levels, fan_present=fan_present)
-    avail = profile.available_levels(levels)
+    avail = est.available_levels
     typer.echo(f"model: {model.name} ({device_name})")
     typer.echo(f"display_watts: {est.display_watts} / {est.max_show_power} W")
     typer.echo(f"used_watts: {est.used_watts} / {est.max_power} W")

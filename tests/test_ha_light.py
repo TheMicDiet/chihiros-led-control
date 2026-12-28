@@ -610,12 +610,12 @@ async def _assert_acclim_midnight_catchup(
         dt_util.set_default_time_zone(original_zone)
 
 
+@pytest.mark.parametrize(("address", "baseline"), [(LIGHT, 2), ("AA:BB:CC:00:00:22", 80)])
 async def test_acclimatization_catches_up_when_write_crosses_midnight(
-    ha: HomeAssistant, proxy: PeripheralProxy
+    ha: HomeAssistant, proxy: PeripheralProxy, address: str, baseline: int
 ) -> None:
     """A date change during a write applies the current step without waiting another day."""
-    for address, baseline in ((LIGHT, 2), ("AA:BB:CC:00:00:22", 80)):
-        await _assert_acclim_midnight_catchup(ha, proxy, address, baseline)
+    await _assert_acclim_midnight_catchup(ha, proxy, address, baseline)
 
 
 async def test_acclimatization_catches_up_after_restart(tmp_path: Path) -> None:

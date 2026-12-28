@@ -441,8 +441,10 @@ class ChihirosLedPowerSensor(ChihirosCoordinatorEntity, SensorEntity):
             "max_led_power": round(estimate.max_led_power, 2),
             "remaining_raw_watts": round(estimate.remaining_raw_watts, 2),
         }
-        if self._scheduled is None and (available := self._device.available_levels):
-            attributes["available_levels"] = {name: available[ch] for name, ch in self._device.colors.items()}
+        if self._scheduled is None:
+            attributes["available_levels"] = {
+                name: estimate.available_levels[ch] for name, ch in self._device.colors.items()
+            }
         return attributes
 
 

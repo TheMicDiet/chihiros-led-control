@@ -125,7 +125,8 @@ def _light_options(data: LedChihirosData) -> dict[str, Any]:
     return {
         "power_profile": {
             "power_loss": profile.power_loss,
-            "power_constant": profile.power_constant,
+            "factor": 1.0 + profile.power_constant,
+            "raw_budget": profile.max_led_power(),
             "watts": {
                 name: [profile.channels[ch].power_at(level) for level in range(profile.channels[ch].max_level + 1)]
                 for name, ch in channels.items()

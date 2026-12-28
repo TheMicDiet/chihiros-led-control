@@ -18,7 +18,8 @@ from ..models import (
     replay_auto_on_reconnect,
     supports_weekdays,
 )
-from ..power import LedPowerProfile, PowerEstimate, get_power_profile
+from ..power import LedPowerProfile, PowerEstimate
+from ..power_profiles import get_power_profile
 from ..protocol import led as commands
 from ..protocol.frame import create_command_encoding
 from ..protocol.notifications import (
@@ -440,7 +441,7 @@ class ChihirosDevice(BaseChihirosDevice):
         target = 0
         for level in range(max_uniform, 0, -1):
             candidate = dict.fromkeys(self.model.color_channels.values(), level)
-            if not self._power_profile.estimate_power(candidate).exceeds_limit:
+            if not self._power_profile.exceeds_limit(candidate):
                 target = level
                 break
         await self.set_brightness(dict.fromkeys(self.model.color_channels, target))

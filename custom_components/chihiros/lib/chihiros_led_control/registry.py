@@ -24,6 +24,7 @@ from .models import (
     LedSpec,
     MagStirrerSpec,
 )
+from .power_profiles import POWER_PROFILES
 
 
 def _led(
@@ -39,6 +40,9 @@ def _led(
     needs_device_type: bool = False,
     fallback: bool = False,
 ) -> DeviceModel:
+    # All advertised codes sharing a LedSpec must have the same channel limits.
+    if codes and (profile := POWER_PROFILES.get(codes[0])):
+        channel_maxima = {channel: curve.max_level for channel, curve in profile.channels.items()}
     return DeviceModel(
         name,
         codes,
@@ -145,15 +149,8 @@ SUPPORTED_MODELS: tuple[DeviceModel, ...] = (
         ("DYWPRO30", "DYWPRO45", "DYWPRO60", "DYWPRO80", "DYWPRO90", "DYWPR120"),
         WRGB_CHANNELS,
         protocol=LedProtocol.SEA_LED,
-        channel_maxima={0: 140, 1: 140, 2: 140, 3: 140},
     ),
-    _led(
-        "WRGB II Slim",
-        ("DYSL60",),
-        RGB_CHANNELS,
-        protocol=LedProtocol.SEA_LED,
-        channel_maxima={0: 139, 1: 115, 2: 136},
-    ),
+    _led("WRGB II Slim", ("DYSL60",), RGB_CHANNELS, protocol=LedProtocol.SEA_LED),
     _led(
         "WRGB II Slim",
         ("DYSILN", "DYSL30", "DYSL45", "DYSL90", "DYSL120", "DYSL12"),
@@ -167,37 +164,15 @@ SUPPORTED_MODELS: tuple[DeviceModel, ...] = (
         protocol=LedProtocol.SEA_LED,
         features=frozenset({LedFeature.FAN, LedFeature.TEMPERATURE_PROTECTION, LedFeature.INDICATOR_LED}),
         min_fan_speed=25,
-        channel_maxima={0: 130, 1: 130, 2: 145, 3: 250},
     ),
     _led("C II", ("DYNC2N",), WHITE_CHANNELS, protocol=LedProtocol.SEA_LED),
     _led("C II RGB", ("DYNCRGB",), RGB_CHANNELS, protocol=LedProtocol.SEA_LED),
-    _led(
-        "C II RGB",
-        ("DYNCRGP",),
-        RGB_CHANNELS,
-        protocol=LedProtocol.SEA_LED,
-        channel_maxima={0: 140, 1: 140, 2: 140},
-    ),
+    _led("C II RGB", ("DYNCRGP",), RGB_CHANNELS, protocol=LedProtocol.SEA_LED),
     _led(
         "Universal WRGB",
         ("DYU550", "DYU600", "DYU700", "DYU800", "DYU920", "DYU1000", "DYU1200", "DYU1500"),
         WRGB_CHANNELS,
         protocol=LedProtocol.SEA_LED,
-        channel_maxima={0: 140, 1: 140, 2: 140, 3: 140},
-    ),
-    _led(
-        "Magnetic Light 2",
-        ("DYMNC",),
-        WRGB_CHANNELS,
-        protocol=LedProtocol.SEA_LED,
-        channel_maxima={0: 140, 1: 140, 2: 140, 3: 140},
-    ),
-    _led(
-        "VIVID mini",
-        ("DYNXSP",),
-        RGB_CHANNELS,
-        protocol=LedProtocol.SEA_LED,
-        channel_maxima={0: 140, 1: 140, 2: 140},
     ),
     _led("Commander X", ("DYCOM",), WHITE_CHANNELS, protocol=LedProtocol.SEA_LED),
     _led("Commander 4", ("DYLED",), WRGB_CHANNELS),

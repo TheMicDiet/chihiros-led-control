@@ -23,7 +23,7 @@ from ..lib.chihiros_led_control.devices import (
     ChihirosMagStirrer,
 )
 from ..lib.chihiros_led_control.models import DeviceKind, DeviceModel, DosingPumpSpec, LedSpec
-from ..lib.chihiros_led_control.power import get_power_profile
+from ..lib.chihiros_led_control.power_profiles import get_power_profile
 from ..lib.chihiros_led_control.registry import detect_model
 from .simulators import FakeHeaterSimulator, FakeLedSimulator
 from .transport import DosingFakeResponder, FakeTransport, FanFakeResponder

@@ -43,12 +43,13 @@ async def test_dynamic_curve_levels_and_invalid_replacements(ha: HomeAssistant, 
     proxy.advertise(LIGHT, "DYWPRO60-test", ble)
     entry = await _add_device(ha, LIGHT)
     sent = _entity(ha, entry, "sensor", "last_schedule_sent")
-    await _call(ha, DOMAIN, "set_auto_curve", entry_id=entry.entry_id, curve={"0": [[480, 140], [540, 50]]})
+    curve = {"0": [[480, 140], [540, 50]]}
+    await _call(ha, DOMAIN, "set_auto_curve", entry_id=entry.entry_id, curve=curve)
     assert _payloads(ble, 6)[-2:] == ["00 08 00 8c", "00 09 00 32"]
-    assert ha.states.get(sent).attributes["curve"] == {"0": [[480, 140], [540, 50]]}
+    assert ha.states.get(sent).attributes["curve"] == curve
     assert await ha.config_entries.async_reload(entry.entry_id)
     await ha.async_block_till_done(wait_background_tasks=True)
-    assert ha.states.get(sent).attributes["curve"] == {"0": [[480, 140], [540, 50]]}
+    assert ha.states.get(sent).attributes["curve"] == curve
     before = list(ble.writes)
     with pytest.raises(HomeAssistantError, match="between 0 and 140"):
         await _call(ha, DOMAIN, "set_auto_curve", entry_id=entry.entry_id, curve={"0": [[480, 141]]})
@@ -79,7 +80,7 @@ async def test_dynamic_curve_levels_and_invalid_replacements(ha: HomeAssistant, 
             curve={str(channel): [[480, 140]] for channel in range(4)},
         )
     assert ble.writes == before
-    assert ha.states.get(sent).attributes["curve"] == {"0": [[480, 140], [540, 50]]}
+    assert ha.states.get(sent).attributes["curve"] == curve
 
 
 async def test_non_dynamic_schedule_and_curve_remain_percentages(ha: HomeAssistant, proxy: PeripheralProxy) -> None:

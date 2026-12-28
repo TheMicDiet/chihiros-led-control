@@ -192,7 +192,8 @@ export type LightLayout = Layout<"light"> & {
   readonly channel_maxima?: LightLevels | null;
   readonly power_profile?: {
     readonly power_loss: number;
-    readonly power_constant: number;
+    readonly factor: number;
+    readonly raw_budget: number;
     readonly watts: Readonly<Record<string, readonly number[]>>;
     readonly minimum_watts?: Readonly<Record<string, readonly number[]>>;
   } | null;
