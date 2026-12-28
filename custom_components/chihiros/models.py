@@ -34,6 +34,7 @@ class StirrerChannelState:
     speed: int = STIRRER_SPEED_DEFAULT
     pre_seconds: int = 0
     running: bool = False
+    name: str = ""
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 

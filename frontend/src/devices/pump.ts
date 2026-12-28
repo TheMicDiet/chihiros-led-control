@@ -1,5 +1,6 @@
-import { html, nothing, svg, type TemplateResult } from 'lit';
+import { html, nothing, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
+import { keyed } from 'lit/directives/keyed.js';
 import { repeat } from 'lit/directives/repeat.js';
 import type { DosingPoint, PumpLayout, SavedSchedule } from '../ha';
 import {
@@ -12,10 +13,10 @@ import {
   type PumpWindowRow,
   type View,
 } from '../ui';
-import { calculate, preview } from './pump-plan';
-import { clock, weekdayGrid, withUnit } from './shared';
+import './pump-calibration';
+import { calculate, doseTimeline, nextDose, preview } from './pump-plan';
+import { clock, formatDays, weekdayGrid, withUnit } from './shared';
 
-const COLORS = ['#0d9488', '#7c3aed', '#2563eb', '#db2777', '#ca8a04', '#ea580c', '#0891b2', '#65a30d'];
 // My Chihiros 2.8.59 _ColorSelectWidget.getColors; the zero-based index is sent unchanged.
 const CHANNEL_COLORS = ['#98ff98', '#ff007f', '#ddff00', '#ff7f50', '#e6e6fa', '#0000ff', '#89ffff', '#00ffff',
   '#ba55d3', '#ffa500', '#ffff00', '#00ff00', '#ffb6c1', '#ff0000', '#f5cffa'];
@@ -23,22 +24,12 @@ const LOW = 0.2;
 const MAX_DOSE_ML = 999.9;
 const MAX_TIMER_SLOTS = 4;
 const MAX_FREE_WINDOWS = 2;
-const RING = 2 * Math.PI * 26;
 const MODES: readonly PumpMode[] = ['single', 'auto', 'timer', 'free'];
 type Channel = PumpLayout['channels'][number];
 type Point = SavedSchedule['points'][number];
 
 function modeName(view: View, type: string): string {
   return view.t.doseModes[type as keyof typeof view.t.doseModes] ?? type;
-}
-
-function formatDays(view: View, frequency: number | null): string {
-  if (!frequency) return '';
-  if ((frequency & 127) === 127) return view.t.lightDaily;
-  return view.t.weekdays
-    .filter((_, index) => (frequency & (0x40 >> index)) !== 0)
-    .map(([label]) => label)
-    .join(', ');
 }
 
 function savedPlan(view: View, saved: SavedSchedule, legacy: boolean, editable: boolean): string {
@@ -78,8 +69,9 @@ function pointAt(time: string) {
   return { start_hour: Math.floor(value / 60), start_minute: value % 60 };
 }
 
-function draftFromSaved(saved?: SavedSchedule | null): PumpScheduleDraft {
+function draftFromSaved(saved: SavedSchedule | null | undefined, active: boolean): PumpScheduleDraft {
   const base: PumpScheduleDraft = {
+    expected: { schedule: saved ?? null, active },
     type: 'single',
     frequency: 127,
     doseTime: '09:00',
@@ -120,8 +112,19 @@ function draftFromSaved(saved?: SavedSchedule | null): PumpScheduleDraft {
   return { ...base, type, frequency, dailyMl };
 }
 
-function isDraftDirty(draft: PumpScheduleDraft, saved?: SavedSchedule | null): boolean {
-  const base = draftFromSaved(saved);
+function sameSchedule(a: SavedSchedule | null | undefined, b: SavedSchedule | null | undefined): boolean {
+  if (!a || !b) return !a && !b;
+  return a.type === b.type && a.frequency === b.frequency && a.daily_ml === b.daily_ml
+    && a.points.length === b.points.length && a.points.every((point, index) => {
+      const other = b.points[index];
+      return point.start_hour === other.start_hour && point.start_minute === other.start_minute
+        && point.volume_ml === other.volume_ml && point.duration_minutes === other.duration_minutes
+        && point.number === other.number;
+    });
+}
+
+function isDraftDirty(draft: PumpScheduleDraft): boolean {
+  const base = draftFromSaved(draft.expected.schedule, draft.expected.active);
   if (draft.type !== base.type || draft.frequency !== base.frequency) return true;
   if (draft.type === 'single') return draft.doseTime !== base.doseTime || parseNumber(draft.dailyMl) !== parseNumber(base.dailyMl);
   if (draft.type === 'auto') {
@@ -262,12 +265,15 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
   const { t } = view;
   const e = ch.entities;
   const saved = view.state(e.schedule)?.attributes.saved_schedule;
-  const draft = view.pumpScheduleDrafts.get(ch.channel) ?? draftFromSaved(saved);
+  const localDraft = view.pumpScheduleDrafts.get(ch.channel);
+  const isOn = view.value(e.schedule) === 'on';
+  const draft = localDraft ?? draftFromSaved(saved, isOn);
+  const dirty = Boolean(localDraft && isDraftDirty(localDraft));
   const available = view.available(e.schedule);
   const feedbackKey = `pump_schedule_${ch.channel}`;
   const pending = view.actionState(feedbackKey) === 'pending';
+  const stale = available && !pending && (draft.expected.active !== isOn || !sameSchedule(draft.expected.schedule, saved));
   const disabled = pending || !available;
-  const isOn = view.value(e.schedule) === 'on';
   const update = (patch: Partial<PumpScheduleDraft>) => view.setPumpScheduleDraft(ch.channel, { ...draft, ...patch });
   const dailyVal = parseNumber(draft.dailyMl);
   const dailyBad = dailyVal === null || dailyVal < 0 || dailyVal > MAX_DOSE_ML;
@@ -279,27 +285,35 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
 
   let fields: TemplateResult;
   if (draft.type === 'single') {
-    fields = html`<div class="grid2">
+    fields = html`<fieldset><legend>${t.doseTiming}</legend>
       <label>${t.doseTime}<input type="time" aria-label=${t.doseTime} .value=${live(draft.doseTime)}
         ?disabled=${disabled} aria-invalid=${isTime(draft.doseTime) ? 'false' : 'true'}
         @input=${(ev: Event) => update({ doseTime: (ev.currentTarget as HTMLInputElement).value })}></label>
-      ${dailyField()}
-    </div>`;
+    </fieldset>
+    <fieldset><legend>${t.doseDelivery}</legend>${dailyField()}</fieldset>`;
   } else if (draft.type === 'auto') {
-    fields = html`<div class="grid2">${dailyField()}
+    fields = html`<fieldset><legend>${t.doseTiming}</legend>
       <label>${t.hourlyMinute}<input type="number" min="0" max="59" step="1" aria-label=${t.hourlyMinute}
         .value=${live(draft.hourlyMinute)} ?disabled=${disabled} aria-invalid=${minuteBad ? 'true' : 'false'}
         @input=${(ev: Event) => update({ hourlyMinute: (ev.currentTarget as HTMLInputElement).value })}></label>
-    </div>`;
+    </fieldset>
+    <fieldset><legend>${t.doseDelivery}</legend>${dailyField()}</fieldset>`;
   } else if (draft.type === 'timer') {
-    fields = renderTimerRows(view, draft, disabled, update);
+    fields = html`<fieldset><legend>${t.doseTimingDelivery}</legend>${renderTimerRows(view, draft, disabled, update)}</fieldset>`;
   } else {
-    fields = html`${dailyField()}${renderWindowRows(view, draft, disabled, update)}`;
+    fields = html`<fieldset><legend>${t.doseTiming}</legend>${renderWindowRows(view, draft, disabled, update)}</fieldset>
+      <fieldset><legend>${t.doseDelivery}</legend>${dailyField()}</fieldset>`;
   }
 
   const { schedule, payloadPoints, dailyMl, validFields, incomplete } = evaluateDraft(draft);
   const plan = validFields ? calculate(view, schedule, layout.legacy_pump) : null;
-  const canSave = !disabled && validFields && plan !== null && typeof plan !== 'string' && payloadPoints.length > 0 && dailyMl !== null;
+  const canSave = !disabled && !stale && validFields && plan !== null && typeof plan !== 'string' && payloadPoints.length > 0 && dailyMl !== null;
+  const total = plan && typeof plan !== 'string' ? view.fmt(plan.total, 2) : '';
+  const estimate = plan && typeof plan !== 'string' && plan.estimated ? '≈ ' : '';
+  const delivered = total ? `${estimate}${t.perDay(total)}` : '';
+  const summary = plan && typeof plan !== 'string' && plan.doses.length > 1
+    && plan.doses.every(({ ml }) => ml === plan.doses[0].ml)
+    ? `${delivered} · ${plan.doses.length} × ${view.fmt(plan.doses[0].ml, 3)} mL` : delivered;
   const save = () => {
     if (!canSave || dailyMl === null) return;
     view.run(e.schedule, 'chihiros.set_dosing_schedule', {
@@ -309,47 +323,74 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
       daily_ml: dailyMl,
       frequency: draft.frequency,
       active: isOn,
+      expected: draft.expected,
     }, {
       schedule: true,
       feedbackKey,
-      confirm: isOn ? t.catchUpConfirm : undefined,
+      confirm: isOn ? `${view.value(e.liquid) || t.pump(ch.channel)} · ${estimate}${t.total(total)}\n\n${t.catchUpConfirm}` : undefined,
       success: isOn ? t.scheduleSaved : t.savedPaused,
       onSuccess: () => view.setPumpScheduleDraft(ch.channel, undefined),
     });
   };
-  return html`<h3>${t.scheduleDraft}</h3>
-    <p class="hint">${t.scheduleHint} ${isOn ? '' : t.staysPaused}</p>
-    <fieldset><legend>${t.type}</legend>
-      <div class="seg">${MODES.map((mode) => html`<button type="button"
-        class=${`opt ${draft.type === mode ? 'sel' : ''}`}
-        aria-pressed=${draft.type === mode} ?disabled=${disabled}
-        @click=${() => update({ type: mode })}>${modeName(view, mode)}</button>`)}</div>
-      <p class="hint">${t.modeHelp[draft.type]}</p>
-    </fieldset>
-    <fieldset>
+  return html`<div><p class="hint">${t.scheduleHint}</p>
+      ${isOn ? nothing : html`<p class="hint">${t.staysPaused}</p>`}</div>
+    <div>
+      <label>${t.type}
+        <select ?disabled=${disabled} aria-describedby="dose-mode-help"
+          @change=${(event: Event) => update({ type: (event.currentTarget as HTMLSelectElement).value as PumpMode })}>
+          ${MODES.map((mode) => html`<option value=${mode} .selected=${live(draft.type === mode)}>${modeName(view, mode)}</option>`)}
+        </select>
+      </label>
+      <p id="dose-mode-help" class="hint">${t.modeHelp[draft.type]}</p>
+    </div>
+    <fieldset ?disabled=${disabled}>
       <legend>${t.days}</legend>
       ${weekdayGrid(view, draft.frequency, (frequency) => update({ frequency }))}
-      ${(draft.frequency & (draft.frequency - 1)) === 0 ? html`<p class="hint">${t.atLeastOneDay}</p>` : nothing}
     </fieldset>
-    ${fields}
+    <div class=${draft.type === 'single' || draft.type === 'auto' ? 'grid2' : 'stack'}>${fields}</div>
     ${!validFields ? html`<p class="field-error" role="alert">${t.fixFields}</p>`
       : typeof plan === 'string' ? html`<p class=${incomplete ? 'hint' : 'field-error'} role="status">${plan}</p>`
       : plan ? preview(view, schedule, plan) : nothing}
-    <div class="actions"><button type="button" class="primary" ?disabled=${!canSave} @click=${save}>
-      ${pending ? t.saving : t.saveSchedule}</button></div>
-    ${view.feedback(feedbackKey)}`;
+    <footer class="draft-actions">
+      ${summary ? html`<strong role="status">${summary}</strong>` : nothing}
+      ${plan && typeof plan !== 'string' && plan.estimated ? html`<p class="hint">${t.estimate}</p>` : nothing}
+      ${plan && typeof plan !== 'string' && plan.rounded ? html`<p class="warn">${t.roundedDose(view.fmt(schedule.daily_ml))}</p>` : nothing}
+      ${stale ? html`<p class="warn" role="alert">${t.pumpScheduleStale}</p>`
+        : dirty ? html`<p class="hint" role="status">${t.draftPending}</p>` : nothing}
+      <div class="actions">
+        <button type="button" ?disabled=${(!dirty && !stale) || pending}
+          @click=${() => view.setPumpScheduleDraft(ch.channel, undefined)}>${t.discardDraft}</button>
+        <button type="button" class="primary" ?disabled=${!canSave} @click=${save}>
+          ${pending ? t.saving : saved && !dirty ? t.co2Resend : t.saveSchedule}</button>
+      </div>
+      ${stale ? nothing : view.feedback(feedbackKey)}
+    </footer>`;
 }
 
-function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
+function settings(view: View, ch: Channel, layout: PumpLayout, schedule: boolean): TemplateResult {
   const { t } = view;
   const e = ch.entities;
   const liquid = view.value(e.liquid) || t.unnamed;
-  const size = num(view.value(e.container_size));
   const saved = view.state(e.schedule)?.attributes;
   const editable = saved?.schedule_editable !== false;
-  return html`${view.settingsHead(`${liquid} · ${t.pump(ch.channel)}`)}
-    ${saved?.saved_schedule ? html`<p class="hint">${savedPlan(view, saved.saved_schedule, layout.legacy_pump, editable)}</p>` : nothing}
-    ${editable ? editor(view, ch, layout) : html`<p class="warn">${t.externalProgram}</p>`}
+  const heading = `${liquid} · ${t.pump(ch.channel)}`;
+  const summary = saved?.saved_schedule
+    ? html`<p class="hint">${savedPlan(view, saved.saved_schedule, layout.legacy_pump, editable)}</p>`
+    : nothing;
+  const external = html`<p class="warn">${t.externalProgram}</p>`;
+  const draft = view.pumpScheduleDrafts.get(ch.channel);
+  if (schedule) return html`${view.settingsHead(heading, t.editLightSchedule)}
+    ${editable || draft ? editor(view, ch, layout) : external}`;
+
+  const size = num(view.value(e.container_size));
+  const doseDelayTarget = layout.channels.find((channel) => view.available(channel.entities.schedule))?.entities.schedule
+    ?? layout.channels[0]?.entities.schedule;
+  const doseDelayOn = !!view.state(doseDelayTarget)?.attributes.dose_delay;
+  const doseDelayPending = view.actionState('dose_delay') === 'pending';
+  return html`${view.settingsHead(heading)}
+    ${summary}
+    ${editable && draft && isDraftDirty(draft) ? html`<p class="hint">${t.draftPending}</p>` : nothing}
+    ${editable ? nothing : external}
     <section class="settings-section">
       <div><h3>${t.container}</h3><p class="hint">${t.immediateHint}</p></div>
       ${view.field(t.liquid, e.liquid, 'text')}
@@ -370,15 +411,39 @@ function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
       </div>
       ${view.feedback(`volume_alert_${ch.channel}`)}
     </section>
+    ${doseDelayTarget ? html`<section class="settings-section">
+      <div class="switchrow">
+        <div class="grow"><strong>${t.doseDelay}</strong><span>${t.doseDelayHint}</span></div>
+        ${view.switchButton(t.doseDelay, doseDelayOn, doseDelayPending || !view.available(doseDelayTarget),
+          () => view.run(doseDelayTarget, 'chihiros.set_dose_delay', { enabled: !doseDelayOn },
+            { success: doseDelayOn ? t.doseDelayDisabled : t.doseDelayEnabled, feedbackKey: 'dose_delay' }))}
+      </div>
+      ${view.feedback('dose_delay')}
+    </section>` : nothing}
     <section class="settings-section">
       <h3>${t.manualDosing}</h3>
       <p class="hint">${t.manualHint}</p>
       ${view.field(t.manualDose, e.dose_volume, 'number')}
-      ${layout.parts.dosing_pump_calibrate ? view.command(t.calibrate, layout.parts.dosing_pump_calibrate,
-        'button.press', {}, { confirm: t.calibrateConfirm, success: t.calibrateNext }) : nothing}
     </section>
-    <section class="settings-section">
-      <div><h3>${t.pumpMaintenance}</h3><p class="hint">${t.immediateHint}</p></div>
+    ${maintenance(view, ch, layout)}`;
+}
+
+function maintenance(view: View, ch: Channel, layout: PumpLayout) {
+  const { t } = view;
+  const e = ch.entities;
+  const saved = view.state(e.schedule)?.attributes;
+  const rawCalibration = view.value(e.last_calibration);
+  const lastCalibration = rawCalibration ? view.formatDateTime(rawCalibration) : null;
+  return html`
+    <section class="settings-section" aria-labelledby="pump-maintenance">
+      <div>
+        <h3 id="pump-maintenance">${t.pumpMaintenance}</h3>
+        <p class="hint">${lastCalibration ? t.lastCalibrated(lastCalibration) : t.neverCalibrated}</p>
+      </div>
+      ${layout.parts.dosing_pump_calibrate && layout.calibration_issue ? keyed(ch.channel, html`
+        <chihiros-pump-calibration .hass=${view.hass} .labels=${t} .issue=${layout.calibration_issue}
+          .button=${layout.parts.dosing_pump_calibrate} .channel=${ch.channel}
+          .available=${view.available(layout.parts.dosing_pump_calibrate)}></chihiros-pump-calibration>`) : nothing}
       <div class="switchrow">
         <div class="grow"><strong>${t.interruptCompensation}</strong><span>${t.interruptCompensationHint}</span></div>
         ${view.switchButton(`${t.pump(ch.channel)} · ${t.interruptCompensation}`, !!saved?.compensate,
@@ -403,19 +468,28 @@ function settings(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
           ${view.feedback(`color_${ch.channel}`)}
         </div>
       ` : nothing}
-      ${view.command(t.resetChannel, e.schedule, 'chihiros.reset_dosing_channel', { channel: ch.channel }, {
-        confirm: t.resetChannelConfirm(ch.channel), confirmLabel: t.resetChannel, destructive: true,
-        success: t.resetChannelDone, feedbackKey: `reset_${ch.channel}`,
-        onSuccess: () => view.setPumpScheduleDraft(ch.channel, undefined),
-      })}
-      ${view.command(t.resetTotalDosed, e.dosed_today, 'chihiros.reset_total_dosed', { channel: ch.channel }, {
-        confirm: t.resetTotalDosedConfirm(ch.channel), confirmLabel: t.resetTotalDosed, destructive: true,
-        success: t.resetTotalDosedDone,
-      })}
+      ${(() => {
+        const lifetimeVal = num(view.value(e.total_dosed));
+        const lifetimeUnit = view.unit(e.total_dosed);
+        return lifetimeVal !== null && lifetimeUnit
+          ? html`<p class="hint">${t.lifetimeDosed(`${view.fmt(lifetimeVal, lifetimeUnit === 'mL' ? 1 : 4)} ${lifetimeUnit}`)}</p>`
+          : nothing;
+      })()}
+      <div class="grid2">
+        <div>${view.command(t.resetChannel, e.schedule, 'chihiros.reset_dosing_channel', { channel: ch.channel }, {
+          confirm: t.resetChannelConfirm(ch.channel), confirmLabel: t.resetChannel, destructive: true,
+          success: t.resetChannelDone, feedbackKey: `reset_${ch.channel}`,
+          onSuccess: () => view.setPumpScheduleDraft(ch.channel, undefined),
+        })}</div>
+        <div>${view.command(t.resetTotalDosed, e.dosed_today, 'chihiros.reset_total_dosed', { channel: ch.channel }, {
+          confirm: t.resetTotalDosedConfirm(ch.channel), confirmLabel: t.resetTotalDosed, destructive: true,
+          success: t.resetTotalDosedDone,
+        })}</div>
+      </div>
     </section>`;
 }
 
-function channelView(view: View, ch: Channel, index: number): TemplateResult {
+function channelView(view: View, ch: Channel, index: number, legacy: boolean): TemplateResult {
   const { t } = view;
   const e = ch.entities;
   const size = num(view.value(e.container_size));
@@ -427,90 +501,80 @@ function channelView(view: View, ch: Channel, index: number): TemplateResult {
     : size && remaining !== null && remUnit === sizeUnit ? Math.max(0, Math.min(1, remaining / size)) : null;
   const days = num(view.value(e.days_left));
   const alertEnabled = view.state(e.schedule)?.attributes.volume_alert !== false;
-  let level = t.noSize;
-  if (share !== null && size !== null && remaining !== null) {
-    const lasts = days === null ? '' : ` · ${(alertEnabled && share < LOW ? t.lastsLow : t.lasts)(Math.round(days))}`;
+  let level = remaining === null ? t.noSize : t.remainingSupply(`${view.fmt(remaining, 2)} ${remUnit}`);
+  if (size !== null && remaining !== null) {
     level = remUnit === sizeUnit
-      ? `${view.fmt(remaining, 0)} / ${view.fmt(size, 0)} ${remUnit}${lasts}`
-      : `${view.fmt(remaining, 1)} ${remUnit} / ${view.fmt(size, 1)} ${sizeUnit}${lasts}`;
+      ? `${view.fmt(remaining, 2)} / ${view.fmt(size, 2)} ${remUnit}`
+      : `${view.fmt(remaining, 2)} ${remUnit} / ${view.fmt(size, 2)} ${sizeUnit}`;
   }
-  const schedule = view.value(e.schedule);
+  if (days !== null) level += ` · ${t.lasts(Math.round(days))}`;
+  const schedule = view.available(e.schedule) ? view.value(e.schedule) : null;
   const on = schedule === 'on';
   const attributes = view.state(e.schedule)?.attributes;
   const written = attributes?.schedule_type;
+  const saved = on && attributes?.schedule_editable !== false ? attributes?.saved_schedule : undefined;
+  const frequency = saved?.frequency ?? 0;
+  const result = saved && frequency > 0 && frequency <= 127 ? calculate(view, saved, legacy) : undefined;
+  const plan = typeof result === 'string' ? undefined : result;
+  const next = plan && nextDose(view, frequency, plan);
+  const low = alertEnabled && share !== null && share < LOW;
   const localDraft = view.pumpScheduleDrafts.get(ch.channel);
-  const dirty = Boolean(localDraft && isDraftDirty(localDraft, attributes?.saved_schedule));
-  const configuredColor = view.colors?.[index] || CHANNEL_COLORS[attributes?.last_sent_color ?? -1];
-  const ring = alertEnabled && share !== null && share < LOW ? '#dc6803' : configuredColor || COLORS[index % COLORS.length];
+  const dirty = Boolean(localDraft && isDraftDirty(localDraft));
+  const color = view.colors?.[index] || CHANNEL_COLORS[attributes?.last_sent_color ?? -1] || 'var(--primary-color)';
   const liquid = view.value(e.liquid);
   const name = liquid || t.pump(ch.channel);
-  const status = on ? [t.scheduleOn, written && modeName(view, written)].filter(Boolean).join(' · ')
-    : schedule === 'off' ? t.off : t.unavailable;
+  const status = on ? (next ? '' : t.scheduleOn) : schedule === 'off' ? t.off : t.unavailable;
+  const todayVal = num(view.value(e.dosed_today));
+  const todayUnit = view.unit(e.dosed_today);
+  const todayText = todayVal !== null && todayUnit
+    ? (view.state(e.dosed_today)?.attributes.source === 'pump' ? t.channelDosedToday : t.channelEstimatedToday)(
+      `${view.fmt(todayVal, todayUnit === 'mL' ? 1 : 4)} ${todayUnit}`,
+    )
+    : '';
   const infoId = `channel-info-${ch.channel}`;
-  const percentageId = `channel-percentage-${ch.channel}`;
-  return html`<article><div class="row">
+  return html`<article class="pump-channel" style=${`--liquid:${color}`}><div class="row">
       <button class="channel-settings" data-settings-trigger=${ch.channel}
-        aria-label=${t.settings(ch.channel)} aria-describedby=${share === null ? infoId : `${percentageId} ${infoId}`}
+        aria-label=${t.settings(ch.channel)} title=${t.settings(ch.channel)} aria-describedby=${infoId}
         @click=${() => view.open(ch.channel)}>
-        <span class="ring">
-          <svg viewBox="0 0 64 64" aria-hidden="true">
-            <circle cx="32" cy="32" r="26" class="track"></circle>
-            ${share !== null && share > 0 ? svg`<circle cx="32" cy="32" r="26" class="fill" stroke=${ring}
-              stroke-dasharray=${`${(RING * share).toFixed(1)} ${RING.toFixed(1)}`} transform="rotate(-90 32 32)"></circle>` : nothing}
-          </svg><span id=${percentageId}>${share === null ? '–' : `${view.fmt(share * 100, 0)}%`}</span>
+        <span class="supply">
+          <span class="reservoir" ?data-low=${low} aria-hidden="true">
+            <span class="reservoir-fill" style=${`height:${(share ?? 0) * 100}%`}></span>
+            <span class="reservoir-scale"></span>
+          </span>
         </span>
         <span class="info" id=${infoId}>
-          <span><strong>${name}</strong>${liquid ? html`<small>${t.pump(ch.channel)}</small>` : nothing}</span>
-          <span>${level}</span><span>${status}</span>
+          <span class="channel-title"><strong>${name}</strong>
+            ${liquid ? html`<small>${t.pump(ch.channel)}</small>` : nothing}</span>
+          <span>${level}</span>
+          ${low ? html`<span class="warn">${t.lowVolume}</span>` : nothing}
+          ${next ? html`<span class="next-event">${next}</span>` : nothing}
+          ${status || todayText ? html`<span class="dose-status">
+            ${status ? html`<span>${status}</span>` : nothing}
+            ${todayText ? html`<span>${todayText}</span>` : nothing}
+          </span>` : nothing}
         </span>
-        <span class="channel-settings-icon">${icon('tune')}</span>
       </button>
       ${view.switchButton(t.switchLabel(ch.channel), on,
         schedule === null || (!written && !on) || view.actionState(e.schedule) === 'pending',
         () => view.toggle(e.schedule, on ? { confirm: t.deactivateClearConfirm } : undefined))}</div>
     ${view.feedback(e.schedule)}
+    ${plan ? doseTimeline(view, frequency, plan) : nothing}
     ${schedule === 'off' && !written ? html`<p class="hint">${t.saveFirst}</p>` : nothing}
-    ${dirty && written ? html`<p class="warn">${t.unsavedDraft}</p>` : nothing}
-    <div class="actions">${view.doseButton(e.dose, e.dose_volume, name, ch.channel)}</div>
+    ${dirty ? html`<p class="warn">${written ? t.unsavedDraft : t.draftPending}</p>` : nothing}
+    <div class="actions">${view.doseButton(e.dose, e.dose_volume, name, ch.channel)}
+      ${attributes?.schedule_editable !== false || localDraft ? html`<button data-settings-trigger=${`schedule-${ch.channel}`}
+        aria-label=${`${t.editLightSchedule} · ${t.pump(ch.channel)}`}
+        @click=${() => view.open(ch.channel, `schedule-${ch.channel}`)}>${t.editLightSchedule}</button>` : nothing}</div>
     ${view.feedback(e.dose)}</article>`;
 }
 
-export function renderPump(view: View, layout: PumpLayout, channel: number | null): TemplateResult {
+export function renderPump(view: View, layout: PumpLayout, channel: number | null, page: 'overview' | 'schedule' | 'settings'): TemplateResult {
   const selected = channel === null ? undefined : layout.channels.find((ch) => ch.channel === channel);
-  if (selected) return settings(view, selected, layout);
+  if (selected) return settings(view, selected, layout, page === 'schedule');
   const { t } = view;
   const channels = layout.channels;
   const available = channels.some((ch) => view.available(ch.entities.dose));
-  // HA can convert volume sensors independently of the pump's mL controls.
-  const totals = new Map<string, number>();
-  let estimated = false;
-  for (const ch of channels) {
-    const id = ch.entities.dosed_today;
-    const dose = num(view.value(id));
-    const unit = view.unit(id);
-    if (dose === null || !unit) {
-      totals.clear();
-      break;
-    }
-    totals.set(unit, (totals.get(unit) ?? 0) + dose);
-    if (view.state(id)?.attributes.source !== 'pump') estimated = true;
-  }
-  const amount = Array.from(totals, ([unit, value]) => `${view.fmt(value, unit === 'mL' ? 1 : 4)} ${unit}`).join(' + ');
-  const total = !amount ? t.waitingReadings : estimated ? t.estimatedToday(amount) : t.dosedToday(amount);
-  const doseDelayTarget = channels.find((ch) => view.available(ch.entities.schedule))?.entities.schedule
-    ?? channels[0]?.entities.schedule;
-  const doseDelayOn = !!view.state(doseDelayTarget)?.attributes.dose_delay;
-  const doseDelayPending = view.actionState('dose_delay') === 'pending';
-  return html`${view.head(`${t.channels(channels.length)} · ${total}`, available)}
+  return html`${view.head('', available)}
     ${available ? nothing : html`<p class="note">${t.unavailableNote}</p>`}
-    ${repeat(channels, (ch) => ch.channel, (ch, index) => channelView(view, ch, index))}
-    ${doseDelayTarget ? html`<section class="settings-section">
-      <div class="switchrow">
-        <div class="grow"><strong>${t.doseDelay}</strong><span>${t.doseDelayHint}</span></div>
-        ${view.switchButton(t.doseDelay, doseDelayOn, doseDelayPending || !view.available(doseDelayTarget),
-          () => view.run(doseDelayTarget, 'chihiros.set_dose_delay', { enabled: !doseDelayOn },
-            { success: doseDelayOn ? t.doseDelayDisabled : t.doseDelayEnabled, feedbackKey: 'dose_delay' }))}
-      </div>
-      ${view.feedback('dose_delay')}
-    </section>` : nothing}`;
+    ${repeat(channels, (ch) => ch.channel, (ch, index) => channelView(view, ch, index, layout.legacy_pump))}`;
 }

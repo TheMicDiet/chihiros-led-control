@@ -49,7 +49,7 @@ def test_dosing_and_stirrer_schema_validation_guards() -> None:
             {"channel": 1, "mode": "timer", "points": [{"start": "08:00", "ml": 1}], "weekdays": []}
         )
     with pytest.raises(vol.Invalid):
-        STIR_SCHEDULE_SCHEMA({"channel": 1, "points": [{"start": "08:00", "minutes": 1}], "weekdays": []})
+        STIR_SCHEDULE_SCHEMA({"channel": 1, "points": [{"start": "08:00", "seconds": 1}], "weekdays": []})
 
 
 @pytest.mark.integration

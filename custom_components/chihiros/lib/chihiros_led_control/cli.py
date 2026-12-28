@@ -37,7 +37,7 @@ from .protocol.dosing import (
 from .protocol.heater import HEATER_MAX_POWER_WATTS, HEATER_MAX_TEMPERATURE_C, encode_heater_power_watts
 from .protocol.stirrer import (
     STIRRER_MAX_SPEED,
-    stirrer_dosage_for_minutes,
+    stirrer_dosage_for_seconds,
     validate_stirrer_work_points,
 )
 from .weekday_encoding import WeekdaySelect, encode_selected_weekdays
@@ -174,11 +174,11 @@ def _parse_free_point(value: str) -> DosingWorkPoint:
 
 
 def _parse_stir_point(value: str) -> DosingWorkPoint:
-    """Parse a stir point as ``HH:MM:MINUTES`` (run time in minutes, 1-999)."""
-    hour, minute, minutes = _parse_clock_amount(value, "stir point", "HH:MM:MINUTES")
-    if not 1 <= minutes <= 999:
-        raise typer.BadParameter(f"Stir run time must be between 1 and 999 minutes, got {minutes:g}")
-    return DosingWorkPoint(hour, minute, volume_ml=stirrer_dosage_for_minutes(minutes))
+    """Parse a stir point as ``HH:MM:SECONDS`` (run time in seconds, 1-999)."""
+    hour, minute, seconds = _parse_clock_amount(value, "stir point", "HH:MM:SECONDS")
+    if not 1 <= seconds <= 999:
+        raise typer.BadParameter(f"Stir run time must be between 1 and 999 seconds, got {seconds:g}")
+    return DosingWorkPoint(hour, minute, volume_ml=stirrer_dosage_for_seconds(seconds))
 
 
 def _parse_mode(mode: str) -> DosingMode:
@@ -650,8 +650,8 @@ def stirrer_schedule(
 ) -> None:
     """Replace one stirrer channel's timer schedule.
 
-    Points are ``HH:MM:MINUTES`` where MINUTES is the stir run time; the
-    device encodes run minutes with the pump's 0.6 mL/min equivalence.
+    Points are ``HH:MM:SECONDS`` where SECONDS is the stir run time; the
+    device encodes run seconds with the vendor app's 0.6 mL/s equivalence.
     Weekdays select the repetition bitmask.
     """
     work_points = [_parse_stir_point(point) for point in points]

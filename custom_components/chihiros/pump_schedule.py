@@ -16,7 +16,7 @@ from homeassistant.exceptions import HomeAssistantError
 from .const import DOMAIN
 from .container import ChihirosContainerEntity
 from .dose_history import effective_monday_first_frequency
-from .master_slave_services import SERVICE_SET_CHANNEL_ACTIVE
+from .master_slave_services import SERVICE_SET_CHANNEL_ACTIVE, saved_dosing_schedule
 
 # The app's limits (``dosing_warning_*``): at least 0.2 mL per dose, at most 24 doses a day,
 # windows of at least 30 minutes.
@@ -124,14 +124,7 @@ class ChihirosPumpScheduleSwitch(ChihirosContainerEntity, SwitchEntity):
         legacy_pump = self._data.dosing_programming.history.legacy_pump
         frequency = effective_monday_first_frequency(record, legacy_pump)
         mode = record.get("mode")
-        saved = None
-        if mode:
-            saved = {
-                "type": mode,
-                "frequency": frequency,
-                "daily_ml": record.get("dose_per_day_ml"),
-                "points": [point.copy() for point in record.get("points", [])],
-            }
+        saved = saved_dosing_schedule(record, legacy_pump)
         programming = self._data.dosing_programming
         return {
             "schedule_type": mode,

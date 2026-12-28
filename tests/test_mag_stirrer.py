@@ -9,7 +9,7 @@ from chihiros_led_control.devices import ChihirosDevice, ChihirosDosingPump, Chi
 from chihiros_led_control.factory import create_device, detect_model
 from chihiros_led_control.protocol import dosing as dosing_commands
 from chihiros_led_control.protocol.dosing import DosingMode, DosingWorkPoint
-from chihiros_led_control.protocol.stirrer import stirrer_dosage_for_minutes, validate_stirrer_work_points
+from chihiros_led_control.protocol.stirrer import stirrer_dosage_for_seconds, validate_stirrer_work_points
 from chihiros_led_control.registry import DOSING_PUMP, MAG_STIRRER
 from chihiros_led_control.testing import ScriptedBLEDevice, ScriptedTransport
 
@@ -63,8 +63,8 @@ async def test_scripted_stirrer_schedule_and_program_channel_sequences() -> None
     transport = ScriptedTransport(realtime=False, name="DYMIXR-test")
     device = _make_stirrer(transport)
     points = [
-        DosingWorkPoint(8, 0, volume_ml=stirrer_dosage_for_minutes(10)),
-        DosingWorkPoint(20, 30, volume_ml=stirrer_dosage_for_minutes(5)),
+        DosingWorkPoint(8, 0, volume_ml=stirrer_dosage_for_seconds(10)),
+        DosingWorkPoint(20, 30, volume_ml=stirrer_dosage_for_seconds(5)),
     ]
     await device.set_stir_schedule(1, points, frequency=127)
     dosing_frames = [frame for frame in transport.writes if frame[0] == 165]
@@ -74,6 +74,12 @@ async def test_scripted_stirrer_schedule_and_program_channel_sequences() -> None
     assert dosing_frames[0][6:9] == bytes([1, 0, 1])
     assert dosing_frames[1][6:12] == bytes([1, 127, 1, 0, 0, 0])
     assert list(dosing_frames[2][6:-1]) == [1, 3, 8, 0, 0, 60, 20, 30, 0, 30]
+
+    transport.writes.clear()
+    await device.reset_channel(1)
+    assert [(frame[0], frame[5], list(frame[6:-1])) for frame in transport.writes if frame[0] == 165] == [
+        (165, 5, [26, 255, 255])
+    ]
 
     transport.writes.clear()
     await device.set_stir_schedule(0, points[:1], frequency=127, active=False)

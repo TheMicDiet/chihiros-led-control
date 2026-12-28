@@ -1,16 +1,16 @@
 import { html, nothing, svg } from "lit";
 import type { TemplateResult } from "lit";
-import type { EntityId, EntityState, HomeAssistant, LightCurve, LightPeriod, ServiceData } from "./ha";
+import type { EntityId, EntityState, FanPeriod, HomeAssistant, LightCurve, LightPeriod, SavedSchedule, ServiceData } from "./ha";
 import type { Messages } from "./strings";
 
 export interface Segment {
   start: number;
   end: number;
   title?: string;
-  opacity?: number;
 }
 
 export interface FieldOptions {
+  placeholder?: string;
   context?: string;
   confirm?: (value: string) => string;
   min?: number;
@@ -35,20 +35,40 @@ export interface ActionOptions {
 
 export interface StirPointDraft {
   readonly start: string;
-  readonly minutes: string;
+  readonly seconds: string;
 }
 
 export interface FanPeriodDraft {
   readonly start: string;
   readonly end: string;
   readonly speed: string;
+  readonly temperature: string;
   readonly weekdays: number;
 }
+
+export interface FanScheduleDraft {
+  readonly expected: readonly FanPeriod[];
+  readonly periods: readonly FanPeriodDraft[];
+}
+
+export type FanThresholdDraft = Partial<Record<"low" | "high", string>>;
 
 export interface HeaterPeriodDraft {
   readonly start: string;
   readonly end: string;
   readonly temperature: string;
+}
+
+export interface HeaterAutoDefaultsDraft {
+  readonly temperature?: string;
+  readonly power?: string;
+}
+
+export interface HeaterBacklightDraft {
+  readonly start: string;
+  readonly end: string;
+  readonly weekdays: number;
+  readonly editing?: boolean;
 }
 
 export type PumpMode = "single" | "auto" | "timer" | "free";
@@ -65,6 +85,7 @@ export interface PumpWindowRow {
 }
 
 export interface PumpScheduleDraft {
+  readonly expected: { readonly schedule: SavedSchedule | null; readonly active: boolean };
   readonly type: PumpMode;
   readonly frequency: number;
   readonly doseTime: string;
@@ -85,6 +106,7 @@ export interface View {
   readonly hass?: HomeAssistant;
   readonly t: Messages;
   readonly heading: string;
+  readonly compact: boolean;
   readonly minuteOfDay: number;
   readonly weekdayIndex: number;
   readonly lightSceneDraft?: readonly LightPeriod[];
@@ -96,13 +118,23 @@ export interface View {
   readonly curveTimeDraft?: string;
   readonly curveTab?: boolean;
   readonly curvePreview: Map<number, number>;
+  readonly lightCurveDemo: boolean;
+  showLightCurveDemo(show: boolean): void;
+  readonly lightKelvin?: number;
+  selectLightKelvin(kelvin?: number): void;
   readonly stirScheduleChannel?: number;
   readonly stirScheduleDraft?: StirScheduleDraft;
   setStirScheduleDraft(draft?: StirScheduleDraft): void;
-  readonly fanScheduleDraft?: readonly FanPeriodDraft[];
-  setFanScheduleDraft(periods?: readonly FanPeriodDraft[]): void;
+  readonly fanScheduleDraft?: FanScheduleDraft;
+  setFanScheduleDraft(draft?: FanScheduleDraft): void;
+  readonly fanThresholdDraft?: FanThresholdDraft;
+  setFanThresholdDraft(draft?: FanThresholdDraft): void;
   readonly heaterScheduleDraft?: readonly HeaterPeriodDraft[];
   setHeaterScheduleDraft(periods?: readonly HeaterPeriodDraft[]): void;
+  readonly heaterAutoDefaultsDraft?: HeaterAutoDefaultsDraft;
+  setHeaterAutoDefaultsDraft(draft?: HeaterAutoDefaultsDraft): void;
+  readonly heaterBacklightDraft?: HeaterBacklightDraft;
+  setHeaterBacklightDraft(draft?: HeaterBacklightDraft): void;
   readonly pumpScheduleDrafts: ReadonlyMap<number, PumpScheduleDraft>;
   setPumpScheduleDraft(channel: number, draft?: PumpScheduleDraft): void;
   chooseCurveMinute(minute: number): void;
@@ -128,10 +160,11 @@ export interface View {
   selectOption(id: EntityId, option: string): void;
   fmt(value: unknown, digits?: number): string;
   formatTime(timestamp: number): string;
-  head(sub: string, available: boolean, control?: TemplateResult): TemplateResult;
+  formatDateTime(iso: string): string | null;
+  head(sub: string | TemplateResult, available: boolean, control?: TemplateResult): TemplateResult;
   settingsHead(heading?: string, sub?: string): TemplateResult;
   switchButton(label: string, on: boolean, disabled: boolean, onClick: () => void): TemplateResult;
-  timeline(segments: readonly Segment[], color: string): TemplateResult;
+  timeline(segments: readonly Segment[]): TemplateResult | typeof nothing;
   toggle(id: EntityId, options?: ActionOptions): void;
   open(channel?: number, trigger?: string): void;
   numberValue(id: EntityId): number | null;
@@ -140,6 +173,7 @@ export interface View {
   commitNumber(id: EntityId): void;
   lightValues(id: string): readonly number[] | undefined;
   previewLight(id: string, values: readonly number[], index: number, value: number): void;
+  previewLightLevels(id: string, values: number[]): void;
   commitLight(id: string): void;
   lampPower(lights: readonly string[], on: boolean): void;
   moreInfo(id: EntityId): void;
@@ -154,9 +188,21 @@ export const hhmm = (value: string | null | undefined): string => value && value
 export const minutes = (value: string): number => Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
 
 const ICON = {
-  back: svg`<path d="M15 18l-6-6 6-6"></path>`,
-  tune: svg`<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"></path>
-    <circle cx="16" cy="6" r="2"></circle><circle cx="10" cy="12" r="2"></circle><circle cx="18" cy="18" r="2"></circle>`,
+  light: svg`<path d="M5 4h14l3 5H2zM12 13v7M6 13l-3 5m15-5 3 5"></path>`,
+  pump: svg`<path d="M12 2C10 6 5 11 5 15a7 7 0 0 0 14 0c0-4-5-9-7-13Z M8.5 15a3.5 3.5 0 0 0 3.5 3.5"></path>`,
+  heater: svg`<path d="M7 13V5a3 3 0 0 1 6 0v8a5 5 0 1 1-6 0ZM10 8v9M17 5h4m-4 4h2m-2 4h4"></path>
+    <circle cx="10" cy="17" r="1"></circle>`,
+  co2: svg`<circle cx="9" cy="15" r="6"></circle><circle cx="17" cy="6" r="3.5"></circle>
+    <path d="M6.5 15A2.5 2.5 0 0 1 9 12.5"></path>`,
+  stirrer: svg`<path d="M5 3v10a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V3M5 8c5-3 9 3 14 0M10 13h4M3 20h18"></path>`,
+  fan: svg`<circle cx="12" cy="12" r="2.5"></circle>
+    ${[0, 120, 240].map(angle => svg`<path transform="rotate(${angle} 12 12)"
+      d="M10 10.5C6 3 12 1 16 3c3 2-3 3-3 7"></path>`)}`,
+  copy: svg`<rect x="8" y="8" width="12" height="13" rx="2"></rect><path d="M5 16H4a1 1 0 0 1-1-1V5a2 2 0 0 1 2-2h10a1 1 0 0 1 1 1v1"></path>`,
+  expand: svg`<path d="m6 9 6 6 6-6"></path>`,
+  back: svg`<path d="M20 12H4m7-7-7 7 7 7"></path>`,
+  settings: svg`<circle cx="12" cy="12" r="3.25"></circle>
+    <path d="M10 2h4l.6 2.5 2.5 1.4 2.4-.7 2 3.5-1.9 1.8v3l1.9 1.8-2 3.5-2.4-.7-2.5 1.4L14 22h-4l-.6-2.5-2.5-1.4-2.4.7-2-3.5 1.9-1.8v-3L2.5 8.7l2-3.5 2.4.7 2.5-1.4Z"></path>`,
   minus: svg`<path d="M5 12h14"></path>`,
   plus: svg`<path d="M5 12h14M12 5v14"></path>`,
 };

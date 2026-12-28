@@ -101,7 +101,7 @@ def test_cli_local_validation_rejects_invalid_inputs_before_bluetooth() -> None:
         (["dosing", "program", ADDRESS, "1", "--weekdays", "monday"], "requires --daily-ml"),
         (["dosing", "program", ADDRESS, "1", "--first-setting"], "requires --daily-ml"),
         (["dosing", "schedule", ADDRESS, "1", "25:00:1"], "expected HH:MM:ML"),
-        (["stirrer", "schedule", ADDRESS, "1", "08:00:0"], "between 1 and 999 minutes"),
+        (["stirrer", "schedule", ADDRESS, "1", "08:00:0"], "between 1 and 999 seconds"),
         (["heater", "manual-set", ADDRESS, "27", "201"], "divisible by 10 watts"),
         (["co2", "schedule", ADDRESS, "25:00", "17:15"], "Invalid time"),
         (["co2", "schedule", ADDRESS, "08:45", "17:60", "--disable"], "Invalid time"),

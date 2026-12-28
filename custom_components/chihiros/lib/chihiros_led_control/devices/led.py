@@ -522,6 +522,21 @@ class ChihirosDevice(BaseChihirosDevice):
                 self._validate_scene_support()
             await self._send_schedule_edit(self._schedule_reset(mode), mode)
 
+    async def reset_auto_curve(self) -> None:
+        """Clear custom points without changing or revoking an owned scene program."""
+        async with self._schedule_lock:
+            if self._controller_mode is LedControllerMode.CUSTOM_CURVE:
+                await self._send_schedule_edit(
+                    self._schedule_reset(LedControllerMode.CUSTOM_CURVE), self._controller_mode
+                )
+            else:
+
+                def mark_submitted() -> None:
+                    self._schedule_revision += 1
+
+                boundary = self._schedule_boundary(0, mark_submitted)
+                await self._send_command(self._schedule_reset(LedControllerMode.CUSTOM_CURVE), 3, boundary=boundary)
+
     async def set_auto_point(self, channel: int, minutes: int, level: int) -> None:
         """Write one auto-curve point (``0x5A, 6``) in raw model units.
 

@@ -16,7 +16,7 @@ from homeassistant.util.file import WriteError
 from .co2 import Co2Schedule, async_remove_obsolete_co2_entities, co2_schedule_store
 from .co2_linking import async_notify_light_entries_changed
 from .co2_services import async_register_co2_service, async_remove_co2_service
-from .const import CONF_MASTER_ADDRESS, DOMAIN
+from .const import DOMAIN
 from .container import legacy_dosing_containers_store
 from .coordinator import HEATER_STATUS_INTERVAL, ChihirosDataUpdateCoordinator, commanded_mode_store
 from .dose_estimate import async_start_dose_counting
@@ -135,7 +135,7 @@ def _async_start_family_data(hass: HomeAssistant, entry: ConfigEntry, data: Chih
         data.light_schedule.acclimation.start(data)
         entry.async_on_unload(entry.add_update_listener(_async_light_entry_updated))
         async_notify_light_entries_changed(hass)
-    elif isinstance(data, StirrerChihirosData) and entry.data.get(CONF_MASTER_ADDRESS):
+    elif isinstance(data, StirrerChihirosData):
         set_stirrer_pre_run_entities_enabled(hass, data.coordinator.address, len(data.stirrer_states), enabled=True)
     elif isinstance(data, Co2ChihirosData):
         data.co2_schedule.async_start()

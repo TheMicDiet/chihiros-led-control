@@ -16,7 +16,8 @@ from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .dosing import serialize_points
 from .lib.chihiros_led_control.protocol.dosing import DOSING_SCHEDULE_MAX_POINTS, DosingWorkPoint
 from .lib.chihiros_led_control.protocol.stirrer import (
-    stirrer_dosage_for_minutes,
+    STIRRER_MAX_SECONDS,
+    stirrer_dosage_for_seconds,
     validate_stirrer_work_points,
 )
 from .models import StirrerChihirosData
@@ -32,20 +33,17 @@ from .service_utils import (
 from .stirrer import STIRRER_CHANNEL_MAX, stirrer_client
 
 SERVICE_SET_STIR_SCHEDULE = "set_stir_schedule"
+SERVICE_RESET_STIR_CHANNEL = "reset_stir_channel"
 ATTR_CHANNEL = "channel"
 ATTR_STIR_POINTS = "points"
 ATTR_FREQUENCY = "frequency"
 ATTR_ACTIVE = "active"
 ATTR_FIRST_SETTING = "first_setting"
 
-# App-side run-time limit (DOSING_CONTROL.md §6.5): work points are capped at
-# 999 minutes (duplicateJudge's iteration bound).
-STIRRER_MAX_MINUTES = 999
-
 STIR_POINT_SCHEMA = vol.Schema(
     {
         vol.Required("start"): vol.Any(str, datetime.time),
-        vol.Required("minutes"): vol.All(vol.Coerce(int), vol.Range(min=1, max=STIRRER_MAX_MINUTES)),
+        vol.Required("seconds"): vol.All(vol.Coerce(int), vol.Range(min=1, max=STIRRER_MAX_SECONDS)),
     }
 )
 
@@ -64,6 +62,12 @@ STIR_SCHEDULE_SCHEMA = vol.Schema(
         vol.Optional(ATTR_FIRST_SETTING, default=True): vol.Boolean(),
     }
 )
+RESET_STIR_CHANNEL_SCHEMA = vol.Schema(
+    {
+        **DEVICE_SELECTOR_SCHEMA,
+        vol.Required(ATTR_CHANNEL): _CHANNEL_VALIDATOR,
+    }
+)
 
 
 def _validate_channel(data: StirrerChihirosData, channel: int) -> None:
@@ -73,7 +77,7 @@ def _validate_channel(data: StirrerChihirosData, channel: int) -> None:
         raise HomeAssistantError(f"{data.device.name} has {configured} stir channels configured")
 
 
-def validate_stir_points(points: list[dict[str, Any]]) -> list[DosingWorkPoint]:
+def validate_stir_points(points: list[dict[str, Any]], *, pre_seconds: int = 0) -> list[DosingWorkPoint]:
     """Validate stir points using the app's dose-derived overlap rule."""
     parsed: list[DosingWorkPoint] = []
     for point in points:
@@ -81,17 +85,17 @@ def validate_stir_points(points: list[dict[str, Any]]) -> list[DosingWorkPoint]:
             start = parse_start_minutes(point["start"])
         except vol.Invalid as ex:
             raise HomeAssistantError(str(ex)) from ex
-        minutes = int(point["minutes"])
+        seconds = int(point["seconds"])
         parsed.append(
             DosingWorkPoint(
                 start // 60,
                 start % 60,
-                volume_ml=stirrer_dosage_for_minutes(minutes),
+                volume_ml=stirrer_dosage_for_seconds(seconds),
             )
         )
     parsed.sort(key=lambda point: (point.start_hour, point.start_minute))
     try:
-        validate_stirrer_work_points(parsed)
+        validate_stirrer_work_points(parsed, pre_seconds=pre_seconds)
     except ValueError as ex:
         raise HomeAssistantError(str(ex)) from ex
     return parsed
@@ -118,12 +122,14 @@ async def _async_set_stir_schedule(hass: HomeAssistant, call: ServiceCall) -> No
         raise HomeAssistantError("Standalone stirrer schedules require first_setting: true")
     channel = int(call.data[ATTR_CHANNEL]) - 1
     _validate_channel(data, channel)
-    points = validate_stir_points(call.data[ATTR_STIR_POINTS])
     frequency = frequency_from_service_data(call.data)
     active = bool(call.data[ATTR_ACTIVE])
     async with data.dosing_programming.channel_lock(-1):
         _require_standalone_stirrer(hass, data)
         async with data.dosing_programming.channel_lock(channel):
+            points = validate_stir_points(
+                call.data[ATTR_STIR_POINTS], pre_seconds=data.stirrer_states[channel].pre_seconds
+            )
             try:
                 await stirrer_client(data.device).set_stir_schedule(channel, points, frequency=frequency, active=active)
             except ValueError as ex:
@@ -147,19 +153,48 @@ async def _async_set_stir_schedule(hass: HomeAssistant, call: ServiceCall) -> No
                 data.coordinator.async_update_listeners()
 
 
+async def _async_reset_stir_channel(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Reset one standalone stirrer channel and clear its recorded timers."""
+    data = resolve_service_device(hass, call.data)
+    if not isinstance(data, StirrerChihirosData):
+        raise HomeAssistantError(f"{data.device.name} is not a magnetic stirrer")
+    channel = int(call.data[ATTR_CHANNEL]) - 1
+    _validate_channel(data, channel)
+    async with data.dosing_programming.channel_lock(-1):
+        _require_standalone_stirrer(hass, data)
+        async with data.dosing_programming.channel_lock(channel):
+            try:
+                await stirrer_client(data.device).reset_channel(channel)
+            except ValueError as ex:
+                raise HomeAssistantError(str(ex)) from ex
+            try:
+                await data.dosing_programming.async_clear_channel(channel)
+            except WriteError as ex:
+                raise HomeAssistantError(f"Stirrer channel was reset, but clearing the schedule failed: {ex}") from ex
+            finally:
+                data.coordinator.async_update_listeners()
+
+
 def async_register_stirrer_service(hass: HomeAssistant) -> None:
     """Register the stirrer services for configured stirrers."""
-    if hass.services.has_service(DOMAIN, SERVICE_SET_STIR_SCHEDULE):
-        return
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_SET_STIR_SCHEDULE,
-        functools.partial(_async_set_stir_schedule, hass),
-        schema=STIR_SCHEDULE_SCHEMA,
-    )
+    if not hass.services.has_service(DOMAIN, SERVICE_SET_STIR_SCHEDULE):
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_SET_STIR_SCHEDULE,
+            functools.partial(_async_set_stir_schedule, hass),
+            schema=STIR_SCHEDULE_SCHEMA,
+        )
+    if not hass.services.has_service(DOMAIN, SERVICE_RESET_STIR_CHANNEL):
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_RESET_STIR_CHANNEL,
+            functools.partial(_async_reset_stir_channel, hass),
+            schema=RESET_STIR_CHANNEL_SCHEMA,
+        )
 
 
 def async_remove_stirrer_service(hass: HomeAssistant) -> None:
     """Remove the stirrer services if registered."""
-    if hass.services.has_service(DOMAIN, SERVICE_SET_STIR_SCHEDULE):
-        hass.services.async_remove(DOMAIN, SERVICE_SET_STIR_SCHEDULE)
+    for service in (SERVICE_SET_STIR_SCHEDULE, SERVICE_RESET_STIR_CHANNEL):
+        if hass.services.has_service(DOMAIN, service):
+            hass.services.async_remove(DOMAIN, service)

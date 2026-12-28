@@ -1,7 +1,7 @@
-import { html, nothing, type TemplateResult } from 'lit';
+import { html, nothing, svg, type TemplateResult } from 'lit';
 import { guard } from 'lit/directives/guard.js';
 import type { LightLayout, LightLevels, LightPeriod } from '../ha';
-import { savedCurveGraph } from './light-curve';
+import { daylightGraph, savedCurveGraph } from './light-curve';
 import { icon, minutes, type View } from '../ui';
 import { live } from 'lit/directives/live.js';
 import { clock } from './shared';
@@ -41,29 +41,28 @@ function daySummary(view: View, period: LightPeriod): string {
   return parts.join(', ');
 }
 
-function preview(view: View, period: LightPeriod) {
+function preview(view: View, layout: LightLayout, period: LightPeriod) {
   const start = minutes(period.start);
   const end = minutes(endOf(period));
   const ramp = period.ramp_up_minutes;
-  const text = ramp ? view.t.lightFades(period.start, clock(start + ramp), clock(end - ramp), endOf(period))
-    : `${period.start}–${endOf(period)}`;
-  const pieces = [
-    { start, end: start + ramp, opacity: 0.45 },
-    { start: start + ramp, end: end - ramp },
-    { start: end - ramp, end, opacity: 0.45 },
-  ].filter((piece) => piece.end > piece.start);
-  return html`<div>${ramp || period.end === '00:00' ? html`<p class="hint">${text}</p>` : nothing}
-    ${view.timeline(pieces.map((piece, i) => ({ ...piece, title: i === 0 ? text : undefined })), '#eab308')}</div>`;
+  const levels = levelsFor(layout, period);
+  const series = Object.entries(levels).map(([name, level]) => ({
+    name,
+    points: [[0, 0], [start, 0], [start + ramp, level], [end - ramp, level], [end, 0], [1440, 0]] as const,
+  }));
+  const description = `${daySummary(view, period)} · ${period.start}–${endOf(period)} · ${levelSummary(view, levels)}`;
+  return html`${daylightGraph(view, series, description, levels)}
+    ${ramp ? html`<p class="hint">${view.t.lightFades(period.start, clock(start + ramp), clock(end - ramp), endOf(period))}</p>` : nothing}`;
 }
 
-export function storedLight(view: View, layout: LightLayout, compact = false): TemplateResult {
+export function storedLight(view: View, layout: LightLayout, editor = false): TemplateResult {
   const { t } = view;
   const attrs = view.state(layout.parts.auto_mode)?.attributes;
   const history = view.state(layout.parts.last_schedule_sent)?.attributes;
   const kind = attrs?.saved_kind ?? (history?.operation === 'set_auto_curve' ? 'curve' : 'unknown');
   const periods = attrs?.saved_periods;
   if (kind !== 'scene' || !periods?.length) {
-    if (kind === 'curve' && !compact) {
+    if (kind === 'curve' && !editor && !view.compact) {
       const preview = savedCurveGraph(view, layout);
       if (preview !== nothing) {
         return html`<section class="light-plan">${preview}
@@ -73,17 +72,32 @@ export function storedLight(view: View, layout: LightLayout, compact = false): T
         </section>`;
       }
     }
-    const note = kind === 'curve' ? t.lightCurve : kind === 'cleared' ? t.lightCleared
+    const note = kind === 'curve' ? t.lightCurve
+      : kind === 'cleared' ? history?.operation === 'reset_auto_curve' ? t.lightCurveCleared : t.lightCleared
       : kind === 'partial' ? t.lightPartial : t.lightUnknown;
     return html`<p class="note">${note}${kind === 'curve' && attrs?.saved_point_count != null
       ? ` ${t.curvePointCount(view.fmt(attrs.saved_point_count, 0), attrs.saved_point_count)}` : nothing}</p>`;
   }
-  const today = compact ? undefined : DAYS[view.weekdayIndex];
-  const todayPeriod = today && periods.find((p) => daysOf(p).includes(today));
+  if (view.compact) {
+    for (let offset = 0; offset <= 7; offset += 1) {
+      const day = DAYS[(view.weekdayIndex + offset) % 7];
+      const period = periods.find((p) => daysOf(p).includes(day)
+        && (offset > 0 || minutes(endOf(p)) > view.minuteOfDay));
+      if (period) return html`<p class="note">${daySummary(view, period)} · ${period.start}–${endOf(period)}</p>`;
+    }
+    return html`<p class="note">${t.lightUnknown}</p>`;
+  }
+  const today = DAYS[view.weekdayIndex];
+  const todayPeriod = editor ? undefined : periods.find((p) => daysOf(p).includes(today));
   return html`<section class="light-plan">
-    ${periods.map((p) => html`<div><strong>${daySummary(view, p)} · ${p.start}–${endOf(p)}</strong>
-      <p class="hint">${levelSummary(view, levelsFor(layout, p))}</p>
-      ${p === todayPeriod ? preview(view, p) : nothing}</div>`)}
+    ${todayPeriod ? html`<div class="schedule-active"><strong>${daySummary(view, todayPeriod)} · ${todayPeriod.start}–${endOf(todayPeriod)}</strong>
+      ${preview(view, layout, todayPeriod)}</div>` : nothing}
+    ${periods.map((p) => {
+      if (p === todayPeriod) return nothing;
+      const hours = `${daySummary(view, p)} · ${p.start}–${endOf(p)}`;
+      const levels = html`<p class="hint">${levelSummary(view, levelsFor(layout, p))}</p>`;
+      return html`<details class="disclosure"><summary>${hours}</summary>${levels}</details>`;
+    })}
   </section>`;
 }
 
@@ -133,7 +147,8 @@ function periodEditor(view: View, layout: LightLayout, periods: readonly LightPe
     <input type="time" required aria-label=${`${title} · ${label}`}
       .value=${guard([periods.length, p[key]], () => live(p[key]))}
       @input=${(event: Event) => change({ [key]: (event.currentTarget as HTMLInputElement).value })}></label>`;
-  const numberField = (label: string, value: number, max: number, update: (value: number) => void) => html`<label>${label}
+  const numberField = (label: string, value: number, max: number, update: (value: number) => void, channel?: string) =>
+    html`<label><span data-channel=${channel ?? nothing}>${label}</span>
     <input type="number" min="0" max=${max} step="1" required aria-label=${`${title} · ${label}`}
       aria-invalid=${!integer(value, max)}
       .value=${guard([periods.length, value], () => live(Number.isNaN(value) ? '' : String(value)))}
@@ -148,26 +163,83 @@ function periodEditor(view: View, layout: LightLayout, periods: readonly LightPe
     ? html`<button class="icon" aria-label=${t.removeLightPeriod(index + 1)} title=${t.removeLightPeriod(index + 1)}
         @click=${() => stage(view, periods.filter((_, i) => i !== index))}>${icon('minus')}</button>`
     : nothing;
+  const canDuplicate = layout.supports_weekdays && periods.length < 7 && periods.every((item) => item.weekdays.length);
+  const duplicate = layout.supports_weekdays ? html`<button type="button" class="icon"
+    aria-label=${`${t.duplicatePeriod} · ${title}`} title=${t.duplicatePeriod}
+    ?disabled=${!canDuplicate} @click=${() => {
+      const weekdays = DAYS.filter((day) => !periods.some((item) => daysOf(item).includes(day)));
+      stage(view, [...periods, { ...p, weekdays, brightness: typeof p.brightness === 'number' ? p.brightness : { ...p.brightness } }]);
+    }}>${icon('copy')}</button>` : nothing;
+  const duration = end - start;
+  const validGraph = !!p.start && !!p.end && p.start !== p.end && duration > 0
+    && integer(ramp, 255) && ramp * 2 <= duration
+    && Object.values(levels).every((level) => integer(level, 100));
+  const maxRamp = Math.min(255, Math.floor(duration / 2));
+  const rampPosition = validGraph ? ramp / duration * 100 : 0;
+  const channels = layout.scene_channels;
+  const multi = channels.length > 1;
+  const level = (key: string) => levels[key] ?? 0;
+  const singleLevel = level(channels[0]);
+  const handleY = multi ? 0 : 100 - singleLevel * 0.92;
+  const points = (y: number) => `0,100 ${rampPosition},${y} ${100 - rampPosition},${y} 100,100`;
+  const series = (key: string) => {
+    const value = level(key);
+    // Interleave coincident lines so the last channel doesn't hide the others.
+    const shared = channels.filter((other) => level(other) === value);
+    return svg`<g class="curve-series" data-channel=${key}>
+      <polyline points=${points(100 - value)}
+        stroke-dasharray=${shared.length > 1 ? `8 ${8 * (shared.length - 1)}` : nothing}
+        stroke-dashoffset=${shared.length > 1 ? -8 * shared.indexOf(key) : nothing} />
+    </g>`;
+  };
+  const handle = (sunrise: boolean) => html`<input type="range" min="0" max=${maxRamp} step="1"
+    class=${sunrise ? 'ramp-handle sunrise' : 'ramp-handle sunset'}
+    style=${`width: calc(${maxRamp / duration * 100}% + 18px); top: ${handleY}%`}
+    aria-label=${`${title} · ${sunrise ? t.sunriseEnd : t.sunsetStart}`}
+    aria-valuetext=${`${clock(sunrise ? start + ramp : end - ramp)} · ${t.minutesShort(ramp)}`}
+    .value=${String(ramp)}
+    @input=${(event: Event) => change({ ramp_up_minutes: (event.currentTarget as HTMLInputElement).valueAsNumber })}>`;
   return html`<article>
-    ${layout.supports_weekdays ? html`<div class="period-head"><strong id=${`light-period-${index}`}>${title} · ${t.days}</strong>${remove}</div>
+    ${layout.supports_weekdays ? html`<div class="period-head"><strong id=${`light-period-${index}`}>${title} · ${t.days}</strong><div class="period-actions">${duplicate}${remove}</div></div>
       <div class="weekdays" role="group" aria-labelledby=${`light-period-${index}`}>
         ${t.weekdays.map(([short, name], i) => {
           const day = DAYS[i];
           const owner = owners[i];
           const elsewhere = owner >= 0 && owner !== index;
+          const descriptionId = `light-day-owner-${index}-${i}`;
           return html`<button aria-label=${`${title} · ${name}`} aria-pressed=${owner === index}
-            aria-description=${elsewhere ? t.lightDayOwner(t.period(owner + 1)) : nothing}
+            aria-describedby=${elsewhere ? descriptionId : nothing}
             @click=${() => moveDay(view, periods, index, day, name, owner)}>${short}
-            ${elsewhere ? html`<span class="day-owner" aria-hidden="true">${view.fmt(owner + 1, 0)}</span>` : nothing}</button>`;
+            ${elsewhere ? html`<span class="day-owner" aria-hidden="true">${view.fmt(owner + 1, 0)}</span>
+              <span id=${descriptionId} hidden>${t.lightDayOwner(t.period(owner + 1))}</span>` : nothing}</button>`;
         })}
       </div>` : html`<div class="period-head"><strong>${t.lightDaily}</strong>${remove}</div>`}
     <div class="grid3">${timeField('start', t.start)}${timeField('end', t.end)}
       ${numberField(t.ramp, p.ramp_up_minutes, 255, (ramp_up_minutes) => change({ ramp_up_minutes }))}</div>
-    <div class="scene-levels">${layout.scene_channels.map((key) =>
-      numberField(`${channelName(view, key)} (%)`, levels[key] ?? 0, 100, (value) => {
-        const brightness = Object.fromEntries(layout.scene_channels.map((k) => [k, k === key ? value : levels[k] ?? 0]));
+    ${validGraph ? html`<div class="ramp-preview">
+      <div class="ramp-preview-heading"><strong>${t.rampPreview}</strong>
+        ${multi ? nothing : html`<span>${view.fmt(singleLevel, 0)}%</span>`}
+      </div>
+      <div class="ramp-graph" ?data-multi=${multi}>
+        ${multi ? [100, 50, 0].map((tick) => html`<span class="ramp-tick" aria-hidden="true"
+          style=${`top: ${100 - tick}%`}>${view.fmt(tick, 0)}%</span>`) : nothing}
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          ${multi ? svg`
+            <path class="ramp-grid" d="M0 0H100 M0 50H100 M0 100H100" />
+            <path class="ramp-guides" d=${`M${rampPosition} 0V100 M${100 - rampPosition} 0V100`} />
+            ${channels.map(series)}` : svg`
+            <polygon points=${points(handleY)} />
+            <polyline points=${points(handleY)} />`}
+        </svg>
+        ${handle(true)}${handle(false)}
+      </div>
+      <div class="ramp-times"><span>${p.start}</span><span>${endOf(p)}</span></div>
+    </div>` : nothing}
+    <div class="scene-levels">${channels.map((key) =>
+      numberField(`${channelName(view, key)} (%)`, level(key), 100, (value) => {
+        const brightness = Object.fromEntries(channels.map((k) => [k, k === key ? value : level(k)]));
         change({ brightness });
-      }))}</div>
+      }, multi ? key : undefined))}</div>
     ${error ? html`<p class="field-error" role="alert">${error}</p>` : fade}
   </article>`;
 }
@@ -202,22 +274,33 @@ export function lightEditor(view: View, layout: LightLayout) {
   return html`<section class="settings-section"><div><h3>${t.scheduleDraft}</h3>
     <p class="hint">${layout.supports_weekdays ? t.lightDays : t.lightDailyOnly}</p>
     ${layout.supports_weekdays ? html`<p class="hint day-notice" role="status">${view.lightDayNotice}</p>` : nothing}</div>
-    ${periods.map((_, i) => periodEditor(view, layout, periods, i, owners))}
+    ${periods.map((period, i) => {
+      const editor = periodEditor(view, layout, periods, i, owners);
+      if (i === 0 || !saved?.[i]) return editor;
+      const error = problem(view, period);
+      return html`<details class="disclosure">
+        <summary>${t.period(i + 1)} · ${daySummary(view, period)} · ${period.start}–${endOf(period)}
+          ${error ? html`<span class="field-error">${error}</span>` : nothing}
+        </summary>
+        ${editor}
+      </details>`;
+    })}
     ${layout.supports_weekdays && periods.length < 7 ? html`<div class="actions"><button
       ?disabled=${periods.some((p) => !p.weekdays.length)} @click=${add}>${t.addLightPeriod}</button></div>` : nothing}
     ${dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing}
+    <div class="actions draft-actions light-draft-actions">
     ${dirty ? html`<div class="actions"><button ?disabled=${pending} @click=${() => {
       const msg = saved?.length ? t.discardLightDraft : t.discardUnsavedLightDraft;
-      const label = saved?.length ? t.useSavedLight : t.discardDraft;
-      void view.confirm(msg, label, true).then((ok) => {
+      void view.confirm(msg, t.discardDraft, true).then((ok) => {
         if (ok) view.setLightSceneDraft(undefined);
       });
-    }}>${saved?.length ? t.useSavedLight : t.discardDraft}</button></div>` : nothing}
+    }}>${t.discardDraft}</button></div>` : nothing}
     ${view.command(t.applyLightSchedule, apply, 'chihiros.set_schedule', { periods }, {
       disabled: invalid || pending, primary: true,
       confirm: needsConfirm ? t.replaceConfirm : undefined, success: t.scheduleSaved, schedule: true,
       feedbackKey: 'light_schedule',
       onSuccess: () => view.setLightSceneDraft(undefined),
     })}
+    </div>
   </section>`;
 }
