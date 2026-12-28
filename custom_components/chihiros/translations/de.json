@@ -534,6 +534,21 @@
             "warm": {
                 "name": "Warmweiß"
             },
+            "cool_white": {
+                "name": "Kaltweiß"
+            },
+            "uv": {
+                "name": "UV"
+            },
+            "violet": {
+                "name": "Violett"
+            },
+            "warm_white": {
+                "name": "Warmweiß"
+            },
+            "royal_blue": {
+                "name": "Royalblau"
+            },
             "rgb": {
                 "name": "RGB"
             },

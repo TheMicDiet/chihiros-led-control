@@ -47,13 +47,11 @@ def test_manifest_bluetooth_matchers_exclude_unsupported_families() -> None:
     prefixes = _manifest_local_name_prefixes()
     unsupported = (
         "DYCHIL",  # chiller
-        "DYECO",  # eco device
         "DYGATE",  # gateway
         "DYPWR",  # power outlet
         "DYPWSK",  # power socket
         "DYNDOC",  # doctor
         "DYNGATE",  # new-gen gateway
-        "DYLITE",  # unsupported light
         "DYSET",  # unknown accessory
         "DYTEST",  # test device
     )

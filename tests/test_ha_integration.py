@@ -63,7 +63,7 @@ async def test_entity_names_follow_the_user_language(ha: HomeAssistant, proxy: P
 
 async def test_custom_commander_name_preserves_advertised_identity(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
     """A user-chosen name cannot change the hardware family or Lite schedule capability."""
-    advertised = "DYCOM-test"
+    advertised = "MDTM-test"
     proxy.advertise(LIGHT, advertised, ScriptedResponder())
     cached = async_ble_device_from_address(ha, LIGHT, True)
     flow = ha.config_entries.flow
