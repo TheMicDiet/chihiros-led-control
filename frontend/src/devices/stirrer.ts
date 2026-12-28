@@ -230,7 +230,7 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
       <p class="hint" role="status">${dirty ? t.draftPending : t.draftClean}</p>
       <div class="actions">
         <button ?disabled=${!dirty || saving} @click=${() => view.setStirScheduleDraft(undefined)}>${t.discardDraft}</button>
-        <button class="primary" ?disabled=${!canSave} @click=${sendSchedule}>${saving ? t.saving : t.stirScheduleSave}</button>
+        <button class="primary" ?disabled=${!canSave} @click=${sendSchedule}>${saving ? t.saving : t.saveSchedule}</button>
       </div>
       ${view.feedback('stir_schedule')}
     </footer>
@@ -342,7 +342,6 @@ export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview
       const title = name || t.channel(ch.channel);
       const preRun = linked ? num(view.value(ch.entities.pre_run)) : null;
       const parts = [
-        name ? t.channel(ch.channel) : '',
         preRun ? `${t.preRun}: ${view.fmt(preRun, 0)}` : '',
         state === 'on' || state === 'off' ? t.lastCommand(state === 'on') : '',
         saved && saved.points.length
@@ -372,10 +371,10 @@ export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview
             aria-label=${`${title} ${label}`} title=${label}
             @input=${(event: Event) => view.previewNumber(id, Number((event.currentTarget as HTMLInputElement).value))}
             @change=${() => view.commitNumber(id)}>` : html`<span></span>`}
-          <output for=${`${id}-speed`}><small>${t.setSpeed} </small>${speed === null ? '—' : view.fmt(speed, 0)}<small> / ${max}</small></output>
+          <output for=${`${id}-speed`}>${speed === null ? '—' : view.fmt(speed, 0)}<small> / ${max}</small></output>
         </div>
         ${next ? html`<strong class="next-event">${next}</strong>` : nothing}
-        ${timelineSegments.length ? view.timeline(timelineSegments) : nothing}
+        ${!view.compact && timelineSegments.length ? view.timeline(timelineSegments) : nothing}
         ${view.feedback(id)}
         ${!linked && view.stirScheduleDraft?.channel === ch.channel && scheduleDirty(view, layout)
           ? html`<p class="warn">${t.draftPending}</p>` : nothing}

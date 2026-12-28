@@ -71,12 +71,8 @@ function savedSchedule(view: View, p: HeaterLayout['parts'], showTimeline = true
     return { start: minutes(start), end: minutes(until), target, title };
   });
   const now = view.minuteOfDay;
-  if (showTimeline && !view.compact) return scheduleChart(view, dailySchedule(periods, view.weekdayIndex, now), unit);
-  return html`<div class="heater-saved">
-    ${periods.map((p, i) => showTimeline && activeScene(scenes[i].start, scenes[i].end, now)
-      ? html`<p class="schedule-active" aria-current="true">${t.now}: <strong>${p.title}</strong></p>`
-      : html`<p>${p.title}</p>`)}
-  </div>`;
+  if (showTimeline) return scheduleChart(view, dailySchedule(periods, view.weekdayIndex, now), unit);
+  return html`<div class="heater-saved">${periods.map((period) => html`<p>${period.title}</p>`)}</div>`;
 }
 
 function renderSchedulePage(view: View, p: HeaterLayout['parts']): TemplateResult {
@@ -166,8 +162,8 @@ function renderSchedulePage(view: View, p: HeaterLayout['parts']): TemplateResul
           @click=${() => view.setHeaterScheduleDraft([...draft, { start: '08:00', end: '22:00', temperature: fahrenheit ? '77' : '25' }])}>${t.addPeriod}</button>
       </div>` : nothing}
       ${draft.length || draftChanged ? html`<div class="actions draft-actions">
-        ${draft.length ? html`<button class="primary" ?disabled=${!available || !allValid} @click=${save}>${pending ? t.saving : t.heaterSaveReplace}</button>` : nothing}
         ${draftChanged ? html`<button type="button" ?disabled=${pending} @click=${() => view.setHeaterScheduleDraft(undefined)}>${t.discardDraft}</button>` : nothing}
+        ${draft.length ? html`<button class="primary" ?disabled=${!available || !allValid} @click=${save}>${pending ? t.saving : t.heaterSaveReplace}</button>` : nothing}
       </div>` : nothing}
     </fieldset>
     ${!draft.length ? html`<div class="actions">
@@ -251,7 +247,9 @@ function renderAutoDefaults(view: View, p: HeaterLayout['parts'], fahrenheit: bo
             ...draft, power: (ev.currentTarget as HTMLInputElement).value,
           })}></label>
       </div>
-      <div class="actions">
+      <div class="actions draft-actions">
+        ${draft ? html`<button type="button" ?disabled=${pending}
+          @click=${() => view.setHeaterAutoDefaultsDraft(undefined)}>${t.discardDraft}</button>` : nothing}
         <button type="button" class="primary" ?disabled=${!canApply}
           @click=${apply}>${pending ? t.saving : t.heaterAutoDefaultsApply}</button>
       </div>
@@ -335,7 +333,9 @@ function renderBacklightSection(view: View, p: HeaterLayout['parts']): TemplateR
       ${weekdayGrid(view, scheduleDraft.weekdays, (weekdays) => view.setHeaterBacklightDraft({
         ...scheduleDraft, editing: true, weekdays,
       }))}
-      <div class="actions">
+      <div class="actions draft-actions">
+        ${draft ? html`<button type="button" ?disabled=${schedulePending}
+          @click=${() => view.setHeaterBacklightDraft(undefined)}>${t.discardDraft}</button>` : nothing}
         <button type="button" class="primary" ?disabled=${!available || schedulePending || !valid}
           @click=${saveSchedule}>${schedulePending ? t.saving : t.heaterBacklightSave}</button>
       </div>
@@ -397,12 +397,11 @@ export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' 
   const autoTarget = scene ? toDisplayTemp(scene.temperature_c, fahrenheit) : target;
   const temperature = num(view.value(tempId));
   const power = num(view.value(p.heater_measured_power_watts));
-  const max = num(view.value(p.heater_power_watts)) ?? num(view.value(p.heater_power));
   const alarm = view.value(p.heater_alarms);
   const alarmList = (view.state(p.heater_alarms)?.attributes.alarms as readonly string[] | undefined)
     ?? (alarm && alarm !== 'ok' ? alarm.split(',').map((item) => item.trim()).filter(Boolean) : []);
   const status = power === null ? (temperature === null ? t.waitingReadings : t.waitingPower)
-    : power > 0 ? t.heating : t.idle;
+    : `${power > 0 ? t.heating : t.idle} · ${t.currentPower}: ${view.fmt(power, 0)} W`;
   return html`
     ${view.head(status, view.available(tempId))}
     ${alarmList.map((key) => {
@@ -411,18 +410,19 @@ export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' 
     })}
     ${runtimeHours !== null && runtimeHours > 1944 ? html`<p class="warn">${t.heaterCleanWarning} (${t.heaterRuntime(view.fmt(runtimeHours, 0))})</p>` : nothing}
     <div class="big">
-      ${temperature !== null ? html`<div><button type="button" class="metric" @click=${() => view.moreInfo(tempId)}>
-        <span class="hint">${t.heaterWater}</span>
+      ${temperature !== null ? html`<div><button type="button" class="metric"
+        aria-label=${`${t.heaterWater}: ${view.fmt(temperature)} ${unit}`} @click=${() => view.moreInfo(tempId)}>
+        <span class="hint">${t.thermalWater}</span>
         <span class="value">${view.fmt(temperature)}</span><span class="unit">${unit}</span>
       </button></div>`
         : power !== null ? html`<span class="hint">${t.waitingTemperature}</span>` : nothing}
       ${mode === 'auto' && autoTarget !== null ? html`<div>
-        <span class="hint">${scene ? t.scheduledTarget : t.defaultTarget}</span>
+        <span class="hint">${t.target}</span>
         <div><span class="value">${view.fmt(autoTarget)}</span><span class="unit">${fahrenheit ? '°F' : '°C'}</span></div>
       </div>` : nothing}
       ${mode === 'manual' ? html`<div class="stepper">
         <button class="icon" aria-label=${t.lower} ?disabled=${!view.available(targetId) || target === null} @click=${() => view.stepNumber(targetId, -1)}>${icon('minus')}</button>
-        <div><small>${t.target}</small><strong>${view.fmt(target)} ${view.unit(targetId)}</strong></div>
+        <div><small>${t.target}</small><strong>${view.fmt(target)}</strong><span class="unit">${view.unit(targetId)}</span></div>
         <button class="icon" aria-label=${t.raise} ?disabled=${!view.available(targetId) || target === null} @click=${() => view.stepNumber(targetId, 1)}>${icon('plus')}</button>
       </div>` : nothing}
     </div>
@@ -431,9 +431,6 @@ export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' 
     </div>` : nothing}
     ${view.feedback(targetId)}
     ${mode === 'manual' || mode === 'auto' ? nothing : html`<p class="hint">${t.heaterUnknownMode}</p>`}
-    ${power !== null ? html`<div class="meterhead">
-      <span>${t.currentPower}</span><strong>${view.fmt(power, 0)}${max !== null ? ` / ${view.fmt(max, 0)}` : ''} W</strong>
-    </div>` : nothing}
     ${mode === 'manual' ? renderManualPower(view, p) : nothing}
     ${mode === 'auto' ? savedSchedule(view, p) : nothing}
     ${draftNotice}

@@ -159,8 +159,8 @@ function renderScheduleSection(
     </div>` : nothing}
     ${stale ? html`<p class="warn" role="alert">${t.fanScheduleStale}</p>` : nothing}
     <div class="actions draft-actions">
-      <button class="primary" ?disabled=${!available || !allValid || stale} @click=${save}>${t.fanScheduleSave}</button>
       ${local ? html`<button @click=${() => view.setFanScheduleDraft(undefined)}>${t.discardDraft}</button>` : nothing}
+      <button class="primary" ?disabled=${!available || !allValid || stale} @click=${save}>${t.fanScheduleSave}</button>
     </div>
     ${saved.length ? html`<button class="text-action" ?disabled=${!available || stale} @click=${clear}>${t.fanScheduleClear}</button>` : nothing}
     </fieldset>
@@ -212,10 +212,10 @@ function renderThresholds(view: View, id: EntityId): TemplateResult {
     ${fahrenheit && draft && valid && !conflict && (low.rounded || high.rounded)
       ? html`<p class="hint">${t.fanThresholdRounded} ${view.fmt(display(low.celsius))} ${unit} / ${view.fmt(display(high.celsius))} ${unit}.</p>`
       : nothing}
-    <div class="actions">
+    <div class="actions draft-actions">
+      ${draft ? html`<button @click=${() => view.setFanThresholdDraft(undefined)}>${t.discardDraft}</button>` : nothing}
       <button class="primary" ?disabled=${!draft || !valid || conflict || !changed}
         @click=${apply}>${pending ? t.updating : t.fanThresholdsApply}</button>
-      ${draft ? html`<button @click=${() => view.setFanThresholdDraft(undefined)}>${t.discardDraft}</button>` : nothing}
     </div>
     ${view.feedback('fan_thresholds')}
   </fieldset>`;
@@ -274,19 +274,17 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
   const active = schedule?.active;
   return html`
     ${view.head('', available)}
-    ${temp !== null || auto || timed || percentage !== null ? html`<div class="big fan-readings">
-      ${temp !== null ? html`<div><button type="button" class="metric" @click=${() => view.moreInfo(p.fan_temperature_celsius)}>
-        <span class="hint">${t.heaterWater}</span>
+    ${temp !== null || timed ? html`<div class="big">
+      ${temp !== null ? html`<div><button type="button" class="metric"
+        aria-label=${`${t.heaterWater}: ${view.fmt(temp)} ${unit}`} @click=${() => view.moreInfo(p.fan_temperature_celsius)}>
+        <span class="hint">${t.thermalWater}</span>
         <span class="value">${view.fmt(temp)}</span><span class="unit">${unit}</span>
       </button></div>` : nothing}
-      ${auto || timed ? html`<div class="fan-speed-reading">
-        <span class="hint">${timed ? t.scheduledSpeed : t.fanScheduleSpeed}</span>
-        ${auto ? html`<strong>${t.fanModeAuto}</strong>` : active?.length === 1
+      ${timed ? html`<div class="fan-speed-reading">
+        <span class="hint">${t.scheduledSpeed}</span>
+        ${active?.length === 1
           ? html`<span><span class="value">${view.fmt(active[0].target, 0)}</span><span class="unit">%</span></span>`
           : html`<span class="value">–</span>`}
-      </div>` : percentage !== null ? html`<div class="fan-speed-reading">
-        <span class="hint">${t.fanScheduleSpeed}</span>
-        <span><span class="value">${view.fmt(percentage, 0)}</span><span class="unit">%</span></span>
       </div>` : nothing}
     </div>` : nothing}
     ${presets.length ? html`<div class="mode-picker" role="group" aria-label=${t.fan}
@@ -330,11 +328,8 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
         <output>${view.fmt(percentage, 0)}%</output>
       </div>` : nothing}` : nothing}
     ${schedule ? html`<section class="fan-plan">
-      ${view.compact && schedule.today.length ? nothing : scheduleChart(view, schedule, '%')}
-      ${schedule.today.map((period) => schedule.active.includes(period)
-        ? html`<p class="schedule-active" aria-current="true">${t.now}: <strong>${period.title}</strong></p>`
-        : html`<p class="hint">${period.title}</p>`)}
-      ${schedule.periods.some((p) => p.weekdays !== 127) ? html`<details class="disclosure">
+      ${scheduleChart(view, schedule, '%')}
+      ${!view.compact ? html`<details class="disclosure">
         <summary>${t.fanWeekly}</summary>
         ${schedule.periods.map((p) => html`<p class="hint">
           <strong>${formatDays(view, p.weekdays ?? 127)}</strong> · ${p.title}

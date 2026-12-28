@@ -846,15 +846,17 @@ class ChihirosCard extends LitElement implements View {
   doseButton(id: EntityId, volumeId: EntityId, name: string, channel: number): TemplateResult {
     const amount = num(this.state(volumeId)?.state);
     const ml = this.fmt(amount, 2);
+    const pump = this.t.pump(channel);
+    const label = name === pump ? pump : `${pump} · ${name}`;
     const pending = id && this.actions.get(id)?.pending;
     const device = this.config?.device;
     return html`<button ?disabled=${pending || !this.available(id) || amount === null || amount <= 0 ||
       !volumeId || this.fieldEdits.has(volumeId)}
-      aria-label=${`${this.t.doseNow(ml)} · ${this.heading} · ${this.t.pump(channel)} · ${name}`}
+      aria-label=${`${this.t.doseNow(ml)} · ${this.heading} · ${label}`}
       @click=${() => {
         if (id && device && amount !== null) {
           void this.sendAction(id, "chihiros.dose_ml", { pump: channel, ml: amount },
-            { confirm: this.t.doseConfirm(`${name} · ${this.t.pump(channel)}`, ml), confirmLabel: this.t.doseNow(ml),
+            { confirm: this.t.doseConfirm(label, ml), confirmLabel: this.t.doseNow(ml),
               depends: [volumeId], failure: this.t.doseFailed },
             () => this.t.doseSent(ml));
         }

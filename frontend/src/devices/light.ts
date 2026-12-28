@@ -83,8 +83,7 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
     return modes.includes('rgbw') || modes.includes('rgb');
   });
   const sliderLights = combinedLight ? [combinedLight] : lights;
-  const subtitle = temporaryOn ? t.temporaryActive : acclimOn ? t.acclimatization
-    : manual && powerKnown ? (anyOn ? t.lampOn : t.lampOff) : '';
+  const subtitle = temporaryOn ? t.temporaryActive : acclimOn ? t.acclimatization : '';
 
   return html`
     ${view.head(subtitle, anyAvailable,
@@ -92,7 +91,7 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
         ? view.switchButton(t.lamp, anyOn, !anyAvailable, () => view.lampPower(lights, anyOn)) : undefined)}
     ${mode}
     ${!temporaryOn && autoState === 'on'
-      ? html`<section aria-label=${t.lightSaved}>${storedLight(view, layout, view.compact)}</section>` : nothing}
+      ? html`<section aria-label=${t.lightSaved}>${storedLight(view, layout)}</section>` : nothing}
     ${temporaryOn || autoState === 'on' ? nothing : manual
       ? renderManualLight(view, layout, sliderLights, anyOn)
       : html`<p class="note">${t.lightModeUnknown}</p>`}

@@ -57,14 +57,14 @@ function preview(view: View, layout: LightLayout, period: LightPeriod) {
     ${ramp ? html`<p class="hint">${view.t.lightFades(period.start, clock(start + ramp), clock(end - ramp), endOf(period))}</p>` : nothing}`;
 }
 
-export function storedLight(view: View, layout: LightLayout, compact = false): TemplateResult {
+export function storedLight(view: View, layout: LightLayout, editor = false): TemplateResult {
   const { t } = view;
   const attrs = view.state(layout.parts.auto_mode)?.attributes;
   const history = view.state(layout.parts.last_schedule_sent)?.attributes;
   const kind = attrs?.saved_kind ?? (history?.operation === 'set_auto_curve' ? 'curve' : 'unknown');
   const periods = attrs?.saved_periods;
   if (kind !== 'scene' || !periods?.length) {
-    if (kind === 'curve' && !compact) {
+    if (kind === 'curve' && !editor && !view.compact) {
       const preview = savedCurveGraph(view, layout);
       if (preview !== nothing) {
         return html`<section class="light-plan">${preview}
@@ -80,8 +80,17 @@ export function storedLight(view: View, layout: LightLayout, compact = false): T
     return html`<p class="note">${note}${kind === 'curve' && attrs?.saved_point_count != null
       ? ` ${t.curvePointCount(view.fmt(attrs.saved_point_count, 0), attrs.saved_point_count)}` : nothing}</p>`;
   }
-  const today = compact ? undefined : DAYS[view.weekdayIndex];
-  const todayPeriod = today && periods.find((p) => daysOf(p).includes(today));
+  if (view.compact) {
+    for (let offset = 0; offset <= 7; offset += 1) {
+      const day = DAYS[(view.weekdayIndex + offset) % 7];
+      const period = periods.find((p) => daysOf(p).includes(day)
+        && (offset > 0 || minutes(endOf(p)) > view.minuteOfDay));
+      if (period) return html`<p class="note">${daySummary(view, period)} · ${period.start}–${endOf(period)}</p>`;
+    }
+    return html`<p class="note">${t.lightUnknown}</p>`;
+  }
+  const today = DAYS[view.weekdayIndex];
+  const todayPeriod = editor ? undefined : periods.find((p) => daysOf(p).includes(today));
   return html`<section class="light-plan">
     ${todayPeriod ? html`<div class="schedule-active"><strong>${daySummary(view, todayPeriod)} · ${todayPeriod.start}–${endOf(todayPeriod)}</strong>
       ${preview(view, layout, todayPeriod)}</div>` : nothing}
@@ -89,10 +98,7 @@ export function storedLight(view: View, layout: LightLayout, compact = false): T
       if (p === todayPeriod) return nothing;
       const hours = `${daySummary(view, p)} · ${p.start}–${endOf(p)}`;
       const levels = html`<p class="hint">${levelSummary(view, levelsFor(layout, p))}</p>`;
-      if (!compact) {
-        return html`<details class="disclosure"><summary>${hours}</summary>${levels}</details>`;
-      }
-      return html`<div><strong>${hours}</strong>${levels}</div>`;
+      return html`<details class="disclosure"><summary>${hours}</summary>${levels}</details>`;
     })}
   </section>`;
 }
@@ -284,14 +290,13 @@ export function lightEditor(view: View, layout: LightLayout) {
     ${layout.supports_weekdays && periods.length < 7 ? html`<div class="actions"><button
       ?disabled=${periods.some((p) => !p.weekdays.length)} @click=${add}>${t.addLightPeriod}</button></div>` : nothing}
     ${dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing}
-    <div class="draft-actions">
+    <div class="actions draft-actions light-draft-actions">
     ${dirty ? html`<div class="actions"><button ?disabled=${pending} @click=${() => {
       const msg = saved?.length ? t.discardLightDraft : t.discardUnsavedLightDraft;
-      const label = saved?.length ? t.useSavedLight : t.discardDraft;
-      void view.confirm(msg, label, true).then((ok) => {
+      void view.confirm(msg, t.discardDraft, true).then((ok) => {
         if (ok) view.setLightSceneDraft(undefined);
       });
-    }}>${saved?.length ? t.useSavedLight : t.discardDraft}</button></div>` : nothing}
+    }}>${t.discardDraft}</button></div>` : nothing}
     ${view.command(t.applyLightSchedule, apply, 'chihiros.set_schedule', { periods }, {
       disabled: invalid || pending, primary: true,
       confirm: needsConfirm ? t.replaceConfirm : undefined, success: t.scheduleSaved, schedule: true,

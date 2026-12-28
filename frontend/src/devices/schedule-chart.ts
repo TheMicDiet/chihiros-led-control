@@ -56,11 +56,11 @@ export function scheduleChart(view: View, schedule: ReturnType<typeof dailySched
   const fan = unit === '%';
   const changes = changesOn(periods, day);
   const next = nextChange(view, periods, changes, now, day);
-  const title = !spans.length ? t.fanEmptyToday : fan ? t.fanSchedule : t.scheduleTitle;
+  const title = spans.length ? t.scheduleTitle : t.fanEmptyToday;
   const heading = html`<div class="schedule-chart-head"><h3>${title}</h3>
     ${next !== undefined ? html`<span class="hint">${next}</span>` : nothing}
   </div>`;
-  if (!spans.length) return heading;
+  if (!spans.length || view.compact) return heading;
 
   const levels = fan ? [0, 50, 100] : [...new Set(periods.map((p) => p.target))].sort((a, b) => a - b);
   const low = levels[0], high = levels[levels.length - 1];

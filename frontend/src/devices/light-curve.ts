@@ -280,14 +280,13 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
       confirm: t.lightResetAutoConfirm, destructive: true, schedule: true, feedbackKey: 'light_curve_reset',
     })}
     ${dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing}
-    <div class="draft-actions">
+    <div class="actions draft-actions light-draft-actions">
     ${dirty ? html`<div class="actions"><button ?disabled=${saving} @click=${() => {
       const msg = saved ? t.discardCurveDraft : t.discardUnsavedCurveDraft;
-      const label = saved ? t.restoreCurve : t.discardDraft;
-      void view.confirm(msg, label, true).then((ok) => {
+      void view.confirm(msg, t.discardDraft, true).then((ok) => {
         if (ok) view.setLightCurveDraft(undefined);
       });
-    }}>${saved ? t.restoreCurve : t.discardDraft}</button></div>` : nothing}
+    }}>${t.discardDraft}</button></div>` : nothing}
     ${view.command(t.applyCurve, apply, 'chihiros.set_auto_curve', { curve: draft }, {
       disabled: saving || invalidTime || !totalPoints, primary: true,
       confirm: confirm ? t.replaceConfirm : undefined, success: t.scheduleSaved, schedule: true,

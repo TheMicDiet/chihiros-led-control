@@ -28,24 +28,25 @@ class TemperatureHistory extends LitElement {
 
   static styles = css`
     :host { display: block; }
-    h3 { margin: 0; font-size: 13px; font-weight: 500; color: var(--muted); }
-    p { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
-    .plot { margin-top: 8px; }
-    .axis { display: flex; justify-content: space-between; gap: 6px; margin-top: 4px;
-      color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+    summary { min-height: 44px; align-content: center; cursor: pointer; font-weight: var(--weight-emphasis); }
+    summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+    p { margin: 8px 0 0; font-size: var(--type-meta); color: var(--muted); }
+    .plot { margin-top: var(--space-control); }
+    .axis { display: flex; justify-content: space-between; gap: var(--space-control); margin-top: var(--space-tight);
+      color: var(--muted); font-size: var(--type-axis); }
     svg { display: block; width: 100%; height: 82px; overflow: visible; }
     polygon { fill: var(--instrument); opacity: .09; }
     line { stroke: var(--divider-color); }
     polyline { fill: none; stroke: var(--instrument, var(--accent-ink)); stroke-width: 2.5;
       stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
     circle { fill: var(--instrument, var(--accent-ink)); }
-    dl { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin: 8px 0 0; }
-    dl div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px; }
-    dt { color: var(--muted); font-size: 12px; }
-    dd { margin: 0; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    dl { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-control); margin: var(--space-control) 0 0; }
+    dl div { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-tight); }
+    dt { color: var(--muted); font-size: var(--type-meta); }
+    dd { margin: 0; font-weight: var(--weight-emphasis); }
     button { min-height: 44px; color: var(--accent-ink); background: transparent; border: 0;
       border-radius: 8px; padding: 4px 6px; margin-inline: -6px;
-      font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+      font: inherit; font-weight: var(--weight-emphasis); cursor: pointer; }
     button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
     ${controlStates}
   `;
@@ -61,7 +62,7 @@ class TemperatureHistory extends LitElement {
       || previous?.config?.time_zone !== value?.config?.time_zone;
     this.home = value;
     if (formattingChanged) this.requestUpdate();
-    if (reconnected && this.isConnected) {
+    if (reconnected && this.isConnected && this.open) {
       this.result = undefined;
       this.failed = false;
       void this.load();
@@ -75,6 +76,7 @@ class TemperatureHistory extends LitElement {
   private declare failed: boolean;
   private timer?: number;
   private generation = 0;
+  private open = false;
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -98,7 +100,7 @@ class TemperatureHistory extends LitElement {
   }
 
   private async load(): Promise<void> {
-    if (!this.hass || !this.entity) return;
+    if (!this.open || !this.hass || !this.entity) return;
     const end = new Date(Math.floor(Date.now() / HOUR) * HOUR);
     const points = this.result?.points;
     if (points?.[points.length - 1]?.start === end.getTime() - HOUR) return;
@@ -154,8 +156,13 @@ class TemperatureHistory extends LitElement {
       if (!group || current.time - group[group.length - 1].time > HOUR) groups.push([current]);
       else group.push(current);
     }
-    return html`<section aria-label=${this.labels.fanHistory}>
-      <h3>${this.labels.fanHistoryWindow}</h3>
+    return html`<details @toggle=${(event: Event) => {
+      this.open = (event.currentTarget as HTMLDetailsElement).open;
+      if (this.open) void this.load();
+      else this.generation++;
+    }}>
+      <summary>${this.labels.fanHistory}</summary>
+      <section aria-label=${this.labels.fanHistory}>
       ${this.failed ? html`<p role="status">${this.labels.fanHistoryUnavailable}</p>` : this.result && !points.length
         ? html`<p>${this.labels.fanHistoryEmpty} ${this.labels.fanHistoryHint}</p>
           <button type="button" @click=${() => this.view.moreInfo(this.entity)}>${this.labels.fanHistoryOpenSensor}</button>` : points.length ? html`
@@ -180,7 +187,8 @@ class TemperatureHistory extends LitElement {
             ${high !== undefined ? html`<div><dt>${this.labels.fanHistoryMax}</dt><dd>${format(high)}</dd></div>` : nothing}
             ${average !== undefined ? html`<div><dt>${this.labels.fanHistoryAverage}</dt><dd>${format(average)}</dd></div>` : nothing}
           </dl>` : html`<p role="status">${this.labels.updating}</p>`}
-    </section>`;
+      </section>
+    </details>`;
   }
 }
 

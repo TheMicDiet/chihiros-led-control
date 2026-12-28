@@ -1,10 +1,9 @@
 import { css } from 'lit';
 
 export const pumpStyles = css`
-  .pump-channel { gap: 6px; }
+  .pump-channel { gap: var(--row-gap); }
   .pump-channel .row { align-items: start; }
-  .pump-channel .channel-settings { padding: 5px 6px; margin: -5px -6px; }
-  .pump-channel .info { gap: 3px; }
+  .pump-channel .channel-settings { padding: var(--space-tight); margin: calc(-1 * var(--space-tight)); }
   .supply { display: grid; justify-items: center; gap: 4px; min-width: 50px; }
   .reservoir { position: relative; display: block; width: 40px; height: 82px;
     overflow: hidden; border: 1.5px solid color-mix(in srgb, var(--liquid) 65%, var(--muted));
@@ -17,8 +16,6 @@ export const pumpStyles = css`
   .reservoir-scale { position: absolute; inset: 0; width: 10px;
     background: repeating-linear-gradient(to bottom, transparent 0 calc(25% - 1.5px), var(--primary-text-color) calc(25% - 1.5px) 25%);
     opacity: .65; }
-  .reservoir-reading { color: var(--primary-text-color); font-size: 19px; line-height: 1.1; font-weight: 600; }
-  .pump-channel .next-dose { font-weight: 500; }
   .pump-channel .info .warn { padding: 0; background: none; color: var(--error-ink); }
   .pump-timeline { direction: ltr; padding: 4px 2px 0; }
   .pump-timeline-rail { position: relative; height: 4px; background: var(--rail); border-radius: 2px; }
@@ -26,8 +23,7 @@ export const pumpStyles = css`
     background: var(--liquid); transform: translateX(-50%); border-radius: 50%;
     outline: 1px solid color-mix(in srgb, var(--liquid) 35%, var(--primary-text-color)); }
   .pump-now { top: -7px; height: 18px; }
-  .pump-timeline .hours { margin-top: 9px; }
+  .pump-timeline .hours { margin-top: var(--space-control); }
   ha-card[compact] .reservoir { width: 30px; height: 56px; }
-  ha-card[compact] .reservoir-reading { font-size: 15px; }
   ha-card[compact] .supply { min-width: 36px; }
 `;

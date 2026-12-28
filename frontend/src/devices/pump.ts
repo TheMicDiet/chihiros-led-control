@@ -523,8 +523,7 @@ function channelView(view: View, ch: Channel, index: number, legacy: boolean): T
   const color = view.colors?.[index] || CHANNEL_COLORS[attributes?.last_sent_color ?? -1] || 'var(--primary-color)';
   const liquid = view.value(e.liquid);
   const name = liquid || t.pump(ch.channel);
-  const status = on ? (written ? modeName(view, written) : t.scheduleOn)
-    : schedule === 'off' ? t.off : t.unavailable;
+  const status = on ? (next ? '' : t.scheduleOn) : schedule === 'off' ? t.off : t.unavailable;
   const todayVal = num(view.value(e.dosed_today));
   const todayUnit = view.unit(e.dosed_today);
   const todayText = todayVal !== null && todayUnit
@@ -535,22 +534,24 @@ function channelView(view: View, ch: Channel, index: number, legacy: boolean): T
   const infoId = `channel-info-${ch.channel}`;
   return html`<article class="pump-channel" style=${`--liquid:${color}`}><div class="row">
       <button class="channel-settings" data-settings-trigger=${ch.channel}
-        aria-label=${t.settings(ch.channel)} title=${t.settings(ch.channel)} aria-describedby=${`percent-${ch.channel} ${infoId}`}
+        aria-label=${t.settings(ch.channel)} title=${t.settings(ch.channel)} aria-describedby=${infoId}
         @click=${() => view.open(ch.channel)}>
         <span class="supply">
           <span class="reservoir" ?data-low=${low} aria-hidden="true">
             <span class="reservoir-fill" style=${`height:${(share ?? 0) * 100}%`}></span>
             <span class="reservoir-scale"></span>
           </span>
-          <span class="reservoir-reading" id=${`percent-${ch.channel}`}>${share === null ? '–' : `${view.fmt(share * 100, 0)}%`}</span>
         </span>
         <span class="info" id=${infoId}>
           <span class="channel-title"><strong>${name}</strong>
             ${liquid ? html`<small>${t.pump(ch.channel)}</small>` : nothing}</span>
           <span>${level}</span>
           ${low ? html`<span class="warn">${t.lowVolume}</span>` : nothing}
-          ${next ? html`<span class="next-dose next-event">${next}</span>` : nothing}
-          <span class="dose-status"><span>${status}</span>${todayText ? html`<span>${todayText}</span>` : nothing}</span>
+          ${next ? html`<span class="next-event">${next}</span>` : nothing}
+          ${status || todayText ? html`<span class="dose-status">
+            ${status ? html`<span>${status}</span>` : nothing}
+            ${todayText ? html`<span>${todayText}</span>` : nothing}
+          </span>` : nothing}
         </span>
       </button>
       ${view.switchButton(t.switchLabel(ch.channel), on,
@@ -573,23 +574,7 @@ export function renderPump(view: View, layout: PumpLayout, channel: number | nul
   const { t } = view;
   const channels = layout.channels;
   const available = channels.some((ch) => view.available(ch.entities.dose));
-  // HA can convert volume sensors independently of the pump's mL controls.
-  const totals = new Map<string, number>();
-  let estimated = false;
-  for (const ch of channels) {
-    const id = ch.entities.dosed_today;
-    const dose = num(view.value(id));
-    const unit = view.unit(id);
-    if (dose === null || !unit) {
-      totals.clear();
-      break;
-    }
-    totals.set(unit, (totals.get(unit) ?? 0) + dose);
-    if (view.state(id)?.attributes.source !== 'pump') estimated = true;
-  }
-  const amount = Array.from(totals, ([unit, value]) => `${view.fmt(value, unit === 'mL' ? 1 : 4)} ${unit}`).join(' + ');
-  const total = !amount ? t.waitingReadings : estimated ? t.estimatedToday(amount) : t.dosedToday(amount);
-  return html`${view.head(`${t.channels(channels.length)} · ${total}`, available)}
+  return html`${view.head('', available)}
     ${available ? nothing : html`<p class="note">${t.unavailableNote}</p>`}
     ${repeat(channels, (ch) => ch.channel, (ch, index) => channelView(view, ch, index, layout.legacy_pump))}`;
 }
