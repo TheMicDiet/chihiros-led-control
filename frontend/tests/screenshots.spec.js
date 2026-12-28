@@ -26,7 +26,7 @@ async function configurePump(device) {
 
 async function configureLamp(device) {
   const schedule = { device_id: device.id, periods: [
-    { start: '09:00', end: '18:00', brightness: { red: 75, green: 40, blue: 62, white: 30 }, ramp_up_minutes: 45, weekdays },
+    { start: '09:00', end: '18:00', brightness: { red: 120, green: 80, blue: 65, white: 40 }, ramp_up_minutes: 45, weekdays },
     { start: '10:00', end: '19:30', brightness: { red: 80, green: 45, blue: 70, white: 35 }, ramp_up_minutes: 60, weekdays: weekend },
   ] };
   await service('chihiros', 'set_schedule', schedule);
@@ -106,7 +106,7 @@ test('capture dashboard documentation', async ({ page }) => {
   await expect(card('co2').getByText(/Scheduled daily: 9 h/)).toBeVisible();
   await expect(card('pump').getByText(/360 \/ 500 mL/)).toBeVisible();
   await expect(card('pump').getByText(/140 \/ 500 mL/)).toBeVisible();
-  await expect(card('light').getByText(/Red 75%/)).toBeVisible();
+  await expect(card('light').getByText(/Red 120%/)).toBeVisible();
   await expect(card('light').getByText(/unsaved draft/)).toHaveCount(0);
   await expect(card('pump').getByRole('switch', { name: /Pump [12] schedule/, checked: true })).toHaveCount(2);
   await expect(card('fan').getByText(/22:00–06:00 · 30%/)).toBeVisible();
@@ -117,9 +117,14 @@ test('capture dashboard documentation', async ({ page }) => {
   await page.setViewportSize({ width, height: dashboardHeight });
   const options = { animations: 'disabled', scale: 'device' };
   await page.screenshot({ ...options, path: join(output, 'overview.png') });
-  for (const key of ['pump', 'light', 'heater', 'co2', 'stirrer', 'fan']) {
+  for (const key of ['pump', 'heater', 'co2', 'stirrer', 'fan']) {
     await card(key).screenshot({ ...options, path: join(output, `${key}.png`) });
   }
+  // Keep the schedule in the overview and show the same blend's wattage in manual mode.
+  await service('chihiros', 'set_led_levels', { device_id: devices.light.id, levels: [120, 80, 65, 40] });
+  await expect(card('light').getByRole('slider', { name: /Red brightness/ })).toHaveValue('120');
+  await expect(card('light').getByText(/^\d+ \/ 72 W$/)).toBeVisible();
+  await card('light').screenshot({ ...options, path: join(output, 'light.png') });
   await card('pump').getByRole('button', { name: 'Pump 1 settings' }).first().click();
   const editor = allCards.filter({ has: page.getByRole('heading', { name: 'Macronutrients · Pump 1', exact: true }) });
   await expect(editor.getByText(/5 mL requested/)).toBeVisible();

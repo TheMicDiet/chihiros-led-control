@@ -46,7 +46,7 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 
 ## Lamp
 
-<img src="images/dashboard/light.png" width="408" alt="WRGB II Pro with separate weekday and weekend lighting periods, channel levels and fade times.">
+<img src="images/dashboard/light.png" width="408" alt="WRGB II Pro in Manual mode with red at 120%, green at 80%, blue at 65%, white at 40% and estimated power against a 72 W budget.">
 
 - **Modes:** **Manual** shows power and channel sliders; **Schedule** runs the stored program (neither is highlighted until HA records a successful mode command). Switching modes does not send drafts.
 - **Power-limited lamps:** Manual sliders show the highest level each channel can reach while the others stay fixed. Lower another channel to free up power. **Estimated power** shows the last known manual draw and active budget in watts; a dash means the draw is unknown. Lighting periods and curves accept overdrive up to each channel's model limit, with the combined budget checked on save.
