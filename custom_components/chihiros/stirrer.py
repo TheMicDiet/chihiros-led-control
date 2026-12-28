@@ -78,23 +78,32 @@ def set_stirrer_pre_run_entities_enabled(
 ) -> None:
     """Enable or disable a stirrer's pre-run numbers.
 
-    Pre-stir time only matters in slave mode, so the entities start disabled
-    (``entity_registry_enabled_default = False``). Linking a master enables
-    them and explicitly unlinking restores the disabled default. Plain reloads
-    intentionally leave the registry untouched so a user who enabled the
-    numbers manually is not overridden on every restart.
+    Pre-run entities are enabled by default in both standalone and linked modes.
+    Calling this with ``enabled=True`` migrates integration-disabled entries from
+    older versions without overriding entities a user disabled manually.
     """
     registry = er.async_get(hass)
-    desired_disabled_by = None if enabled else er.RegistryEntryDisabler.INTEGRATION
     for channel in range(1, channel_count + 1):
         unique_id = chihiros_unique_id(address, f"stir_channel_{channel}_pre_run")
         entity_id = registry.async_get_entity_id("number", DOMAIN, unique_id)
         if entity_id is None:
             continue
         entity_entry = registry.async_get(entity_id)
-        if entity_entry is None or entity_entry.disabled_by == desired_disabled_by:
+        if entity_entry is None:
             continue
-        registry.async_update_entity(entity_id, disabled_by=desired_disabled_by)
+        if enabled:
+            if entity_entry.disabled_by == er.RegistryEntryDisabler.INTEGRATION:
+                registry.async_update_entity(entity_id, disabled_by=None)
+        elif entity_entry.disabled_by is None:
+            registry.async_update_entity(entity_id, disabled_by=er.RegistryEntryDisabler.INTEGRATION)
+
+
+def _stirrer_master(entity: ChihirosCoordinatorEntity) -> str | None:
+    """Return the linked master pump address for a stirrer entity, if any."""
+    registry_entry = entity.registry_entry
+    entry = entity.hass.config_entries.async_get_entry(registry_entry.config_entry_id) if registry_entry else None
+    master = entry.data.get(CONF_MASTER_ADDRESS) if entry else None
+    return str(master) if master else None
 
 
 def _channel_states(chihiros_data: StirrerChihirosData) -> list[StirrerChannelState]:
@@ -144,9 +153,7 @@ class ChihirosStirSwitch(
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Expose the master link and the locally recorded standalone timer schedule."""
-        registry_entry = self.registry_entry
-        entry = self.hass.config_entries.async_get_entry(registry_entry.config_entry_id) if registry_entry else None
-        master = entry.data.get(CONF_MASTER_ADDRESS) if entry else None
+        master = _stirrer_master(self)
         record = self._chihiros_data.dosing_programming.channel_record(self._channel)
         if not record or master:
             return {"stirrer_master": master, "saved_stir_schedule": None}
@@ -304,15 +311,16 @@ class ChihirosStirPreRunNumber(ChihirosStirNumberBase):
         self._programming = chihiros_data.dosing_programming
 
     async def async_set_native_value(self, value: float) -> None:
-        """Keep standalone timers valid, including those restored after unlinking."""
-        async with self._programming.channel_lock(self._channel):
-            record = self._programming.channel_record(self._channel)
-            if record:
-                try:
-                    validate_stirrer_work_points(deserialize_points(record["points"]), pre_seconds=int(value))
-                except (KeyError, TypeError, ValueError, OverflowError) as ex:
-                    raise HomeAssistantError(f"Cannot set pre-run for {self.name}: {ex}") from ex
-            await super().async_set_native_value(value)
+        """Keep standalone timers valid without blocking pre-run changes while linked."""
+        async with self._programming.channel_lock(-1):
+            async with self._programming.channel_lock(self._channel):
+                record = self._programming.channel_record(self._channel)
+                if not _stirrer_master(self) and record and "points" in record:
+                    try:
+                        validate_stirrer_work_points(deserialize_points(record["points"]), pre_seconds=int(value))
+                    except (KeyError, TypeError, ValueError, OverflowError) as ex:
+                        raise HomeAssistantError(f"Cannot set pre-run for {self.name}: {ex}") from ex
+                await super().async_set_native_value(value)
 
     def _read_state(self) -> int:
         """Return the channel's pre-stir seconds."""

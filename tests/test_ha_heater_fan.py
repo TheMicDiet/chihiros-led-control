@@ -426,7 +426,7 @@ async def test_fan_threshold_service_writes_only_an_exact_valid_pair(ha: HomeAss
     start = _entity(ha, entry, "number", "fan_high_temp")
 
     await _call(ha, DOMAIN, "set_fan_thresholds", entry_id=entry.entry_id, stop_c=29, start_c=31)
-    for low, high in ((31, 31), (32, 31), (29.5, 31), (-1, 31), (29, 101)):
+    for low, high in ((31, 31), (32, 31), (29.5, 31), (-1, 31), (29, 101), (False, True)):
         with pytest.raises(vol.Invalid):
             await _call(ha, DOMAIN, "set_fan_thresholds", entry_id=entry.entry_id, stop_c=low, start_c=high)
     assert [frame[6:8] for frame in ble.writes if frame[5] == 33] == [bytes((29, 31))]

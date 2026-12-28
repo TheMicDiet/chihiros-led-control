@@ -37,7 +37,7 @@ from .entity import ChihirosCoordinatorEntity, chihiros_unique_id
 from .lib.chihiros_led_control.exceptions import CharacteristicMissingError
 from .lib.chihiros_led_control.protocol.fan import FAN_DEFAULT_SCHEDULE_TEMP_C, FanSchedulePeriod
 from .models import ChihirosData, FanChihirosData
-from .service_utils import DEVICE_SELECTOR_SCHEMA, parse_start_minutes, resolve_service_device
+from .service_utils import DEVICE_SELECTOR_SCHEMA, finite_float, parse_start_minutes, resolve_service_device
 
 SERVICE_SET_FAN_SCHEDULE = "set_fan_schedule"
 SERVICE_SET_FAN_THRESHOLDS = "set_fan_thresholds"
@@ -98,8 +98,8 @@ _FAN_THRESHOLDS_SCHEMA = vol.All(
     vol.Schema(
         {
             **DEVICE_SELECTOR_SCHEMA,
-            vol.Required("stop_c"): vol.Coerce(float),
-            vol.Required("start_c"): vol.Coerce(float),
+            vol.Required("stop_c"): finite_float,
+            vol.Required("start_c"): finite_float,
         }
     ),
     _validate_thresholds,

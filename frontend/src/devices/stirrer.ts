@@ -158,6 +158,11 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
         ...saved.points.map((point) => `${point.start} · ${t.durationSeconds(point.seconds)}`),
       ].join(' · ')
     : null;
+  const maxDuration = MAX_STIR_SECONDS - preSeconds;
+  const exceedsLimit = maxDuration < 1 || draft.points.some((point) => {
+    const s = Number(point.seconds);
+    return point.seconds.trim() !== '' && Number.isInteger(s) && s >= 1 && s + preSeconds > MAX_STIR_SECONDS;
+  });
   return html`<section class="settings-section">
     <p class="hint">${t.scheduleHint}</p>
     <label>${t.stirScheduleChannel}
@@ -209,8 +214,8 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
         </label>
       </div>`;
     })}
-    ${!allValid ? html`<p class="field-error" role="alert">${t.fixFields}</p>` : nothing}
-    ${overlap ? html`<p class="field-error" role="alert">${t.stirScheduleOverlap}</p>` : nothing}
+    ${!allValid && !exceedsLimit ? html`<p class="field-error" role="alert">${t.fixFields}</p>` : nothing}
+    ${overlap || exceedsLimit ? html`<p class="field-error" role="alert">${t.stirScheduleOverlap}</p>` : nothing}
     ${draft.points.length < MAX_STIR_POINTS ? html`<div class="actions">
       <button @click=${() => updateDraft({ points: [...draft.points, { start: nextFreeStart(draft.points, preSeconds), seconds: '60' }] })}>${t.stirScheduleAdd}</button>
     </div>` : nothing}
@@ -340,7 +345,7 @@ export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview
       const saved = linked ? undefined : switchObj?.attributes.saved_stir_schedule;
       const name = view.value(ch.entities.name)?.trim() || inheritedName(ch);
       const title = name || t.channel(ch.channel);
-      const preRun = linked ? num(view.value(ch.entities.pre_run)) : null;
+      const preRun = num(view.value(ch.entities.pre_run));
       const parts = [
         preRun ? `${t.preRun}: ${view.fmt(preRun, 0)}` : '',
         state === 'on' || state === 'off' ? t.lastCommand(state === 'on') : '',

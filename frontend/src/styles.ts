@@ -391,7 +391,7 @@ export const styles = css`
     .confirm-dialog .actions { flex-direction: column; }
   }
   .calibration-dialog p { margin: 0; }
-  .confirm-dialog p { margin: 0 0 16px; line-height: 1.45; }
+  .confirm-dialog p { margin: 0 0 16px; line-height: 1.45; white-space: pre-line; }
   .big { justify-content: space-between; flex-wrap: wrap; align-items: last baseline; }
   .big .value, .stepper strong { font-size: var(--type-target); font-weight: var(--weight-emphasis); line-height: 1.15; }
   .big .metric .value { font-size: var(--type-reading); }

@@ -11,7 +11,7 @@ The [integration](../README.md#home-assistant) registers the card automatically;
 
 1. Add your device to the integration and refresh Home Assistant.
 2. Edit your dashboard → **Add card → By card** → search for **Chihiros**.
-3. Select your device, optionally add a title, enable **Compact**, or choose pump channel colors, and save.
+3. Select your device, optionally add a title or enable **Compact**, and save.
 
 **Compact** prioritizes current settings and upcoming events. Expand the card with the chevron for full schedules, charts and heater power presets. Editors always open at full size.
 
@@ -26,7 +26,7 @@ type: custom:chihiros-card
 device: YOUR_HOME_ASSISTANT_DEVICE_ID
 title: Fertilizer # optional; defaults to device name
 compact: true # optional; defaults to false
-colors: ["#0d9488", "#7c3aed"] # optional; paste or edit pump channel colors in order
+colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 ```
 
 - Follows HA number formatting; labels in English, German, and Hungarian.

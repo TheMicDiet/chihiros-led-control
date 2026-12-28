@@ -69,11 +69,6 @@
         "Orgona"
     ],
     "channelColorSaved": "Csatornaszín mentve.",
-    "editorDevice": "Eszköz",
-    "editorTitle": "Cím",
-    "editorCompact": "Kompakt",
-    "pumpColor": "{name} színe",
-    "pumpColorHint": "Opcionális; beállítatlan értéknél az appból utoljára küldött pumpaszín vagy a téma kiemelőszíne érvényes.",
     "clearHeater": "Ütemezés törlése és automatikus mód",
     "clearHeaterConfirm": "Minden időszak üres. Törlöd a teljes tárolt programot, és automatikus módra váltasz?",
     "co2Add": "Időszak hozzáadása",

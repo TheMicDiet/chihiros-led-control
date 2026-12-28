@@ -69,11 +69,6 @@
         "Lilac"
     ],
     "channelColorSaved": "Channel color saved.",
-    "editorDevice": "Device",
-    "editorTitle": "Title",
-    "editorCompact": "Compact",
-    "pumpColor": "{name} color",
-    "pumpColorHint": "Optional; unset uses the last pump color sent from the app or the theme accent.",
     "clearHeater": "Clear schedule and select Auto",
     "clearHeaterConfirm": "All periods are unused. Clear the entire stored heater schedule and switch to Auto?",
     "co2Add": "Add period",

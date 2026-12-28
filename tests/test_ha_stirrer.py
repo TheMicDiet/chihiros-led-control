@@ -27,6 +27,7 @@ from ha_peripheral import PeripheralProxy  # noqa: E402
 from homeassistant.core import HomeAssistant  # noqa: E402
 from homeassistant.data_entry_flow import FlowResultType  # noqa: E402
 from homeassistant.exceptions import HomeAssistantError  # noqa: E402
+from homeassistant.helpers import entity_registry as er  # noqa: E402
 
 from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 
@@ -397,6 +398,71 @@ async def test_pre_run_preserves_stir_timer_limits(ha: HomeAssistant, proxy: Per
         await _call(ha, "number", "set_value", entity_id=pre_run, value=1)
     assert not ble.writes
     assert float(ha.states.get(pre_run).state) == 0
+
+
+async def test_pre_run_preserves_user_disable_and_migrates_integration_disable(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """User-disabled pre-run stays disabled; integration-disabled migrates; options unlink keeps enabled."""
+    _pump(proxy)
+    ble = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", ble)
+    await _add_device(ha, PUMP, pump_count=2)
+    entry = await _add_device(ha, STIRRER, stirrer_channel_count=2)
+    pre_run_1 = _entity(ha, entry, "number", "stir_channel_1_pre_run")
+    pre_run_2 = _entity(ha, entry, "number", "stir_channel_2_pre_run")
+    registry = er.async_get(ha)
+    registry.async_update_entity(pre_run_1, disabled_by=er.RegistryEntryDisabler.USER)
+    registry.async_update_entity(pre_run_2, disabled_by=er.RegistryEntryDisabler.INTEGRATION)
+
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert registry.async_get(pre_run_1).disabled_by == er.RegistryEntryDisabler.USER
+    assert registry.async_get(pre_run_2).disabled_by is None
+
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP, mirror=False)
+    assert registry.async_get(pre_run_1).disabled_by == er.RegistryEntryDisabler.USER
+    assert registry.async_get(pre_run_2).disabled_by is None
+
+    options = ha.config_entries.options
+    form = await options.async_init(entry.entry_id)
+    result = await options.async_configure(form["flow_id"], {"stirrer_channel_count": "2", "master_address": "none"})
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert registry.async_get(pre_run_1).disabled_by == er.RegistryEntryDisabler.USER
+    assert registry.async_get(pre_run_2).disabled_by is None
+
+
+async def test_linked_pre_run_allowed_and_unlink_validates_standalone_timers(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Linked pre-run ignores dormant standalone timers; unlink validates before restoring."""
+    _pump(proxy)
+    ble = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", ble)
+    await _add_device(ha, PUMP, pump_count=2)
+    entry = await _add_device(ha, STIRRER, stirrer_channel_count=2)
+    pre_run = _entity(ha, entry, "number", "stir_channel_1_pre_run")
+    await _call(
+        ha,
+        DOMAIN,
+        "set_stir_schedule",
+        entry_id=entry.entry_id,
+        channel=1,
+        points=[{"start": "08:00", "seconds": 990}],
+    )
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP, mirror=False)
+    await _call(ha, "number", "set_value", entity_id=pre_run, value=20)
+    assert float(ha.states.get(pre_run).state) == 20
+
+    ble.writes.clear()
+    with pytest.raises(HomeAssistantError, match="999"):
+        await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER)
+    assert not ble.writes
+    assert entry.data["master_address"] == PUMP
+
+    await _call(ha, "number", "set_value", entity_id=pre_run, value=9)
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER)
+    assert "master_address" not in entry.data
 
 
 async def test_stirrer_saved_schedule(ha: HomeAssistant, proxy: PeripheralProxy) -> None:

@@ -10,7 +10,6 @@ import { renderStirrer } from "./devices/stirrer";
 import { clock, timelineHours } from "./devices/shared";
 import type { DeviceLayout, EntityId, EntityState, HomeAssistant, LightCurve, LightPeriod, ServiceData } from "./ha";
 import { watchRegistry, type RegistrySubscription } from "./registry";
-import "./editor";
 import { messages } from "./strings";
 import { styles } from "./styles";
 import { gasStyles } from "./devices/gas-styles";
@@ -66,8 +65,40 @@ const NUMBER_LOCALES: Readonly<Record<string, string>> = {
 class ChihirosCard extends LitElement implements View {
   static styles = [styles, lampStyles, pumpStyles, thermalStyles, gasStyles];
 
-  static getConfigElement(): HTMLElement {
-    return document.createElement("chihiros-card-editor");
+  static getConfigForm() {
+    return {
+      schema: [
+        { name: "device", required: true, selector: { device: { integration: "chihiros" } } },
+        { name: "title", selector: { text: {} } },
+        { name: "compact", selector: { boolean: {} } },
+      ],
+      assertConfig(config: CardConfig): void {
+        if (config.colors !== undefined) {
+          throw new Error("Custom channel colors must be edited in YAML.");
+        }
+        if (config.device !== undefined && typeof config.device !== "string") {
+          throw new Error("The device option must be a string.");
+        }
+        if (config.title !== undefined && typeof config.title !== "string") {
+          throw new Error("The title option must be a string.");
+        }
+        if (config.compact !== undefined && typeof config.compact !== "boolean") {
+          throw new Error("The compact option must be a boolean.");
+        }
+      },
+      computeLabel(schema: { name: string }, localize: (key: string) => string): string | undefined {
+        if (schema.name === "device") {
+          return localize("ui.panel.lovelace.editor.card.generic.device")
+            || localize("ui.components.device-picker.device")
+            || undefined;
+        }
+        if (schema.name === "compact") return localize("ui.panel.lovelace.editor.card.generic.compact") || "Compact";
+        if (schema.name === "title") {
+          return localize("ui.panel.lovelace.editor.card.generic.title") || undefined;
+        }
+        return undefined;
+      },
+    };
   }
 
   static getStubConfig(hass?: HomeAssistant): CardConfig {

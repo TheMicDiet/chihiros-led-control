@@ -212,9 +212,9 @@ function renderAutoDefaults(view: View, p: HeaterLayout['parts'], fahrenheit: bo
   const temperature = draft?.temperature ?? view.value(p.heater_temperature) ?? '';
   const power = draft?.power ?? view.value(p.heater_power) ?? '';
   const tempNum = Number(temperature);
-  const tempOk = draft?.temperature === undefined || (temperature !== '' && tempNum >= minTemp && tempNum <= maxTemp);
+  const tempOk = draft?.temperature === undefined || (temperature.trim() !== '' && tempNum >= minTemp && tempNum <= maxTemp);
   const powerNum = Number(power);
-  const powerOk = draft?.power === undefined || (power !== '' && Number.isInteger(powerNum)
+  const powerOk = draft?.power === undefined || (power.trim() !== '' && Number.isInteger(powerNum)
     && powerNum >= 0 && powerNum <= 2000 && powerNum % 10 === 0);
   const pending = view.actionState('heater_auto_defaults') === 'pending';
   const canApply = draft && view.available(p.heater_mode) && !pending && tempOk && powerOk;
@@ -247,6 +247,7 @@ function renderAutoDefaults(view: View, p: HeaterLayout['parts'], fahrenheit: bo
             ...draft, power: (ev.currentTarget as HTMLInputElement).value,
           })}></label>
       </div>
+      ${!tempOk || !powerOk ? html`<p class="field-error" role="alert">${t.fixFields}</p>` : nothing}
       <div class="actions draft-actions">
         ${draft ? html`<button type="button" ?disabled=${pending}
           @click=${() => view.setHeaterAutoDefaultsDraft(undefined)}>${t.discardDraft}</button>` : nothing}
@@ -333,6 +334,7 @@ function renderBacklightSection(view: View, p: HeaterLayout['parts']): TemplateR
       ${weekdayGrid(view, scheduleDraft.weekdays, (weekdays) => view.setHeaterBacklightDraft({
         ...scheduleDraft, editing: true, weekdays,
       }))}
+      ${!valid ? html`<p class="field-error" role="alert">${t.fixFields}</p>` : nothing}
       <div class="actions draft-actions">
         ${draft ? html`<button type="button" ?disabled=${schedulePending}
           @click=${() => view.setHeaterBacklightDraft(undefined)}>${t.discardDraft}</button>` : nothing}

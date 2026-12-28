@@ -232,6 +232,10 @@
                     "name": "Pumpacsatorna",
                     "description": "Pumpacsatorna száma (1–8)."
                 },
+                "expected": {
+                    "name": "Elvárt ütemezés",
+                    "description": "Opcionális pillanatkép schedule és active mezőkkel; elutasítja a mentést, ha bármelyik megváltozott."
+                },
                 "mode": {
                     "name": "Adagolási mód"
                 },

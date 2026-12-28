@@ -260,6 +260,10 @@
                     "name": "Pumpenkanal",
                     "description": "Nummer des Pumpenkanals (1–8)."
                 },
+                "expected": {
+                    "name": "Erwarteter Zeitplan",
+                    "description": "Optionaler Schnappschuss mit schedule und active; lehnt das Speichern ab, wenn sich einer der Werte geändert hat."
+                },
                 "mode": {
                     "name": "Dosiermodus"
                 },

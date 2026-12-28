@@ -382,9 +382,7 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
             self._update_master_link(master)
             data.mirror_channel_count = selected_channel_count
             data.coordinator.async_update_listeners()
-            set_stirrer_pre_run_entities_enabled(
-                self.hass, data.device.address, selected_channel_count, enabled=master is not None
-            )
+            set_stirrer_pre_run_entities_enabled(self.hass, data.device.address, selected_channel_count, enabled=True)
             if master is not None:
                 await self._async_mirror_new_master(
                     master, data, channel_count=selected_channel_count, clear_count=old_count

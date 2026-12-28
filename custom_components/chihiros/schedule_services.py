@@ -235,6 +235,26 @@ async def async_apply_auto_curve(data: LedChihirosData, curve: dict[int, list[li
     await async_refresh_status(data)
 
 
+def _finalize_auto_curve_reset(data: LedChihirosData, *, previous: str, revision: int, completed: bool) -> None:
+    """Update schedule tracking after a custom-curve reset without touching scenes."""
+    store = data.light_schedule
+    changed = data.device.schedule_revision != revision
+    if not changed:
+        store.saved_kind = previous
+    else:
+        store.saved_kind = ("cleared" if previous == "curve" else previous) if completed else "partial"
+        store.managed_periods = None
+        if previous == "curve":
+            store.auto_controller = LedControllerMode.CUSTOM_CURVE if completed else None
+        elif not completed:
+            store.auto_controller = None
+        store.acclimation.cancel()
+        if completed:
+            _record_write(data, SERVICE_RESET_AUTO_CURVE)
+    store.async_changed()
+    data.coordinator.async_update_listeners()
+
+
 async def _async_reset_auto_curve_service(call: ServiceCall) -> None:
     """Clear only custom points, leaving scene programming and drafts intact."""
     data = _resolve_light(call)
@@ -265,20 +285,8 @@ async def _async_reset_auto_curve_service(call: ServiceCall) -> None:
                 "if the reset was sent, the previous curve may be lost."
             ) from ex
         finally:
-            changed = data.device.schedule_revision != revision
             if previous != "scene":
-                if changed:
-                    store.saved_kind = ("cleared" if previous == "curve" else previous) if completed else "partial"
-                else:
-                    store.saved_kind = previous
-                if changed:
-                    store.managed_periods = None
-                    store.auto_controller = LedControllerMode.CUSTOM_CURVE if completed else None
-                    store.acclimation.cancel()
-                if completed and changed:
-                    _record_write(data, SERVICE_RESET_AUTO_CURVE)
-                store.async_changed()
-                data.coordinator.async_update_listeners()
+                _finalize_auto_curve_reset(data, previous=previous, revision=revision, completed=completed)
                 await store.async_flush()
     await async_refresh_status(data)
 

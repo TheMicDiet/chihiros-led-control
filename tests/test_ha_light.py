@@ -85,6 +85,24 @@ async def test_reset_auto_curve_keeps_scenes_and_clears_only_known_curve(
     assert ha.states.is_state(auto, "on")
 
 
+async def test_reset_auto_curve_preserves_unknown_controller_mode(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Resetting custom points from unknown state must not force CUSTOM_CURVE on auto_mode turn_on."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYNA2-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    auto = _entity(ha, entry, "switch", "auto_mode")
+    assert ha.states.get(auto).attributes["saved_kind"] == "unknown"
+
+    ble.writes.clear()
+    await _call(ha, DOMAIN, "reset_auto_curve", entry_id=entry.entry_id)
+    assert _payloads(ble, 5) == ["05 ff ff"]
+    assert ha.states.get(auto).attributes["saved_kind"] == "unknown"
+
+    ble.writes.clear()
+    await _call(ha, "switch", "turn_on", entity_id=auto)
+    assert _payloads(ble, 5) == ["12 ff ff"]
+
+
 async def test_reset_auto_curve_failure_and_temporary_override(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
     """An outstanding temporary restore blocks reset; a submitted failure revokes curve certainty."""
     ble = ScriptedResponder()

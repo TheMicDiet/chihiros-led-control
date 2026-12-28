@@ -12,6 +12,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
+from homeassistant.util.file import WriteError
 
 from .const import DOMAIN
 from .coordinator import MODE_AUTO, ChihirosDataUpdateCoordinator
@@ -357,8 +358,14 @@ async def _handle_set_heater_backlight_schedule(call: ServiceCall) -> None:
         raise HomeAssistantError(f"Could not set backlight schedule for {data.device.name}: {ex}") from ex
     data.heater_schedule.backlight_schedule = schedule
     data.heater_schedule.async_save()
-    await data.heater_schedule.async_flush()
-    async_dispatcher_send(data.coordinator.hass, data.heater_schedule.signal)
+    try:
+        await data.heater_schedule.async_flush()
+    except WriteError as ex:
+        raise HomeAssistantError(
+            f"Backlight schedule was sent to {data.device.name}, but saving it failed: {ex}"
+        ) from ex
+    finally:
+        async_dispatcher_send(data.coordinator.hass, data.heater_schedule.signal)
 
 
 _HEATER_SERVICES = (
