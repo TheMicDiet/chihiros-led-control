@@ -679,8 +679,7 @@ var qe=globalThis,Ze=qe.ShadowRoot&&(qe.ShadyCSS===void 0||qe.ShadyCSS.nativeSha
       </button></div>`:m}
       ${h?d`<div class="fan-speed-reading">
         <span class="hint">${n.scheduledSpeed}</span>
-        ${_?.length===1?d`<span class=${o&&_[0].target>0?"active-reading":m}>
-              <span class="value">${e.fmt(_[0].target,0)}</span><span class="unit">%</span></span>`:d`<span class="value">–</span>`}
+        ${_?.length===1?d`<span><span class="value">${e.fmt(_[0].target,0)}</span><span class="unit">%</span></span>`:d`<span class="value">–</span>`}
       </div>`:m}
     </div>`:m}
     ${p.length?d`<div class="mode-picker" role="group" aria-label=${n.fan}
