@@ -26,6 +26,7 @@ from .devices import (
 )
 from .factory import detect_model, get_device_from_address
 from .models import DeviceKind, LedControllerMode
+from .power_profiles import get_power_profile
 from .protocol.co2 import CO2_MAX_WINDOWS, Co2Window, validate_schedule_window, validate_schedule_windows
 from .protocol.dosing import (
     DOSE_VOLUME_MAX_ML,
@@ -235,6 +236,41 @@ def turn_off(device_address: str) -> None:
 def set_brightness(device_address: str, brightness: Annotated[list[int], typer.Argument()]) -> None:
     """Set brightness of a light."""
     _run(device_address, DeviceKind.LED, lambda dev: dev.set_brightness(brightness))
+
+
+@app.command()
+def power_status(
+    device_name: Annotated[str, typer.Argument(help="Advertised model name or prefix, e.g. DYWPR120.")],
+    brightness: Annotated[list[int] | None, typer.Argument(help="Channel levels in protocol order.")] = None,
+    fan_present: Annotated[
+        bool,
+        typer.Option("--fan-present", help="Preview the VIVID III display with its fan connected."),
+    ] = False,
+) -> None:
+    """Estimate power usage and dynamic per-channel ceilings offline."""
+    profile = get_power_profile(device_name)
+    if profile is None:
+        raise typer.BadParameter(f"No dynamic power profile for model: {device_name}")
+    if fan_present and profile.lower_power is None:
+        raise typer.BadParameter(f"No fan-dependent display for model: {device_name}")
+    model = detect_model(device_name)
+    levels = dict(enumerate(brightness or ()))
+    if levels and len(levels) != len(profile.channels):
+        raise typer.BadParameter(f"Expected {len(profile.channels)} channel levels, got {len(levels)}")
+    for ch, level in levels.items():
+        maximum = profile.channels[ch].max_level
+        if not 0 <= level <= maximum:
+            raise typer.BadParameter(f"Brightness level for channel {ch} must be between 0 and {maximum}")
+    id_to_name = {channel: name for name, channel in model.color_channels.items()}
+    est = profile.estimate_power(levels, fan_present=fan_present)
+    avail = est.available_levels
+    typer.echo(f"model: {model.name} ({device_name})")
+    typer.echo(f"display_watts: {est.display_watts} / {est.max_show_power} W")
+    typer.echo(f"used_watts: {est.used_watts} / {est.max_power} W")
+    typer.echo(f"raw_watts: {est.raw_watts:.2f} / {est.max_led_power:.2f} W")
+    typer.echo(f"exceeds_limit: {est.exceeds_limit}")
+    avail_str = ", ".join(f"{id_to_name.get(ch, str(ch))}={lvl}" for ch, lvl in avail.items())
+    typer.echo(f"available_levels: {avail_str}")
 
 
 @app.command()
