@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from .lib.chihiros_led_control.models import DeviceModel, LedSpec
+from .lib.chihiros_led_control.power_profiles import get_power_profile
 
 # Tuples are in hardware channel order: red, green, blue, white.
 _UNIVERSAL = {
@@ -178,12 +179,18 @@ def lamp_card_options(name: str, model: DeviceModel, channels: Mapping[str, int]
     if code is None:
         return {}
     ordered = sorted(channels, key=channels.__getitem__)
+    power_limited = get_power_profile(name) is not None
+
+    def _native_max(channel_id: int) -> int:
+        maximum = model.spec.max_level(channel_id)
+        return min(maximum, 100) if power_limited else maximum
+
     options: dict[str, object] = {}
     if presets := _COLOR_PRESETS.get(code):
         mixes = {}
         for key, values in presets.items():
             fractions = [
-                value / model.spec.max_level(channels[channel]) for channel, value in zip(ordered, values, strict=True)
+                _value / _native_max(channels[channel]) for channel, _value in zip(ordered, values, strict=True)
             ]
             peak = max(fractions)
             mixes[key] = {
@@ -191,7 +198,7 @@ def lamp_card_options(name: str, model: DeviceModel, channels: Mapping[str, int]
             }
         options["color_presets"] = mixes
     if dict(channels) == {"red": 0, "green": 1, "blue": 2} and all(
-        model.spec.max_level(index) == 100 for index in channels.values()
+        _native_max(index) == 100 for index in channels.values()
     ):
         options["cct_anchors"] = [
             {

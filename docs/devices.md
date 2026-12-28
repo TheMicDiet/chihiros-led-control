@@ -4,7 +4,7 @@
 
 [Lights](#lights) · [Dosing pumps](#dosing-pumps) · [Magnetic stirrers](#magnetic-stirrers) · [Heaters](#heaters) · [CO₂ controllers](#co2-controllers) · [Cooling fans](#cooling-fans)
 
-All `chihiros.*` services accept a `device_id` selector inside `data`. Except for `set_led_levels`, they also accept `entry_id`, `address`, or a single-device `target`, and the selector can be omitted when only one Chihiros device is configured.
+All `chihiros.*` services accept a `device_id` selector inside `data` (or a `target`). Except for `set_led_levels` (which targets a light via `device_id`, `entity_id`, or `target`), they also accept `entry_id` or `address`, and the selector can be omitted when only one Chihiros device is configured.
 
 ## Lights
 

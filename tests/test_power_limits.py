@@ -10,6 +10,7 @@ from bleak_retry_connector import BleakError
 
 from chihiros_led_control.devices import ChihirosDevice
 from chihiros_led_control.devices.led import LedSchedule
+from chihiros_led_control.models import LedControllerMode
 from chihiros_led_control.power_profiles import POWER_PROFILES
 from chihiros_led_control.registry import detect_model
 from chihiros_led_control.testing import ScriptedBLEDevice, ScriptedTransport
@@ -181,4 +182,34 @@ async def test_unverified_overdrive_and_incomplete_curve_rejected(name: str) -> 
         with pytest.raises(ValueError, match="complete curve"):
             await lamp.set_auto_point(0, 480, 140)
     assert not ble.writes
+    await lamp.disconnect()
+
+
+@pytest.mark.component
+async def test_enable_auto_mode_preserves_levels_before_submission() -> None:
+    """Manual levels and power estimate remain until auto mode actually submits its switch frame."""
+    lamp, ble = _device("DYWPR120-test")
+    await lamp.set_brightness([140, 0, 0, 0])
+    expected_levels = dict(lamp.channel_levels)
+    expected_watts = lamp.power_estimate.display_watts
+
+    # Runtime frame reporting firmware 19 (below scene_min_firmware=20).
+    ble.notify(bytes([0x5B, 19, 0, 0, 0, 0x0A, 0, 0]))
+    with pytest.raises(ValueError, match="firmware"):
+        await lamp.enable_auto_mode(controller_mode=LedControllerMode.SCENE)
+    assert lamp.channel_levels == expected_levels
+    assert lamp.power_estimate.display_watts == expected_watts
+
+    # Cancelling while frame 0 (set_time) is paused never reaches frame 1 (mode switch).
+    ble.notify(bytes([0x5B, 27, 0, 0, 0, 0x0A, 0, 0]))
+    hold = ble.pause("write", mode=9)
+    pending = asyncio.create_task(lamp.enable_auto_mode(controller_mode=LedControllerMode.SCENE))
+    await hold.wait()
+    assert lamp.channel_levels == expected_levels
+    assert lamp.power_estimate.display_watts == expected_watts
+    pending.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+    assert lamp.channel_levels == expected_levels
+    assert lamp.power_estimate.display_watts == expected_watts
     await lamp.disconnect()

@@ -707,8 +707,12 @@ class ChihirosDevice(BaseChihirosDevice):
         """Sync time and enable scenes or explicitly selected custom curves."""
         async with self._schedule_lock:
             with self._observe_mode_write() as mark_submitted:
-                self._channel_levels.clear()
-                await self._enable_auto_mode_locked(timestamp, controller_mode or self._controller_mode, mark_submitted)
+
+                def before_write() -> None:
+                    mark_submitted()
+                    self._channel_levels.clear()
+
+                await self._enable_auto_mode_locked(timestamp, controller_mode or self._controller_mode, before_write)
             self._auto_mode = True
 
     async def _enable_auto_mode_locked(
@@ -735,7 +739,11 @@ class ChihirosDevice(BaseChihirosDevice):
             await self._send_command(frames, 3, boundary=self._schedule_boundary(1, mark_submitted))
         else:
             mode_cmd = switch(self.get_next_msg_id())
-            boundary = self._mode_write_boundary(mark_submitted, index=1)
+            boundary = (
+                WriteBoundary(1, mark_submitted, self._connection_prelude)
+                if self._power_profile is not None
+                else self._mode_write_boundary(mark_submitted, index=1)
+            )
             await self._send_command([time_cmd, mode_cmd], 3, boundary=boundary)
 
     def _should_replay_owned_schedule(self) -> bool:
