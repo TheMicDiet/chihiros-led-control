@@ -47,6 +47,26 @@ def test_fan_command_and_notification_codecs() -> None:
         0,
         0x7F,
         65,
+        25,
+    ]
+    custom_temp = fan_proto.FanSchedulePeriod(
+        datetime.time(8, 0), datetime.time(20, 30), speed=65, weekdays=0x7F, temperature_c=28
+    )
+    assert list(fan_proto.create_fan_schedule_command((0, 11), custom_temp)[:15]) == [
+        0xA5,
+        0x01,
+        0x13,
+        0x00,
+        0x0B,
+        25,
+        8,
+        0,
+        20,
+        30,
+        0,
+        0x7F,
+        65,
+        28,
         0xFF,
     ]
     assert list(fan_proto.create_fan_reset_schedule_command((0, 10))[:9]) == [
@@ -81,6 +101,14 @@ def test_fan_validation_errors() -> None:
         fan_proto.create_fan_alert_command((0, 1), alert_temp_c=101)
     with pytest.raises(ValueError, match="Calibration temperature"):
         fan_proto.create_fan_calibrate_command((0, 1), temp_c=-0.1)
+    for bad_temp in (-1, 101):
+        with pytest.raises(ValueError, match="Target temperature"):
+            fan_proto.create_fan_schedule_command(
+                (0, 1),
+                fan_proto.FanSchedulePeriod(
+                    datetime.time(8, 0), datetime.time(12, 0), speed=50, temperature_c=bad_temp
+                ),
+            )
     with pytest.raises(ValueError, match="weekdays"):
         fan_proto.create_fan_schedule_command(
             (0, 1), fan_proto.FanSchedulePeriod(datetime.time(8, 0), datetime.time(12, 0), speed=50, weekdays=0)

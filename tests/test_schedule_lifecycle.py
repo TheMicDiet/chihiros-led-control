@@ -81,6 +81,25 @@ async def test_scene_initialization_and_unchanged_lite_reconnect() -> None:
 
 
 @pytest.mark.component
+async def test_reset_auto_curve_preserves_owned_scene_replay() -> None:
+    """Resetting custom points never erases or replaces the separate scene controller."""
+    device, transport = _device()
+    await device.replace_settings([_scene()])
+    before = len(transport.writes)
+    await device.reset_auto_curve()
+    assert _operations(transport.writes[before:]) == [(90, 5, bytes([5, 255, 255]))]
+    assert device.controller_mode is LedControllerMode.SCENE
+    await device.disconnect()
+    before = len(transport.writes)
+    await device.query_status()
+    assert [payload for _, _, payload in _operations(transport.writes[before:])][:2] == [
+        bytes([0x28, 255, 255]),
+        bytes([18, 255, 255]),
+    ]
+    await device.disconnect()
+
+
+@pytest.mark.component
 async def test_led_replacement_allocates_ids_in_wire_order() -> None:
     """Queued and cold scene/curve replacements assign sequential wire IDs."""
     for curve in (False, True):

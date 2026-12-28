@@ -15,17 +15,24 @@ from typing import Any, cast
 
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.components.switch import SwitchEntity
+from homeassistant.components.text import TextEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import CONF_MASTER_ADDRESS, DOMAIN
+from .dosing import deserialize_points
 from .entity import ChihirosCoordinatorEntity, chihiros_unique_id
 from .lib.chihiros_led_control.models import DeviceKind
-from .lib.chihiros_led_control.protocol.stirrer import STIRRER_MAX_SPEED, stirrer_minutes_for_dosage
+from .lib.chihiros_led_control.protocol.stirrer import (
+    STIRRER_MAX_SPEED,
+    stirrer_seconds_for_dosage,
+    validate_stirrer_work_points,
+)
 from .models import StirrerChannelState, StirrerChihirosData
 from .runtime import StirrerChihirosClient
 
@@ -71,23 +78,32 @@ def set_stirrer_pre_run_entities_enabled(
 ) -> None:
     """Enable or disable a stirrer's pre-run numbers.
 
-    Pre-stir time only matters in slave mode, so the entities start disabled
-    (``entity_registry_enabled_default = False``). Linking a master enables
-    them and explicitly unlinking restores the disabled default. Plain reloads
-    intentionally leave the registry untouched so a user who enabled the
-    numbers manually is not overridden on every restart.
+    Pre-run entities are enabled by default in both standalone and linked modes.
+    Calling this with ``enabled=True`` migrates integration-disabled entries from
+    older versions without overriding entities a user disabled manually.
     """
     registry = er.async_get(hass)
-    desired_disabled_by = None if enabled else er.RegistryEntryDisabler.INTEGRATION
     for channel in range(1, channel_count + 1):
         unique_id = chihiros_unique_id(address, f"stir_channel_{channel}_pre_run")
         entity_id = registry.async_get_entity_id("number", DOMAIN, unique_id)
         if entity_id is None:
             continue
         entity_entry = registry.async_get(entity_id)
-        if entity_entry is None or entity_entry.disabled_by == desired_disabled_by:
+        if entity_entry is None:
             continue
-        registry.async_update_entity(entity_id, disabled_by=desired_disabled_by)
+        if enabled:
+            if entity_entry.disabled_by == er.RegistryEntryDisabler.INTEGRATION:
+                registry.async_update_entity(entity_id, disabled_by=None)
+        elif entity_entry.disabled_by is None:
+            registry.async_update_entity(entity_id, disabled_by=er.RegistryEntryDisabler.INTEGRATION)
+
+
+def _stirrer_master(entity: ChihirosCoordinatorEntity) -> str | None:
+    """Return the linked master pump address for a stirrer entity, if any."""
+    registry_entry = entity.registry_entry
+    entry = entity.hass.config_entries.async_get_entry(registry_entry.config_entry_id) if registry_entry else None
+    master = entry.data.get(CONF_MASTER_ADDRESS) if entry else None
+    return str(master) if master else None
 
 
 def _channel_states(chihiros_data: StirrerChihirosData) -> list[StirrerChannelState]:
@@ -137,9 +153,7 @@ class ChihirosStirSwitch(
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Expose the master link and the locally recorded standalone timer schedule."""
-        registry_entry = self.registry_entry
-        entry = self.hass.config_entries.async_get_entry(registry_entry.config_entry_id) if registry_entry else None
-        master = entry.data.get(CONF_MASTER_ADDRESS) if entry else None
+        master = _stirrer_master(self)
         record = self._chihiros_data.dosing_programming.channel_record(self._channel)
         if not record or master:
             return {"stirrer_master": master, "saved_stir_schedule": None}
@@ -147,7 +161,7 @@ class ChihirosStirSwitch(
         points = [
             {
                 "start": f"{int(point['start_hour']):02d}:{int(point['start_minute']):02d}",
-                "minutes": max(1, round(stirrer_minutes_for_dosage(float(point["volume_ml"])))),
+                "seconds": max(1, round(stirrer_seconds_for_dosage(float(point["volume_ml"])))),
             }
             for point in raw_points
             if "start_hour" in point and "start_minute" in point and "volume_ml" in point
@@ -281,16 +295,32 @@ class ChihirosStirSpeedNumber(ChihirosStirNumberBase):
 class ChihirosStirPreRunNumber(ChihirosStirNumberBase):
     """Number entity for one channel's pre-stir time (0-999 s, app bound).
 
-    The pre-stir time only takes effect while the stirrer runs as a slave of
-    a linked dosing pump (stir before each dose), so the entity is disabled
-    by default to keep the per-channel entity list focused on manual use.
+    Matches the vendor app's channel detail screen, which exposes pre-run in
+    both standalone and linked modes.
     """
 
     _attr_native_max_value = 999
     _attr_native_unit_of_measurement = UnitOfTime.SECONDS
-    _attr_entity_registry_enabled_default = False
+    _attr_entity_registry_enabled_default = True
     _unique_id_suffix = "pre_run"
     _attr_translation_key = "stir_pre_run"
+
+    def __init__(self, device: StirrerChihirosClient, chihiros_data: StirrerChihirosData, channel: int) -> None:
+        """Keep the saved timers available for pre-run validation."""
+        super().__init__(device, chihiros_data, channel)
+        self._programming = chihiros_data.dosing_programming
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Keep standalone timers valid without blocking pre-run changes while linked."""
+        async with self._programming.channel_lock(-1):
+            async with self._programming.channel_lock(self._channel):
+                record = self._programming.channel_record(self._channel)
+                if not _stirrer_master(self) and record and "points" in record:
+                    try:
+                        validate_stirrer_work_points(deserialize_points(record["points"]), pre_seconds=int(value))
+                    except (KeyError, TypeError, ValueError, OverflowError) as ex:
+                        raise HomeAssistantError(f"Cannot set pre-run for {self.name}: {ex}") from ex
+                await super().async_set_native_value(value)
 
     def _read_state(self) -> int:
         """Return the channel's pre-stir seconds."""
@@ -303,3 +333,41 @@ class ChihirosStirPreRunNumber(ChihirosStirNumberBase):
     def _paired_values(self, value: int) -> tuple[int, int]:
         """Pair the requested pre-run duration with the committed speed."""
         return value, self._state.speed
+
+
+class ChihirosStirChannelNameText(ChihirosCoordinatorEntity, TextEntity, RestoreEntity):
+    """Local custom label for one magnetic-stirrer channel (app's ``changeChannelLabel``)."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_native_max = 40
+    _attr_translation_key = "stir_channel_name"
+
+    def __init__(self, chihiros_data: StirrerChihirosData, channel: int) -> None:
+        """Initialize the channel name entity."""
+        super().__init__(chihiros_data, f"stir_channel_{channel + 1}_name")
+        self._state = _channel_states(chihiros_data)[channel]
+        self._attr_translation_placeholders = {"channel": str(channel + 1)}
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the last saved channel label."""
+        await super().async_added_to_hass()
+        if last_state := await self.async_get_last_state():
+            if last_state.state not in ("unknown", "unavailable"):
+                self._state.name = last_state.state.strip()[:40]
+
+    @property
+    def native_value(self) -> str:
+        """Return the custom label, or empty string for default."""
+        return self._state.name
+
+    async def async_set_value(self, value: str) -> None:
+        """Store the trimmed channel label locally."""
+        self._state.name = value.strip()[:40]
+        self.async_write_ha_state()
+
+
+def stirrer_text_entities(data: object) -> list[Any]:
+    """Return stirrer channel name text entities when ``data`` is a stirrer entry."""
+    if not isinstance(data, StirrerChihirosData):
+        return []
+    return [ChihirosStirChannelNameText(data, channel) for channel in range(len(data.stirrer_states))]

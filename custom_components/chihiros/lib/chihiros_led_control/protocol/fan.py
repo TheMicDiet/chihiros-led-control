@@ -12,6 +12,7 @@ from .notifications import FanTemperatureNotification
 FAN_MIN_SPEED = 0
 FAN_MAX_SPEED = 100
 FAN_MAX_TEMP_C = 100
+FAN_DEFAULT_SCHEDULE_TEMP_C = 25
 FAN_DEFAULT_NORMAL_MODE_TEMP = 0xFF
 FAN_ECO_ON_SUBCOMMAND = 0x22
 FAN_ECO_OFF_SUBCOMMAND = 0x23
@@ -28,6 +29,7 @@ class FanSchedulePeriod:
     speed: int
     weekdays: int = 127
     ramp_up_minutes: int = 0
+    temperature_c: int = FAN_DEFAULT_SCHEDULE_TEMP_C
 
 
 def _validate_speed(speed: int) -> None:
@@ -104,6 +106,7 @@ def create_fan_eco_command(msg_id: tuple[int, int], *, enabled: bool) -> bytearr
 def validate_fan_schedule_period(period: FanSchedulePeriod) -> None:
     """Validate one timed period; the wire format has minute resolution."""
     _validate_speed(period.speed)
+    _validate_temp(period.temperature_c, "Target temperature")
     if not 1 <= period.weekdays <= 127:
         raise ValueError("Fan schedule weekdays bitmask must be between 1 and 127")
     start = (period.start.hour, period.start.minute)
@@ -118,7 +121,12 @@ def create_fan_schedule_command(msg_id: tuple[int, int], period: FanSchedulePeri
     """Encode one timed fan schedule period using ``0xA5, 25``."""
     validate_fan_schedule_period(period)
     return create_add_auto_setting_command(
-        msg_id, period.start, period.end, [period.speed], period.ramp_up_minutes, period.weekdays
+        msg_id,
+        period.start,
+        period.end,
+        [period.speed, period.temperature_c],
+        period.ramp_up_minutes,
+        period.weekdays,
     )
 
 
@@ -144,6 +152,7 @@ def parse_notification(data: bytes | bytearray) -> FanTemperatureNotification | 
 
 __all__ = [
     "FAN_DEFAULT_NORMAL_MODE_TEMP",
+    "FAN_DEFAULT_SCHEDULE_TEMP_C",
     "FAN_ECO_OFF_SUBCOMMAND",
     "FAN_ECO_ON_SUBCOMMAND",
     "FAN_MAX_SPEED",

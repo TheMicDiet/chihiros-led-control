@@ -1,5 +1,11 @@
 {
     "exceptions": {
+        "fan_schedule_stale": {
+            "message": "The saved fan schedule changed. Review the latest schedule before trying again."
+        },
+        "pump_schedule_stale": {
+            "message": "The saved pump schedule or its activation state changed. Discard the draft and review the latest schedule before trying again."
+        },
         "pump_color_not_saved": {
             "message": "The pump accepted the color, but Home Assistant could not save it. Select the same color to retry saving."
         }
@@ -379,6 +385,9 @@
         "text": {
             "pump_liquid": {
                 "name": "Pump {pump}"
+            },
+            "stir_channel_name": {
+                "name": "Channel {channel} name"
             }
         }
     }

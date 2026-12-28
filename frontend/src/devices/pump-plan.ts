@@ -1,7 +1,7 @@
 import { html, nothing } from 'lit';
 import type { SavedSchedule } from '../ha';
 import type { View } from '../ui';
-import { clock } from './shared';
+import { clock, timelineHours } from './shared';
 
 type Dose = { at: number; ml: number };
 type Plan = { doses: Dose[]; total: number; rounded: boolean; estimated: boolean };
@@ -51,18 +51,43 @@ export function calculate(view: View, schedule: SavedSchedule, legacy: boolean):
   };
 }
 
+export function nextDose(view: View, frequency: number, plan: Plan): string | undefined {
+  const today = view.weekdayIndex;
+  const minute = view.minuteOfDay;
+  for (let offset = 0; offset <= 7; offset++) {
+    const day = (today + offset) % 7;
+    if (!(frequency & (0x40 >> day))) continue;
+    const dose = offset ? plan.doses[0] : plan.doses.find(({ at }) => at > minute);
+    if (dose) {
+      const amount = `${view.fmt(dose.ml, 3)} mL`;
+      return (plan.estimated ? view.t.nextDoseEstimated : view.t.nextDose)(
+        view.t.weekdays[day][0], clock(dose.at), amount,
+      );
+    }
+  }
+  return undefined;
+}
+
+export function doseTimeline(view: View, frequency: number, plan: Plan) {
+  if (view.compact || !(frequency & (0x40 >> view.weekdayIndex)) || !plan.doses.length) return nothing;
+  const minute = view.minuteOfDay;
+  const now = `${view.t.now}: ${clock(minute)}`;
+  const doseLabel = ({ at, ml }: Dose) => `${clock(at)} · ${plan.estimated ? '≈ ' : ''}${view.fmt(ml, 3)} mL`;
+  return html`<div class="pump-timeline" role="img" aria-label=${`${plan.doses.map(doseLabel).join(', ')}, ${now}`}>
+    <div class="pump-timeline-rail">
+      ${plan.doses.map(({ at }) => html`<span class="pump-dose-tick" style=${`left:${at / 14.4}%`}></span>`)}
+      <span class="pump-now" style=${`left:${minute / 14.4}%`}></span>
+    </div>
+    ${timelineHours}
+  </div>`;
+}
+
 export function preview(view: View, schedule: SavedSchedule, plan: Plan) {
-  const { doses, total, rounded, estimated } = plan;
+  const { doses } = plan;
   const { t } = view;
   const fixed = schedule.type === 'timer';
-  const sum = view.fmt(total, 2);
-  const summary = fixed || doses.length === 1 ? t.total(sum)
-    : `${doses.length} × ${view.fmt(doses[0].ml, 3)} mL ${estimated ? '≈' : '='} ${sum} mL`;
   const times = html`<div class="dose-times">${doses.map(({ at, ml }) => html`<span>${clock(at)}${fixed ? ` · ${view.fmt(ml)} mL` : ''}</span>`)}</div>`;
-  return html`<div class="dose-preview" role="status">
-    ${estimated ? html`<div class="hint">${t.estimate}</div>` : nothing}
-    <strong>${summary}</strong>
+  return html`<div class="dose-preview">
     ${doses.length > 8 ? html`<details><summary>${t.allTimes} · ${clock(doses[0].at)}–${clock(doses[doses.length - 1].at)}</summary>${times}</details>` : times}
-    ${rounded ? html`<p class="warn">${t.roundedDose(view.fmt(schedule.daily_ml))}</p>` : nothing}
   </div>`;
 }
