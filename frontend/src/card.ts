@@ -1092,9 +1092,10 @@ class ChihirosCard extends LitElement implements View {
       const attributes = this.state(id)?.attributes;
       const source = attributes?.rgbw_color ?? attributes?.rgb_color;
       const brightness = attributes?.brightness ?? 255;
-      const components = this.deviceLayout?.kind === "light" && this.deviceLayout.channel_maxima
-        ? undefined : edit?.components?.slice() ?? source?.map((v) => Math.round(v * brightness / 255));
-      edit = { value: [...values], components };
+      const raw = this.deviceLayout?.kind === "light" && this.deviceLayout.channel_maxima;
+      const components = raw ? undefined : edit?.components?.slice() ?? source?.map((v) => Math.round(v * brightness / 255));
+      // Restored HA colours can yield fractional percentages without raw_levels.
+      edit = { value: raw ? values.map(Math.round) : [...values], components };
       this.lightEdits.set(id, edit);
     }
     edit.value[index] = value;

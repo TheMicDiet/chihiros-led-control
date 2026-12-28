@@ -48,7 +48,7 @@ async def test_light_curve_manual_override_and_unload(ha: HomeAssistant, proxy: 
     assert _payloads(ble, 6) == ["00 08 00 32"]
     assert ha.states.is_state(auto, "on")
     await _call(ha, "light", "turn_on", entity_id=light, rgbw_color=[255, 0, 0, 128])
-    assert _payloads(ble, 7) == ["00 64", "01 00", "02 00", "03 33"]
+    assert {frame[6]: frame[7] for frame in ble.writes if frame[5] == 7} == {0: 100, 1: 0, 2: 0, 3: 51}
     assert (ha.states.get(light).state, ha.states.get(auto).state) == ("on", "off")
     assert "assumed_state" not in ha.states.get(light).attributes
     await _call(ha, "light", "turn_off", entity_id=light)
@@ -315,7 +315,7 @@ async def test_temporary_light_manual_restore_and_override(ha: HomeAssistant, pr
         await _call(ha, "switch", "turn_on", entity_id=temporary)
     assert not _payloads(ble, 7)
     await _call(ha, "light", "turn_on", entity_id=light, rgbw_color=[255, 0, 0, 128])
-    original = _payloads(ble, 7)
+    original = ha.states.get(light).attributes["raw_levels"]
     await _call(ha, "switch", "turn_off", entity_id=_entity(ha, entry, "switch", "auto_mode"))
     assert ha.states.get(temporary).attributes["can_start"] is True
     before = dt_util.utcnow()
@@ -330,15 +330,54 @@ async def test_temporary_light_manual_restore_and_override(ha: HomeAssistant, pr
     await _call(ha, "switch", "turn_on", entity_id=temporary)
     assert ha.states.get(temporary).attributes["brightness"] == 65
     await _call(ha, "switch", "turn_off", entity_id=temporary)
-    restored = _payloads(ble, 7)[-4:]
-    assert sorted(restored) == sorted(original)
-    assert restored[-1] == "00 64"  # Reduce green, blue and white before raising red.
+    assert ha.states.get(light).attributes["raw_levels"] == original
+    assert _payloads(ble, 7)[-1] == "00 64"  # Reduce green, blue and white before raising red.
     await _call(ha, "switch", "turn_on", entity_id=temporary)
     await _call(ha, "light", "turn_off", entity_id=light)
     assert ha.states.is_state(temporary, "off")
     ble.writes.clear()
     await _call(ha, "switch", "turn_off", entity_id=temporary)
     assert not ble.writes
+
+
+async def test_temporary_light_rejects_unsafe_start_and_extension(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Preflight failures never create or change a pending restore."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYWPRO60-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    temporary = _entity(ha, entry, "switch", "light_temporary_light")
+    brightness = _entity(ha, entry, "number", "light_temporary_brightness")
+    await _call(ha, "light", "turn_off", entity_id=_entity(ha, entry, "light", "rgbw"))
+    for active in (False, True):
+        if active:
+            await _call(ha, "number", "set_value", entity_id=brightness, value=35)
+            await _call(ha, "switch", "turn_on", entity_id=temporary)
+        await _call(ha, "number", "set_value", entity_id=brightness, value=100)
+        before = ha.states.get(temporary).attributes
+        ble.writes.clear()
+        with pytest.raises(HomeAssistantError, match="exceed power limit"):
+            await _call(ha, "switch", "turn_on", entity_id=temporary)
+        assert not ble.writes
+        assert ha.states.is_state(temporary, "on" if active else "off")
+        assert ha.states.get(temporary).attributes == before
+
+
+async def test_lower_budget_protects_temporary_restore(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """A dim override must not hide an incompatible manual restore target."""
+    proxy.advertise(LIGHT, "DYVVD3-test", ScriptedResponder())
+    entry = await _add_device(ha, LIGHT)
+    light = _entity(ha, entry, "light", "rgbw")
+    temporary = _entity(ha, entry, "switch", "light_temporary_light")
+    lower = _entity(ha, entry, "switch", "lower_power_mode")
+    await _call(ha, DOMAIN, "set_led_levels", entity_id=light, levels=[130, 100, 100, 0])
+    brightness = _entity(ha, entry, "number", "light_temporary_brightness")
+    await _call(ha, "number", "set_value", entity_id=brightness, value=10)
+    await _call(ha, "switch", "turn_on", entity_id=temporary)
+    with pytest.raises(HomeAssistantError, match="exceed power limit"):
+        await _call(ha, "switch", "turn_on", entity_id=lower)
+    assert ha.states.is_state(lower, "off")
+    await _call(ha, "switch", "turn_off", entity_id=temporary)
+    assert ha.states.get(light).attributes["raw_levels"] == {"red": 130, "green": 100, "blue": 100, "white": 0}
 
 
 async def test_temporary_light_failed_restore_is_retryable(ha: HomeAssistant, proxy: PeripheralProxy) -> None:

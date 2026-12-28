@@ -7,6 +7,7 @@ import math
 from datetime import datetime
 
 import pytest
+from bleak_retry_connector import BleakError
 
 from chihiros_led_control.devices import ChihirosDevice
 from chihiros_led_control.devices.led import LedSchedule
@@ -169,6 +170,38 @@ async def test_partial_writes_share_one_budget() -> None:
     writes = [frame[6:-1] for frame in ble.writes if frame[5] == 7]
     assert sorted(writes[:-1]) == [b"\x01\x00", b"\x02\x00", b"\x03\x00"]
     assert writes[-1] == b"\x00\x8c"
+    await lamp.disconnect()
+
+
+@pytest.mark.component
+@pytest.mark.parametrize("transition", ["unknown", "reconnect", "retry"])
+async def test_manual_transition_limits_every_frame(transition: str) -> None:
+    """A retained overdrive blend must stay safe even if a write stops after any channel."""
+    ble = ScriptedTransport(realtime=False, name="DYWPR120-test")
+    lamp = ChihirosDevice(ScriptedBLEDevice(ble.name, ble.address), detect_model(ble.name), transport=ble)
+    profile = POWER_PROFILES["DYWPR120"]
+    retained = dict(enumerate([68, 120, 100, 100]))
+    levels = dict.fromkeys(retained, 0)
+    if transition != "unknown":
+        await lamp.turn_off()
+    if transition == "reconnect":
+        await lamp.disconnect()
+    if transition != "retry":
+        levels.update(retained)
+
+    def apply(frame: bytes) -> list[bytes]:
+        channel, level = frame[6:-1]
+        levels[channel] = level
+        profile.validate_levels(levels)
+        if transition == "retry" and ble.connections == 1 and level:
+            # Another client changed the lamp before the next connection.
+            levels.update(retained)
+            raise BleakError("connection lost")
+        return []
+
+    ble.expect(90, 7, respond=apply)
+    await lamp.set_brightness([100] * 4)
+    assert levels == dict.fromkeys(retained, 100)
     await lamp.disconnect()
 
 

@@ -163,6 +163,20 @@
                 }
             }
         },
+        "set_led_levels": {
+            "name": "LED-Kanalwerte festlegen",
+            "description": "Legt die Kanäle einer Leuchte mit dynamischer Leistungsbegrenzung manuell fest.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Leuchte."
+                },
+                "levels": {
+                    "name": "Kanalwerte",
+                    "description": "Rohwerte für Rot, Grün, Blau und (falls vorhanden) Weiß in dieser Reihenfolge. Kombinationen über der Leistungsgrenze werden abgelehnt."
+                }
+            }
+        },
         "set_schedule": {
             "name": "Beleuchtungsplan ersetzen",
             "description": "Ersetzt den gespeicherten Beleuchtungsplan (pro Wochentag ein Zeitraum). Eine leere Liste löscht den Zeitplan.",

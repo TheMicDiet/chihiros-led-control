@@ -102,7 +102,12 @@ class ChihirosLowerPowerModeSwitch(ChihirosCoordinatorEntity, SwitchEntity, Rest
     def __init__(self, data: LedChihirosData) -> None:
         """Initialize the lower-power mode switch."""
         super().__init__(data, "lower_power_mode")
-        self._device = data.device
+        self._data = data
+
+    def _set_budget(self, enabled: bool) -> None:
+        if enabled:
+            self._data.light_schedule.temporary.validate_lower_power_restore(self._data)
+        self._data.device.set_lower_power_mode(enabled)
 
     async def async_added_to_hass(self) -> None:
         """Restore the last known state without failing if no prior state exists."""
@@ -110,7 +115,7 @@ class ChihirosLowerPowerModeSwitch(ChihirosCoordinatorEntity, SwitchEntity, Rest
         if (last_state := await self.async_get_last_state()) and last_state.state in (STATE_ON, STATE_OFF):
             enabled = last_state.state == STATE_ON
             try:
-                self._device.set_lower_power_mode(enabled)
+                self._set_budget(enabled)
             except ValueError:
                 enabled = False
             self._attr_is_on = enabled
@@ -119,7 +124,7 @@ class ChihirosLowerPowerModeSwitch(ChihirosCoordinatorEntity, SwitchEntity, Rest
         """Enable the reduced power budget."""
         try:
             async with self.coordinator.async_device_command():
-                self._device.set_lower_power_mode(True)
+                self._set_budget(True)
         except ValueError as ex:
             raise HomeAssistantError(str(ex)) from ex
         self._attr_is_on = True
@@ -129,7 +134,7 @@ class ChihirosLowerPowerModeSwitch(ChihirosCoordinatorEntity, SwitchEntity, Rest
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Restore the full power budget."""
         async with self.coordinator.async_device_command():
-            self._device.set_lower_power_mode(False)
+            self._set_budget(False)
         self._attr_is_on = False
         self.async_write_ha_state()
         self.coordinator.async_update_listeners()

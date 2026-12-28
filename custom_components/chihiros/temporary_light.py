@@ -124,6 +124,17 @@ class TemporaryLight:
         self._brightness = None
         self._error = None
 
+    @staticmethod
+    def _validate_power(data: LedChihirosData, levels: dict[str, int], *, lower: bool) -> None:
+        if (profile := data.device.power_profile) is not None:
+            colors = data.device.colors
+            profile.validate_levels({colors[name]: level for name, level in levels.items()}, lower_power_mode=lower)
+
+    def validate_lower_power_restore(self, data: LedChihirosData) -> None:
+        """Reject a budget change that would strand a temporary manual override."""
+        if self._target and self._target["mode"] == MODE_MANUAL:
+            self._validate_power(data, self._target["levels"], lower=True)
+
     async def async_turn_on(self, data: LedChihirosData) -> None:
         """Set all channels temporarily, preserving the original restore target."""
         async with data.coordinator.async_device_command():
@@ -135,6 +146,10 @@ class TemporaryLight:
                 color: ha_led_level(spec, channel, brightness, power_limited=data.device.power_profile is not None)
                 for color, channel in data.device.colors.items()
             }
+            try:
+                self._validate_power(data, levels, lower=data.device.lower_power_mode)
+            except ValueError as ex:
+                raise HomeAssistantError(f"Cannot apply temporary light: {ex}") from ex
             deadline = dt_util.utcnow() + timedelta(minutes=draft.temporary_minutes)
             extending = self.active
             if not extending:

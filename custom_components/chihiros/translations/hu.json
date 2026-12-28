@@ -135,6 +135,20 @@
                 }
             }
         },
+        "set_led_levels": {
+            "name": "LED-csatornák szintjének beállítása",
+            "description": "A dinamikus teljesítménykorláttal rendelkező lámpa csatornáinak kézi beállítása.",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros lámpa."
+                },
+                "levels": {
+                    "name": "Csatornaszintek",
+                    "description": "Nyers értékek piros, zöld, kék és (ha van) fehér sorrendben. A teljesítménykorlátot meghaladó kombinációkat a rendszer elutasítja."
+                }
+            }
+        },
         "set_schedule": {
             "name": "Világítási ütemezés cseréje",
             "description": "Lecseréli a mentett világítási ütemezést (hétköznaponként legfeljebb egy időszak). Üres lista törli az ütemezést.",

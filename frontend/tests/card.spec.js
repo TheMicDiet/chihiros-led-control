@@ -1396,6 +1396,20 @@ test('lamp schedule tabs separate modes and edit the curve locally', async ({ pa
   await expect(lamp.locator('.light-plan')).toContainText('08:00–17:00');
 });
 
+test('manual lamp edits restore integer channels after a config entry reload', async ({ page }) => {
+  const { entry, layout } = devices.wrgb;
+  const id = layout.parts.rgbw;
+  await service('light', 'turn_on', { entity_id: id, brightness: 128, rgbw_color: [255, 128, 0, 0] });
+  await request(`/api/config/config_entries/entry/${entry}/reload`, {});
+  const lamp = await card(page, 'Test wrgb');
+  const green = lamp.getByRole('slider', { name: /Green brightness/ });
+  await expect(green).toHaveValue('25');
+  expect((await state(id)).attributes.raw_levels).toBeUndefined();
+  await lamp.getByRole('slider', { name: /Red brightness/ }).press('End');
+  await expect.poll(async () => (await state(id)).attributes.raw_levels)
+    .toEqual({ red: 140, green: 25, blue: 0, white: 0 });
+});
+
 test('manual lamp overdrive uses raw levels and shows the remaining power budget', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   const lamp = await card(page, 'Test wrgb');

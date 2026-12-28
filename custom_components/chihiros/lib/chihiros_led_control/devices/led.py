@@ -395,7 +395,13 @@ class ChihirosDevice(BaseChihirosDevice):
         if self._power_profile is None:
             return levels.items()
         if not self._channel_levels:
-            return sorted(levels.items(), key=lambda item: item[1] > 100)
+            # Clear every other channel before setting the first nonzero target.
+            # From there each intermediate blend is bounded by the final one.
+            first = next((ch for ch, level in levels.items() if level), None)
+            return [
+                *((ch, 0) for ch in levels if ch != first),
+                *((ch, level) for ch, level in levels.items() if level),
+            ]
         return sorted(levels.items(), key=lambda item: item[1] > self._channel_levels[item[0]])
 
     def _manual_write_boundary(
@@ -408,7 +414,19 @@ class ChihirosDevice(BaseChihirosDevice):
                 before_write()
                 self._channel_levels.clear()
 
-            return WriteBoundary(0, invalidate, self._connection_prelude)
+            async def reconnect() -> Sequence[bytes]:
+                # A batch ordered against a known blend can lose that baseline
+                # between encoding and transmission, including on a BLE retry.
+                prelude = list(await self._connection_prelude())
+                invalidate()
+                prelude.append(bytes(commands.create_switch_to_manual_mode_command(self.get_next_msg_id())))
+                prelude.extend(
+                    bytes(commands.create_set_brightness_command(self.get_next_msg_id(), channel, 0))
+                    for channel in self.model.color_channels.values()
+                )
+                return prelude
+
+            return WriteBoundary(0, invalidate, reconnect if self._channel_levels else self._connection_prelude)
         replay = self._auto_mode and self._should_replay_owned_schedule()
         return self._mode_write_boundary(before_write, prelude=super()._connection_prelude if replay else None)
 
