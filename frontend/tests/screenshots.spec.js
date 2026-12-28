@@ -89,7 +89,7 @@ test('capture dashboard documentation', async ({ page }) => {
   await onboard('Aquarium Demo');
   const devices = {
     light: { ...await addDevice('02'), title: 'WRGB II Pro' },
-    pump: { ...await addDevice('04', { pump_count: 2 }), title: 'Fertilizer Doser', colors: ['#0d9488', '#7c3aed'] },
+    pump: { ...await addDevice('04', { pump_count: 2 }), title: 'Fertilizer Doser', colors: ['#15803d', '#c2410c'] },
     stirrer: { ...await addDevice('0F', { stirrer_channel_count: 2 }), title: 'Magnetic Stirrer' },
     co2: { ...await addDevice('11'), title: 'CO₂ Controller' },
     fan: { ...await addDevice('15'), title: 'Cooling Fan' },

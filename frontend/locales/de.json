@@ -69,6 +69,11 @@
         "Flieder"
     ],
     "channelColorSaved": "Kanalfarbe gespeichert.",
+    "editorDevice": "Gerät",
+    "editorTitle": "Titel",
+    "editorCompact": "Kompakt",
+    "pumpColor": "Farbe: {name}",
+    "pumpColorHint": "Optional; wenn nicht gesetzt, gilt die zuletzt aus der App gesendete Pumpfarbe oder die Theme-Akzentfarbe.",
     "clearHeater": "Zeitplan löschen und Automatik aktivieren",
     "clearHeaterConfirm": "Alle Zeiträume sind leer. Den gesamten Heizzeitplan löschen und die Automatik aktivieren?",
     "co2Add": "Zeitraum hinzufügen",
