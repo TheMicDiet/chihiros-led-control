@@ -29,6 +29,7 @@ from .models import DeviceKind, LedControllerMode
 from .protocol.co2 import CO2_MAX_WINDOWS, Co2Window, validate_schedule_window, validate_schedule_windows
 from .protocol.dosing import (
     DOSE_VOLUME_MAX_ML,
+    DOSING_CHANNEL_MAX,
     MANUAL_DOSE_VOLUME_MAX_ML,
     MANUAL_DOSE_VOLUME_MIN_ML,
     DosingMode,
@@ -57,7 +58,7 @@ app.add_typer(fan_app, name="fan", rich_help_panel="Fan")
 CliDevice = (
     ChihirosDevice | ChihirosDosingPump | ChihirosFan | ChihirosMagStirrer | ChihirosHeater | ChihirosCo2Controller
 )
-ChannelArg = Annotated[int, typer.Argument(min=1, max=8)]
+ChannelArg = Annotated[int, typer.Argument(min=1, max=DOSING_CHANNEL_MAX)]
 EnableOpt = Annotated[bool, typer.Option("--enable/--disable")]
 TemperatureArg = Annotated[float, typer.Argument(min=0, max=HEATER_MAX_TEMPERATURE_C)]
 PowerArg = Annotated[int, typer.Argument(min=0, max=HEATER_MAX_POWER_WATTS)]
@@ -522,8 +523,8 @@ def dosing_program(
 def dosing_active(
     device_address: str,
     channel: ChannelArg,
-    enable: EnableOpt = True,
-    compensate: Annotated[bool, typer.Option("--compensate/--no-compensate")] = False,
+    enable: EnableOpt,
+    compensate: Annotated[bool, typer.Option("--compensate/--no-compensate")],
 ) -> None:
     """Set channel state. To re-enable legacy DYDOSE, use schedule or program."""
     _run(
@@ -629,7 +630,7 @@ def stirrer_speed(
     device_address: str,
     channel: ChannelArg,
     speed: Annotated[int, typer.Argument(min=0, max=STIRRER_MAX_SPEED)],
-    pre_seconds: Annotated[int, typer.Option(min=0, max=999)] = 0,
+    pre_seconds: Annotated[int, typer.Option(min=0, max=999)],
     restart: Annotated[bool, typer.Option("--restart/--no-restart")] = False,
 ) -> None:
     """Set a stirrer channel's speed and pre-stir time."""

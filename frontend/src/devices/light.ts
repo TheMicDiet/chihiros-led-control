@@ -1,7 +1,8 @@
 import { html, nothing, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
-import type { EntityId, LightLayout } from '../ha';
+import type { LightLayout } from '../ha';
 import type { View } from '../ui';
+import { renderThresholds } from './fan';
 import { lightCurveEditor } from './light-curve';
 import { renderManualLight } from './light-manual';
 import { lightEditor, sceneDraftDirty, storedLight } from './light-schedule';
@@ -230,18 +231,12 @@ function fanSettings(view: View, layout: LightLayout): TemplateResult | typeof n
   const { t } = view;
   const p = layout.parts;
   if (!p.fan) return nothing;
-  const unitLabel = (label: string, entity: EntityId): string => {
-    const unit = view.unit(entity);
-    return unit ? `${label} (${unit})` : label;
-  };
   return html`<section class="settings-section">
     <div><h3>${t.fan}</h3><p class="hint">${t.fanImmediate}</p><p class="hint">${t.fanAutoHint}</p></div>
     ${fanControls(view, layout)}
     ${view.feedback(p.fan)}
-    <div class="grid2">
-      ${p.fan_start_temp ? view.field(unitLabel(t.fanStart, p.fan_start_temp), p.fan_start_temp, 'number') : nothing}
-      ${p.fan_stop_temp ? view.field(unitLabel(t.fanStop, p.fan_stop_temp), p.fan_stop_temp, 'number') : nothing}
-    </div>
+    ${p.fan_start_temp || p.fan_stop_temp
+      ? renderThresholds(view, p.fan, { low: p.fan_stop_temp, high: p.fan_start_temp }) : nothing}
     ${view.switchControl(t.temperatureProtection, p.temp_protect)}
     ${view.switchControl(t.indicatorLed, p.bluetooth_led)}
   </section>`;

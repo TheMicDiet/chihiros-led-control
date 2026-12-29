@@ -57,7 +57,7 @@ chihirosctl dosing dose "$device" 1 2.5
 chihirosctl dosing program "$device" 1 08:00:5.5 20:00:5.5 \
     --daily-ml 11 --weekdays monday --weekdays tuesday
 chihirosctl dosing schedule "$device" 1 08:00:5.5 20:00:5.5
-chihirosctl dosing active "$device" 1 --disable
+chihirosctl dosing active "$device" 1 --disable --no-compensate
 chihirosctl dosing calibrate "$device" 1 --seconds 5
 chihirosctl dosing reset "$device" 1
 chihirosctl dosing channel-color "$device" 1 3
@@ -66,6 +66,8 @@ chihirosctl dosing today "$device"
 ```
 
 ## Magnetic stirrers
+
+Dosing and stirrer commands support channels 1–4. `speed` requires `--pre-seconds` because both settings are sent together.
 
 **Breaking change:** `stirrer schedule` now describes points as `HH:MM:SECONDS`, not `HH:MM:MINUTES`. Existing commands send the same duration to the device: `08:00:5` runs for five seconds. For five minutes, use `08:00:300`. Check scripts against the 999-second limit including pre-run.
 

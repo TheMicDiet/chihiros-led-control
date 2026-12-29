@@ -71,6 +71,7 @@ async def test_stirrer_link_and_unlink_reject_invalid_and_failed_writes(ha, prox
 
     failing = False
     await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP)
+    await _call(ha, DOMAIN, "set_stirrer_settings", address=STIRRER, channel=1, speed=12, pre_seconds=0)
     stirrer_tracker = ha.data[DOMAIN][entry.entry_id].dosing_programming
     oversized = [{"start_hour": i // 60, "start_minute": i % 60, "volume_ml": 0} for i in range(49)]
     for bad_record in (

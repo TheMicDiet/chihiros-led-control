@@ -59,7 +59,7 @@ class ChihirosDosingPump(BaseChihirosDevice):
 
     def _validate_channel(self, channel: int) -> None:
         spec = self.model.spec
-        channel_limit = spec.channel_limit if isinstance(spec, DosingPumpSpec) else 8
+        channel_limit = spec.channel_limit if isinstance(spec, DosingPumpSpec) else commands.DOSING_CHANNEL_MAX
         if not 0 <= channel < channel_limit:
             raise ValueError(f"Channel index must be between 0 and {channel_limit - 1} on this pump")
 
@@ -160,7 +160,7 @@ class ChihirosDosingPump(BaseChihirosDevice):
         self._validate_channel(channel)
         await self._program_daily(channel, dose_per_day_ml, frequency, is_first_setting)
 
-    async def set_channel_active(self, channel: int, *, active: bool = True, compensate: bool = False) -> None:
+    async def set_channel_active(self, channel: int, *, active: bool, compensate: bool) -> None:
         """Set channel state; on DYDOSE-8 disabling clears the schedule slots."""
         self._validate_channel(channel)
         if active and self.uses_dydose_8_protocol:

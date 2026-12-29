@@ -43,13 +43,14 @@ data:
 - **Scene encoding:** End time `00:00` encodes as `23:59`. Known firmware below 20 rejects scene replacement; custom curves remain separate.
 - **Lite controllers:** Everyday schedules only. A successful full replacement enables authoritative reconnect replay in memory.
 - **Restart state:** `switch.*_schedule` (or `switch.*_auto_mode` on older installs) restores the last successful HA mode command without sending it, or shows `unknown` if none exists or a failed write may have changed mode. VIVID III **Temperature Protection** and **Indicator LED** restore last known values as assumptions.
+- **VIVID III fan:** Restarting or reloading never sends Auto or the fan temperatures to the lamp. Use `chihiros.set_vivid_fan_thresholds` to set `start_c` and `stop_c` together (whole degrees, 15–60 °C, start at least 2 °C above stop). Restored readings are for display, not live feedback.
 
 ## Dosing pumps
 
 > [!WARNING]
 > **Upgrading a DYDOSE-8 previously programmed by HA or the CLI?** Disable its channels before connecting. See [Legacy DYDOSE / DYDOSED notes](#legacy-dydose--dydosed-notes).
 
-- **Channels & manual dosing:** Legacy `DYDOSE` / `DYDOSED` expose 2 or 4 channels; generic `DYTDOS` / `DYNDOS` expose 2, 4, or 8 (configurable under **Configure**). Each channel has a manual dose button and dose-volume setting that run even when the schedule is paused.
+- **Channels & manual dosing:** All dosing pumps (`DYDOSE`, `DYDOSED`, `DYTDOS`, `DYNDOS`) expose 2 or 4 channels (configurable under **Configure**). Each channel has a manual dose button and dose-volume setting that run even when the schedule is paused.
 - **Calibration:** Open a channel's settings in the [dosing pump card](dashboard-card.md#dosing-pump), then select **Maintenance → Calibrate pump**. The popup wizard guides administrators through a 5 s timed run, the measured volume in mL (nearest 0.05 mL), and a 4 mL verification dose. Closing the wizard does not undo steps that already ran. The standalone **Calibrate pump** entity still creates a repair under **Settings → System → Repairs**. On legacy pumps the test dose increments lifetime total, not `dosed today`. Calibration frames mirror verbatim to linked stirrers.
 
 ```yaml
@@ -98,13 +99,17 @@ data:
 
 - **Monday-first weekday migration:** The library uses Monday-first clock sync and masks matching My Chihiros 2.8.59 (`0x40` Mon, `0x01` Sun, `0x7F` everyday). Even a status check syncs the clock without rewriting old Sunday-first masks, which can run on the wrong day. There is no automatic migration: disable channels first, reprogram with `daily_ml` and named `weekdays`, and verify with water.
 - **Disabling & resuming:** `chihiros.set_channel_active` disables a channel by clearing its time slots (leaving mask and daily volume intact). A full HA save in Monday-first order is required before HA can enable, edit active slots, or mirror an active legacy channel.
+- **Interrupt compensation:** `chihiros.set_channel_active` sends `enable` and `compensate` together. Supply both if the other setting is unknown. Updating only compensation preserves the recorded activation state. A new full schedule starts with compensation off unless already configured.
 - **24-slot & rounding limits:** Auto divides daily volume by 24; free mode divides by total dose count, spacing doses by `floor((end − start) / (count − 1))`. Both truncate each dose down to 0.1 mL (e.g. 5 mL ÷ 24 = 24 × 0.2 mL = 4.8 mL). See [legacy firmware limits](protocol.md#legacy-dydose--dydosed-firmware).
 
 ## Magnetic stirrers
 
-- **Controls (`DYMIXR`):** 2, 4, or 8 channels (set under **Configure**), each with a stir switch, unitless speed (0–20, default 20), custom channel name, and pre-run (0–999 s). No status readback exists, so switch state is optimistic (last command sent, not actual motion).
+- **Controls (`DYMIXR`):** Configure 2 or 4 channels, each with a manual switch (state reflects the last command, not actual motion), custom name, speed, and pre-run.
+- **Speed and pre-run:** The stirrer does not report these values. Set both in **Settings** or call `chihiros.set_stirrer_settings` with `channel` (1–4), `speed` (0–20) and `pre_seconds` (0–999). Once the pair is known, you can change either number separately.
 
 ### Timer schedules
+
+Set speed and pre-run for each channel before saving timers or unlinking a pump that will restore those timers. Use `pre_seconds: 0` for no pre-run. Home Assistant remembers both settings even if a number entity is disabled.
 
 On an unlinked stirrer, use **Settings → Timer schedule** or `chihiros.set_stir_schedule`. Run times are in seconds (1–999 s, encoded with the vendor app's 0.6 mL/s equivalence), validated against the app's 1-minute buffer overlap rule (including pre-run seconds), and always use `first_setting: true` (rejects `false`). Use `chihiros.reset_stir_channel` to clear a channel's programming on the device and in Home Assistant.
 
@@ -126,7 +131,7 @@ data:
 Linking is persisted HA bookkeeping (no BLE pairing frame exists). Set it via **Configure → Master pump**, the card, or `chihiros.set_stirrer_master`. Allow ~30 s after linking for pre-run fields to appear.
 
 - `chihiros.set_stirrer_master`: Link a pump (replays its saved schedule) or omit master fields to unlink (restores saved standalone timers and clears other channels).
-- `chihiros.mirror_stirrer`: Replay the pump's full recorded program on demand (including dose delay).
+- `chihiros.mirror_stirrer`: Replay the pump's recorded program on demand. Missing daily settings and unknown dose delay are not sent. Use `delay` to explicitly override dose delay.
 - **Automatic mirroring:** `set_dosing_schedule` (supply `daily_ml` with `weekdays`/`frequency`), `set_channel_active`, `dose_ml` (acts as immediate stir), and `reset_dosing_channel` replay to linked stirrers.
 - **Stir-before-dose timing:** Devices share clocks without coordination. Use **Pre-run** (seconds before each point) and/or `chihiros.set_dose_delay` (pump wait before dosing); at defaults both act together.
 
@@ -172,7 +177,7 @@ data:
 ### Schedules & state
 
 - **Edit schedule:** Use the [heater card](dashboard-card.md#heater) or `chihiros.set_heater_schedule` (up to 5 non-overlapping scenes; `periods: []` clears and selects Auto).
-- **Auto defaults:** `chihiros.set_heater_auto_defaults` writes the shared target temperature (`10–35 °C`) and power (`0–2000 W`, 10 W steps) with `0x5A/0x2B` flag `1` without switching modes.
+- **Auto defaults:** Use `chihiros.set_heater_auto_defaults` with `temperature_c` (10–35 °C) and `power_watts` (0–2000 W, 10 W steps) to set both without switching modes. Only omit a known value. Before replacing a schedule, make sure both settings are known.
 - **Backlight schedule:** `chihiros.set_heater_backlight_schedule` writes `0xA5/0x38` with `start`, `end`, and `weekdays` or `frequency` (1–127), sets `switch.*_heater_backlight` to `unknown`, and persists across restarts without re-sending BLE. Turning the backlight switch on or off clears the schedule.
 - **Restart state:** Mode restores the last successful HA command as assumed (`unknown` until commanded or after an ambiguous failure). `saved_heater_schedule` is `[]` when cleared, or unknown if missing/interrupted. Write-only settings (**Automatic power increase**, **Backlight**, **Temperature unit**) restore as assumed (switches default off, unit `unknown`).
 - **Alarms:** `ok` when clear; otherwise lists `insufficient_water`, `power_too_low`, `water_overheat`, `needs_cleaning`, `exceeds_protection_temperature`, `heating_failure`, `sensor_failure`.
@@ -238,7 +243,7 @@ Follow a linked master Chihiros light instead of classic daily windows:
 Standalone Chihiros cooling fans (`DYFAN`, `DYNFAN`) support three modes:
 
 - **Manual:** On/off switch and speed slider (0–100%).
-- **Auto:** Temperature hysteresis using **Fan stop temperature** and **Fan start temperature**, plus **Eco mode**. Use `chihiros.set_fan_thresholds` to set both thresholds in one operation (`stop_c` and `start_c`, whole degrees Celsius, `0 ≤ stop < start ≤ 100`). The individual number entities remain available for automations.
+- **Auto:** Use `chihiros.set_fan_thresholds` to set both temperatures and select Auto (`stop_c` and `start_c`, whole degrees Celsius, `0 ≤ stop < start ≤ 100`). Selecting Auto separately requires both thresholds. Changing one number requires the other to be known. **Eco mode** is available in Auto.
 - **Timed:** Saved daily or overnight speed and target temperature periods (edit in the card or via `chihiros.set_fan_schedule`; `temperature_c` defaults to 25 °C). Pass `expected` with the last saved period list to reject a write if the schedule changed since it was read.
 
 Also exposes **Alert temperature**, **Calibration temperature**, and live water temperature, ambient temperature, and humidity sensors (when reported).

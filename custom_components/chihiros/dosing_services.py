@@ -10,7 +10,11 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.file import WriteError
 
 from .const import DOMAIN
-from .lib.chihiros_led_control.protocol.dosing import MANUAL_DOSE_VOLUME_MAX_ML, MANUAL_DOSE_VOLUME_MIN_ML
+from .lib.chihiros_led_control.protocol.dosing import (
+    DOSING_CHANNEL_MAX,
+    MANUAL_DOSE_VOLUME_MAX_ML,
+    MANUAL_DOSE_VOLUME_MIN_ML,
+)
 from .models import DosingChihirosData
 from .service_utils import DEVICE_SELECTOR_SCHEMA, finite_float, pump_channel, resolve_service_device
 
@@ -28,7 +32,7 @@ class DosePersistenceError(HomeAssistantError):
 DOSE_ML_SCHEMA = vol.Schema(
     {
         **DEVICE_SELECTOR_SCHEMA,
-        vol.Required(ATTR_PUMP): vol.All(pump_channel, vol.Range(min=1, max=8)),
+        vol.Required(ATTR_PUMP): vol.All(pump_channel, vol.Range(min=1, max=DOSING_CHANNEL_MAX)),
         vol.Required(ATTR_ML): vol.All(
             finite_float, vol.Range(min=MANUAL_DOSE_VOLUME_MIN_ML, max=MANUAL_DOSE_VOLUME_MAX_ML)
         ),

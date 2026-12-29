@@ -14,6 +14,10 @@ async function card(page, title) {
 }
 function field(cardElement, id) { return cardElement.locator(`input[data-entity="${id}"]`); }
 
+function configureStirrer(channel) {
+  return service('chihiros', 'set_stirrer_settings', { device_id: devices.stirrer.id, channel, speed: 12, pre_seconds: 0 });
+}
+
 test.describe.configure({ mode: 'serial' });
 test.beforeAll(async () => {
   test.setTimeout(240_000);
@@ -32,6 +36,7 @@ test.beforeAll(async () => {
     generic: await addDevice('14', { pump_count: 2 }),
     newCo2: await addDevice('16'),
   };
+  await service('chihiros', 'set_heater_auto_defaults', { device_id: devices.heater.id, temperature_c: 25, power_watts: 200 });
   await ws({ type: 'lovelace/dashboards/create', url_path: 'chihiros-cards', title: 'Chihiros', icon: 'mdi:fishbowl', show_in_sidebar: true, require_admin: false });
   await ws({ type: 'lovelace/config/save', url_path: 'chihiros-cards', config: { title: 'Chihiros', views: [{ title: 'Overview', path: 'overview', type: 'masonry', cards: Object.entries(devices).map(([name, device]) => ({ type: 'custom:chihiros-card', device: device.id, title: `Test ${name}` })) }] } });
 });
@@ -123,8 +128,9 @@ test('compact cards keep the next dose and expand without losing timer settings'
     await service('chihiros', 'set_dosing_schedule', {
       device_id: pump.id, channel: 2, mode: 'single', daily_ml: 2, points: [{ start: '08:00', ml: 2 }], frequency: 64,
     });
+    await configureStirrer(2);
     await service('chihiros', 'set_stir_schedule', {
-      device_id: stirrer.id, channel: 1, active: true, points: [{ start: '08:00', seconds: 90 }],
+      device_id: stirrer.id, channel: 2, active: true, points: [{ start: '08:00', seconds: 90 }],
     });
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.goto(`${origin}/${path}/overview`);
@@ -146,10 +152,10 @@ test('compact cards keep the next dose and expand without losing timer settings'
     await expect(timeline).toBeVisible();
     await mixer.getByRole('button', { name: 'Collapse card' }).click();
     await expect(timeline).toHaveCount(0);
-    await mixer.getByRole('button', { name: /Channel 1 · Edit channel timers/ }).click();
+    await mixer.getByRole('button', { name: /Channel 2 · Edit channel timers/ }).click();
     await expect(mixer.getByLabel('Duration (s)')).toHaveValue('90');
   } finally {
-    await service('chihiros', 'reset_stir_channel', { device_id: stirrer.id, channel: 1 });
+    await service('chihiros', 'reset_stir_channel', { device_id: stirrer.id, channel: 2 });
     await service('chihiros', 'reset_dosing_channel', { device_id: pump.id, channel: 2 });
   }
 });
@@ -732,6 +738,16 @@ test('a lost dose acknowledgement tells the operator to check the pump without r
 
 test('stirrer reports both channel commands rather than motor motion', async ({ page }) => {
   const stirrer = await card(page, 'Test stirrer');
+  await stirrer.getByRole('button', { name: 'Settings · Test stirrer' }).click();
+  const pair = stirrer.getByRole('group', { name: 'Channel 1', exact: true });
+  const { speed, pre_run } = devices.stirrer.layout.channels[0].entities;
+  await pair.getByLabel('Speed').fill('12');
+  await pair.getByLabel('Pre-run').fill('0');
+  expect((await state(speed)).state).toBe('unknown');
+  await pair.getByRole('button', { name: 'Apply both' }).click();
+  await expect.poll(async () => Number((await state(speed)).state)).toBe(12);
+  await expect(field(stirrer, pre_run)).toBeVisible();
+  await stirrer.getByRole('button', { name: 'Back', exact: true }).click();
   const first = stirrer.getByRole('switch', { name: /Channel 1/ });
   await expect(stirrer.getByText('Last command: Off', { exact: true })).toHaveCount(2);
   await expect(stirrer.getByRole('slider', { name: 'Channel 1 Set speed' })).toBeVisible();
@@ -846,6 +862,7 @@ test('linking a pump replaces standalone stirrer controls without a page reload'
   const settings = stirrer.getByRole('button', { name: 'Settings · Test stirrer' });
   const back = stirrer.getByRole('button', { name: 'Back', exact: true });
   const timeline = stirrer.getByRole('img', { name: /08:15 · 1 min/ });
+  await configureStirrer(1);
   await service('chihiros', 'set_stir_schedule', {
     device_id, channel: 1, active: true, points: [{ start: '08:15', seconds: 60 }],
   });
@@ -1062,6 +1079,25 @@ test('light editor rejects overnight drafts and keeps keyboard focus in the card
   expect((await state(parts.auto_mode)).state).toBe('off');
 });
 
+test('VIVID III requires both fan temperatures before applying them', async ({ page }) => {
+  const lamp = await card(page, 'Test fan');
+  await lamp.getByRole('button', { name: 'Settings · Test fan' }).click();
+  const stop = lamp.getByRole('spinbutton', { name: /Fan stop temperature/ });
+  const start = lamp.getByRole('spinbutton', { name: /Fan start temperature/ });
+  const apply = lamp.getByRole('button', { name: 'Apply temperatures' });
+  await expect(stop).toHaveValue('');
+  await expect(start).toHaveValue('');
+  await stop.fill('95');
+  await expect(apply).toBeDisabled();
+  await start.fill('96.8');
+  await expect(apply).toBeDisabled();
+  await start.fill('104');
+  await apply.click();
+  await expect(lamp.getByText('Fan temperatures saved.')).toBeVisible();
+  await expect(start).toHaveValue('104');
+  await expect(stop).toHaveValue('95');
+});
+
 test('VIVID III manual fan panel preserves lamp controls and displays Fahrenheit telemetry', async ({ page }) => {
   const fan = await card(page, 'Test fan');
   await service('switch', 'turn_off', { entity_id: devices.fan.layout.parts.auto_mode });
@@ -1221,7 +1257,8 @@ test('light schedule separates weekday RGBW levels, active schedule and later dr
   await expect(lamp.getByText(/50% of scheduled levels/)).toBeVisible();
   await acclim.click();
   await expect(acclim).toHaveAttribute('aria-checked', 'false');
-  await expect(lamp.getByText(/Changes here apply immediately/)).toBeVisible();
+  await expect(lamp.getByText('Fan mode and speed changes apply immediately.')).toBeVisible();
+  await expect(lamp.getByText('Stop and start temperatures are sent together when you apply them.')).toBeVisible();
   const protection = lamp.getByRole('switch', { name: /Temperature protection/i });
   const protectionBefore = (await state(p.temp_protect)).state;
   await protection.click();
@@ -1545,7 +1582,7 @@ test('standalone cooling fan opens Timed setup, saves weekdays, and confirms cle
   const back = fan.getByRole('button', { name: 'Back', exact: true });
   await back.click();
   const setup = fan.getByRole('button', { name: 'Set up Timed', exact: true });
-  await expect(fan.getByRole('group').filter({ hasText: 'Set up Timed' })).toHaveAccessibleDescription('Manual and Auto switch immediately.');
+  await expect(fan.getByRole('group').filter({ hasText: 'Set up Timed' })).toHaveAccessibleDescription('Apply both temperatures to switch to Auto.');
   await setup.press('Enter');
   await expect(back).toBeFocused();
   const speed = fan.getByLabel('Period 1 · Speed');
@@ -1586,7 +1623,10 @@ test('standalone cooling fan opens Timed setup, saves weekdays, and confirms cle
   const edit = fan.getByRole('button', { name: 'Edit schedule', exact: true });
   await expect(edit).toBeVisible();
   const auto = fan.getByRole('button', { name: 'Auto', exact: true });
-  await auto.click();
+  await expect(auto).toBeDisabled();
+  await fan.getByRole('spinbutton', { name: /Fan stop temperature/ }).fill('77');
+  await fan.getByRole('spinbutton', { name: /Fan start temperature/ }).fill('82.4');
+  await fan.getByRole('button', { name: 'Apply temperatures' }).click();
   await expect(auto).toHaveAttribute('aria-pressed', 'true');
   expect((await state(p.fan_eco_mode)).state).toBe('unknown');
   const eco = fan.getByRole('switch', { name: /Eco mode/ });
@@ -2088,6 +2128,7 @@ test('stirrer Channel 1 draft seeds from saved schedule and uses Monday-MSB bitm
   const stirrer = await card(page, 'Test stirrer');
   const ch1 = devices.stirrer.layout.channels[0].entities.switch;
   const ch1Name = devices.stirrer.layout.channels[0].entities.name;
+  await configureStirrer(1);
   await service('chihiros', 'set_stir_schedule', {
     device_id: devices.stirrer.id,
     channel: 1,
@@ -2122,6 +2163,7 @@ test('stirrer Channel 1 draft seeds from saved schedule and uses Monday-MSB bitm
 });
 
 test('stirrer keeps edits made while a timer save is awaiting acknowledgement', async ({ page }) => {
+  await configureStirrer(2);
   const response = await holdResponses(page, (msg) => msg.type === 'call_service' && msg.service === 'set_stir_schedule');
   await page.reload();
   const stirrer = await card(page, 'Test stirrer');
@@ -2140,6 +2182,7 @@ test('stirrer keeps edits made while a timer save is awaiting acknowledgement', 
 });
 
 test('stirrer keeps the selected channel after saving its timer', async ({ page }) => {
+  await configureStirrer(2);
   const stirrer = await card(page, 'Test stirrer');
   const ch2 = devices.stirrer.layout.channels[1].entities.switch;
   const edit = stirrer.getByRole('button', { name: 'Channel 2 · Edit channel timers', exact: true });
@@ -2184,6 +2227,7 @@ test('stirrer pump picker follows entry disable, removal and addition while open
 });
 
 test('dosing pump shows the reservoir level and exposes volume alert and interrupt compensation', async ({ page }) => {
+  await service('chihiros', 'reset_dosing_channel', { device_id: devices.pump.id, channel: 1 });
   const pump = await card(page, 'Test pump');
   const ch1 = devices.pump.layout.channels[0].entities;
   await service('number', 'set_value', { entity_id: ch1.container_size, value: 100 });
@@ -2205,6 +2249,10 @@ test('dosing pump shows the reservoir level and exposes volume alert and interru
   await alertSwitch.click();
   await expect(alertSwitch).toHaveAttribute('aria-checked', 'false');
   const compSwitch = pump.getByRole('switch', { name: /Interrupt compensation/ });
+  await expect(compSwitch).toBeDisabled();
+  await expect(pump.getByText('Save a schedule or set channel state first to change interrupt compensation.')).toBeVisible();
+  await service('chihiros', 'set_channel_active', { device_id: devices.pump.id, channel: 1, enable: false, compensate: false });
+  await expect(compSwitch).toBeEnabled();
   await compSwitch.click();
   await expect(compSwitch).toHaveAttribute('aria-checked', 'true');
   await compSwitch.click();

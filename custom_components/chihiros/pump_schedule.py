@@ -130,8 +130,8 @@ class ChihirosPumpScheduleSwitch(ChihirosContainerEntity, SwitchEntity):
             "schedule_type": mode,
             "schedule_editable": _is_schedule_editable(record, frequency) if mode else True,
             "saved_schedule": saved,
-            "compensate": bool(record.get("compensate", False)),
-            "dose_delay": bool(programming.device_settings.get("dose_delay", False)) if programming else False,
+            "compensate": record.get("compensate"),
+            "dose_delay": programming.device_settings.get("dose_delay") if programming else None,
             "volume_alert": programming.volume_alert(self._pump_idx) if programming else True,
             "last_sent_color": programming.channel_color(self._pump_idx) if programming else None,
         }
@@ -154,7 +154,6 @@ class ChihirosPumpScheduleSwitch(ChihirosContainerEntity, SwitchEntity):
                 "address": self._data.coordinator.address,
                 "channel": self._pump_idx + 1,
                 "enable": active,
-                "compensate": self._record().get("compensate", False),
             },
             blocking=True,
         )

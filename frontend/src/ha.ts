@@ -55,6 +55,7 @@ export interface EntityState {
     } | null;
     readonly saved_fan_schedule?: readonly FanPeriod[];
     readonly fan_thresholds?: { readonly low: number | null; readonly high: number | null };
+    readonly confirmed_thresholds?: readonly [number, number];
     readonly saved_heater_schedule?: readonly { start: string; end: string; temperature_c: number }[] | null;
     readonly backlight_schedule?: { readonly start: string; readonly end: string; readonly weekdays: number } | null;
     readonly saved_point_count?: number | null;
@@ -67,8 +68,8 @@ export interface EntityState {
     readonly start_percent?: number | null;
     readonly duration_days?: number | null;
     readonly schedule_editable?: boolean;
-    readonly compensate?: boolean;
-    readonly dose_delay?: boolean;
+    readonly compensate?: boolean | null;
+    readonly dose_delay?: boolean | null;
     readonly volume_alert?: boolean;
     readonly last_sent_color?: number | null;
     readonly override_until?: string;

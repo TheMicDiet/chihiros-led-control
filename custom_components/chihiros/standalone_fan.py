@@ -25,7 +25,7 @@ from homeassistant.components.number import (
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -156,9 +156,13 @@ class FanScheduleStore:
         if not isinstance(pair, dict):
             return
         low, high = pair.get("low"), pair.get("high")
-        if type(low) is int and type(high) is int and 0 <= low < high <= 100:
+        if (low is None or type(low) is int and 0 <= low <= 99) and (
+            high is None or type(high) is int and 1 <= high <= 100
+        ):
+            if low is not None and high is not None and low >= high:
+                return
             self.temp_pair = {"low": low, "high": high}
-            self.has_temp_pair = True
+            self.has_temp_pair = low is not None or high is not None
 
     @staticmethod
     def _legacy_thresholds(hass: HomeAssistant, address: str) -> dict[str, int]:
@@ -186,9 +190,9 @@ class FanScheduleStore:
         """Recover legacy number values even when either entity is disabled."""
         if self.has_temp_pair or not (values := self._legacy_thresholds(hass, address)):
             return
-        low = values.get("low", min(25, values.get("high", 28) - 1))
-        high = values.get("high", max(28, low + 1))
-        low, high = _normalized_pair(low, high)
+        low, high = values.get("low"), values.get("high")
+        if low is not None and high is not None and low >= high:
+            return
         self.temp_pair = {"low": low, "high": high}
         self.has_temp_pair = True
         await self.async_save()
@@ -226,12 +230,6 @@ async def _async_fan_write(data: FanChihirosData, operation: Callable[[], Awaita
                 await operation()
         except _FAN_WRITE_ERRORS as ex:
             raise HomeAssistantError(f"Could not {label}: {ex}") from ex
-
-
-def _normalized_pair(low: int, high: int) -> tuple[int, int]:
-    low = max(0, min(99, low))
-    high = max(low + 1, min(100, high))
-    return low, high
 
 
 class _StandaloneFanBase(ChihirosCoordinatorEntity):
@@ -298,16 +296,11 @@ class ChihirosStandaloneFanEntity(_StandaloneFanBase, FanEntity, RestoreEntity):
     async def _apply_auto_thresholds(self) -> None:
         pair = self._fan_data.fan_store.temp_pair
         low, high = pair["low"], pair["high"]
-        if low is None and high is None:
-            low, high = 25, 28
-        elif low is None:
-            low = max(0, high - 2)
-        elif high is None:
-            high = min(100, low + 2)
-        low, high = _normalized_pair(low, high)
+        if low is None or high is None:
+            raise ServiceValidationError(
+                "Set both fan thresholds using chihiros.set_fan_thresholds before selecting Auto"
+            )
         await self._fan_data.device.set_temperature_range(low, high)
-        pair["low"], pair["high"] = low, high
-        self._fan_data.fan_store.has_temp_pair = True
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         if preset_mode not in FAN_PRESET_MODES:
@@ -391,14 +384,12 @@ async def _async_store_temp_pair(data: FanChihirosData, low: int, high: int) -> 
 async def _async_apply_temp_pair(data: FanChihirosData, threshold: str, value: int) -> None:
     async def apply() -> None:
         pair = data.fan_store.temp_pair
-        if threshold == "low":
-            low = max(0, min(99, value))
-            peer = pair["high"]
-            high = min(100, low + 2) if peer is None else max(peer, low + 1)
-        else:
-            high = max(1, min(100, value))
-            peer = pair["low"]
-            low = max(0, high - 2) if peer is None else min(peer, high - 1)
+        low = value if threshold == "low" else pair["low"]
+        high = value if threshold == "high" else pair["high"]
+        if low is None or high is None:
+            raise ServiceValidationError("Set both fan thresholds using chihiros.set_fan_thresholds")
+        if not 0 <= low < high <= 100:
+            raise ServiceValidationError("Fan stop temperature must be lower than start temperature")
         await _async_store_temp_pair(data, low, high)
 
     await _async_fan_write(data, apply, "set fan temperature range")

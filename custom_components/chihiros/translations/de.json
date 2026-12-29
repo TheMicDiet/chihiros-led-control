@@ -211,7 +211,7 @@
                 },
                 "channel": {
                     "name": "Rührkanal",
-                    "description": "Nummer des Rührkanals (1–8)."
+                    "description": "Nummer des Rührkanals (1–4)."
                 },
                 "points": {
                     "name": "Rührzeiten",
@@ -244,7 +244,7 @@
                 },
                 "channel": {
                     "name": "Rührkanal",
-                    "description": "Nummer des Rührkanals (1–8)."
+                    "description": "Nummer des Rührkanals (1–4)."
                 }
             }
         },
@@ -258,7 +258,7 @@
                 },
                 "channel": {
                     "name": "Pumpenkanal",
-                    "description": "Nummer des Pumpenkanals (1–8)."
+                    "description": "Nummer des Pumpenkanals (1–4)."
                 },
                 "expected": {
                     "name": "Erwarteter Zeitplan",
@@ -302,14 +302,14 @@
                 },
                 "channel": {
                     "name": "Pumpenkanal",
-                    "description": "Nummer des Pumpenkanals (1–8)."
+                    "description": "Nummer des Pumpenkanals (1–4)."
                 },
                 "enable": {
                     "name": "Aktivieren"
                 },
                 "compensate": {
                     "name": "Unterbrechungen ausgleichen",
-                    "description": "Ausgefallene Dosierungen nachholen."
+                    "description": "Ausgefallene Dosierungen nachholen. Beim ersten Mal beide Schalter angeben."
                 },
                 "first_setting": {
                     "name": "Erste Einstellung",
@@ -380,7 +380,7 @@
                 },
                 "channel": {
                     "name": "Pumpenkanal",
-                    "description": "Nummer des Pumpenkanals (1–8)."
+                    "description": "Nummer des Pumpenkanals (1–4)."
                 }
             }
         },
@@ -394,7 +394,7 @@
                 },
                 "channel": {
                     "name": "Pumpenkanal",
-                    "description": "Nummer des Pumpenkanals (1–8)."
+                    "description": "Nummer des Pumpenkanals (1–4)."
                 }
             }
         },
@@ -408,7 +408,7 @@
                 },
                 "channel": {
                     "name": "Pumpenkanal",
-                    "description": "Nummer des Pumpenkanals (1–8)."
+                    "description": "Nummer des Pumpenkanals (1–4)."
                 },
                 "color": {
                     "name": "Farbindex",
@@ -426,7 +426,7 @@
                 },
                 "channel": {
                     "name": "Pumpenkanal",
-                    "description": "Nummer des Pumpenkanals (1–8)."
+                    "description": "Nummer des Pumpenkanals (1–4)."
                 },
                 "enabled": {
                     "name": "Aktiviert",
@@ -540,6 +540,25 @@
                 }
             }
         },
+        "set_stirrer_settings": {
+            "name": "Drehzahl und Vorlauf einstellen",
+            "description": "Setzt beide Werte für einen Rührkanal, ohne einen stehenden Motor zu starten.",
+            "fields": {
+                "device_id": {"name": "Gerät"},
+                "channel": {"name": "Kanal"},
+                "speed": {"name": "Drehzahl"},
+                "pre_seconds": {"name": "Vorlauf"}
+            }
+        },
+        "set_vivid_fan_thresholds": {
+            "name": "Lüftertemperaturen der VIVID III einstellen",
+            "description": "Die Einschalttemperatur muss mindestens 2 °C über der Ausschalttemperatur liegen.",
+            "fields": {
+                "device_id": {"name": "Gerät"},
+                "stop_c": {"name": "Ausschalttemperatur"},
+                "start_c": {"name": "Einschalttemperatur"}
+            }
+        },
         "set_fan_thresholds": {
             "name": "Lüftertemperaturen einstellen",
             "description": "Setzt Aus- und Einschalttemperatur zusammen und aktiviert den Automatikmodus.",
@@ -574,7 +593,7 @@
         },
         "set_heater_auto_defaults": {
             "name": "Standardwerte für Heiz-Automatik einstellen",
-            "description": "Setzt die gemeinsame Zieltemperatur und Leistung (0x5A/0x2B Flag 1), ohne den aktiven Modus zu wechseln.",
+            "description": "Setzt Zieltemperatur und Leistung ohne Moduswechsel. Nur bekannte Werte dürfen ausgelassen werden.",
             "fields": {
                 "device_id": {
                     "name": "Gerät",

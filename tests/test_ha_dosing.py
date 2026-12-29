@@ -38,7 +38,7 @@ from homeassistant.config_entries import SOURCE_USER, ConfigEntryState  # noqa: 
 from homeassistant.const import CONF_ADDRESS  # noqa: E402
 from homeassistant.core import HomeAssistant  # noqa: E402
 from homeassistant.data_entry_flow import FlowResultType, InvalidData  # noqa: E402
-from homeassistant.exceptions import HomeAssistantError  # noqa: E402
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError  # noqa: E402
 from homeassistant.helpers import entity_registry as er  # noqa: E402
 from homeassistant.helpers import issue_registry as ir  # noqa: E402
 from homeassistant.helpers.storage import Store  # noqa: E402
@@ -70,7 +70,7 @@ async def test_dosing_local_totals_reported_volume_and_schedule_modes(
     reported = _entity(ha, entry, "sensor", "dosing_pump_2_dosing_daily_ul")
     selector = {"entry_id": entry.entry_id}
     assert not ha.services.has_service(DOMAIN, "set_schedule")
-    with pytest.raises(HomeAssistantError, match="has 4 pumps"):
+    with pytest.raises(vol.Invalid, match="at most 4"):
         await _call(ha, DOMAIN, "dose_ml", **selector, pump=5, ml=2.5)
     assert _payloads(ble, 27) == []
     await _call(ha, DOMAIN, "dose_ml", **selector, pump=2, ml=2.5)
@@ -302,7 +302,7 @@ async def test_pump_storage_failure_publishes_and_retries_only_storage(
     path.mkdir()
     try:
         with pytest.raises(HomeAssistantError, match="local storage"):
-            await _call(ha, DOMAIN, "set_channel_active", address=PUMP, channel=1)
+            await _call(ha, DOMAIN, "set_channel_active", address=PUMP, channel=1, enable=True)
         assert ha.states.is_state(schedule, "on")
         pump_before, stirrer_before = list(pump.writes), list(stirrer.writes)
     finally:
@@ -343,7 +343,7 @@ async def test_legacy_pump_stages_and_resumes_schedule(ha: HomeAssistant, proxy:
     selector = {"address": PUMP, "channel": 2}
     before = [list(ble.writes) for ble in (pump, stirrer)]
     with pytest.raises(HomeAssistantError, match="No stored schedule"):
-        await _call(ha, DOMAIN, "set_channel_active", **selector)
+        await _call(ha, DOMAIN, "set_channel_active", **selector, enable=True, compensate=False)
     assert [ble.writes for ble in (pump, stirrer)] == before
 
     await _call(
@@ -363,7 +363,8 @@ async def test_legacy_pump_stages_and_resumes_schedule(ha: HomeAssistant, proxy:
     assert _payloads(pump, 27) == ["01 41 01 01 00 19"]  # Daily settings don't install runnable slots.
     assert _payloads(stirrer, 27) == ["01 41 01 01 00 19", "01 41 01 00 00 19"]  # Live vs. full replay.
 
-    await _call(ha, DOMAIN, "set_channel_active", **selector, compensate=True)
+    assert not _payloads(stirrer, 31)
+    await _call(ha, DOMAIN, "set_channel_active", **selector, enable=True, compensate=True)
     assert _payloads(pump, 32)[-1] == _payloads(stirrer, 32)[-1] == "01 01 01"
     assert _payloads(pump, 21) == _payloads(stirrer, 21) == ["01 03 08 1e 00 19"]
     assert _payloads(pump, 27)[-1] == _payloads(stirrer, 27)[-1] == "01 41 01 01 00 19"
@@ -372,7 +373,7 @@ async def test_legacy_pump_stages_and_resumes_schedule(ha: HomeAssistant, proxy:
     await _call(ha, DOMAIN, "set_channel_active", **selector, enable=False)
     for ble, start in zip((pump, stirrer), before, strict=True):
         assert [(frame[5], frame[6:-1].hex(" ")) for frame in ble.writes[start:] if frame[0] == 165] == [
-            (32, "01 00 00")
+            (32, "01 01 00")
         ]
     assert await ha.config_entries.async_reload(entry.entry_id)
     await ha.async_block_till_done(wait_background_tasks=True)
@@ -380,14 +381,14 @@ async def test_legacy_pump_stages_and_resumes_schedule(ha: HomeAssistant, proxy:
     with pytest.raises(HomeAssistantError, match="only applies when enabling a legacy pump"):
         await _call(ha, DOMAIN, "set_channel_active", **selector, enable=False, first_setting=True)
     before_pump = len(pump.writes)
-    await _call(ha, DOMAIN, "set_channel_active", **selector)
+    await _call(ha, DOMAIN, "set_channel_active", **selector, enable=True)
     assert [frame[5] for frame in pump.writes[before_pump:] if frame[0] == 165] == [4, 32, 27, 21]
     assert _payloads(pump, 21) == _payloads(stirrer, 21) == ["01 03 08 1e 00 19"] * 2
     # Use the counter from the startup poll.
     assert _payloads(pump, 27)[-1] == _payloads(stirrer, 27)[-1] == "01 41 01 01 00 19"
 
     before_pump = len(pump.writes)
-    await _call(ha, DOMAIN, "set_channel_active", **selector, first_setting=True)
+    await _call(ha, DOMAIN, "set_channel_active", **selector, enable=True, first_setting=True)
     assert [frame[5] for frame in pump.writes[before_pump:] if frame[0] == 165] == [32, 27, 21]
     assert _payloads(pump, 27)[-1] == _payloads(stirrer, 27)[-1] == "01 41 01 00 00 19"
 
@@ -490,7 +491,7 @@ async def _assert_legacy_pump_weekdays_required(
     schedule = {"mode": "timer", "points": [{"start": "08:30", "ml": 2.5}]}
     before = [list(ble.writes) for ble in (pump, stirrer)]
     with pytest.raises(HomeAssistantError, match="needs a Monday-first weekday mask"):
-        await _call(ha, DOMAIN, "set_channel_active", **selector)
+        await _call(ha, DOMAIN, "set_channel_active", **selector, enable=True, compensate=False)
     with pytest.raises(HomeAssistantError, match="needs a Monday-first weekday mask"):
         await _call(ha, DOMAIN, "set_dosing_schedule", **selector, **schedule)
     with pytest.raises(HomeAssistantError, match="needs a Monday-first weekday mask"):
@@ -538,7 +539,7 @@ async def _assert_legacy_pump_limits(ha: HomeAssistant, proxy: PeripheralProxy, 
     ha.config_entries.async_update_entry(entry, options={"pump_count": 8})
     assert await ha.config_entries.async_reload(entry.entry_id)
     await ha.async_block_till_done()
-    with pytest.raises(HomeAssistantError, match="has 4 pumps"):
+    with pytest.raises(vol.Invalid, match="at most 4"):
         await _call(ha, DOMAIN, "dose_ml", address=address, pump=5, ml=4)
     assert _payloads(pump, 27) == []
     options = ha.config_entries.options
@@ -557,17 +558,56 @@ async def test_legacy_pump_limits_channel_options_and_stale_entries(ha: HomeAssi
         await _assert_legacy_pump_limits(ha, proxy, address, prefix)
 
 
-async def test_generic_pump_keeps_eight_channels_and_iso_programming(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """Legacy slot and weekday constraints do not apply to a generic pump."""
+async def test_generic_pump_limits_to_four_channels_and_iso_programming(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Generic pumps reject 8 channels, clamp stale entries, drop 5–8 entities, and program channel 4."""
     pump = ScriptedResponder()
     pump.expect(165, 4, [5], respond=[bytes.fromhex("5b 10 16 00 01 22") + bytes(16)])
     proxy.advertise(PUMP, "DYNDOS-test", pump)
-    entry = await _add_device(ha, PUMP, pump_count=8)
+    flow = ha.config_entries.flow
+    result = await flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await flow.async_configure(result["flow_id"], {CONF_ADDRESS: PUMP})
+    assert result["step_id"] == "dosing_config"
+    with pytest.raises(InvalidData):
+        await flow.async_configure(result["flow_id"], {"pump_count": 8})
+    result = await flow.async_configure(result["flow_id"], {})
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    entry = result["result"]
+    assert entry.data["pump_count"] == 4
+    await ha.async_block_till_done()
+
+    registry = er.async_get(ha)
+    stale_entity = registry.async_get_or_create("switch", DOMAIN, f"{PUMP}_dosing_pump_5_schedule", config_entry=entry)
+    ha.config_entries.async_update_entry(entry, options={"pump_count": 8})
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.data[DOMAIN][entry.entry_id].dosing_totals.pump_count == 4
+    assert registry.async_get(stale_entity.entity_id) is None
+
+    options = ha.config_entries.options
+    opt_form = await options.async_init(entry.entry_id)
+    with pytest.raises(InvalidData):
+        await options.async_configure(opt_form["flow_id"], {"pump_count": "8"})
+    opt_done = await options.async_configure(opt_form["flow_id"], {})
+    assert opt_done["type"] == FlowResultType.CREATE_ENTRY
+    assert entry.options["pump_count"] == 4
+    await ha.async_block_till_done()
+
     mode_uid = f"{entry.unique_id}_dosing_pump_1_schedule_mode"
-    assert er.async_get(ha).async_get_entity_id("sensor", DOMAIN, mode_uid) is None
-    selector = {"address": PUMP, "channel": 8}
-    await _call(ha, DOMAIN, "set_channel_active", **selector)
-    assert _payloads(pump, 32) == ["07 00 01"]
+    assert registry.async_get_entity_id("sensor", DOMAIN, mode_uid) is None
+    with pytest.raises(vol.Invalid, match="at most 4"):
+        await _call(ha, DOMAIN, "dose_ml", address=PUMP, pump=5, ml=2.5)
+    with pytest.raises(vol.Invalid, match="at most 4"):
+        await _call(ha, DOMAIN, "set_channel_active", address=PUMP, channel=5, enable=True, compensate=False)
+
+    selector = {"address": PUMP, "channel": 4}
+    for partial in ({"enable": True}, {"compensate": True}, {}):
+        with pytest.raises(ServiceValidationError, match="enable and compensate"):
+            await _call(ha, DOMAIN, "set_channel_active", **selector, **partial)
+    assert not _payloads(pump, 32)
+    await _call(ha, DOMAIN, "set_channel_active", **selector, enable=True, compensate=False)
+    assert _payloads(pump, 32) == ["03 00 01"]
     await _call(
         ha,
         DOMAIN,
@@ -579,11 +619,11 @@ async def test_generic_pump_keeps_eight_channels_and_iso_programming(ha: HomeAss
         daily_ml=2.5,
         weekdays=["monday"],
     )
-    assert _payloads(pump, 32)[-1] == "07 00 00"
-    assert _payloads(pump, 21) == ["07 03 08 1e 00 19"]
-    assert _payloads(pump, 27) == ["07 40 01 00 00 19"]
-    await _call(ha, DOMAIN, "dose_ml", address=PUMP, pump=8, ml=2.5)
-    assert _payloads(pump, 27)[-1] == "07 00 00 00 19"
+    assert _payloads(pump, 32)[-1] == "03 00 00"
+    assert _payloads(pump, 21) == ["03 03 08 1e 00 19"]
+    assert _payloads(pump, 27) == ["03 40 01 00 00 19"]
+    await _call(ha, DOMAIN, "dose_ml", address=PUMP, pump=4, ml=2.5)
+    assert _payloads(pump, 27)[-1] == "03 00 00 00 19"
 
 
 async def _assert_calibration_decision(ha: HomeAssistant, proxy: PeripheralProxy, address: str, decision: str) -> None:
@@ -829,7 +869,7 @@ async def _assert_estimated_schedule_inhibit(
     assert await ha.config_entries.async_reload(entry.entry_id)
     await ha.async_block_till_done()
     assert releases() == [(tomorrow_evening, 3)]
-    await _call(ha, DOMAIN, "set_channel_active", **target, first_setting=True)
+    await _call(ha, DOMAIN, "set_channel_active", **target, enable=True, first_setting=True)
     assert releases() == [(today_evening, 3), (rollover, 1), (tomorrow_evening, 3)]
 
 
@@ -884,7 +924,16 @@ async def test_inhibited_pump_catch_up_does_not_reduce_container(
     assert ha.states.is_state(remaining, "97.0")
 
     # Clearing the latch must not turn earlier inhibited slots into past doses.
-    await _call(ha, DOMAIN, "set_channel_active", entry_id=entry.entry_id, channel=1, first_setting=True)
+    await _call(
+        ha,
+        DOMAIN,
+        "set_channel_active",
+        entry_id=entry.entry_id,
+        channel=1,
+        enable=True,
+        compensate=False,
+        first_setting=True,
+    )
     data = ha.data[DOMAIN][entry.entry_id]
     assert [dose.volume_ml for dose in scheduled_doses(data, since, dt_util.now())] == [3]
 
@@ -1112,7 +1161,7 @@ async def test_pump_counts_only_programs_active_when_doses_were_due(ha: HomeAssi
         {
             "channels": {
                 "0": _midnight_program(2.5, frequency),
-                "1": _midnight_program(3.0, frequency, active=False),
+                "1": {**_midnight_program(3.0, frequency, active=False), "compensate": False},
                 "2": _midnight_program(4.0, frequency),
             },
             "schedule_started": {"0": since.timestamp(), "2": since.timestamp()},
@@ -1437,6 +1486,9 @@ async def test_dosing_volume_alert_compensate_color_and_reset_total(ha: HomeAssi
 
     await _call(ha, DOMAIN, "set_channel_active", entry_id=entry.entry_id, channel=1, enable=False, compensate=True)
     assert ha.states.get(schedule).attributes["compensate"] is True
+    await _call(ha, DOMAIN, "set_channel_active", entry_id=entry.entry_id, channel=1, compensate=False)
+    assert _payloads(ble, 32)[-1] == "00 00 00"
+    assert ha.states.is_state(schedule, "off")
 
     await _call(ha, DOMAIN, "reset_dosing_channel", entry_id=entry.entry_id, channel=1)
     assert ha.states.get(schedule).attributes["volume_alert"] is False

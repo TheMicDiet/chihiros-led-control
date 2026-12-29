@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any
 
 from .coordinator import ChihirosDataUpdateCoordinator
 from .dosing import DosingCalibrationTracker, DosingDailyTotals, DosingProgrammingTracker
-from .lib.chihiros_led_control.protocol.stirrer import STIRRER_SPEED_DEFAULT
 from .runtime import (
     BaseChihirosClient,
     Co2ChihirosClient,
@@ -24,6 +23,7 @@ if TYPE_CHECKING:
     from .container import DosingContainerTracker
     from .heater_schedule import HeaterScheduleStore
     from .led_controls import LightScheduleStore
+    from .number import FanTemperaturePair
     from .standalone_fan import FanScheduleStore
 
 
@@ -31,8 +31,8 @@ if TYPE_CHECKING:
 class StirrerChannelState:
     """Locally tracked state of one magnetic-stirrer channel."""
 
-    speed: int = STIRRER_SPEED_DEFAULT
-    pre_seconds: int = 0
+    speed: int | None = None
+    pre_seconds: int | None = None
     running: bool = False
     name: str = ""
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -105,6 +105,7 @@ class LedChihirosData(ChihirosData):
 
     device: LedChihirosClient
     light_schedule: LightScheduleStore
+    fan_temperature_pair: FanTemperaturePair | None = None
 
 
 @dataclass

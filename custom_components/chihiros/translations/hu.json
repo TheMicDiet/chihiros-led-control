@@ -183,7 +183,7 @@
                 },
                 "channel": {
                     "name": "Keverőcsatorna",
-                    "description": "Keverőcsatorna száma (1–8)."
+                    "description": "Keverőcsatorna száma (1–4)."
                 },
                 "points": {
                     "name": "Keverési időpontok",
@@ -216,7 +216,7 @@
                 },
                 "channel": {
                     "name": "Keverőcsatorna",
-                    "description": "Keverőcsatorna száma (1–8)."
+                    "description": "Keverőcsatorna száma (1–4)."
                 }
             }
         },
@@ -230,7 +230,7 @@
                 },
                 "channel": {
                     "name": "Pumpacsatorna",
-                    "description": "Pumpacsatorna száma (1–8)."
+                    "description": "Pumpacsatorna száma (1–4)."
                 },
                 "expected": {
                     "name": "Elvárt ütemezés",
@@ -274,14 +274,14 @@
                 },
                 "channel": {
                     "name": "Pumpacsatorna",
-                    "description": "Pumpacsatorna száma (1–8)."
+                    "description": "Pumpacsatorna száma (1–4)."
                 },
                 "enable": {
                     "name": "Engedélyezés"
                 },
                 "compensate": {
                     "name": "Kimaradások pótlása",
-                    "description": "A kimaradt adagok utólagos pótlása."
+                    "description": "A kimaradt adagok utólagos pótlása. Először mindkét kapcsoló értékét add meg."
                 },
                 "first_setting": {
                     "name": "Első beállítás",
@@ -352,7 +352,7 @@
                 },
                 "channel": {
                     "name": "Pumpacsatorna",
-                    "description": "Pumpacsatorna száma (1–8)."
+                    "description": "Pumpacsatorna száma (1–4)."
                 }
             }
         },
@@ -366,7 +366,7 @@
                 },
                 "channel": {
                     "name": "Pumpacsatorna",
-                    "description": "Pumpacsatorna száma (1–8)."
+                    "description": "Pumpacsatorna száma (1–4)."
                 }
             }
         },
@@ -380,7 +380,7 @@
                 },
                 "channel": {
                     "name": "Pumpacsatorna",
-                    "description": "Pumpacsatorna száma (1–8)."
+                    "description": "Pumpacsatorna száma (1–4)."
                 },
                 "color": {
                     "name": "Színindex",
@@ -398,7 +398,7 @@
                 },
                 "channel": {
                     "name": "Pumpacsatorna",
-                    "description": "Pumpacsatorna száma (1–8)."
+                    "description": "Pumpacsatorna száma (1–4)."
                 },
                 "enabled": {
                     "name": "Engedélyezve",
@@ -512,6 +512,25 @@
                 }
             }
         },
+        "set_stirrer_settings": {
+            "name": "Keverési sebesség és előkeverési idő beállítása",
+            "description": "Mindkét értéket beállítja egy csatornán anélkül, hogy egy álló motort elindítana.",
+            "fields": {
+                "device_id": {"name": "Eszköz"},
+                "channel": {"name": "Csatorna"},
+                "speed": {"name": "Sebesség"},
+                "pre_seconds": {"name": "Előkeverési idő"}
+            }
+        },
+        "set_vivid_fan_thresholds": {
+            "name": "A VIVID III ventilátorának hőmérsékleti küszöbei",
+            "description": "Az indítási hőmérséklet legalább 2 °C-kal legyen magasabb a leállításinál.",
+            "fields": {
+                "device_id": {"name": "Eszköz"},
+                "stop_c": {"name": "Leállítási hőmérséklet"},
+                "start_c": {"name": "Indítási hőmérséklet"}
+            }
+        },
         "set_fan_thresholds": {
             "name": "Ventilátor-hőmérsékletek beállítása",
             "description": "Együtt állítja be a leállítási és az indítási hőmérsékletet, és automatikus módra vált.",
@@ -546,7 +565,7 @@
         },
         "set_heater_auto_defaults": {
             "name": "Fűtő automata alapértékeinek beállítása",
-            "description": "Beállítja a közös célhőmérsékletet és teljesítményt (0x5A/0x2B flag 1) az aktív mód megváltoztatása nélkül.",
+            "description": "Módváltás nélkül beállítja a célhőmérsékletet és a teljesítményt. Csak ismert értéket hagyj ki.",
             "fields": {
                 "device_id": {
                     "name": "Eszköz",

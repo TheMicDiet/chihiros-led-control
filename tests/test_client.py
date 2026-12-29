@@ -60,7 +60,7 @@ async def test_sea_led_curve_uses_wall_clock_and_validates_before_writes() -> No
 async def test_fan_thresholds_commit_only_after_success() -> None:
     """A failed replacement leaves the last applied hysteresis on the device API."""
     light, ble = _light("DYVVD3-test")
-    assert (light.fan_start_temp, light.fan_stop_temp) == (38, 33)
+    assert (light.fan_start_temp, light.fan_stop_temp) == (None, None)
     await light.set_fan_start_stop_temp(40, 35)
     assert ble.writes[-1][5:-1].hex(" ") == "2d 28 23"
     ble.expect(ble.writes[-1][0], 45, fail=True)

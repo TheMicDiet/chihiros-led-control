@@ -40,7 +40,7 @@ Open <http://localhost:8123>, complete onboarding, and add **Chihiros** under **
 `custom_components/chihiros/fake/` runs the real family drivers over an in-memory `FakeTransport` with compact clock-driven simulators. Add new families by extending `FAKE_DEVICES`.
 
 - **Lights:** `DYNW60`, `DYWPRO60`, `DYNA2`, `DYVVD3` (with fan/temps), `DYA`, `DYC`, `DYARGB`, `DYREE`, `DYRGBV`, `DYSEA`, `DYONE`, `DYTWO`, `DYNLED`
-- **Dosing pumps:** `DYDOSE` (2/4 ch), `DYTDOS` (2/4/8 ch) with manual doses and counters
+- **Dosing pumps:** `DYDOSE` (2/4 ch), `DYTDOS` (2/4 ch) with manual doses and counters
 - **Stirrers:** `DYMIXR` (switches, speed/pre-run, timer schedules)
 - **Heaters:** `DYHET` (shared target/power, mode, units, alarms, runtime)
 - **CO₂ controllers:** `DYCO2`, `DYPCO2`, `DYAPRCO2` (multi-window daily schedules), `DYNCO2`, `DYNSCO2` (linked)

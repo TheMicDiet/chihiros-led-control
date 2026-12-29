@@ -168,17 +168,25 @@ function renderScheduleSection(
   </section>`;
 }
 
-function renderThresholds(view: View, id: EntityId): TemplateResult {
+export function renderThresholds(
+  view: View,
+  id: EntityId,
+  lamp?: { low: EntityId; high: EntityId },
+  setupAuto = false,
+): TemplateResult {
   const { t } = view;
   const fahrenheit = view.hass?.config?.unit_system?.temperature === '°F';
   const unit = fahrenheit ? '°F' : '°C';
   const display = (celsius: number) => fahrenheit ? Math.round((celsius * 9 / 5 + 32) * 10) / 10 : celsius;
-  const saved = view.state(id)?.attributes.fan_thresholds;
+  // Legacy number states may contain generated defaults. Only seed from an explicitly confirmed pair.
+  const confirmed = lamp && (view.state(lamp.low)?.attributes.confirmed_thresholds
+    ?? view.state(lamp.high)?.attributes.confirmed_thresholds);
+  const saved = lamp ? { low: confirmed?.[1], high: confirmed?.[0] } : view.state(id)?.attributes.fan_thresholds;
   const draft = view.fanThresholdDraft;
   const pending = view.actionState('fan_thresholds') === 'pending';
   const unavailable = !view.available(id);
   const errorId = 'fan-threshold-error';
-  const min = display(MIN_FAN_TEMP_C), max = display(MAX_FAN_TEMP_C);
+  const min = display(lamp ? 15 : MIN_FAN_TEMP_C), max = display(lamp ? 60 : MAX_FAN_TEMP_C);
   const field = (key: 'low' | 'high', label: string) => {
     const current = saved?.[key];
     const value = draft?.[key] ?? (current == null ? '' : String(display(current)));
@@ -196,17 +204,18 @@ function renderThresholds(view: View, id: EntityId): TemplateResult {
   const low = field('low', t.fanStop);
   const high = field('high', t.fanStart);
   const valid = low.valid && high.valid;
-  const conflict = valid && low.celsius >= high.celsius;
-  const error = !draft ? undefined : !valid ? (fahrenheit ? t.fanThresholdValuesF : t.fanThresholdValues)
-    : conflict ? t.fanHysteresisWarn : undefined;
+  const conflict = valid && high.celsius - low.celsius < (lamp ? 2 : 1);
+  const error = !draft || (valid && !conflict) ? undefined : lamp ? t.lampThresholdValues
+    : !valid ? (fahrenheit ? t.fanThresholdValuesF : t.fanThresholdValues) : t.fanHysteresisWarn;
   const changed = low.celsius !== saved?.low || high.celsius !== saved?.high;
-  const apply = () => view.run(id, 'chihiros.set_fan_thresholds', { stop_c: low.celsius, start_c: high.celsius }, {
+  const service = lamp ? 'chihiros.set_vivid_fan_thresholds' : 'chihiros.set_fan_thresholds';
+  const apply = () => view.run(id, service, { stop_c: low.celsius, start_c: high.celsius }, {
     success: t.fanThresholdsSaved,
     feedbackKey: 'fan_thresholds',
     onSuccess: () => view.setFanThresholdDraft(undefined),
   });
   return html`<fieldset class="stack" ?disabled=${unavailable || pending}>
-    <p class="hint">${t.fanThresholdsHint}</p>
+    <p class="hint">${setupAuto ? t.fanAutoApply : t.fanThresholdsHint}</p>
     <div class="grid2">${low.render(conflict, error)}${high.render(conflict, error)}</div>
     ${error ? html`<p class="field-error" id=${errorId} role="alert">${error}</p>` : nothing}
     ${fahrenheit && draft && valid && !conflict && (low.rounded || high.rounded)
@@ -246,6 +255,8 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
   const humidityUnit = view.unit(p.fan_humidity_percent) || '%';
   const saved = state?.attributes.saved_fan_schedule ?? [];
   const setupTimed = !saved.length && !timed && presets.includes('Timed');
+  const thresholds = state?.attributes.fan_thresholds;
+  const setupAuto = presets.includes('Auto') && (thresholds?.low == null || thresholds.high == null);
   const unitLabel = (label: string, entity: EntityId) => withUnit(view, label, entity);
   const fahrenheit = unit === '°F';
   if (page === 'schedule') {
@@ -288,14 +299,14 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
       </div>` : nothing}
     </div>` : nothing}
     ${presets.length ? html`<div class="mode-picker" role="group" aria-label=${t.fan}
-      aria-description=${setupTimed ? t.fanSetupModeHint : t.modeImmediate}>
+      aria-description=${setupAuto ? t.fanAutoApply : setupTimed ? t.fanSetupModeHint : t.modeImmediate}>
       <div class="chips">
         ${presets.map((preset) => {
           const current = presetMode === preset;
           const setup = preset === 'Timed' && setupTimed;
           return html`<button class="opt ${current ? 'sel' : ''}" aria-pressed=${current}
             data-settings-trigger=${setup ? 'schedule' : nothing}
-            ?disabled=${!setup && (!available || view.actionState(id) === 'pending')} @click=${() => {
+            ?disabled=${(preset === 'Auto' && setupAuto) || (!setup && (!available || view.actionState(id) === 'pending'))} @click=${() => {
               if (setup) view.open(undefined, 'schedule');
               else if (!current) view.run(id, 'fan.set_preset_mode', { preset_mode: preset });
             }}>${setup ? t.fanSetupTimed : presetLabel(view, preset)}</button>`;
@@ -312,9 +323,9 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
         <span class="hint">${t.fanHumidity}</span> <span class="value">${view.fmt(humidity)}</span><span class="unit">${humidityUnit}</span>
       </button>` : nothing}
     </div>` : nothing}
-    ${auto ? html`<section class="settings-section">
-      ${renderThresholds(view, id)}
-      ${view.switchControl(t.fanEco, p.fan_eco_mode)}
+    ${auto || setupAuto ? html`<section class="settings-section">
+      ${renderThresholds(view, id, undefined, setupAuto)}
+      ${auto ? view.switchControl(t.fanEco, p.fan_eco_mode) : nothing}
     </section>` : nothing}
     ${!auto && !timed ? html`
       ${view.switchControl(t.fan, id)}

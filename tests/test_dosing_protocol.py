@@ -51,9 +51,11 @@ def test_dosing_volume_dosing_set_and_manual_dose_encoding() -> None:
     assert (frame[0], frame[5], _payload(frame)) == (165, 27, [0, 127, 1, 0, 0, 100])
     assert _payload(commands.create_dosing_set_command(MSG_ID, 3, 0.0, 1, is_first_setting=False)) == [3, 1, 1, 1, 0, 0]
     assert _payload(commands.create_dosing_set_command(MSG_ID, 0, None, 127, is_first_setting=True))[-2:] == [255, 255]
-    assert _payload(commands.create_manual_dose_command(MSG_ID, 0, 105.5)) == [0, 0, 0, 4, 31]
+    assert _payload(commands.create_manual_dose_command(MSG_ID, 3, 105.5)) == [3, 0, 0, 4, 31]
     with pytest.raises(ValueError, match="Channel"):
-        commands.create_dosing_set_command(MSG_ID, 8, 1.0, 127, is_first_setting=True)
+        commands.create_dosing_set_command(MSG_ID, 4, 1.0, 127, is_first_setting=True)
+    with pytest.raises(ValueError, match="Pump index"):
+        commands.create_manual_dose_command(MSG_ID, 4, 1.0)
     with pytest.raises(ValueError, match="Frequency"):
         commands.create_dosing_set_command(MSG_ID, 0, 1.0, 256, is_first_setting=True)
 
@@ -90,7 +92,7 @@ def test_dosing_schedule_modes_batching_and_validation() -> None:
     with pytest.raises(ValueError, match="At least one work point"):
         commands.create_dosing_schedule_command(MSG_ID, 0, DosingMode.TIMER, [])
     with pytest.raises(ValueError, match="Channel"):
-        commands.create_dosing_schedule_command(MSG_ID, 9, DosingMode.TIMER, [DosingWorkPoint(0, 0, 1.0)])
+        commands.create_dosing_schedule_command(MSG_ID, 4, DosingMode.TIMER, [DosingWorkPoint(0, 0, 1.0)])
     with pytest.raises(ValueError, match="wall-clock"):
         commands.create_dosing_schedule_command(MSG_ID, 0, DosingMode.SINGLE, [DosingWorkPoint(24, 0, 1.0)])
     with pytest.raises(ValueError, match="duration"):
@@ -121,15 +123,20 @@ def test_dosing_reset_calibrate_delay_active_and_color_commands() -> None:
     delay_on = commands.create_set_dosing_delay_command(MSG_ID, True)
     assert (delay_on[5], _payload(delay_on)) == (31, [1])
     assert _payload(commands.create_set_dosing_delay_command(MSG_ID, False)) == [0]
-    active = commands.create_dosing_active_compensation_command(MSG_ID, 4, active=True, compensate=False)
-    assert (active[5], _payload(active)) == (32, [4, 0, 1])
-    assert _payload(commands.create_dosing_active_compensation_command(MSG_ID, 4, active=False, compensate=True)) == [
-        4,
+    active = commands.create_dosing_active_compensation_command(MSG_ID, 3, active=True, compensate=False)
+    assert (active[5], _payload(active)) == (32, [3, 0, 1])
+    assert _payload(commands.create_dosing_active_compensation_command(MSG_ID, 3, active=False, compensate=True)) == [
+        3,
         1,
         0,
     ]
+    with pytest.raises(ValueError, match="Channel"):
+        commands.create_dosing_active_compensation_command(MSG_ID, 4, active=True, compensate=False)
     color = commands.create_dosing_channel_color_command(MSG_ID, 2, 3)
     assert (color[5], _payload(color)) == (59, [2, 3])
+    assert _payload(stirrer_protocol.create_stirrer_pre_second_command(MSG_ID, 3, 5, 10)) == [3, 0, 5, 10]
+    with pytest.raises(ValueError, match="Channel"):
+        stirrer_protocol.create_stirrer_pre_second_command(MSG_ID, 4, 5, 10)
 
 
 def test_stirrer_temp_run_pre_second_and_work_point_validation() -> None:
@@ -137,11 +144,13 @@ def test_stirrer_temp_run_pre_second_and_work_point_validation() -> None:
     unlimited = commands.create_general_temp_run_command(MSG_ID, {2: True})
     assert (unlimited[5], _payload(unlimited)) == (20, [255, 255, 255, 255, 1, 255, 255, 255, 255, 255])
     assert _payload(commands.create_general_temp_run_command(MSG_ID, {0: False}))[2] == 0
-    assert _payload(commands.create_general_temp_run_command(MSG_ID, {7: True}, seconds=90))[:2] == [1, 30]
+    timed = commands.create_general_temp_run_command(MSG_ID, {3: True}, seconds=90)
+    assert _payload(timed) == [1, 30, 255, 255, 255, 1, 255, 255, 255, 255]
     with pytest.raises(ValueError, match="Duration"):
         commands.create_general_temp_run_command(MSG_ID, {0: True}, seconds=15360)
-    with pytest.raises(ValueError, match="Channel"):
-        commands.create_general_temp_run_command(MSG_ID, {8: True})
+    for channel in range(4, 9):
+        with pytest.raises(ValueError, match="channels 1–4"):
+            commands.create_general_temp_run_command(MSG_ID, {0: True, channel: False})
 
     # 60s -> ceil(60/60) + 1 = 2-minute span (inclusive): 08:00..08:02 overlaps 08:02.
     with pytest.raises(ValueError, match="overlap"):

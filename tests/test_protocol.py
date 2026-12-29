@@ -166,16 +166,16 @@ def test_vivid3_fan_and_switch_encodings_and_validation() -> None:
 
 
 def test_dosing_auth_and_manual_dose_encodings() -> None:
-    """Dosing auth frames, large/reserved volumes, and 8-channel limits encode cleanly."""
+    """Dosing auth frames, large/reserved volumes, and 4-channel limits encode cleanly."""
     assert dosing_commands.create_dose_auth_1_command((0, 4)) == bytearray([165, 1, 6, 0, 4, 4, 4, 3])
     assert dosing_commands.create_dose_auth_2_command((0, 5)) == bytearray([165, 1, 6, 0, 5, 4, 5, 3])
     assert dosing_commands.split_dose_volume_ml(29.0) == (1, 34)
     assert dosing_commands.create_manual_dose_command((0, 6), 2, 29.0)[6:-1] == bytearray([2, 0, 0, 1, 34])
     for volume_ml, expected in ((9.0, (0, 90)), (25.6, (1, 0)), (34.6, (1, 90))):
         assert tuple(dosing_commands.create_manual_dose_command((0, 6), 0, volume_ml)[-3:-1]) == expected
-    assert dosing_commands.create_manual_dose_command((0, 6), 7, 2.0)[6] == 7
-    for pump_idx in (-1, 8):
-        with pytest.raises(ValueError):
+    assert dosing_commands.create_manual_dose_command((0, 6), 3, 2.0)[6] == 3
+    for pump_idx in (-1, 4, 8):
+        with pytest.raises(ValueError, match="between 0 and 3"):
             dosing_commands.create_manual_dose_command((0, 6), pump_idx, 2.0)
 
 

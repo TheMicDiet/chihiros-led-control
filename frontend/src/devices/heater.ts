@@ -209,15 +209,22 @@ function renderAutoDefaults(view: View, p: HeaterLayout['parts'], fahrenheit: bo
   const minTemp = fahrenheit ? 50 : MIN_TEMP_C;
   const maxTemp = fahrenheit ? 95 : MAX_TEMP_C;
   const draft = view.heaterAutoDefaultsDraft;
-  const temperature = draft?.temperature ?? view.value(p.heater_temperature) ?? '';
-  const power = draft?.power ?? view.value(p.heater_power) ?? '';
+  const savedTemperature = view.value(p.heater_temperature);
+  const savedPower = view.value(p.heater_power);
+  const tempNeeded = view.state(p.heater_temperature)?.state === 'unknown';
+  const powerNeeded = view.state(p.heater_power)?.state === 'unknown';
+  const tempProvided = draft?.temperature !== undefined;
+  const powerProvided = draft?.power !== undefined;
+  const temperature = draft?.temperature ?? savedTemperature ?? '';
+  const power = draft?.power ?? savedPower ?? '';
   const tempNum = Number(temperature);
-  const tempOk = draft?.temperature === undefined || (temperature.trim() !== '' && tempNum >= minTemp && tempNum <= maxTemp);
+  const tempOk = !tempProvided || (temperature.trim() !== '' && tempNum >= minTemp && tempNum <= maxTemp);
   const powerNum = Number(power);
-  const powerOk = draft?.power === undefined || (power.trim() !== '' && Number.isInteger(powerNum)
+  const powerOk = !powerProvided || (power.trim() !== '' && Number.isInteger(powerNum)
     && powerNum >= 0 && powerNum <= 2000 && powerNum % 10 === 0);
   const pending = view.actionState('heater_auto_defaults') === 'pending';
-  const canApply = draft && view.available(p.heater_mode) && !pending && tempOk && powerOk;
+  const canApply = draft && view.available(p.heater_mode) && !pending && tempOk && powerOk
+    && (!tempNeeded || tempProvided) && (!powerNeeded || powerProvided);
   const apply = () => {
     if (!canApply) return;
     view.run(p.heater_mode, 'chihiros.set_heater_auto_defaults', {
@@ -440,7 +447,8 @@ export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' 
     ${p.heater_mode ? html`<div class="actions">
       <button data-settings-trigger="schedule" @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button>
     </div>` : nothing}
-    ${mode === 'auto' ? renderAutoDefaults(view, p, fahrenheit) : nothing}
+    ${mode === 'auto' || target === null || view.value(p.heater_power) === null || view.heaterAutoDefaultsDraft
+      ? renderAutoDefaults(view, p, fahrenheit) : nothing}
     ${!view.compact && tempId && unit ? html`<chihiros-temperature-history
       .hass=${view.hass} .view=${view} .entity=${tempId} .unit=${unit} .labels=${t}>
     </chihiros-temperature-history>` : nothing}`;

@@ -39,7 +39,7 @@ dose_ml:
       selector:
         number:
           min: 1
-          max: 8
+          max: 4
           step: 1
           mode: box
     ml:
@@ -148,13 +148,13 @@ set_stir_schedule:
             - integration: chihiros
     channel:
       name: Channel
-      description: Stirrer channel number (1-8).
+      description: Stirrer channel number (1-4).
       required: true
       example: 1
       selector:
         number:
           min: 1
-          max: 8
+          max: 4
           step: 1
           mode: box
     points:
@@ -222,13 +222,13 @@ reset_stir_channel:
             - integration: chihiros
     channel:
       name: Channel
-      description: Stirrer channel number (1-8).
+      description: Stirrer channel number (1-4).
       required: true
       example: 1
       selector:
         number:
           min: 1
-          max: 8
+          max: 4
           step: 1
           mode: box
 
@@ -257,13 +257,13 @@ set_dosing_schedule:
             - integration: chihiros
     channel:
       name: Channel
-      description: Pump channel number (1-8).
+      description: Pump channel number (1-4).
       required: true
       example: 1
       selector:
         number:
           min: 1
-          max: 8
+          max: 4
           step: 1
           mode: box
     expected:
@@ -348,8 +348,8 @@ set_dosing_schedule:
 set_channel_active:
   name: Set channel active
   description: >
-    Enable or disable one dosing pump channel (and its interrupt
-    compensation). Mirrored to a linked stirrer. Enabling a legacy DYDOSE
+    Set channel activation and interrupt compensation. Supply both the first
+    time. Omitted values must be known. Mirrored to a linked stirrer. Enabling a legacy DYDOSE
     channel requires a schedule saved with chihiros.set_dosing_schedule that
     includes daily_ml and a Monday-first weekday mask. When replaying those
     daily settings, read the pump's dosed-today counter unless first_setting
@@ -365,25 +365,23 @@ set_channel_active:
             - integration: chihiros
     channel:
       name: Channel
-      description: Pump channel number (1-8).
+      description: Pump channel number (1-4).
       required: true
       example: 1
       selector:
         number:
           min: 1
-          max: 8
+          max: 4
           step: 1
           mode: box
     enable:
       name: Enable
-      description: Whether the channel is active.
-      default: true
+      description: Whether the channel is active. Omit only if known.
       selector:
         boolean:
     compensate:
       name: Compensate
-      description: Whether interrupt compensation is enabled for the channel.
-      default: false
+      description: Whether interrupt compensation is enabled for the channel. Omit only if known.
       selector:
         boolean:
     first_setting:
@@ -391,6 +389,46 @@ set_channel_active:
       description: Override the first-setting flag when enabling a legacy DYDOSE channel with daily settings.
       selector:
         boolean:
+
+set_stirrer_settings:
+  name: Set stirrer speed and pre-run
+  description: Set both values for one magnetic stirrer channel without starting a stopped motor.
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    channel:
+      name: Channel
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 4
+          step: 1
+          mode: box
+    speed:
+      name: Speed
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 20
+          step: 1
+          mode: box
+    pre_seconds:
+      name: Pre-run
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 999
+          step: 1
+          mode: box
+          unit_of_measurement: s
 
 set_stirrer_master:
   name: Set stirrer master
@@ -454,7 +492,7 @@ mirror_stirrer:
             - integration: chihiros
     delay:
       name: Dose delay
-      description: Value sent for the pump's dose-delay flag in the closing (0xA5, 31) frame. Leave unset to replay the pump's recorded flag.
+      description: Override the recorded dose delay. If neither value is known, the stirrer's delay is left unchanged.
       selector:
         boolean:
 
@@ -497,13 +535,13 @@ reset_dosing_channel:
             - integration: chihiros
     channel:
       name: Channel
-      description: Pump channel number (1-8).
+      description: Pump channel number (1-4).
       required: true
       example: 1
       selector:
         number:
           min: 1
-          max: 8
+          max: 4
           step: 1
           mode: box
 
@@ -522,13 +560,13 @@ reset_total_dosed:
             - integration: chihiros
     channel:
       name: Channel
-      description: Pump channel number (1-8).
+      description: Pump channel number (1-4).
       required: true
       example: 1
       selector:
         number:
           min: 1
-          max: 8
+          max: 4
           step: 1
           mode: box
 
@@ -546,13 +584,13 @@ set_dosing_channel_color:
             - integration: chihiros
     channel:
       name: Channel
-      description: Pump channel number (1-8).
+      description: Pump channel number (1-4).
       required: true
       example: 1
       selector:
         number:
           min: 1
-          max: 8
+          max: 4
           step: 1
           mode: box
     color:
@@ -741,13 +779,13 @@ set_volume_alert:
             - integration: chihiros
     channel:
       name: Channel
-      description: Pump channel number (1-8).
+      description: Pump channel number (1-4).
       required: true
       example: 1
       selector:
         number:
           min: 1
-          max: 8
+          max: 4
           step: 1
           mode: box
     enabled:
@@ -779,6 +817,38 @@ set_fan_schedule:
       description: If supplied, reject the change unless these periods match the current saved schedule.
       selector:
         object:
+
+set_vivid_fan_thresholds:
+  name: Set VIVID III fan temperatures
+  description: Set both lamp fan temperatures. Start must be at least 2 °C above stop.
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    stop_c:
+      name: Stop temperature
+      required: true
+      selector:
+        number:
+          min: 15
+          max: 58
+          step: 1
+          mode: box
+          unit_of_measurement: °C
+    start_c:
+      name: Start temperature
+      required: true
+      selector:
+        number:
+          min: 17
+          max: 60
+          step: 1
+          mode: box
+          unit_of_measurement: °C
 
 set_fan_thresholds:
   name: Set fan thresholds
@@ -834,7 +904,7 @@ set_heater_schedule:
 
 set_heater_auto_defaults:
   name: Set heater auto defaults
-  description: Set the shared target temperature and configured power (0x5A/0x2B flag 1) without switching away from the active mode.
+  description: Set target temperature and power without changing modes. Supply both if the omitted value is unknown.
   fields:
     device_id:
       name: Device
@@ -845,7 +915,7 @@ set_heater_auto_defaults:
             - integration: chihiros
     temperature_c:
       name: Target temperature
-      description: Shared target temperature in Celsius (10-35 °C). Omit to keep the current value.
+      description: Shared target temperature in Celsius (10–35 °C). Omit only if the current target is known.
       selector:
         number:
           min: 10
@@ -855,7 +925,7 @@ set_heater_auto_defaults:
           unit_of_measurement: °C
     power_watts:
       name: Power
-      description: Configured heating power in watts (0-2000 W, 10 W steps). Omit to keep the current value.
+      description: Configured heating power in watts (0–2000 W, 10 W steps). Omit only if the configured power is known.
       selector:
         number:
           min: 0

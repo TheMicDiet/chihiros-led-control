@@ -5,6 +5,10 @@
 - `custom_components/chihiros/lib/chihiros_led_control/` is the single canonical location for the BLE drivers (LEDs, dosing pumps, magnetic stirrers, heaters, CO2 controllers, and cooling fans), the `chihirosctl` CLI (`cli.py`), and the scripted BLE test harness (`testing.py`). See [the architecture guide](docs/architecture.md) for family boundaries and state ownership.
 - `custom_components/chihiros/` is the Home Assistant integration. It imports that package directly so HACS installs stay self-contained without a vendored copy or sync step. `pyproject.toml` exposes the same directory as the top-level `chihiros_led_control` package and `chihirosctl` entrypoint.
 
+## Device write guardrails
+
+Follow [device write safety](docs/architecture.md#device-write-safety) and [contributor test requirements](CONTRIBUTING.md#device-write-safety). Restore for display only; never invent missing settings or enable unconfirmed channel bytes. Cover rejection and reload with assertions on actual BLE traffic.
+
 ## Local validation
 
 Always pass `--cache-dir .uv-cache` to `uv`. The repo defaults to Python 3.14, which CI uses for Home Assistant tests. The library supports Python 3.13.2 and later; keep library code compatible with Ruff's `py313` target. Ruff uses a 120-character line limit and a maximum cyclomatic complexity of 10.

@@ -38,7 +38,7 @@ async function configureLamp(device) {
 async function configureStirrer(device, pump) {
   await service('chihiros', 'set_stirrer_master', { device_id: device.id, master_device_id: pump.id });
   for (const [i, speed] of [14, 20].entries()) {
-    await service('number', 'set_value', { entity_id: device.layout.channels[i].entities.speed, value: speed });
+    await service('chihiros', 'set_stirrer_settings', { device_id: device.id, channel: i + 1, speed, pre_seconds: 0 });
   }
 }
 
@@ -119,6 +119,7 @@ test('capture dashboard documentation', async ({ page }) => {
   await login(page, `/${dashboard}/overview`, Object.keys(devices).length);
   const allCards = page.locator('chihiros-card');
   const card = (key) => allCards.filter({ has: page.getByRole('heading', { name: devices[key].title, exact: true }) });
+  await service('chihiros', 'set_heater_auto_defaults', { device_id: devices.heater.id, temperature_c: 25, power_watts: 200 });
   await configureHeater(card('heater'));
   await configureCo2(card('co2'));
   await page.reload(); // Return to the overview with no focused controls or transient success messages.
