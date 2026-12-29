@@ -275,6 +275,7 @@
     "immediateHint": "A módosítások azonnal érvénybe lépnek.",
     "interruptCompensation": "Kimaradás-pótlás",
     "interruptCompensationHint": "Áramkimaradás után megpróbálja pótolni a kimaradt adagokat.",
+    "interruptCompensationUnknown": "A kimaradás-pótlás módosításához előbb ments ütemezést vagy állítsd be a csatorna állapotát.",
     "invalidLightField": "Adj meg két időpontot, 0–255 perces átmenetet és egész csatornaértékeket 0 és 100% között.",
     "invalidLightTime": "A kezdés előzze meg a befejezést. Éjfélen átnyúló időszak nem adható meg.",
     "lamp": "Lámpa",

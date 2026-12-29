@@ -213,14 +213,21 @@ async def test_unknown_heater_settings_never_write_shared_frames() -> None:
     try:
         assert device.setting_temperature_celsius is None and device.power_watts is None
         for operation in (
-            lambda: device.set_temperature(26),
             lambda: device.set_power(600),
-            lambda: device.set_state(temperature_c=26),
             lambda: device.set_state(power_watts=600),
             lambda: device.replace_scenes([]),
         ):
-            with pytest.raises(ValueError, match="set both"):
+            with pytest.raises(ValueError, match="set both") as exc_info:
                 await operation()
+            assert "set_heater_auto_defaults" not in str(exc_info.value)
+            assert transport.writes == []
+        for operation in (
+            lambda: device.set_temperature(26),
+            lambda: device.set_state(temperature_c=26),
+        ):
+            with pytest.raises(ValueError, match="set both") as exc_info:
+                await operation()
+            assert "set_heater_auto_defaults" not in str(exc_info.value)
             assert _sent_frames(transport) == []
 
         await device.set_state(26, 600)

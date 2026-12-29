@@ -40,6 +40,10 @@ from .storage import DeferredProgramStore
 SERVICE_SET_HEATER_SCHEDULE = "set_heater_schedule"
 SERVICE_SET_HEATER_AUTO_DEFAULTS = "set_heater_auto_defaults"
 SERVICE_SET_HEATER_BACKLIGHT_SCHEDULE = "set_heater_backlight_schedule"
+HEATER_SETTINGS_UNKNOWN_MESSAGE = (
+    f"Heater target temperature and power are not both known; "
+    f"set both using {DOMAIN}.{SERVICE_SET_HEATER_AUTO_DEFAULTS} first"
+)
 STORAGE_VERSION = 1
 STORAGE_KEY = "chihiros_heater_schedule"
 # Scene targets stay within a range that is safe for an aquarium.
@@ -302,7 +306,7 @@ async def async_write_heater_schedule(
         async with coordinator.async_mode_command(MODE_AUTO):
             await _replace_heater_scenes(client, store, scenes)
     except HeaterSettingsUnknownError as ex:
-        raise ServiceValidationError(str(ex)) from ex
+        raise ServiceValidationError(HEATER_SETTINGS_UNKNOWN_MESSAGE) from ex
     except Exception as ex:
         raise HomeAssistantError(f"Could not write the heater schedule of {client.name}: {ex}") from ex
     finally:
@@ -339,7 +343,7 @@ async def _handle_set_heater_auto_defaults(call: ServiceCall) -> None:
         async with data.coordinator.async_device_command():
             await data.device.set_state(call.data.get("temperature_c"), call.data.get("power_watts"))
     except HeaterSettingsUnknownError as ex:
-        raise ServiceValidationError(str(ex)) from ex
+        raise ServiceValidationError(HEATER_SETTINGS_UNKNOWN_MESSAGE) from ex
     except Exception as ex:
         raise HomeAssistantError(f"Could not set heater auto defaults for {data.device.name}: {ex}") from ex
     data.coordinator.async_update_listeners()

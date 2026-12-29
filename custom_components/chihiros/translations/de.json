@@ -542,7 +542,7 @@
         },
         "set_stirrer_settings": {
             "name": "Drehzahl und Vorlauf einstellen",
-            "description": "Setzt beide Werte für einen Rührkanal, ohne den Motor zu starten.",
+            "description": "Setzt beide Werte für einen Rührkanal, ohne einen stehenden Motor zu starten.",
             "fields": {
                 "device_id": {"name": "Gerät"},
                 "channel": {"name": "Kanal"},

@@ -514,7 +514,7 @@
         },
         "set_stirrer_settings": {
             "name": "Keverési sebesség és előkeverési idő beállítása",
-            "description": "Mindkét értéket beállítja egy csatornán a motor elindítása nélkül.",
+            "description": "Mindkét értéket beállítja egy csatornán anélkül, hogy egy álló motort elindítana.",
             "fields": {
                 "device_id": {"name": "Eszköz"},
                 "channel": {"name": "Csatorna"},

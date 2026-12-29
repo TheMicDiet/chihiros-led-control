@@ -44,7 +44,7 @@ from .heater_schedule import (
 )
 from .led_controls import LightScheduleStore, light_schedule_store
 from .led_schedule import async_remove_obsolete_light_entities
-from .lib.chihiros_led_control.models import DeviceKind
+from .lib.chihiros_led_control.models import DeviceKind, LedFeature
 from .master_slave_services import (
     async_register_pump_services,
     async_register_stirrer_link_services,
@@ -61,12 +61,13 @@ from .models import (
     StirrerChannelState,
     StirrerChihirosData,
 )
-from .number import async_register_vivid_fan_service, async_remove_vivid_fan_service
+from .number import FanTemperaturePair, async_register_vivid_fan_service, async_remove_vivid_fan_service
 from .runtime import (
     Co2ChihirosClient,
     FanChihirosClient,
     HeaterChihirosClient,
     LedChihirosClient,
+    has_led_feature,
     resolve_chihiros_runtime,
 )
 from .schedule_services import async_register_schedule_services, async_remove_schedule_services
@@ -204,7 +205,8 @@ async def _async_create_entry_data(
         led_store = LightScheduleStore(hass, address)
         cleanup.push_async_callback(led_store.async_close)
         await led_store.async_load()
-        return LedChihirosData(entry.title, cast(LedChihirosClient, client), coordinator, led_store)
+        fan_pair = FanTemperaturePair() if has_led_feature(client, LedFeature.FAN) else None
+        return LedChihirosData(entry.title, cast(LedChihirosClient, client), coordinator, led_store, fan_pair)
     return ChihirosData(entry.title, client, coordinator)
 
 

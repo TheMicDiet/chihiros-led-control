@@ -275,6 +275,7 @@
     "immediateHint": "Änderungen werden sofort übernommen.",
     "interruptCompensation": "Unterbrechungsausgleich",
     "interruptCompensationHint": "Versucht, verpasste Dosen nach einem Stromausfall nachzuholen.",
+    "interruptCompensationUnknown": "Speichere zuerst einen Zeitplan oder stelle den Kanalzustand ein, um den Unterbrechungsausgleich zu ändern.",
     "invalidLightField": "Beide Zeiten, eine Rampe von 0–255 Minuten und ganze Kanalwerte von 0 bis 100 % angeben.",
     "invalidLightTime": "Der Start muss vor dem Ende liegen. Zeiträume über Mitternacht werden nicht unterstützt.",
     "lamp": "Lampe",

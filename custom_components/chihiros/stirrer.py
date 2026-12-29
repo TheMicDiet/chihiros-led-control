@@ -348,7 +348,7 @@ class ChihirosStirPreRunNumber(ChihirosStirNumberBase):
                     try:
                         validate_stirrer_work_points(deserialize_points(record["points"]), pre_seconds=int(value))
                     except (KeyError, TypeError, ValueError, OverflowError) as ex:
-                        raise HomeAssistantError(f"Cannot set pre-run for {self.name}: {ex}") from ex
+                        raise ServiceValidationError(f"Cannot set pre-run for {self.name}: {ex}") from ex
                 await super().async_set_native_value(value)
 
     def _read_state(self) -> int | None:

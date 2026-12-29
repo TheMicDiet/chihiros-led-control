@@ -432,6 +432,7 @@ function maintenance(view: View, ch: Channel, layout: PumpLayout) {
   const { t } = view;
   const e = ch.entities;
   const saved = view.state(e.schedule)?.attributes;
+  const compensateKnown = saved?.compensate === true || saved?.compensate === false;
   const rawCalibration = view.value(e.last_calibration);
   const lastCalibration = rawCalibration ? view.formatDateTime(rawCalibration) : null;
   return html`
@@ -445,9 +446,9 @@ function maintenance(view: View, ch: Channel, layout: PumpLayout) {
           .button=${layout.parts.dosing_pump_calibrate} .channel=${ch.channel}
           .available=${view.available(layout.parts.dosing_pump_calibrate)}></chihiros-pump-calibration>`) : nothing}
       <div class="switchrow">
-        <div class="grow"><strong>${t.interruptCompensation}</strong><span>${t.interruptCompensationHint}</span></div>
-        ${view.switchButton(`${t.pump(ch.channel)} · ${t.interruptCompensation}`, !!saved?.compensate,
-          !view.available(e.schedule) || view.actionState(`compensate_${ch.channel}`) === 'pending',
+        <div class="grow"><strong>${t.interruptCompensation}</strong><span>${compensateKnown ? t.interruptCompensationHint : t.interruptCompensationUnknown}</span></div>
+        ${view.switchButton(`${t.pump(ch.channel)} · ${t.interruptCompensation}`, saved?.compensate === true,
+          !compensateKnown || !view.available(e.schedule) || view.actionState(`compensate_${ch.channel}`) === 'pending',
           () => view.run(e.schedule, 'chihiros.set_channel_active', {
             channel: ch.channel, compensate: !saved?.compensate,
           }, { feedbackKey: `compensate_${ch.channel}` }))}

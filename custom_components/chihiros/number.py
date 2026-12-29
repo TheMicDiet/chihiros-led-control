@@ -66,10 +66,11 @@ async def async_setup_entry(
             for pump_idx in range(chihiros_data.dosing_totals.pump_count)
         )
         entities.extend(container_entities(chihiros_data, "number"))
-    if has_led_feature(chihiros_data.device, LedFeature.FAN):
+    if has_led_feature(chihiros_data.device, LedFeature.FAN) and isinstance(chihiros_data, LedChihirosData):
         device = cast(LedChihirosClient, chihiros_data.device)
-        assert isinstance(chihiros_data, LedChihirosData)
-        pair = chihiros_data.fan_temperature_pair = FanTemperaturePair()
+        pair = chihiros_data.fan_temperature_pair
+        if pair is None:
+            pair = chihiros_data.fan_temperature_pair = FanTemperaturePair()
         entities.extend(
             (
                 ChihirosFanStartTempNumber(chihiros_data, device, pair),
@@ -188,6 +189,33 @@ class FanTemperaturePair:
         async_dispatcher_send(hass, _fan_temp_signal(data.device.address))
 
 
+def _confirmed_thresholds(state: State | None) -> list[int] | None:
+    """Return a validated confirmed [start, stop] pair from saved state, if present."""
+    if state is None:
+        return None
+    saved = state.attributes.get("confirmed_thresholds")
+    if (
+        isinstance(saved, (list, tuple))
+        and len(saved) == 2
+        and all(type(value) is int for value in saved)
+        and 15 <= saved[1] <= saved[0] - FAN_TEMP_HYSTERESIS <= 58
+    ):
+        return list(saved)
+    return None
+
+
+def _latest_confirmed_thresholds(own: State | None, partner: State | None) -> list[int] | None:
+    """Pick the most recently updated valid confirmed pair across both entities."""
+    candidates = [
+        (state.last_updated, saved)
+        for state in (own, partner)
+        if state is not None and (saved := _confirmed_thresholds(state)) is not None
+    ]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda item: item[0])[1]
+
+
 class ChihirosFanTempNumberBase(ChihirosCoordinatorEntity, NumberEntity, RestoreEntity):
     """Base for the VIVID3 fan start/stop temperature numbers."""
 
@@ -220,16 +248,9 @@ class ChihirosFanTempNumberBase(ChihirosCoordinatorEntity, NumberEntity, Restore
                 states = (own, partner) if self._is_start else (partner, own)
                 values = [self._stored_value(state) if state is not None else None for state in states]
                 self._pair.values = [round(value) if value is not None else None for value in values]
-                if own is not None:
-                    saved = own.attributes.get("confirmed_thresholds")
-                    if (
-                        isinstance(saved, (list, tuple))
-                        and len(saved) == 2
-                        and all(type(value) is int for value in saved)
-                        and 15 <= saved[1] <= saved[0] - FAN_TEMP_HYSTERESIS <= 58
-                    ):
-                        self._pair.values = list(saved)
-                        self._pair.trusted = True
+                if (saved := _latest_confirmed_thresholds(own, partner)) is not None:
+                    self._pair.values = saved
+                    self._pair.trusted = True
         self.async_on_remove(
             async_dispatcher_connect(self.hass, _fan_temp_signal(self._device.address), self._async_temp_updated)
         )
@@ -346,7 +367,8 @@ async def _async_set_vivid_fan_thresholds(hass: HomeAssistant, call: ServiceCall
     if not isinstance(data, LedChihirosData) or not has_led_feature(data.device, LedFeature.FAN):
         raise ServiceValidationError("Select a VIVID III light with a fan")
     pair = data.fan_temperature_pair
-    assert pair is not None
+    if pair is None:
+        pair = data.fan_temperature_pair = FanTemperaturePair()
     async with pair.lock:
         await pair.async_write(hass, data, int(call.data["start_c"]), int(call.data["stop_c"]))
 

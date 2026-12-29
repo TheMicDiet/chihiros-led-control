@@ -100,6 +100,7 @@ async def test_heater_pre_reset_failure_recovery(ha: HomeAssistant, proxy: Perip
     proxy.advertise(HEATER, "DYHET-test", ble)
     entry = await _add_device(ha, HEATER)
     mode = _entity(ha, entry, "select", "heater_mode")
+    await _call(ha, DOMAIN, "set_heater_auto_defaults", entry_id=entry.entry_id, temperature_c=25, power_watts=200)
 
     ble.expect(90, 4, [1], fail=True)
     with pytest.raises(HomeAssistantError, match="Could not write"):

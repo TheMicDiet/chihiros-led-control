@@ -276,6 +276,7 @@
     "immediateHint": "Changes take effect immediately.",
     "interruptCompensation": "Interrupt compensation",
     "interruptCompensationHint": "Attempt to catch up missed doses after a power interruption.",
+    "interruptCompensationUnknown": "Save a schedule or set channel state first to change interrupt compensation.",
     "invalidLightField": "Enter both times, a ramp of 0–255 minutes and whole channel levels from 0 to 100%.",
     "invalidLightTime": "Start must be before end. Overnight periods are not supported.",
     "lamp": "Lamp",

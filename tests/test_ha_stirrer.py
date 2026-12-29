@@ -385,7 +385,7 @@ async def test_pre_run_preserves_stir_timer_limits(ha: HomeAssistant, proxy: Per
     await _call(ha, DOMAIN, "set_stir_schedule", **schedule, points=long_run)
     await _call(ha, "number", "set_value", entity_id=pre_run, value=9)
     ble.writes.clear()
-    with pytest.raises(HomeAssistantError, match="999"):
+    with pytest.raises(ServiceValidationError, match="999"):
         await _call(ha, "number", "set_value", entity_id=pre_run, value=20)
     with pytest.raises(HomeAssistantError, match="overlap"):
         await _call(ha, DOMAIN, "set_stir_schedule", **schedule, points=close_runs)
@@ -395,7 +395,7 @@ async def test_pre_run_preserves_stir_timer_limits(ha: HomeAssistant, proxy: Per
     await _call(ha, "number", "set_value", entity_id=pre_run, value=0)
     await _call(ha, DOMAIN, "set_stir_schedule", **schedule, points=close_runs)
     ble.writes.clear()
-    with pytest.raises(HomeAssistantError, match="overlap"):
+    with pytest.raises(ServiceValidationError, match="overlap"):
         await _call(ha, "number", "set_value", entity_id=pre_run, value=1)
     assert not ble.writes
     assert float(ha.states.get(pre_run).state) == 0

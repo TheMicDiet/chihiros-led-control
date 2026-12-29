@@ -392,7 +392,7 @@ set_channel_active:
 
 set_stirrer_settings:
   name: Set stirrer speed and pre-run
-  description: Set both values for one magnetic stirrer channel without starting the motor.
+  description: Set both values for one magnetic stirrer channel without starting a stopped motor.
   fields:
     device_id:
       name: Device

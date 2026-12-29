@@ -131,7 +131,8 @@ async def test_vivid_pair_validation_and_disabled_partner(ha: HomeAssistant, pro
         with pytest.raises(vol.Invalid):
             await _call(ha, DOMAIN, "set_vivid_fan_thresholds", entry_id=entry.entry_id, start_c=start_c, stop_c=stop_c)
     assert not _payloads(ble, 45)
-    er.async_get(ha).async_update_entity(stop, disabled_by=er.RegistryEntryDisabler.USER)
+    registry = er.async_get(ha)
+    registry.async_update_entity(stop, disabled_by=er.RegistryEntryDisabler.USER)
     await ha.async_block_till_done()
     await _call(ha, DOMAIN, "set_vivid_fan_thresholds", entry_id=entry.entry_id, start_c=40, stop_c=35)
     assert await ha.config_entries.async_reload(entry.entry_id)
@@ -139,6 +140,26 @@ async def test_vivid_pair_validation_and_disabled_partner(ha: HomeAssistant, pro
     ble.writes.clear()
     await _call(ha, "number", "set_value", entity_id=start, value=42)
     assert _payloads(ble, 45) == ["2a 23"]
+
+    # Re-enabling start after stop received a newer confirmed pair must pick the newer pair.
+    registry.async_update_entity(stop, disabled_by=None)
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert (float(ha.states.get(start).state), float(ha.states.get(stop).state)) == (42, 35)
+    registry.async_update_entity(start, disabled_by=er.RegistryEntryDisabler.USER)
+    await ha.async_block_till_done()
+    await _call(ha, DOMAIN, "set_vivid_fan_thresholds", entry_id=entry.entry_id, start_c=40, stop_c=35)
+    await _call(ha, "number", "set_value", entity_id=stop, value=36)
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    registry.async_update_entity(start, disabled_by=None)
+    ble.writes.clear()
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert (float(ha.states.get(start).state), float(ha.states.get(stop).state)) == (40, 36)
+    assert not _payloads(ble, 45)
+    await _call(ha, "number", "set_value", entity_id=start, value=43)
+    assert _payloads(ble, 45) == ["2b 24"]
 
 
 async def test_heater_restores_assumed_settings_mode_and_polls_quarterly(
@@ -229,10 +250,10 @@ async def test_heater_unknown_pair_rejects_writes_and_survives_reload(
         ("set_heater_auto_defaults", {"power_watts": 600}),
         ("set_heater_schedule", {"periods": []}),
     ):
-        with pytest.raises(ServiceValidationError, match="set both"):
+        with pytest.raises(ServiceValidationError, match="chihiros.set_heater_auto_defaults"):
             await _call(ha, DOMAIN, service, entry_id=entry.entry_id, **data)
     for entity, value in ((temp, 26), (power, 600)):
-        with pytest.raises(ServiceValidationError, match="set both"):
+        with pytest.raises(ServiceValidationError, match="chihiros.set_heater_auto_defaults"):
             await _call(ha, "number", "set_value", entity_id=entity, value=value)
     assert _payloads(ble, 43) == [] and _payloads(ble, 5) == []
     await _call(ha, DOMAIN, "set_heater_auto_defaults", entry_id=entry.entry_id, temperature_c=26, power_watts=600)

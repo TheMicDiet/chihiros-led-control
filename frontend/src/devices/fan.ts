@@ -168,7 +168,12 @@ function renderScheduleSection(
   </section>`;
 }
 
-export function renderThresholds(view: View, id: EntityId, lamp?: { low: EntityId; high: EntityId }): TemplateResult {
+export function renderThresholds(
+  view: View,
+  id: EntityId,
+  lamp?: { low: EntityId; high: EntityId },
+  setupAuto = false,
+): TemplateResult {
   const { t } = view;
   const fahrenheit = view.hass?.config?.unit_system?.temperature === '°F';
   const unit = fahrenheit ? '°F' : '°C';
@@ -210,7 +215,7 @@ export function renderThresholds(view: View, id: EntityId, lamp?: { low: EntityI
     onSuccess: () => view.setFanThresholdDraft(undefined),
   });
   return html`<fieldset class="stack" ?disabled=${unavailable || pending}>
-    <p class="hint">${lamp ? t.fanThresholdsHint : t.fanAutoApply}</p>
+    <p class="hint">${setupAuto ? t.fanAutoApply : t.fanThresholdsHint}</p>
     <div class="grid2">${low.render(conflict, error)}${high.render(conflict, error)}</div>
     ${error ? html`<p class="field-error" id=${errorId} role="alert">${error}</p>` : nothing}
     ${fahrenheit && draft && valid && !conflict && (low.rounded || high.rounded)
@@ -319,7 +324,7 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
       </button>` : nothing}
     </div>` : nothing}
     ${auto || setupAuto ? html`<section class="settings-section">
-      ${renderThresholds(view, id)}
+      ${renderThresholds(view, id, undefined, setupAuto)}
       ${auto ? view.switchControl(t.fanEco, p.fan_eco_mode) : nothing}
     </section>` : nothing}
     ${!auto && !timed ? html`

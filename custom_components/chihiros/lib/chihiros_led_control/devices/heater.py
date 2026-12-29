@@ -29,7 +29,7 @@ class HeaterSettingsUnknownError(ValueError):
 
 
 _HEATER_SETTINGS_UNKNOWN = (
-    "Heater temperature and power are not both known; set both using set_heater_auto_defaults first"
+    "Heater target temperature and power are not both known; set both using set_state or set_manual_state first"
 )
 
 
@@ -173,9 +173,9 @@ class ChihirosHeater(BaseChihirosDevice):
         """Switch to manual mode and set the power in watts."""
         async with self._state_lock:
             commands.encode_heater_power_watts(power_watts)
-            await self.query_status()
             if self._setting_temperature is None:
                 raise HeaterSettingsUnknownError(_HEATER_SETTINGS_UNKNOWN)
+            await self.query_status()
             with self._observe_mode_write() as mark_submitted:
                 await self._set_manual_state_locked(
                     self._setting_temperature, power_watts, boundary=self._mode_write_boundary(mark_submitted)
@@ -190,6 +190,8 @@ class ChihirosHeater(BaseChihirosDevice):
         if power_watts is not None:
             commands.encode_heater_power_watts(power_watts)
         async with self._state_lock:
+            if temperature_c is None and self._setting_temperature is None:
+                raise HeaterSettingsUnknownError(_HEATER_SETTINGS_UNKNOWN)
             await self.query_status()
             if temperature_c is None:
                 temperature_c = self._setting_temperature
@@ -243,8 +245,10 @@ class ChihirosHeater(BaseChihirosDevice):
         for scene in scenes:
             commands.create_heater_scene_command((0, 0), scene)
         async with self._state_lock:
+            if self._setting_temperature is None:
+                raise HeaterSettingsUnknownError(_HEATER_SETTINGS_UNKNOWN)
             await self.query_status()
-            if self._setting_temperature is None or self._power_watts is None:
+            if self._power_watts is None:
                 raise HeaterSettingsUnknownError(_HEATER_SETTINGS_UNKNOWN)
             reset = commands.create_heater_reset_scenes_command(self.get_next_msg_id())
             auto = commands.create_heater_auto_mode_command(self.get_next_msg_id())
@@ -386,4 +390,4 @@ class ChihirosHeater(BaseChihirosDevice):
         await self._send_command(cmd, 3, notification_wait=STATUS_NOTIFICATION_WAIT)
 
 
-__all__ = ["ChihirosHeater"]
+__all__ = ["ChihirosHeater", "HeaterSettingsUnknownError"]

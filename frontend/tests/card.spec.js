@@ -2218,7 +2218,6 @@ test('stirrer pump picker follows entry disable, removal and addition while open
 });
 
 test('dosing pump shows the reservoir level and exposes volume alert and interrupt compensation', async ({ page }) => {
-  await service('chihiros', 'set_channel_active', { device_id: devices.pump.id, channel: 1, enable: false, compensate: false });
   const pump = await card(page, 'Test pump');
   const ch1 = devices.pump.layout.channels[0].entities;
   await service('number', 'set_value', { entity_id: ch1.container_size, value: 100 });
@@ -2240,6 +2239,10 @@ test('dosing pump shows the reservoir level and exposes volume alert and interru
   await alertSwitch.click();
   await expect(alertSwitch).toHaveAttribute('aria-checked', 'false');
   const compSwitch = pump.getByRole('switch', { name: /Interrupt compensation/ });
+  await expect(compSwitch).toBeDisabled();
+  await expect(pump.getByText('Save a schedule or set channel state first to change interrupt compensation.')).toBeVisible();
+  await service('chihiros', 'set_channel_active', { device_id: devices.pump.id, channel: 1, enable: false, compensate: false });
+  await expect(compSwitch).toBeEnabled();
   await compSwitch.click();
   await expect(compSwitch).toHaveAttribute('aria-checked', 'true');
   await compSwitch.click();

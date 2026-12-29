@@ -30,6 +30,7 @@ from .coordinator import (
     MODES,
 )
 from .entity import ChihirosCoordinatorEntity
+from .heater_schedule import HEATER_SETTINGS_UNKNOWN_MESSAGE
 from .lib.chihiros_led_control.devices.heater import HeaterSettingsUnknownError
 from .lib.chihiros_led_control.protocol.heater import (
     HEATER_MAX_POWER_WATTS,
@@ -135,7 +136,7 @@ class ChihirosHeaterNumber(ChihirosHeaterEntity, RestoreNumber):
             try:
                 await self._async_write_value(value)
             except HeaterSettingsUnknownError as ex:
-                raise ServiceValidationError(str(ex)) from ex
+                raise ServiceValidationError(HEATER_SETTINGS_UNKNOWN_MESSAGE) from ex
             except Exception as ex:
                 raise HomeAssistantError(f"Failed to set {self.name}") from ex
             self._restored_value = value
