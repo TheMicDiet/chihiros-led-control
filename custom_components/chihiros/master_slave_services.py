@@ -35,6 +35,7 @@ from .dose_history import effective_monday_first_frequency
 from .dosing import deserialize_points, is_legacy_dosing_pump, serialize_points
 from .lib.chihiros_led_control.protocol.dosing import (
     DOSE_VOLUME_MAX_ML,
+    DOSING_CHANNEL_MAX,
     DOSING_SCHEDULE_MAX_POINTS,
     DosingMode,
     DosingWorkPoint,
@@ -58,7 +59,7 @@ from .service_utils import (
     pump_channel,
     resolve_service_device,
 )
-from .stirrer import set_stirrer_pre_run_entities_enabled, stirrer_client
+from .stirrer import STIRRER_CHANNEL_MAX, set_stirrer_pre_run_entities_enabled, stirrer_client
 from .stirrer_services import (
     ATTR_ACTIVE,
     ATTR_CHANNEL,
@@ -110,7 +111,7 @@ DOSE_POINT_SCHEMA = vol.Schema(
 SET_DOSING_SCHEDULE_SCHEMA = vol.Schema(
     {
         **DEVICE_SELECTOR_SCHEMA,
-        vol.Required(ATTR_CHANNEL): vol.All(pump_channel, vol.Range(min=1, max=8)),
+        vol.Required(ATTR_CHANNEL): vol.All(pump_channel, vol.Range(min=1, max=DOSING_CHANNEL_MAX)),
         vol.Required(ATTR_MODE): vol.All(vol.Lower, vol.In(DOSE_MODES)),
         vol.Required(ATTR_POINTS): vol.All(
             [dict], vol.Length(min=1, max=DOSING_SCHEDULE_MAX_POINTS), [DOSE_POINT_SCHEMA]
@@ -139,7 +140,7 @@ SET_DOSING_SCHEDULE_SCHEMA = vol.Schema(
 SET_CHANNEL_ACTIVE_SCHEMA = vol.Schema(
     {
         **DEVICE_SELECTOR_SCHEMA,
-        vol.Required(ATTR_CHANNEL): vol.All(pump_channel, vol.Range(min=1, max=8)),
+        vol.Required(ATTR_CHANNEL): vol.All(pump_channel, vol.Range(min=1, max=DOSING_CHANNEL_MAX)),
         vol.Optional(ATTR_ENABLE): vol.Boolean(),
         vol.Optional(ATTR_COMPENSATE): vol.Boolean(),
         vol.Optional(ATTR_FIRST_SETTING): vol.Boolean(),
@@ -156,7 +157,7 @@ SET_DOSE_DELAY_SCHEMA = vol.Schema(
 RESET_DOSING_CHANNEL_SCHEMA = vol.Schema(
     {
         **DEVICE_SELECTOR_SCHEMA,
-        vol.Required(ATTR_CHANNEL): vol.All(pump_channel, vol.Range(min=1, max=8)),
+        vol.Required(ATTR_CHANNEL): vol.All(pump_channel, vol.Range(min=1, max=DOSING_CHANNEL_MAX)),
     }
 )
 
@@ -365,7 +366,7 @@ async def _replay_recorded_channels(
     if legacy_pump:
         _validate_legacy_replay(channels, configured_channels)
     client = stirrer_data.device
-    standalone_count = max(stirrer_data.dosing_programming.channels, default=-1) + 1
+    standalone_count = min(STIRRER_CHANNEL_MAX, max(stirrer_data.dosing_programming.channels, default=-1) + 1)
     for channel in range(max(configured_channels, clear_count or 0, standalone_count)):
         setup = channels.get(channel) if channel < configured_channels else None
         await _replay_master_channel(client, channel, setup, legacy_pump=legacy_pump)
@@ -850,7 +851,7 @@ def async_register_pump_services(hass: HomeAssistant) -> None:
         schema=vol.Schema(
             {
                 **DEVICE_SELECTOR_SCHEMA,
-                vol.Required(ATTR_CHANNEL): vol.All(pump_channel, vol.Range(min=1, max=8)),
+                vol.Required(ATTR_CHANNEL): vol.All(pump_channel, vol.Range(min=1, max=DOSING_CHANNEL_MAX)),
                 vol.Required(ATTR_ENABLED): vol.Boolean(),
             }
         ),
@@ -861,7 +862,7 @@ def async_register_pump_services(hass: HomeAssistant) -> None:
         schema=vol.Schema(
             {
                 **DEVICE_SELECTOR_SCHEMA,
-                vol.Required(ATTR_CHANNEL): vol.All(pump_channel, vol.Range(min=1, max=8)),
+                vol.Required(ATTR_CHANNEL): vol.All(pump_channel, vol.Range(min=1, max=DOSING_CHANNEL_MAX)),
                 vol.Required("color"): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
             }
         ),

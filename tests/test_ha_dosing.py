@@ -70,7 +70,7 @@ async def test_dosing_local_totals_reported_volume_and_schedule_modes(
     reported = _entity(ha, entry, "sensor", "dosing_pump_2_dosing_daily_ul")
     selector = {"entry_id": entry.entry_id}
     assert not ha.services.has_service(DOMAIN, "set_schedule")
-    with pytest.raises(HomeAssistantError, match="has 4 pumps"):
+    with pytest.raises(vol.Invalid, match="at most 4"):
         await _call(ha, DOMAIN, "dose_ml", **selector, pump=5, ml=2.5)
     assert _payloads(ble, 27) == []
     await _call(ha, DOMAIN, "dose_ml", **selector, pump=2, ml=2.5)
@@ -539,7 +539,7 @@ async def _assert_legacy_pump_limits(ha: HomeAssistant, proxy: PeripheralProxy, 
     ha.config_entries.async_update_entry(entry, options={"pump_count": 8})
     assert await ha.config_entries.async_reload(entry.entry_id)
     await ha.async_block_till_done()
-    with pytest.raises(HomeAssistantError, match="has 4 pumps"):
+    with pytest.raises(vol.Invalid, match="at most 4"):
         await _call(ha, DOMAIN, "dose_ml", address=address, pump=5, ml=4)
     assert _payloads(pump, 27) == []
     options = ha.config_entries.options
@@ -558,21 +558,56 @@ async def test_legacy_pump_limits_channel_options_and_stale_entries(ha: HomeAssi
         await _assert_legacy_pump_limits(ha, proxy, address, prefix)
 
 
-async def test_generic_pump_keeps_eight_channels_and_iso_programming(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """Legacy slot and weekday constraints do not apply to a generic pump."""
+async def test_generic_pump_limits_to_four_channels_and_iso_programming(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Generic pumps reject 8 channels, clamp stale entries, drop 5–8 entities, and program channel 4."""
     pump = ScriptedResponder()
     pump.expect(165, 4, [5], respond=[bytes.fromhex("5b 10 16 00 01 22") + bytes(16)])
     proxy.advertise(PUMP, "DYNDOS-test", pump)
-    entry = await _add_device(ha, PUMP, pump_count=8)
+    flow = ha.config_entries.flow
+    result = await flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await flow.async_configure(result["flow_id"], {CONF_ADDRESS: PUMP})
+    assert result["step_id"] == "dosing_config"
+    with pytest.raises(InvalidData):
+        await flow.async_configure(result["flow_id"], {"pump_count": 8})
+    result = await flow.async_configure(result["flow_id"], {})
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    entry = result["result"]
+    assert entry.data["pump_count"] == 4
+    await ha.async_block_till_done()
+
+    registry = er.async_get(ha)
+    stale_entity = registry.async_get_or_create("switch", DOMAIN, f"{PUMP}_dosing_pump_5_schedule", config_entry=entry)
+    ha.config_entries.async_update_entry(entry, options={"pump_count": 8})
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.data[DOMAIN][entry.entry_id].dosing_totals.pump_count == 4
+    assert registry.async_get(stale_entity.entity_id) is None
+
+    options = ha.config_entries.options
+    opt_form = await options.async_init(entry.entry_id)
+    with pytest.raises(InvalidData):
+        await options.async_configure(opt_form["flow_id"], {"pump_count": "8"})
+    opt_done = await options.async_configure(opt_form["flow_id"], {})
+    assert opt_done["type"] == FlowResultType.CREATE_ENTRY
+    assert entry.options["pump_count"] == 4
+    await ha.async_block_till_done()
+
     mode_uid = f"{entry.unique_id}_dosing_pump_1_schedule_mode"
-    assert er.async_get(ha).async_get_entity_id("sensor", DOMAIN, mode_uid) is None
-    selector = {"address": PUMP, "channel": 8}
+    assert registry.async_get_entity_id("sensor", DOMAIN, mode_uid) is None
+    with pytest.raises(vol.Invalid, match="at most 4"):
+        await _call(ha, DOMAIN, "dose_ml", address=PUMP, pump=5, ml=2.5)
+    with pytest.raises(vol.Invalid, match="at most 4"):
+        await _call(ha, DOMAIN, "set_channel_active", address=PUMP, channel=5, enable=True, compensate=False)
+
+    selector = {"address": PUMP, "channel": 4}
     for partial in ({"enable": True}, {"compensate": True}, {}):
         with pytest.raises(ServiceValidationError, match="enable and compensate"):
             await _call(ha, DOMAIN, "set_channel_active", **selector, **partial)
     assert not _payloads(pump, 32)
     await _call(ha, DOMAIN, "set_channel_active", **selector, enable=True, compensate=False)
-    assert _payloads(pump, 32) == ["07 00 01"]
+    assert _payloads(pump, 32) == ["03 00 01"]
     await _call(
         ha,
         DOMAIN,
@@ -584,11 +619,11 @@ async def test_generic_pump_keeps_eight_channels_and_iso_programming(ha: HomeAss
         daily_ml=2.5,
         weekdays=["monday"],
     )
-    assert _payloads(pump, 32)[-1] == "07 00 00"
-    assert _payloads(pump, 21) == ["07 03 08 1e 00 19"]
-    assert _payloads(pump, 27) == ["07 40 01 00 00 19"]
-    await _call(ha, DOMAIN, "dose_ml", address=PUMP, pump=8, ml=2.5)
-    assert _payloads(pump, 27)[-1] == "07 00 00 00 19"
+    assert _payloads(pump, 32)[-1] == "03 00 00"
+    assert _payloads(pump, 21) == ["03 03 08 1e 00 19"]
+    assert _payloads(pump, 27) == ["03 40 01 00 00 19"]
+    await _call(ha, DOMAIN, "dose_ml", address=PUMP, pump=4, ml=2.5)
+    assert _payloads(pump, 27)[-1] == "03 00 00 00 19"
 
 
 async def _assert_calibration_decision(ha: HomeAssistant, proxy: PeripheralProxy, address: str, decision: str) -> None:

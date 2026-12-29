@@ -183,7 +183,7 @@
                 },
                 "channel": {
                     "name": "Keverőcsatorna",
-                    "description": "Keverőcsatorna száma (1–8)."
+                    "description": "Keverőcsatorna száma (1–4)."
                 },
                 "points": {
                     "name": "Keverési időpontok",
@@ -216,7 +216,7 @@
                 },
                 "channel": {
                     "name": "Keverőcsatorna",
-                    "description": "Keverőcsatorna száma (1–8)."
+                    "description": "Keverőcsatorna száma (1–4)."
                 }
             }
         },
@@ -230,7 +230,7 @@
                 },
                 "channel": {
                     "name": "Pumpacsatorna",
-                    "description": "Pumpacsatorna száma (1–8)."
+                    "description": "Pumpacsatorna száma (1–4)."
                 },
                 "expected": {
                     "name": "Elvárt ütemezés",
@@ -274,7 +274,7 @@
                 },
                 "channel": {
                     "name": "Pumpacsatorna",
-                    "description": "Pumpacsatorna száma (1–8)."
+                    "description": "Pumpacsatorna száma (1–4)."
                 },
                 "enable": {
                     "name": "Engedélyezés"
@@ -352,7 +352,7 @@
                 },
                 "channel": {
                     "name": "Pumpacsatorna",
-                    "description": "Pumpacsatorna száma (1–8)."
+                    "description": "Pumpacsatorna száma (1–4)."
                 }
             }
         },
@@ -366,7 +366,7 @@
                 },
                 "channel": {
                     "name": "Pumpacsatorna",
-                    "description": "Pumpacsatorna száma (1–8)."
+                    "description": "Pumpacsatorna száma (1–4)."
                 }
             }
         },
@@ -380,7 +380,7 @@
                 },
                 "channel": {
                     "name": "Pumpacsatorna",
-                    "description": "Pumpacsatorna száma (1–8)."
+                    "description": "Pumpacsatorna száma (1–4)."
                 },
                 "color": {
                     "name": "Színindex",
@@ -398,7 +398,7 @@
                 },
                 "channel": {
                     "name": "Pumpacsatorna",
-                    "description": "Pumpacsatorna száma (1–8)."
+                    "description": "Pumpacsatorna száma (1–4)."
                 },
                 "enabled": {
                     "name": "Engedélyezve",

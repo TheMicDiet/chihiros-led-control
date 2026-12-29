@@ -73,7 +73,7 @@ from .runtime import (
 from .schedule_services import async_register_schedule_services, async_remove_schedule_services
 from .standalone_fan import FanScheduleStore, async_register_fan_service, async_remove_fan_service, fan_schedule_store
 from .stirrer import (
-    async_remove_unconfirmed_stir_switches,
+    async_remove_excess_stirrer_entities,
     entry_stirrer_channel_count,
     set_stirrer_pre_run_entities_enabled,
 )
@@ -165,8 +165,9 @@ async def _async_create_entry_data(
     address = coordinator.address
     kind = client.device_kind
     if kind is DeviceKind.MAG_STIRRER:
-        async_remove_unconfirmed_stir_switches(hass, entry, address)
-        states = [StirrerChannelState() for _ in range(entry_stirrer_channel_count(entry))]
+        channel_count = entry_stirrer_channel_count(entry)
+        async_remove_excess_stirrer_entities(hass, entry, address, channel_count)
+        states = [StirrerChannelState() for _ in range(channel_count)]
         programming = DosingProgrammingTracker(hass, address)
         await programming.async_load()
         return StirrerChihirosData(entry.title, client, coordinator, states, programming)

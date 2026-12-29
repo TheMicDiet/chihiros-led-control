@@ -50,7 +50,7 @@ data:
 > [!WARNING]
 > **Upgrading a DYDOSE-8 previously programmed by HA or the CLI?** Disable its channels before connecting. See [Legacy DYDOSE / DYDOSED notes](#legacy-dydose--dydosed-notes).
 
-- **Channels & manual dosing:** Legacy `DYDOSE` / `DYDOSED` expose 2 or 4 channels; generic `DYTDOS` / `DYNDOS` expose 2, 4, or 8 (configurable under **Configure**). Each channel has a manual dose button and dose-volume setting that run even when the schedule is paused.
+- **Channels & manual dosing:** All dosing pumps (`DYDOSE`, `DYDOSED`, `DYTDOS`, `DYNDOS`) expose 2 or 4 channels (configurable under **Configure**). Each channel has a manual dose button and dose-volume setting that run even when the schedule is paused.
 - **Calibration:** Open a channel's settings in the [dosing pump card](dashboard-card.md#dosing-pump), then select **Maintenance → Calibrate pump**. The popup wizard guides administrators through a 5 s timed run, the measured volume in mL (nearest 0.05 mL), and a 4 mL verification dose. Closing the wizard does not undo steps that already ran. The standalone **Calibrate pump** entity still creates a repair under **Settings → System → Repairs**. On legacy pumps the test dose increments lifetime total, not `dosed today`. Calibration frames mirror verbatim to linked stirrers.
 
 ```yaml
@@ -104,8 +104,8 @@ data:
 
 ## Magnetic stirrers
 
-- **Controls (`DYMIXR`):** Configure 2, 4, or 8 channels. Only channels 1–4 have manual switches; their state reflects the last command, not actual motion. Channels 5–8 still support names, settings and schedules.
-- **Speed and pre-run:** The stirrer does not report these values. Set both in **Settings** or call `chihiros.set_stirrer_settings` with `channel` (1–8), `speed` (0–20) and `pre_seconds` (0–999). Once the pair is known, you can change either number separately.
+- **Controls (`DYMIXR`):** Configure 2 or 4 channels, each with a manual switch (state reflects the last command, not actual motion), custom name, speed, and pre-run.
+- **Speed and pre-run:** The stirrer does not report these values. Set both in **Settings** or call `chihiros.set_stirrer_settings` with `channel` (1–4), `speed` (0–20) and `pre_seconds` (0–999). Once the pair is known, you can change either number separately.
 
 ### Timer schedules
 

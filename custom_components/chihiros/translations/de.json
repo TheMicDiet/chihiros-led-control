@@ -211,7 +211,7 @@
                 },
                 "channel": {
                     "name": "Rührkanal",
-                    "description": "Nummer des Rührkanals (1–8)."
+                    "description": "Nummer des Rührkanals (1–4)."
                 },
                 "points": {
                     "name": "Rührzeiten",
@@ -244,7 +244,7 @@
                 },
                 "channel": {
                     "name": "Rührkanal",
-                    "description": "Nummer des Rührkanals (1–8)."
+                    "description": "Nummer des Rührkanals (1–4)."
                 }
             }
         },
@@ -258,7 +258,7 @@
                 },
                 "channel": {
                     "name": "Pumpenkanal",
-                    "description": "Nummer des Pumpenkanals (1–8)."
+                    "description": "Nummer des Pumpenkanals (1–4)."
                 },
                 "expected": {
                     "name": "Erwarteter Zeitplan",
@@ -302,7 +302,7 @@
                 },
                 "channel": {
                     "name": "Pumpenkanal",
-                    "description": "Nummer des Pumpenkanals (1–8)."
+                    "description": "Nummer des Pumpenkanals (1–4)."
                 },
                 "enable": {
                     "name": "Aktivieren"
@@ -380,7 +380,7 @@
                 },
                 "channel": {
                     "name": "Pumpenkanal",
-                    "description": "Nummer des Pumpenkanals (1–8)."
+                    "description": "Nummer des Pumpenkanals (1–4)."
                 }
             }
         },
@@ -394,7 +394,7 @@
                 },
                 "channel": {
                     "name": "Pumpenkanal",
-                    "description": "Nummer des Pumpenkanals (1–8)."
+                    "description": "Nummer des Pumpenkanals (1–4)."
                 }
             }
         },
@@ -408,7 +408,7 @@
                 },
                 "channel": {
                     "name": "Pumpenkanal",
-                    "description": "Nummer des Pumpenkanals (1–8)."
+                    "description": "Nummer des Pumpenkanals (1–4)."
                 },
                 "color": {
                     "name": "Farbindex",
@@ -426,7 +426,7 @@
                 },
                 "channel": {
                     "name": "Pumpenkanal",
-                    "description": "Nummer des Pumpenkanals (1–8)."
+                    "description": "Nummer des Pumpenkanals (1–4)."
                 },
                 "enabled": {
                     "name": "Aktiviert",

@@ -158,7 +158,7 @@ Doctor commands (old Chihiros Magic app): `0xa5/0x01 [time_hi, time_lo]` (durati
 
 ## Dosing Pumps
 
-Legacy four-channel profile: `DYDOSE` / `DYDOSED` (`ch` 0–3). Generic profile: `DYTDOS` / `DYNDOS` (`ch` 0–7). Volume words are big-endian tenths of a mL (`105.5 mL` = `(4, 31)`).
+Legacy four-channel profile: `DYDOSE` / `DYDOSED` (`ch` 0–3). Generic profile: `DYTDOS` / `DYNDOS` (`ch` 0–3; Chihiros sells 2- and 4-channel units). Volume words are big-endian tenths of a mL (`105.5 mL` = `(4, 31)`).
 
 ### Commands & Notifications
 
@@ -212,7 +212,7 @@ Uses shared dosing timer framing (`minutes = dosage_ml / 0.6`). Fire-and-forget 
 | Cmd | Mode | Params | Meaning |
 | ---: | ---: | --- | --- |
 | `0xa5` | `42` | `[ch, sec_hi, sec_lo, speed]` | Pre-stir seconds (0–999) + speed (0–20), both required |
-| `0xa5` | `20` | `[min, sec, 8 channel bytes]` | Manual run/stop on channels 1–4 only (`255`=ignore, `1`=run, `0`=stop; `min/sec=255` unlimited). The final four bytes are unconfirmed. |
+| `0xa5` | `20` | `[min, sec, 8 channel bytes]` | Manual run/stop on channels 1–4 (`255`=ignore, `1`=run, `0`=stop; `min/sec=255` unlimited). Trailing four channel bytes stay `255`. |
 
 Speed changes stop the channel, resend `(0xa5, 42)`, and restart. Do not rely on finite duration bytes to stop a stirrer.
 

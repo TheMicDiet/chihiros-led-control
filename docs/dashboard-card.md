@@ -94,7 +94,7 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 
 <img src="images/dashboard/stirrer.png" width="408" alt="Magnetic stirrer linked to the Fertilizer Doser, with Macronutrients at speed 14 and Micronutrients at speed 20.">
 
-- **Overview:** Each channel shows speed and the next standalone timer's day, time and duration. Only channels 1–4 have manual switches. **Last command: On/Off** reflects HA's last request, not motor state.
+- **Overview:** Each channel shows a switch, speed and the next standalone timer's day, time and duration. **Last command: On/Off** reflects HA's last request, not motor state.
 - **Channel names:** A linked channel follows the matching pump’s liquid name unless you give the stirrer channel its own name. Clear that field to follow the pump again. If the liquid name is blank or unavailable, or you unlink the pump, the card shows your custom name or the channel number.
 - **Edit channel timers:** Open the editor from a standalone channel on the overview. Set run durations in **seconds** (1–999 s), then **Save schedule** or **Discard draft**. **Reset channel** clears that channel’s saved timers.
 - **Settings:** Rename channels and set **Speed** (0–20) and **Pre-run** (0–999 s before a scheduled dose or timer point) together the first time. Expand **Pump linking** to link a dosing pump and copy its saved schedule. Once linked, use **Sync now** or **Unlink pump** to restore saved [standalone timers](devices.md#timer-schedules).

@@ -23,7 +23,6 @@ from .heater import (
 from .led_controls import light_control_entities
 from .led_schedule import ChihirosAutoManualSwitch
 from .lib.chihiros_led_control.models import LedFeature
-from .lib.chihiros_led_control.protocol.dosing import STIRRER_MANUAL_CHANNEL_MAX
 from .models import ChihirosData, Co2ChihirosData, HeaterChihirosData, LedChihirosData, StirrerChihirosData
 from .runtime import has_led_feature
 from .standalone_fan import standalone_fan_entities
@@ -67,7 +66,7 @@ def _accessory_switches(chihiros_data: ChihirosData) -> list[SwitchEntity]:
     if isinstance(chihiros_data, StirrerChihirosData):
         entities.extend(
             ChihirosStirSwitch(chihiros_data.device, chihiros_data, channel)
-            for channel in range(min(len(chihiros_data.stirrer_states), STIRRER_MANUAL_CHANNEL_MAX))
+            for channel in range(len(chihiros_data.stirrer_states))
         )
     if isinstance(chihiros_data, HeaterChihirosData):
         entities.extend(

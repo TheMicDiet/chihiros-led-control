@@ -58,15 +58,24 @@ async def test_scripted_stirrer_pre_second_and_manual_stir() -> None:
 
 
 @pytest.mark.component
-async def test_stirrer_rejects_unconfirmed_manual_channels() -> None:
-    """Neither direct manual runs nor speed restarts use unconfirmed channel bytes."""
+async def test_stirrer_rejects_channels_above_four() -> None:
+    """Every stirrer operation rejects channels 5–8 without BLE traffic."""
     transport = ScriptedTransport(realtime=False, name="DYMIXR-test")
     device = _make_stirrer(transport)
+    points = [DosingWorkPoint(8, 0, volume_ml=stirrer_dosage_for_seconds(10))]
     for channel in (4, 7):
         with pytest.raises(ValueError, match="channels 1–4"):
             await device.stir(channel, True)
+        with pytest.raises(ValueError, match="Channel"):
+            await device.set_pre_second(channel, 5, 10, restart=False)
         with pytest.raises(ValueError, match="channels 1–4"):
             await device.set_pre_second(channel, 5, 10, restart=True)
+        with pytest.raises(ValueError, match="Channel"):
+            await device.set_stir_schedule(channel, points)
+        with pytest.raises(ValueError, match="Channel"):
+            await device.program_channel(channel, active=True, mode=DosingMode.TIMER, points=points)
+        with pytest.raises(ValueError, match="Channel"):
+            await device.reset_channel(channel)
     assert not transport.writes
 
 

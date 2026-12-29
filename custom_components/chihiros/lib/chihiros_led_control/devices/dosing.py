@@ -59,7 +59,7 @@ class ChihirosDosingPump(BaseChihirosDevice):
 
     def _validate_channel(self, channel: int) -> None:
         spec = self.model.spec
-        channel_limit = spec.channel_limit if isinstance(spec, DosingPumpSpec) else 8
+        channel_limit = spec.channel_limit if isinstance(spec, DosingPumpSpec) else commands.DOSING_CHANNEL_MAX
         if not 0 <= channel < channel_limit:
             raise ValueError(f"Channel index must be between 0 and {channel_limit - 1} on this pump")
 

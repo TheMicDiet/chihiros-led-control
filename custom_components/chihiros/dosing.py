@@ -34,7 +34,7 @@ SIGNAL_DOSING_TOTALS_UPDATED = f"{DOMAIN}_dosing_totals_updated"
 SIGNAL_DOSING_CALIBRATION_UPDATED = f"{DOMAIN}_dosing_calibration_updated"
 CONF_PUMP_COUNT = "pump_count"
 PUMP_COUNT = 4
-PUMP_COUNT_OPTIONS = (2, 4, 8)
+PUMP_COUNT_OPTIONS = (2, 4)
 
 
 class ScheduledDose(NamedTuple):

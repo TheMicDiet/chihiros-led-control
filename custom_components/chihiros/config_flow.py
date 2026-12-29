@@ -33,6 +33,7 @@ from .stirrer import (
     CONF_STIRRER_CHANNEL_COUNT,
     STIRRER_CHANNEL_COUNT_OPTIONS,
     STIRRER_CHANNEL_MAX,
+    entry_stirrer_channel_count,
     is_stirrer_capable,
     normalize_stirrer_channel_count,
     set_stirrer_pre_run_entities_enabled,
@@ -392,9 +393,7 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
     def _async_stirrer_form(self, *, error: str | None = None) -> ConfigFlowResult:
         """Render the stirrer options form (channel count + master pump)."""
         entry = self.config_entry
-        current_count = entry.options.get(
-            CONF_STIRRER_CHANNEL_COUNT, entry.data.get(CONF_STIRRER_CHANNEL_COUNT, STIRRER_CHANNEL_MAX)
-        )
+        current_count = entry_stirrer_channel_count(entry)
         current_master = str(entry.data.get(CONF_MASTER_ADDRESS, "")) or UNLINKED_MASTER
         data_schema = vol.Schema(
             {

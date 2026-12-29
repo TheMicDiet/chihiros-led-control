@@ -39,7 +39,7 @@ dose_ml:
       selector:
         number:
           min: 1
-          max: 8
+          max: 4
           step: 1
           mode: box
     ml:
@@ -148,13 +148,13 @@ set_stir_schedule:
             - integration: chihiros
     channel:
       name: Channel
-      description: Stirrer channel number (1-8).
+      description: Stirrer channel number (1-4).
       required: true
       example: 1
       selector:
         number:
           min: 1
-          max: 8
+          max: 4
           step: 1
           mode: box
     points:
@@ -222,13 +222,13 @@ reset_stir_channel:
             - integration: chihiros
     channel:
       name: Channel
-      description: Stirrer channel number (1-8).
+      description: Stirrer channel number (1-4).
       required: true
       example: 1
       selector:
         number:
           min: 1
-          max: 8
+          max: 4
           step: 1
           mode: box
 
@@ -257,13 +257,13 @@ set_dosing_schedule:
             - integration: chihiros
     channel:
       name: Channel
-      description: Pump channel number (1-8).
+      description: Pump channel number (1-4).
       required: true
       example: 1
       selector:
         number:
           min: 1
-          max: 8
+          max: 4
           step: 1
           mode: box
     expected:
@@ -365,13 +365,13 @@ set_channel_active:
             - integration: chihiros
     channel:
       name: Channel
-      description: Pump channel number (1-8).
+      description: Pump channel number (1-4).
       required: true
       example: 1
       selector:
         number:
           min: 1
-          max: 8
+          max: 4
           step: 1
           mode: box
     enable:
@@ -407,7 +407,7 @@ set_stirrer_settings:
       selector:
         number:
           min: 1
-          max: 8
+          max: 4
           step: 1
           mode: box
     speed:
@@ -535,13 +535,13 @@ reset_dosing_channel:
             - integration: chihiros
     channel:
       name: Channel
-      description: Pump channel number (1-8).
+      description: Pump channel number (1-4).
       required: true
       example: 1
       selector:
         number:
           min: 1
-          max: 8
+          max: 4
           step: 1
           mode: box
 
@@ -560,13 +560,13 @@ reset_total_dosed:
             - integration: chihiros
     channel:
       name: Channel
-      description: Pump channel number (1-8).
+      description: Pump channel number (1-4).
       required: true
       example: 1
       selector:
         number:
           min: 1
-          max: 8
+          max: 4
           step: 1
           mode: box
 
@@ -584,13 +584,13 @@ set_dosing_channel_color:
             - integration: chihiros
     channel:
       name: Channel
-      description: Pump channel number (1-8).
+      description: Pump channel number (1-4).
       required: true
       example: 1
       selector:
         number:
           min: 1
-          max: 8
+          max: 4
           step: 1
           mode: box
     color:
@@ -779,13 +779,13 @@ set_volume_alert:
             - integration: chihiros
     channel:
       name: Channel
-      description: Pump channel number (1-8).
+      description: Pump channel number (1-4).
       required: true
       example: 1
       selector:
         number:
           min: 1
-          max: 8
+          max: 4
           step: 1
           mode: box
     enabled:

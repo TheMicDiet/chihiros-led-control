@@ -140,7 +140,7 @@ class LedSpec:
 class DosingPumpSpec:
     """Dosing-pump family metadata."""
 
-    channel_limit: int = 8
+    channel_limit: int = 4
     dydose_8: bool = False  # Legacy DYDOSE/DYDOSED behavior verified against the DYDOSE-8 image.
 
 
@@ -148,7 +148,7 @@ class DosingPumpSpec:
 class MagStirrerSpec:
     """Magnetic-stirrer family metadata."""
 
-    channel_limit: int = 8
+    channel_limit: int = 4
 
 
 @dataclass(frozen=True)

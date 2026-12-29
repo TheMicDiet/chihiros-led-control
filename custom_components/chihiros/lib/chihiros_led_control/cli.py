@@ -29,9 +29,9 @@ from .models import DeviceKind, LedControllerMode
 from .protocol.co2 import CO2_MAX_WINDOWS, Co2Window, validate_schedule_window, validate_schedule_windows
 from .protocol.dosing import (
     DOSE_VOLUME_MAX_ML,
+    DOSING_CHANNEL_MAX,
     MANUAL_DOSE_VOLUME_MAX_ML,
     MANUAL_DOSE_VOLUME_MIN_ML,
-    STIRRER_MANUAL_CHANNEL_MAX,
     DosingMode,
     DosingWorkPoint,
 )
@@ -58,8 +58,7 @@ app.add_typer(fan_app, name="fan", rich_help_panel="Fan")
 CliDevice = (
     ChihirosDevice | ChihirosDosingPump | ChihirosFan | ChihirosMagStirrer | ChihirosHeater | ChihirosCo2Controller
 )
-ChannelArg = Annotated[int, typer.Argument(min=1, max=8)]
-ManualStirChannelArg = Annotated[int, typer.Argument(min=1, max=STIRRER_MANUAL_CHANNEL_MAX)]
+ChannelArg = Annotated[int, typer.Argument(min=1, max=DOSING_CHANNEL_MAX)]
 EnableOpt = Annotated[bool, typer.Option("--enable/--disable")]
 TemperatureArg = Annotated[float, typer.Argument(min=0, max=HEATER_MAX_TEMPERATURE_C)]
 PowerArg = Annotated[int, typer.Argument(min=0, max=HEATER_MAX_POWER_WATTS)]
@@ -613,7 +612,7 @@ def dosing_today(device_address: str) -> None:
 @stirrer_app.command("on")
 def stirrer_on(
     device_address: str,
-    channel: ManualStirChannelArg,
+    channel: ChannelArg,
     seconds: Annotated[int | None, typer.Option(min=0, max=15359)] = None,
 ) -> None:
     """Manually start one stirrer channel (optionally for a limited time)."""
@@ -621,7 +620,7 @@ def stirrer_on(
 
 
 @stirrer_app.command("off")
-def stirrer_off(device_address: str, channel: ManualStirChannelArg) -> None:
+def stirrer_off(device_address: str, channel: ChannelArg) -> None:
     """Manually stop one stirrer channel."""
     _run(device_address, DeviceKind.MAG_STIRRER, lambda dev: dev.stir(channel - 1, False))
 
@@ -635,8 +634,6 @@ def stirrer_speed(
     restart: Annotated[bool, typer.Option("--restart/--no-restart")] = False,
 ) -> None:
     """Set a stirrer channel's speed and pre-stir time."""
-    if restart and channel > STIRRER_MANUAL_CHANNEL_MAX:
-        raise typer.BadParameter(f"Restart is only supported on channels 1–{STIRRER_MANUAL_CHANNEL_MAX}")
     _run(
         device_address,
         DeviceKind.MAG_STIRRER,

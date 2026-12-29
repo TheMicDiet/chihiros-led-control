@@ -28,7 +28,6 @@ from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .dosing import deserialize_points
 from .entity import ChihirosCoordinatorEntity, chihiros_unique_id
 from .lib.chihiros_led_control.models import DeviceKind
-from .lib.chihiros_led_control.protocol.dosing import STIRRER_MANUAL_CHANNEL_MAX
 from .lib.chihiros_led_control.protocol.stirrer import (
     STIRRER_MAX_SPEED,
     stirrer_seconds_for_dosage,
@@ -39,11 +38,10 @@ from .runtime import StirrerChihirosClient
 
 _LOGGER = logging.getLogger(__name__)
 
-# The stirrer model exposes up to 8 channels (DOSING_CONTROL.md §2/§6.1,
-# field_f3 default 8). The config flow lets owners configure a smaller count.
-STIRRER_CHANNEL_MAX = 8
+# Chihiros magnetic stirrers expose up to 4 physical channels.
+STIRRER_CHANNEL_MAX = 4
 CONF_STIRRER_CHANNEL_COUNT = "stirrer_channel_count"
-STIRRER_CHANNEL_COUNT_OPTIONS = (2, 4, 8)
+STIRRER_CHANNEL_COUNT_OPTIONS = (2, 4)
 
 
 def normalize_stirrer_channel_count(value: object) -> int:
@@ -74,14 +72,18 @@ def stirrer_client(device: object) -> StirrerChihirosClient:
     return cast(StirrerChihirosClient, device)
 
 
-def async_remove_unconfirmed_stir_switches(hass: HomeAssistant, entry: ConfigEntry, address: str) -> None:
-    """Remove obsolete manual switches for unconfirmed channels."""
+def async_remove_excess_stirrer_entities(
+    hass: HomeAssistant, entry: ConfigEntry, address: str, channel_count: int
+) -> None:
+    """Remove stirrer entities beyond the configured channel count (including legacy channels 5–8)."""
     registry = er.async_get(hass)
-    for channel in range(STIRRER_MANUAL_CHANNEL_MAX + 1, STIRRER_CHANNEL_MAX + 1):
-        unique_id = chihiros_unique_id(address, f"stir_channel_{channel}")
-        entity_id = registry.async_get_entity_id("switch", DOMAIN, unique_id)
-        if entity_id is not None and registry.async_get(entity_id).config_entry_id == entry.entry_id:
-            registry.async_remove(entity_id)
+    prefix = f"{address}_stir_channel_"
+    for registry_entry in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if not registry_entry.unique_id.startswith(prefix):
+            continue
+        channel_number, _, _ = registry_entry.unique_id.removeprefix(prefix).partition("_")
+        if channel_number.isdigit() and int(channel_number) > channel_count:
+            registry.async_remove(registry_entry.entity_id)
 
 
 def set_stirrer_pre_run_entities_enabled(
