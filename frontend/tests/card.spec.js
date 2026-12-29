@@ -1251,7 +1251,8 @@ test('light schedule separates weekday RGBW levels, active schedule and later dr
   await expect(lamp.getByText(/50% of scheduled levels/)).toBeVisible();
   await acclim.click();
   await expect(acclim).toHaveAttribute('aria-checked', 'false');
-  await expect(lamp.getByText(/Changes here apply immediately/)).toBeVisible();
+  await expect(lamp.getByText('Fan mode and speed changes apply immediately.')).toBeVisible();
+  await expect(lamp.getByText('Stop and start temperatures are sent together when you apply them.')).toBeVisible();
   const protection = lamp.getByRole('switch', { name: /Temperature protection/i });
   const protectionBefore = (await state(p.temp_protect)).state;
   await protection.click();
