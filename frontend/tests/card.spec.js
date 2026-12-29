@@ -2218,6 +2218,7 @@ test('stirrer pump picker follows entry disable, removal and addition while open
 });
 
 test('dosing pump shows the reservoir level and exposes volume alert and interrupt compensation', async ({ page }) => {
+  await service('chihiros', 'reset_dosing_channel', { device_id: devices.pump.id, channel: 1 });
   const pump = await card(page, 'Test pump');
   const ch1 = devices.pump.layout.channels[0].entities;
   await service('number', 'set_value', { entity_id: ch1.container_size, value: 100 });
