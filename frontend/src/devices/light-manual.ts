@@ -12,6 +12,7 @@ interface ManualLight {
   id: string;
   keys: readonly string[];
   levels?: readonly number[];
+  raw?: readonly number[];
   shown?: readonly number[];
   channels?: readonly number[];
 }
@@ -30,7 +31,29 @@ function manualLight(view: View, id: string): ManualLight {
     : state?.state === 'on' && brightness != null && components?.length === keys.length
       ? components.map((component) => component * brightness * 100 / 65025) : raw;
   const pending = view.lightValues(id);
-  return { id, keys, levels, shown: pending ?? levels, channels: pending ?? raw ?? levels };
+  return { id, keys, levels, raw, shown: pending ?? levels, channels: pending ?? raw ?? levels };
+}
+
+// The estimated power entity is optional. Its slider ceilings can also be
+// recovered from the same calibration tables used by the schedule editor.
+function sliderLimit(layout: LightLayout, light: ManualLight, index: number): number {
+  const profile = layout.power_profile;
+  const { keys, raw } = light;
+  const key = keys[index];
+  if (!profile || !raw) return layout.channel_maxima?.[key] ?? 100;
+  let otherWatts = 0;
+  for (let i = 0; i < keys.length; i++) {
+    if (i !== index) otherWatts += profile.watts[keys[i]][raw[i]];
+  }
+  const budget = profile.raw_budget - otherWatts;
+  const thresholds = profile.minimum_watts?.[key] ?? profile.watts[key];
+  let low = 0, high = thresholds.length - 1;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (thresholds[mid] <= budget) low = mid;
+    else high = mid - 1;
+  }
+  return low;
 }
 
 function channelSliders(view: View, layout: LightLayout, light: ManualLight, enabled: boolean) {
@@ -41,7 +64,7 @@ function channelSliders(view: View, layout: LightLayout, light: ManualLight, ena
     const label = color ? channelName(view, key) : attrs?.friendly_name?.replace(layout.name ?? '', '').trim() || id;
     const value = shown && Math.round(shown[index]);
     const maximum = Math.max(value ?? 0, view.state(layout.parts.estimated_power)?.attributes.available_levels?.[key]
-      ?? layout.channel_maxima?.[key] ?? 100);
+      ?? sliderLimit(layout, light, index));
     return html`<div class="lightrow" data-channel=${color || (layout.lights.length > 1 && key) ? key : nothing}>
       <label for=${`${id}-${index}`}>${label}</label>
       ${shown ? html`<input id=${`${id}-${index}`} type="range" min="0" max=${maximum}
@@ -78,9 +101,14 @@ function masterBrightness(view: View, lights: readonly ManualLight[], available:
     <input id="light-master-brightness" aria-label=${label} type="range" min="0" max=${maximum} .value=${live(String(value))}
       style=${`--level:${100 * value / Math.max(1, maximum)}%`} ?disabled=${!available || current === 0 || maximum === 0}
       @input=${(event: Event) => {
-        const scale = readSlider(event) / current;
-        for (const { id, levels } of lights) {
-          if (levels?.some((level) => level !== 0)) view.previewLightLevels(id, levels.map((level) => level * scale));
+        const target = readSlider(event);
+        for (const { id, levels, raw } of lights) {
+          if (!levels?.some((level) => level !== 0)) continue;
+          // Dimming a known blend must never round a channel up via HA's 8-bit color scale.
+          const exact = raw !== undefined && target <= current;
+          const source = exact ? raw : levels;
+          const scale = target / (exact ? Math.max(...raw) : current);
+          view.previewLightLevels(id, source.map((level) => level * scale), exact);
         }
       }}
       @change=${() => { for (const { id } of lights) view.commitLight(id); }}>
@@ -111,7 +139,7 @@ function colorPresets(view: View, layout: LightLayout, light: ManualLight, prese
       else low = mid;
     }
     if (low) {
-      view.previewLightLevels(id, blend(low));
+      view.previewLightLevels(id, blend(low), true);
       view.commitLight(id);
     }
   };

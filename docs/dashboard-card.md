@@ -81,7 +81,7 @@ Open **Edit schedule** from the overview in any mode, including during temporary
 
 **Custom curve** shows the estimated draw at the selected time. Drag across the graph or enter a time (`HH:MM`), then adjust the channel sliders. Use **Previous point** and **Next point** to revisit exact times. With the chart focused, arrows move through time, Page Up/Down jump to the next/previous point, and Home/End select the first/last point.
 
-**Add point** and **Remove point** apply to all channels at that time. **Preview curve** plays the draft on the card without writing to the lamp. **Reset Auto** clears the curve on the lamp without deleting lighting periods or the draft. **Discard draft** restores the last sent curve when available.
+**Add point** and **Remove point** apply to all channels at that time. On power-limited lamps the curve repeats daily: `25:30` and `01:30` refer to the same point. **Preview curve** plays the draft on the card without writing to the lamp. **Reset Auto** clears the curve on the lamp without deleting lighting periods or the draft. **Discard draft** restores the last sent curve when available.
 
 <img src="images/dashboard/light-curve.png" width="408" alt="WRGB II Pro custom curve editor at noon with red at 120% and estimated power of 60 out of 72 W.">
 

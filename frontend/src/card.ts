@@ -1103,8 +1103,7 @@ class ChihirosCard extends LitElement implements View {
     this.requestUpdate();
   }
 
-  previewLightLevels(id: string, values: number[]): void {
-    const raw = values.some((level) => level > 100);
+  previewLightLevels(id: string, values: number[], raw = false): void {
     const components = !raw && values.length > 1 ? values.map((p) => Math.round(p * 255 / 100)) : undefined;
     this.lightEdits.set(id, { value: raw ? values.map(Math.round) : values, components });
     this.requestUpdate();

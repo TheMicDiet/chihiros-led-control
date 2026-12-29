@@ -59,9 +59,8 @@ class TemporaryLight:
             return True
         if data.coordinator.commanded_mode == MODE_AUTO:
             return data.light_schedule.auto_controller is not None
-        return data.coordinator.commanded_mode == MODE_MANUAL and self._valid_levels(
-            data, data.light_schedule.manual_levels
-        )
+        levels = data.light_schedule.manual_levels
+        return data.coordinator.commanded_mode == MODE_MANUAL and data.valid_manual_levels(levels)
 
     def load(self, saved: dict[str, Any]) -> None:
         """Load a previously persisted session without commanding the lamp."""
@@ -133,7 +132,9 @@ class TemporaryLight:
     async def async_turn_on(self, data: LedChihirosData) -> None:
         """Set all channels temporarily, preserving the original restore target."""
         async with data.coordinator.async_device_command():
-            target = self._target if self.active else self._restore_target(data)
+            target = self._target if self._target is not None else self._restore_target(data)
+            if target["mode"] == MODE_MANUAL and not data.valid_manual_levels(target["levels"]):
+                raise HomeAssistantError("Cannot apply temporary light: invalid manual restore levels")
             draft = data.light_schedule.draft
             brightness = draft.temporary_brightness
             spec = cast(LedSpec, data.device.model.spec)
@@ -182,29 +183,20 @@ class TemporaryLight:
             return {"mode": MODE_AUTO, "controller_mode": data.light_schedule.auto_controller.value}
         if data.coordinator.commanded_mode == MODE_MANUAL:
             levels = data.light_schedule.manual_levels
-            if self._valid_levels(data, levels):
+            if isinstance(levels, dict) and levels.keys() == data.device.model.color_channels.keys():
                 return {"mode": MODE_MANUAL, "levels": dict(levels)}
         raise HomeAssistantError("Cannot start temporary light without a known complete state to restore")
-
-    @staticmethod
-    def _valid_levels(data: LedChihirosData, levels: Any) -> bool:
-        colors = data.device.colors
-        if not isinstance(levels, dict) or not colors or set(levels) != set(colors):
-            return False
-        spec = cast(LedSpec, data.device.model.spec)
-        return all(
-            type(levels[color]) is int and 0 <= levels[color] <= spec.max_level(channel)
-            for color, channel in colors.items()
-        )
 
     async def _restore(self, data: LedChihirosData) -> None:
         target = cast(dict[str, Any], self._target)
         try:
             commanded_mode = await self._write_target(data, target)
         except ValueError as ex:
-            self.cancel()
-            self._changed(data)
-            raise HomeAssistantError(f"Invalid temporary light restore target for {data.device.name}") from ex
+            # A new command can supersede an invalid target; retrying it cannot fix it.
+            self._cancel()
+            self._brightness = None
+            self._failed(data, "invalid temporary light restore target", ex)
+            raise HomeAssistantError(f"Invalid temporary light restore target for {data.device.name}: {ex}") from ex
         except asyncio.CancelledError as ex:
             self._brightness = None
             self._deadline = dt_util.utcnow() + timedelta(seconds=_RETRY_SECONDS)
@@ -223,11 +215,11 @@ class TemporaryLight:
         self._changed(data)
 
     async def _write_target(self, data: LedChihirosData, target: dict[str, Any]) -> str:
-        if target.get("mode") == MODE_AUTO:
+        if target["mode"] == MODE_AUTO:
             mode = LedControllerMode(target["controller_mode"])
             await data.device.enable_auto_mode(dt_util.now(), controller_mode=mode)
             return MODE_AUTO
-        if target.get("mode") == MODE_MANUAL and self._valid_levels(data, target.get("levels")):
+        if data.valid_manual_levels(target["levels"]):
             await data.device.set_brightness(target["levels"])
             return MODE_MANUAL
         raise ValueError("Invalid temporary light restore target")

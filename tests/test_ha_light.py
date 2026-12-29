@@ -962,6 +962,96 @@ async def test_card_raw_blend_and_rejection(ha: HomeAssistant, proxy: Peripheral
     assert ha.states.get(light).attributes["raw_levels"] == expected
 
 
+async def test_raw_manual_blend_survives_reload_and_restart(tmp_path: Path) -> None:
+    """Restoration uses the confirmed raw blend, never a reconstructed HA color."""
+    ble = ScriptedResponder()
+    peripheral = (LIGHT, "DYWPRO60-test", ble)
+    expected = {"red": 140, "green": 0, "blue": 0, "white": 0}
+    async with _running_ha(tmp_path, peripheral) as ha:
+        entry = await _add_device(ha, LIGHT)
+        light = _entity(ha, entry, "light", "rgbw")
+        await _call(ha, DOMAIN, "set_led_levels", entity_id=light, levels=[140, 0, 0, 0])
+        ble.writes.clear()
+        assert await ha.config_entries.async_reload(entry.entry_id)
+        await ha.async_block_till_done(wait_background_tasks=True)
+        assert not _payloads(ble, 7)
+        assert ha.states.get(light).attributes["raw_levels"] == expected
+        await _call(ha, "light", "turn_on", entity_id=light)
+        assert ha.states.get(light).attributes["raw_levels"] == expected
+        assert "00 8c" in _payloads(ble, 7)
+        await _call(ha, "light", "turn_off", entity_id=light)
+
+    ble.writes.clear()
+    async with _running_ha(tmp_path, peripheral) as ha:
+        await ha.async_block_till_done(wait_background_tasks=True)
+        assert not _payloads(ble, 7)
+        await _call(ha, "light", "turn_on", entity_id=light)
+        assert ha.states.get(light).attributes["raw_levels"] == expected
+        assert "00 8c" in _payloads(ble, 7)
+
+
+async def test_native_color_precision_survives_toggle(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Native colors are not quantized by a raw-level round trip."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYWPRO60-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    light = _entity(ha, entry, "light", "rgbw")
+    await _call(ha, "light", "turn_on", entity_id=light, rgbw_color=[173, 64, 13, 0], brightness=123)
+    await _call(ha, "light", "turn_off", entity_id=light)
+    await _call(ha, "light", "turn_on", entity_id=light)
+    state = ha.states.get(light)
+    assert state.attributes["rgbw_color"] == (173, 64, 13, 0)
+    assert state.attributes["brightness"] == 123
+
+
+async def test_temporary_rejects_unsafe_displaced_blend(tmp_path: Path) -> None:
+    """An unsafe saved manual blend cannot become a temporary restore target."""
+    ble = ScriptedResponder()
+    peripheral = (LIGHT, "DYWPRO60-test", ble)
+    async with _running_ha(tmp_path, peripheral) as ha:
+        entry = await _add_device(ha, LIGHT)
+        light = _entity(ha, entry, "light", "rgbw")
+        temporary = _entity(ha, entry, "switch", "light_temporary_light")
+        await _call(ha, DOMAIN, "set_led_levels", entity_id=light, levels=[140, 0, 0, 0])
+    path = tmp_path / ".storage" / f"chihiros_light_controls_{LIGHT.lower().replace(':', '_')}"
+    snapshot = json.loads(path.read_text())
+    snapshot["data"]["manual_levels"] = dict.fromkeys(("red", "green", "blue", "white"), 140)
+    path.write_text(json.dumps(snapshot))
+    ble.writes.clear()
+    async with _running_ha(tmp_path, peripheral) as ha:
+        await ha.async_block_till_done(wait_background_tasks=True)
+        ble.writes.clear()
+        with pytest.raises(HomeAssistantError, match="Cannot apply temporary light"):
+            await _call(ha, "switch", "turn_on", entity_id=temporary)
+        assert not _payloads(ble, 7)
+        assert ha.states.is_state(temporary, "off")
+
+
+async def test_unsafe_persisted_temporary_target_is_reported(tmp_path: Path) -> None:
+    """Invalid stored restore targets do not send writes or silently disappear."""
+    ble = ScriptedResponder()
+    peripheral = (LIGHT, "DYWPRO60-test", ble)
+    async with _running_ha(tmp_path, peripheral) as ha:
+        entry = await _add_device(ha, LIGHT)
+        light = _entity(ha, entry, "light", "rgbw")
+        temporary = _entity(ha, entry, "switch", "light_temporary_light")
+        await _call(ha, DOMAIN, "set_led_levels", entity_id=light, levels=[140, 0, 0, 0])
+        await _call(ha, "switch", "turn_on", entity_id=temporary)
+    path = tmp_path / ".storage" / f"chihiros_light_controls_{LIGHT.lower().replace(':', '_')}"
+    snapshot = json.loads(path.read_text())
+    snapshot["data"]["temporary"]["target"]["levels"] = dict.fromkeys(("red", "green", "blue", "white"), 140)
+    path.write_text(json.dumps(snapshot))
+    ble.writes.clear()
+    async with _running_ha(tmp_path, peripheral) as ha:
+        await ha.async_block_till_done(wait_background_tasks=True)
+        ble.writes.clear()
+        with pytest.raises(HomeAssistantError, match="Invalid temporary light restore target"):
+            await _call(ha, "switch", "turn_off", entity_id=temporary)
+        assert not _payloads(ble, 7)
+        assert ha.states.is_state(temporary, "on")
+        assert ha.states.get(temporary).attributes["error"]
+
+
 async def test_native_full_white_stays_within_power_limit(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
     """The vendor accepts the calibrated full-white blend without scaling."""
     ble = ScriptedResponder()

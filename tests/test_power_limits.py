@@ -36,6 +36,27 @@ def test_overdrive_maxima_match_calibration(code: str) -> None:
 
 
 @pytest.mark.component
+@pytest.mark.parametrize("name", ["unknown", "DYNCRGB-test", "DYVVD3-test"])
+async def test_explicit_calibrated_model_rejects_mismatched_names(name: str) -> None:
+    """An explicit overdrive model cannot bypass its name-specific calibration."""
+    ble = ScriptedTransport(realtime=False, name=name)
+    with pytest.raises(ValueError, match="calibrated profile"):
+        ChihirosDevice(ScriptedBLEDevice(ble.name, ble.address), detect_model("DYWPR120-test"), transport=ble)
+    assert not ble.writes
+
+
+@pytest.mark.component
+async def test_explicit_calibrated_model_accepts_other_calibrated_variant() -> None:
+    """Models shared by several calibrated advertised codes use the actual variant."""
+    ble = ScriptedTransport(realtime=False, name="DYWPRO30-test")
+    lamp = ChihirosDevice(ScriptedBLEDevice(ble.name, ble.address), detect_model("DYWPR120-test"), transport=ble)
+    await lamp.set_brightness({"red": 140})
+    estimate = lamp.power_estimate
+    assert (estimate.used_watts, estimate.display_watts) == (16, 17)
+    await lamp.disconnect()
+
+
+@pytest.mark.component
 async def test_device_enforcement_and_overdrive() -> None:
     """Reject over-budget writes before BLE transmission and allow safe overdrive."""
     device, transport = _device("DYWPRO30-test")
@@ -143,6 +164,64 @@ async def test_manual_transition_limits_every_frame(transition: str) -> None:
     ble.expect(90, 7, respond=apply)
     await lamp.set_brightness([100] * 4)
     assert levels == dict.fromkeys(retained, 100)
+    await lamp.disconnect()
+
+
+@pytest.mark.component
+async def test_connected_manual_edit_keeps_other_channels_lit() -> None:
+    """A warm manual change must not briefly turn off the rest of the blend."""
+    lamp, ble = _device("DYWPR120-test")
+    await lamp.set_brightness([68, 120, 100, 100])
+    ble.writes.clear()
+    await lamp.set_brightness([100] * 4)
+    channels = [frame[6:8] for frame in ble.writes if frame[5] == 7]
+    assert channels[0] == bytes([1, 100])
+    assert sorted(channels) == [bytes([ch, 100]) for ch in range(4)]
+    await lamp.disconnect()
+
+
+@pytest.mark.component
+@pytest.mark.parametrize("reconnect", ["schedule", "schedule_retry", "waiting_query"])
+async def test_reconnect_invalidates_manual_baseline_for_every_frame(reconnect: str) -> None:
+    """A reconnecting schedule or query cannot leave an unsafe cached ordering."""
+    lamp, ble = _device("DYWPR120-test")
+    profile = POWER_PROFILES["DYWPR120"]
+    levels = dict.fromkeys(range(4), 0)
+
+    def apply(frame: bytes) -> list[bytes]:
+        channel, level = frame[6:-1]
+        levels[channel] = level
+        profile.validate_levels(levels)
+        return []
+
+    ble.expect(90, 7, respond=apply)
+    await lamp.turn_off()
+    await lamp.disconnect()
+    levels.update(enumerate([68, 120, 100, 100]))
+
+    if reconnect == "waiting_query":
+        hold = ble.pause("subscribe")
+        query = asyncio.create_task(lamp.query_status())
+        await hold.wait()
+        pending = asyncio.create_task(lamp.set_brightness([100] * 4))
+        await asyncio.sleep(0)
+        hold.release.set()
+        await query
+        await pending
+    else:
+        if reconnect == "schedule_retry":
+
+            def fail_first_reset(_frame: bytes) -> list[bytes]:
+                if ble.connections == 2:
+                    raise BleakError("connection lost")
+                return []
+
+            ble.expect(90, 5, [5, 255, 255], respond=fail_first_reset)
+        await lamp.reset_auto_curve()
+        assert lamp.channel_levels == {}
+        await lamp.set_brightness([100] * 4)
+
+    assert levels == dict.fromkeys(range(4), 100)
     await lamp.disconnect()
 
 

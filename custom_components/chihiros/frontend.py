@@ -122,10 +122,13 @@ def _light_options(data: LedChihirosData) -> dict[str, Any]:
     minimum = data.device.model.spec.scene_min_firmware
     firmware = data.coordinator.data.get(ATTR_FIRMWARE_VERSION)
     profile = data.device.power_profile
+    if profile is not None:
+        basis, display = profile.active_limits(fan_present=data.device.fan_present)
     return {
         "power_profile": {
             "max_power": profile.max_power,
-            "max_show_power": profile.active_limits(fan_present=data.device.fan_present)[1],
+            "display_basis": basis,
+            "max_show_power": display,
             "power_loss": profile.power_loss,
             "factor": 1.0 + profile.power_constant,
             "raw_budget": profile.max_led_power(),

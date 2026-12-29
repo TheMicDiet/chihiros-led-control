@@ -96,6 +96,7 @@ class LightScheduleStore:
         self.temporary = TemporaryLight()
         self.acclimation = Acclimation()
         self.manual_levels: dict[str, int] = {}
+        self.last_manual_levels: dict[str, int] = {}
         self.auto_controller: LedControllerMode | None = None
         self.managed_periods: list[dict[str, Any]] | None = None
         self.saved_kind = "unknown"
@@ -109,6 +110,7 @@ class LightScheduleStore:
         values = {field.name: saved[field.name] for field in fields(self.draft) if field.name in saved}
         self.draft = LightSceneDraft(**values)
         self.manual_levels = saved.get("manual_levels", {})
+        self.last_manual_levels = saved.get("last_manual_levels", {})
         if controller := saved.get("auto_controller"):
             self.auto_controller = LedControllerMode(controller)
         self.managed_periods = saved.get("managed_periods")
@@ -179,6 +181,7 @@ class LightScheduleStore:
             temporary=self.temporary.dump(),
             acclimation=self.acclimation.dump(),
             manual_levels=self.manual_levels.copy(),
+            last_manual_levels=self.last_manual_levels.copy(),
             auto_controller=self.auto_controller,
             managed_periods=self.managed_periods,
             saved_kind=self.saved_kind,

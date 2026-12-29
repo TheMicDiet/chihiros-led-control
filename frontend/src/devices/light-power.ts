@@ -35,7 +35,7 @@ export function draftPower(view: View, layout: LightLayout, levels: LightLevels)
     }
   }
   const used = raw > 0 ? Math.ceil((raw + profile.power_loss) * profile.factor) : 0;
-  const basis = limits?.display_basis ?? maxPower;
+  const basis = limits?.display_basis ?? profile.display_basis;
   const scaled = basis !== maxPower ? Math.ceil(used * (basis / maxPower)) : used;
   return {
     watts: Math.ceil(scaled / basis * maxShowPower),

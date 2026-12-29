@@ -113,6 +113,19 @@ class LedChihirosData(ChihirosData):
     light_schedule: LightScheduleStore
     fan_temperature_pair: FanTemperaturePair | None = None
 
+    def valid_manual_levels(self, levels: Any) -> bool:
+        """Only complete, in-range blends within this lamp's budget can be restored."""
+        colors = self.device.model.color_channels
+        if not isinstance(levels, dict) or not colors or levels.keys() != colors.keys():
+            return False
+        spec = self.device.model.spec
+        if not all(
+            type(levels[name]) is int and 0 <= levels[name] <= spec.max_level(ch) for name, ch in colors.items()
+        ):
+            return False
+        profile = self.device.power_profile
+        return profile is None or not profile.exceeds_limit({ch: levels[name] for name, ch in colors.items()})
+
 
 @dataclass
 class FanChihirosData(ChihirosData):

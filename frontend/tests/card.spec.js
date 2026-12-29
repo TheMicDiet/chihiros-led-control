@@ -1453,11 +1453,30 @@ test('manual lamp edits restore integer channels after a config entry reload', a
   await request(`/api/config/config_entries/entry/${entry}/reload`, {});
   const lamp = await card(page, 'Test wrgb');
   const green = lamp.getByRole('slider', { name: /Green brightness/ });
-  await expect(green).toHaveValue('25');
-  expect((await state(id)).attributes.raw_levels).toBeUndefined();
-  await lamp.getByRole('slider', { name: /Red brightness/ }).press('End');
-  await expect.poll(async () => (await state(id)).attributes.raw_levels)
-    .toEqual({ red: 140, green: 25, blue: 0, white: 0 });
+  // The driver rounds 128 * 128 * 100 / 255² up to 26, not the nearest percent.
+  await expect(green).toHaveValue('26');
+  const red = lamp.getByRole('slider', { name: /Red brightness/ });
+  await red.press('End');
+  const blend = { red: 140, green: 26, blue: 0, white: 0 };
+  await expect.poll(async () => (await state(id)).attributes.raw_levels).toEqual(blend);
+  await request(`/api/config/config_entries/entry/${entry}/reload`, {});
+  await expect(red).toHaveValue('140');
+  await green.press('ArrowLeft');
+  await expect.poll(async () => (await state(id)).attributes.raw_levels).toEqual({ ...blend, green: 25 });
+});
+
+test('lamp master dimming through 100% never brightens a channel', async ({ page }) => {
+  const { id, layout } = devices.wrgb;
+  await service('chihiros', 'set_led_levels', { device_id: id, levels: [101, 1, 0, 0] });
+  const lamp = await card(page, 'Test wrgb');
+  const master = lamp.getByRole('slider', { name: 'Master brightness' });
+  await expect(master).toHaveValue('101');
+  for (const red of [100, 99]) {
+    await expect(master).toBeEnabled();
+    await master.press('ArrowLeft');
+    await expect.poll(async () => (await state(layout.parts.rgbw)).attributes.raw_levels)
+      .toEqual({ red, green: 1, blue: 0, white: 0 });
+  }
 });
 
 test('manual lamp overdrive uses raw levels and shows the remaining power budget', async ({ page }) => {
@@ -1522,6 +1541,58 @@ test('manual and scene editors accept a vendor-reachable over-budget blend', asy
   for (const label of ['Red', 'Green', 'Blue', 'White']) await lightField(lamp, `${label} (%)`, 100);
   await expect(lamp.getByText(/Power limit exceeded/)).toHaveCount(0);
   await expect(lamp.getByRole('button', { name: 'Save and enable schedule' })).toBeEnabled();
+});
+
+test('daily lamp curve edits and removes the same point across midnight aliases', async ({ page }) => {
+  const { id, layout } = devices.wrgb;
+  const curve = { 0: [[0, 80], [90, 50]], 1: [[90, 10]], 2: [[90, 10]], 3: [[90, 10]] };
+  await service('chihiros', 'set_auto_curve', { device_id: id, curve });
+  const lamp = await card(page, 'Test wrgb');
+  await lamp.getByRole('button', { name: 'Edit schedule', exact: true }).click();
+  const time = lamp.getByRole('textbox', { name: 'Time', exact: true });
+  const red = lamp.getByRole('slider', { name: 'Red', exact: true });
+  await time.fill('25:30');
+  await time.blur();
+  await expect(lamp.getByRole('button', { name: 'Add point', exact: true })).toBeDisabled();
+  await expect(red).toHaveValue('50');
+  await red.press('ArrowRight');
+  await time.fill('01:30');
+  await expect(red).toHaveValue('51');
+  await time.fill('48:00');
+  await time.blur();
+  await lamp.getByRole('button', { name: 'Remove point', exact: true }).click();
+  await lamp.getByRole('button', { name: 'Save and enable curve' }).click();
+  await expect.poll(async () => (await state(layout.parts.last_schedule_sent)).attributes.curve)
+    .toEqual({ ...curve, 0: [[90, 51]] });
+});
+
+test('lamp power limits and VIVID III previews work without the power sensor', async ({ page }) => {
+  const { wrgb, fan } = devices;
+  const setPowerSensors = async (disabled_by) => {
+    for (const { entry, layout } of [wrgb, fan]) {
+      await ws({ type: 'config/entity_registry/update', entity_id: layout.parts.estimated_power, disabled_by });
+      await request(`/api/config/config_entries/entry/${entry}/reload`, {});
+    }
+  };
+  try {
+    await setPowerSensors('user');
+    await service('chihiros', 'set_led_levels', { device_id: wrgb.id, levels: [140, 140, 0, 0] });
+    await service('chihiros', 'set_auto_curve', { device_id: fan.id, curve: { 0: [[480, 100]] } });
+    await page.reload();
+    const lamp = await card(page, 'Test wrgb');
+    await expect(lamp.getByText('Estimated power', { exact: true })).toHaveCount(0);
+    const blue = lamp.getByRole('slider', { name: /Blue brightness/ });
+    await expect(blue).toBeEnabled();
+    const maximum = Number(await blue.getAttribute('max'));
+    expect(maximum).toBeLessThan(100);
+    await blue.press('End');
+    await expect.poll(async () => (await state(wrgb.layout.parts.rgbw)).attributes.raw_levels.blue).toBe(maximum);
+    const vivid = await card(page, 'Test fan');
+    await vivid.getByRole('button', { name: 'Edit schedule', exact: true }).click();
+    await expect(vivid.getByText('32 / 110 W', { exact: true })).toBeVisible();
+  } finally {
+    await setPowerSensors(null);
+  }
 });
 
 test('daily lamp preview rounds half levels up', async ({ page }) => {

@@ -235,11 +235,14 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
   const step = layout.curve_time_step ?? 1;
   const minute = view.curveMinute;
   const invalidTime = view.curveTimeDraft !== undefined;
+  // Daily curves identify 01:30 and 25:30 as the same point. Keep the saved
+  // timestamp when editing through its other day, including 00:00 and 48:00.
+  const selected = (time: number) => layout.power_profile ? time % DAY === minute % DAY : time === minute;
   const series = Object.entries(channels).sort((a, b) => a[1] - b[1]).map(([name, id]) => {
     const points = [...(draft[id] ?? [])].sort(([a], [b]) => a - b);
-    const has = points.some(([time]) => time === minute);
+    const at = points.find(([time]) => selected(time))?.[0];
     const level = view.curvePreview.get(id) ?? (layout.power_profile ? dailyLevel(points, minute) : levelAt(points, minute));
-    return { id, name, points, has, canAdd: points.length < MAX_POINTS, level };
+    return { id, name, points, at, has: at !== undefined, canAdd: points.length < MAX_POINTS, level };
   });
   const power = layout.power_profile && view.curveTimeDraft === undefined
     ? draftPower(view, layout, Object.fromEntries(series.map(({ name, level }) => [name, level])))
@@ -247,7 +250,7 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
   const missing = series.filter(({ has, canAdd }) => !has && canAdd);
   const stage = (curve: LightCurve) => view.setLightCurveDraft(curve);
   const remove = () => stage(Object.fromEntries(Object.entries(draft)
-    .map(([id, points]) => [id, points.filter(([time]) => time !== minute)] as const).filter(([, points]) => points.length)));
+    .map(([id, points]) => [id, points.filter(([time]) => !selected(time))] as const).filter(([, points]) => points.length)));
   const times = [...new Set(series.flatMap(({ points }) => points.map(([time]) => time)))].sort((a, b) => a - b);
   const index = times.findIndex((time) => time >= minute);
   const previous = times[(index < 0 ? times.length : index) - 1];
@@ -271,7 +274,7 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
     ${step === 30 && times.length > 14 ? html`<p class="warn" role="alert">${t.curvePointLimit(times.length)}</p>` : nothing}
     ${powerPreview(view, power, `${t.estimatedPower} · ${clock(minute)}`)}
     <div class="curve-sliders">
-      ${series.map(({ id, name, level, has, canAdd }) => html`<label class="curve-slider" data-channel=${name}>
+      ${series.map(({ id, name, level, at, has, canAdd }) => html`<label class="curve-slider" data-channel=${name}>
         <span>${channelName(view, name)}</span>
         <input type="range" min="0" max=${layout.channel_maxima?.[name] ?? 100} step="1" style=${live(`--level:${level / (layout.channel_maxima?.[name] ?? 100) * 100}%`)} .value=${live(String(level))}
           aria-label=${channelName(view, name)} ?disabled=${saving || invalidTime || (!has && !canAdd)}
@@ -284,7 +287,7 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
             if (view.curveTimeDraft !== undefined) return;
             const level = (ev.currentTarget as HTMLInputElement).valueAsNumber;
             view.curvePreview.delete(id);
-            stage(addLevel(draft, id, minute, level));
+            stage(addLevel(draft, id, at ?? minute, level));
           }}>
         <output .value=${live(`${level}%`)}></output>
       </label>`)}

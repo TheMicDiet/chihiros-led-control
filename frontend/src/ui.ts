@@ -175,7 +175,7 @@ export interface View {
   commitNumber(id: EntityId): void;
   lightValues(id: string): readonly number[] | undefined;
   previewLight(id: string, values: readonly number[], index: number, value: number): void;
-  previewLightLevels(id: string, values: number[]): void;
+  previewLightLevels(id: string, values: number[], raw?: boolean): void;
   commitLight(id: string): void;
   lampPower(lights: readonly string[], on: boolean): void;
   moreInfo(id: EntityId): void;

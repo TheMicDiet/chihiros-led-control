@@ -225,14 +225,19 @@ class ChihirosRGBLightEntity(
             self._attr_rgbw_color: tuple[int, ...] | None = (255, 255, 255, 255)
         else:
             self._attr_rgbw_color = None
-        self._last_raw_levels: dict[str, int] | None = None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Expose raw model-unit channel levels so overdrive states remain visible."""
-        if self._device.power_profile is None or not (levels := self._device.channel_levels):
+        if self._device.power_profile is None or self.coordinator.commanded_mode != MODE_MANUAL:
             return {}
-        return {"raw_levels": levels}
+        if self._data.light_schedule.temporary.active:
+            levels = self._device.channel_levels
+        else:
+            levels = self._data.light_schedule.manual_levels
+        if not self._data.valid_manual_levels(levels):
+            return {}
+        return {"raw_levels": dict(levels)}
 
     async def async_added_to_hass(self) -> None:
         """Handle entity about to be added to hass event."""
@@ -246,18 +251,23 @@ class ChihirosRGBLightEntity(
             if rgbw := last_state.attributes.get("rgbw_color"):
                 self._attr_rgbw_color = tuple(rgbw)
 
+    def _manual_restore_levels(self) -> dict[str, int] | None:
+        """Read the confirmed blend under the command lock, never from HA's display color."""
+        if self._device.power_profile is None or self.coordinator.commanded_mode != MODE_MANUAL:
+            return None
+        store = self._data.light_schedule
+        levels = self._device.channel_levels if store.temporary.active else store.manual_levels
+        if not self._data.valid_manual_levels(levels):
+            return None
+        if any(levels.values()):
+            return levels
+        if not store.temporary.active and self._data.valid_manual_levels(store.last_manual_levels):
+            return store.last_manual_levels
+        return None
+
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Instruct the light to turn on."""
         has_explicit_target = ATTR_BRIGHTNESS in kwargs or ATTR_RGBW_COLOR in kwargs or ATTR_RGB_COLOR in kwargs
-        if not has_explicit_target and self._last_raw_levels is not None:
-            await self._send_raw_channels(self._last_raw_levels)
-            if self._device.power_profile is not None:
-                self._sync_native_color_from_levels(self._last_raw_levels)
-            self._attr_is_on = True
-            self.async_write_ha_state()
-            _LOGGER.debug("Turned on: %s", self.name)
-            return
-
         master_brightness = int(kwargs.get(ATTR_BRIGHTNESS, self._attr_brightness or 255))
 
         if ATTR_RGBW_COLOR in kwargs and self._has_white:
@@ -274,28 +284,14 @@ class ChihirosRGBLightEntity(
         # Write to the device before persisting any state attributes, so a
         # failed write never leaves the reported state out of sync with the
         # physical light.
-        await self._set_rgb_brightness(color, master_brightness)
-        self._attr_brightness = master_brightness
-        if self._has_white:
-            self._attr_rgbw_color = color
-            self._attr_rgb_color = color[:3]
-        else:
-            self._attr_rgb_color = color
-        self._attr_is_on = True
-        self.async_write_ha_state()
+        await self._set_rgb_brightness(color, master_brightness, restore=not has_explicit_target)
         _LOGGER.debug("Turned on: %s", self.name)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Instruct the light to turn off."""
         _LOGGER.debug("Turning off: %s", self.name)
-        current_levels = self._device.channel_levels
-        if self._device.power_profile is not None and any(current_levels.values()):
-            self._last_raw_levels = current_levels
         channels = dict.fromkeys(self._device.colors, 0)
-        await self._send_raw_channels(channels, error_prefix="Failed to turn off")
-        self._attr_is_on = False
-        # Keep _attr_brightness at its last level so toggling back on restores it.
-        self.async_write_ha_state()
+        await self._send_raw_channels(channels, error_prefix="Failed to turn off", turn_off=True)
         _LOGGER.debug("Turned off: %s", self.name)
 
     async def async_set_levels(self, levels: list[int]) -> None:
@@ -309,12 +305,7 @@ class ChihirosRGBLightEntity(
             await self.async_turn_off()
             return
         raw = dict(zip(names, levels, strict=True))
-        await self._send_raw_channels(raw, fit=False)
-        # Native HA colours cannot express overdrive. Keep the ratios and expose
-        # exact levels separately for the card.
-        self._sync_native_color_from_levels(raw)
-        self._attr_is_on = True
-        self.async_write_ha_state()
+        await self._send_raw_channels(raw)
 
     def _sync_native_color_from_levels(self, levels: dict[str, int]) -> None:
         """Keep HA's native brightness and RGB(W) color aligned with raw channel levels."""
@@ -333,31 +324,59 @@ class ChihirosRGBLightEntity(
         """Convert HA colour/brightness units to this channel's raw model units."""
         return math.ceil(value * master_brightness * _channel_maximum(self._device, channel) / (255 * 255))
 
+    def _record_channels(
+        self,
+        channels: dict[str, int],
+        native: tuple[tuple[int, ...], int] | None,
+        *,
+        turn_off: bool,
+        previous: dict[str, int] | None,
+    ) -> None:
+        """Publish the complete native and raw state together, only after success."""
+        store = self._data.light_schedule
+        self._attr_is_on = not turn_off
+        # The store already retains the current manual blend. Only Off needs a
+        # separate copy because supersede replaces the current levels with zeros.
+        store.last_manual_levels = previous.copy() if previous else {}
+        if native is not None:
+            color, self._attr_brightness = native
+            self._attr_rgb_color = color[:3]
+            if self._has_white:
+                self._attr_rgbw_color = color
+        elif not turn_off:
+            self._sync_native_color_from_levels(channels)
+        store.supersede(self._data, channels)
+
     async def _send_raw_channels(
         self,
         channels: dict[str, int],
         *,
         error_prefix: str = "Failed to set brightness for",
-        fit: bool = True,
+        turn_off: bool = False,
+        restore: bool = False,
+        native: tuple[tuple[int, ...], int] | None = None,
     ) -> None:
-        """Send raw channel levels to the device in one BLE transaction."""
+        """Send an exact blend or fit a native request to the available power."""
         try:
             async with self.coordinator.async_mode_command(MODE_MANUAL):
-                if fit:
-                    channels = _fit_power_limit(self._device, channels)
-                _LOGGER.debug("Setting RGB brightness on %s: %s", self.name, channels)
+                previous = self._manual_restore_levels() if turn_off else None
+                if native is not None:
+                    restored = self._manual_restore_levels() if restore else None
+                    target = restored or _fit_power_limit(self._device, channels)
+                    if target != channels:
+                        native = None
+                    channels = target
                 await self._device.set_brightness(channels)
-                self._data.light_schedule.supersede(self._data, channels)
+                self._record_channels(channels, native, turn_off=turn_off, previous=previous)
         except Exception as ex:
             raise HomeAssistantError(f"{error_prefix} {self.name}: {ex}") from ex
-        if any(channels.values()):
-            self._last_raw_levels = dict(channels)
-        self.coordinator.async_update_listeners()
 
     async def _set_rgb_brightness(
         self,
         color: tuple[int, ...],
         master_brightness: int,
+        *,
+        restore: bool = False,
     ) -> None:
         """Send all colour channels to the device in one BLE transaction."""
         channels: dict[str, int] = {}
@@ -376,4 +395,4 @@ class ChihirosRGBLightEntity(
                 "green": self._scale_channel("green", g, master_brightness),
                 "blue": self._scale_channel("blue", b, master_brightness),
             }
-        await self._send_raw_channels(channels)
+        await self._send_raw_channels(channels, restore=restore, native=(color, master_brightness))
