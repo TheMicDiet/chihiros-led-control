@@ -63,7 +63,7 @@ data:
 
 ### Schedules
 
-Edit schedules in the [dashboard card](dashboard-card.md#dosing-pump) or call `chihiros.set_dosing_schedule`. Saving sends the program to the pump and any linked stirrers without enabling a paused channel.
+Edit schedules in the [dashboard card](dashboard-card.md#dosing-pump) or call `chihiros.set_dosing_schedule`. Saving sends the program to the pump and any linked stirrers without enabling a paused channel. When interrupt compensation is unknown, choose it explicitly in the card or supply `compensate: true` or `compensate: false` to the action. Omitting the field preserves the recorded value.
 
 | Type | Settings |
 | --- | --- |
@@ -148,6 +148,7 @@ action: chihiros.set_dosing_schedule
 data:
   device_id: YOUR_PUMP_DEVICE_ID
   channel: 1
+  compensate: false # Choose according to the intended pump behavior.
   mode: timer
   daily_ml: 3.5
   weekdays: [everyday]

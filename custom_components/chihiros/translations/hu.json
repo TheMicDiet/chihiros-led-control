@@ -250,6 +250,10 @@
                 "active": {
                     "name": "Csatorna engedélyezése"
                 },
+                "compensate": {
+                    "name": "Kimaradások pótlása",
+                    "description": "A kimaradt adagok pótlása. Kötelező, ha a beállítás ismeretlen."
+                },
                 "daily_ml": {
                     "name": "Napi adag",
                     "description": "Napi adagolt mennyiség ml-ben. A hét napjainak kiválasztásához szükséges."

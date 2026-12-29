@@ -83,6 +83,47 @@ async def test_dosing_local_totals_reported_volume_and_schedule_modes(
     assert _payloads(ble, 27) == ["01 00 02 00 19"]
 
 
+@pytest.mark.parametrize("legacy", [True, False])
+@pytest.mark.parametrize("active", [True, False])
+async def test_pump_schedule_requires_explicit_compensation_and_preserves_known_value(
+    ha: HomeAssistant, proxy: PeripheralProxy, legacy: bool, active: bool
+) -> None:
+    """Unknown compensation cannot result in a device write or a saved schedule."""
+    if legacy:
+        pump = _pump(proxy)
+    else:
+        pump = ScriptedResponder()
+        proxy.advertise(PUMP, "DYTDOS-test", pump)
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    switch = _entity(ha, entry, "switch", "dosing_pump_1_schedule")
+    request = {
+        "address": PUMP,
+        "channel": 1,
+        "mode": "single",
+        "points": [{"start": "08:00", "ml": 2}],
+        "daily_ml": 2,
+        "first_setting": True,
+        "active": active,
+    }
+    before = list(pump.writes)
+    with pytest.raises(ServiceValidationError, match="compensate"):
+        await _call(ha, DOMAIN, "set_dosing_schedule", **request)
+    assert pump.writes == before
+    assert ha.states.get(switch).attributes["compensate"] is None
+    assert ha.states.get(switch).attributes["saved_schedule"] is None
+
+    for enabled in (True, False):
+        await _call(ha, DOMAIN, "set_dosing_schedule", **request, compensate=enabled)
+        expected = f"00 {int(enabled):02x} {int(active):02x}"
+        assert _payloads(pump, 32)[-1] == expected
+        assert ha.states.get(switch).attributes["compensate"] is enabled
+        assert await ha.config_entries.async_reload(entry.entry_id)
+        await ha.async_block_till_done()
+        await _call(ha, DOMAIN, "set_dosing_schedule", **request)
+        assert _payloads(pump, 32)[-1] == expected
+        assert ha.states.get(switch).attributes["compensate"] is enabled
+
+
 async def test_pump_schedule_attributes_track_saved_schedule(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
     """Schedule switch attributes expose the saved schedule metadata and editability."""
     _pump(proxy)
@@ -91,6 +132,7 @@ async def test_pump_schedule_attributes_track_saved_schedule(ha: HomeAssistant, 
         ha,
         DOMAIN,
         "set_dosing_schedule",
+        compensate=False,
         address=PUMP,
         channel=1,
         mode="single",
@@ -142,7 +184,7 @@ async def test_pump_schedule_snapshot_rejects_stale_schedule_and_activation(
         "active": False,
     }
     empty = {"schedule": None, "active": False}
-    await _call(ha, DOMAIN, "set_dosing_schedule", **request, expected=empty)
+    await _call(ha, DOMAIN, "set_dosing_schedule", compensate=False, **request, expected=empty)
     snapshot = {"schedule": dict(ha.states.get(switch).attributes["saved_schedule"]), "active": False}
     before = list(pump.writes)
     with pytest.raises(HomeAssistantError) as error:
@@ -180,6 +222,7 @@ async def test_pump_schedule_snapshot_is_checked_under_channel_lock(ha: HomeAssi
                 ha,
                 DOMAIN,
                 "set_dosing_schedule",
+                compensate=False,
                 address=PUMP,
                 channel=1,
                 mode="single",
@@ -217,6 +260,7 @@ async def test_pump_editor_retries_only_failed_mirror_and_preserves_compensation
         ha,
         DOMAIN,
         "set_dosing_schedule",
+        compensate=False,
         address=PUMP,
         channel=1,
         mode="single",
@@ -290,6 +334,7 @@ async def test_pump_storage_failure_publishes_and_retries_only_storage(
         ha,
         DOMAIN,
         "set_dosing_schedule",
+        compensate=False,
         address=PUMP,
         channel=1,
         mode="single",
@@ -350,6 +395,7 @@ async def test_legacy_pump_stages_and_resumes_schedule(ha: HomeAssistant, proxy:
         ha,
         DOMAIN,
         "set_dosing_schedule",
+        compensate=False,
         **selector,
         mode="timer",
         points=[{"start": "08:30", "ml": 2.5}],
@@ -437,6 +483,7 @@ async def _assert_same_day_rewrite(ha: HomeAssistant, proxy: PeripheralProxy, ad
             ha,
             DOMAIN,
             "set_dosing_schedule",
+            compensate=False,
             entry_id=entry.entry_id,
             channel=channel,
             mode="single",
@@ -498,7 +545,7 @@ async def _assert_legacy_pump_weekdays_required(
         await _call(ha, DOMAIN, "mirror_stirrer", address=stirrer_addr)
     assert [ble.writes for ble in (pump, stirrer)] == before
 
-    await _call(ha, DOMAIN, "set_dosing_schedule", **selector, **schedule, active=False)
+    await _call(ha, DOMAIN, "set_dosing_schedule", compensate=False, **selector, **schedule, active=False)
     await _call(ha, DOMAIN, "mirror_stirrer", address=stirrer_addr)
     assert _payloads(pump, 21) == _payloads(stirrer, 21) == []
     assert _payloads(pump, 27) == _payloads(stirrer, 27) == []
@@ -848,7 +895,15 @@ async def _assert_estimated_schedule_inhibit(
     target = {"entry_id": entry.entry_id, "channel": 1}
     points = [{"start": "00:00", "ml": 1}, {"start": "20:00", "ml": 2}]
     await _call(
-        ha, DOMAIN, "set_dosing_schedule", **target, mode="timer", points=points, daily_ml=3, first_setting=False
+        ha,
+        DOMAIN,
+        "set_dosing_schedule",
+        compensate=False,
+        **target,
+        mode="timer",
+        points=points,
+        daily_ml=3,
+        first_setting=False,
     )
 
     today_evening = local_midnight + timedelta(hours=20)
@@ -1067,6 +1122,7 @@ async def test_legacy_paused_schedule_rejects_duplicate_expanded_minutes(
             ha,
             DOMAIN,
             "set_dosing_schedule",
+            compensate=False,
             address=PUMP,
             channel=1,
             mode="free",
@@ -1082,6 +1138,7 @@ async def test_legacy_paused_schedule_rejects_duplicate_expanded_minutes(
         ha,
         DOMAIN,
         "set_dosing_schedule",
+        compensate=False,
         address=PUMP,
         channel=1,
         mode="free",
@@ -1175,6 +1232,7 @@ async def test_pump_counts_only_programs_active_when_doses_were_due(ha: HomeAssi
         ha,
         DOMAIN,
         "set_dosing_schedule",
+        compensate=False,
         entry_id=entry.entry_id,
         channel=1,
         mode="single",
@@ -1362,6 +1420,7 @@ async def test_pump_channel_liquid_name_and_daily_schedule(ha: HomeAssistant, pr
         ha,
         DOMAIN,
         "set_dosing_schedule",
+        compensate=False,
         address=PUMP,
         channel=1,
         mode="single",
@@ -1405,7 +1464,17 @@ async def test_container_units_under_us_customary_and_extra_slot_retention(
     assert ha.states.is_state(days_left, "0.0")
 
     points = [{"start": f"{hour:02d}:00", "ml": 1.0} for hour in range(5)]
-    await _call(ha, DOMAIN, "set_dosing_schedule", address=PUMP, channel=1, mode="timer", points=points, daily_ml=5)
+    await _call(
+        ha,
+        DOMAIN,
+        "set_dosing_schedule",
+        compensate=False,
+        address=PUMP,
+        channel=1,
+        mode="timer",
+        points=points,
+        daily_ml=5,
+    )
     schedule = _entity(ha, entry, "switch", "dosing_pump_1_schedule")
     assert ha.states.get(schedule).attributes["schedule_editable"] is False
     assert len(ha.data[DOMAIN][entry.entry_id].dosing_programming.channels[0]["points"]) == 5
@@ -1455,6 +1524,7 @@ async def test_overnight_free_window_counts_post_midnight_dose(ha: HomeAssistant
         ha,
         DOMAIN,
         "set_dosing_schedule",
+        compensate=False,
         entry_id=entry.entry_id,
         channel=1,
         mode="free",

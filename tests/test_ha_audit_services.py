@@ -157,6 +157,7 @@ async def test_partial_write_preserves_failed_mirror_schedule(ha, proxy) -> None
             ha,
             DOMAIN,
             "set_dosing_schedule",
+            compensate=False,
             address=PUMP,
             channel=1,
             mode="timer",

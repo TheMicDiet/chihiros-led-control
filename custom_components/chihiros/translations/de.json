@@ -278,6 +278,10 @@
                 "active": {
                     "name": "Kanal aktivieren"
                 },
+                "compensate": {
+                    "name": "Unterbrechungen ausgleichen",
+                    "description": "Ausgefallene Dosierungen nachholen. Erforderlich, wenn die Einstellung unbekannt ist."
+                },
                 "daily_ml": {
                     "name": "Tagesdosis",
                     "description": "Tägliche Dosiermenge in ml. Erforderlich für die Auswahl der Wochentage."

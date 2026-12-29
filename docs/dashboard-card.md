@@ -52,7 +52,7 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 - If another client changes the schedule or pauses the channel while you edit, discard the stale draft and review the latest schedule before saving again.
 - **Dose delay** in channel settings applies to the whole pump, not just the selected channel.
 - **Channel settings:** Tap the liquid name or reservoir to open **Container**, **Manual dosing**, liquid name (clear to reset), and **Maintenance**. These controls are separate from the schedule draft.
-- **Maintenance:** Below **Manual dosing**, check the last calibration date, calibrate the pump, change interrupt compensation, or reset the channel or lifetime total. Both resets require confirmation.
+- **Maintenance:** Below **Manual dosing**, check the last calibration date, calibrate the pump, change interrupt compensation (choose it in the schedule editor if unknown), or reset the channel or lifetime total. Both resets require confirmation.
 - **Calibrate pump:** An administrator can run the pump for 5 seconds, enter the measured volume, and verify a 4 mL test dose. Place the tube in a measuring cylinder before running either dose.
 - **Channel color (`DYTDOSE`):** Shows the last color sent by HA unless overridden in the dashboard. Low-volume alerts highlight the reservoir rim without changing the liquid color. Reselect the same swatch to retry saving locally without re-sending BLE.
 - See [dosing pumps](devices.md#dosing-pumps) for validation limits, counters, and legacy pump rules.

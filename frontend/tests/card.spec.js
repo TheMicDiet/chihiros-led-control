@@ -126,7 +126,7 @@ test('compact cards keep the next dose and expand without losing timer settings'
       .map(({ id }) => ({ type: 'custom:chihiros-card', device: id, compact: true })) }] } });
   try {
     await service('chihiros', 'set_dosing_schedule', {
-      device_id: pump.id, channel: 2, mode: 'single', daily_ml: 2, points: [{ start: '08:00', ml: 2 }], frequency: 64,
+      device_id: pump.id, channel: 2, compensate: false, mode: 'single', daily_ml: 2, points: [{ start: '08:00', ml: 2 }], frequency: 64,
     });
     await configureStirrer(2);
     await service('chihiros', 'set_stir_schedule', {
@@ -198,6 +198,7 @@ async function pumpScheduleEditor(page) {
   await service('chihiros', 'reset_dosing_channel', { device_id: devices.pump.id, channel: 2 });
   await expect.poll(async () => (await state(e.schedule)).attributes.saved_schedule).toBeNull();
   await openPumpSchedule(pump, 2);
+  await pump.getByRole('combobox', { name: 'Interrupt compensation' }).selectOption('false');
   await expect(pump.getByRole('button', { name: 'Monday' })).toHaveAttribute('aria-pressed', 'true');
   for (const name of ['Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']) {
     await pump.getByRole('button', { name }).click();
@@ -253,7 +254,7 @@ test('pump does not reactivate a channel paused during save confirmation', async
   const { id, layout } = devices.pump;
   const schedule = layout.channels[1].entities.schedule;
   await service('chihiros', 'set_dosing_schedule', {
-    device_id: id, channel: 2, mode: 'single', daily_ml: 2, points: [{ start: '08:00', ml: 2 }], active: true,
+    device_id: id, channel: 2, compensate: false, mode: 'single', daily_ml: 2, points: [{ start: '08:00', ml: 2 }], active: true,
   });
   const pump = await card(page, 'Test pump');
   await expect(pump.getByRole('switch', { name: /Pump 2 schedule/ })).toHaveAttribute('aria-checked', 'true');
@@ -416,6 +417,10 @@ test('invalid schedule draft cannot save or enable the previous values', async (
   const draft = pump.getByLabel('Daily dose (mL)', { exact: true });
   await expect(draft).toBeVisible();
   await draft.fill('4');
+  const compensation = pump.getByRole('combobox', { name: 'Interrupt compensation' });
+  await expect(compensation).toHaveValue('');
+  await expect(pump.getByRole('button', { name: 'Save schedule' })).toBeDisabled();
+  await compensation.selectOption('true');
   await expect(pump.getByRole('button', { name: 'Save schedule' })).toBeEnabled();
   await draft.fill('999999');
   await expect(pump.getByRole('button', { name: 'Save schedule' })).toBeDisabled();
@@ -424,6 +429,7 @@ test('invalid schedule draft cannot save or enable the previous values', async (
   expect((await state(channel.schedule)).state).toBe('off');
   await openPumpSchedule(pump, 1);
   await expect(draft).toHaveValue('999999');
+  await expect(compensation).toHaveValue('true');
   await draft.fill('5');
   await pump.getByRole('button', { name: 'Save schedule' }).click();
   await expect(pump.getByText('Schedule saved · still paused.')).toBeVisible();
@@ -431,6 +437,12 @@ test('invalid schedule draft cannot save or enable the previous values', async (
   const saved = await state(channel.schedule);
   expect(saved.state).toBe('off');
   expect(saved.attributes.saved_schedule.daily_ml).toBe(5);
+  expect(saved.attributes.compensate).toBe(true);
+  await expect(compensation).toHaveCount(0);
+  await draft.fill('6');
+  await pump.getByRole('button', { name: 'Save schedule' }).click();
+  await expect.poll(async () => (await state(channel.schedule)).attributes.saved_schedule?.daily_ml).toBe(6);
+  expect((await state(channel.schedule)).attributes.compensate).toBe(true);
   await pump.getByRole('button', { name: 'Monday' }).click();
   await pump.getByRole('button', { name: 'Back' }).click();
   await expect(pump.getByText(/Draft changed/)).toBeVisible();
@@ -883,7 +895,7 @@ test('linking a pump replaces standalone stirrer controls without a page reload'
     await expect.poll(async () => (await ws({ type: 'chihiros/device_entities', device_id })).linked).toBe(true);
     await expect(editTimers).toHaveCount(0);
     await service('chihiros', 'set_dosing_schedule', {
-      device_id: devices.pump.id, channel: 2, mode: 'timer', daily_ml: 1, active: false,
+      device_id: devices.pump.id, channel: 2, compensate: false, mode: 'timer', daily_ml: 1, active: false,
       points: [{ start: '10:15', ml: 1 }],
     });
     await stirrer.getByRole('button', { name: 'Sync now', exact: true }).click();
@@ -2250,7 +2262,7 @@ test('dosing pump shows the reservoir level and exposes volume alert and interru
   await expect(alertSwitch).toHaveAttribute('aria-checked', 'false');
   const compSwitch = pump.getByRole('switch', { name: /Interrupt compensation/ });
   await expect(compSwitch).toBeDisabled();
-  await expect(pump.getByText('Save a schedule or set channel state first to change interrupt compensation.')).toBeVisible();
+  await expect(pump.getByText('Choose interrupt compensation in the schedule editor or set the channel state explicitly first.')).toBeVisible();
   await service('chihiros', 'set_channel_active', { device_id: devices.pump.id, channel: 1, enable: false, compensate: false });
   await expect(compSwitch).toBeEnabled();
   await compSwitch.click();

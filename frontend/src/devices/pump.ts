@@ -125,7 +125,7 @@ function sameSchedule(a: SavedSchedule | null | undefined, b: SavedSchedule | nu
 
 function isDraftDirty(draft: PumpScheduleDraft): boolean {
   const base = draftFromSaved(draft.expected.schedule, draft.expected.active);
-  if (draft.type !== base.type || draft.frequency !== base.frequency) return true;
+  if (draft.compensate !== undefined || draft.type !== base.type || draft.frequency !== base.frequency) return true;
   if (draft.type === 'single') return draft.doseTime !== base.doseTime || parseNumber(draft.dailyMl) !== parseNumber(base.dailyMl);
   if (draft.type === 'auto') {
     return parseNumber(draft.hourlyMinute) !== parseNumber(base.hourlyMinute) || parseNumber(draft.dailyMl) !== parseNumber(base.dailyMl);
@@ -264,7 +264,9 @@ function renderWindowRows(
 function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
   const { t } = view;
   const e = ch.entities;
-  const saved = view.state(e.schedule)?.attributes.saved_schedule;
+  const attrs = view.state(e.schedule)?.attributes;
+  const saved = attrs?.saved_schedule;
+  const compensateKnown = typeof attrs?.compensate === 'boolean';
   const localDraft = view.pumpScheduleDrafts.get(ch.channel);
   const isOn = view.value(e.schedule) === 'on';
   const draft = localDraft ?? draftFromSaved(saved, isOn);
@@ -272,7 +274,8 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
   const available = view.available(e.schedule);
   const feedbackKey = `pump_schedule_${ch.channel}`;
   const pending = view.actionState(feedbackKey) === 'pending';
-  const stale = available && !pending && (draft.expected.active !== isOn || !sameSchedule(draft.expected.schedule, saved));
+  const stale = available && !pending && (draft.expected.active !== isOn || !sameSchedule(draft.expected.schedule, saved)
+    || (draft.compensate !== undefined && compensateKnown));
   const disabled = pending || !available;
   const update = (patch: Partial<PumpScheduleDraft>) => view.setPumpScheduleDraft(ch.channel, { ...draft, ...patch });
   const dailyVal = parseNumber(draft.dailyMl);
@@ -307,7 +310,8 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
 
   const { schedule, payloadPoints, dailyMl, validFields, incomplete } = evaluateDraft(draft);
   const plan = validFields ? calculate(view, schedule, layout.legacy_pump) : null;
-  const canSave = !disabled && !stale && validFields && plan !== null && typeof plan !== 'string' && payloadPoints.length > 0 && dailyMl !== null;
+  const canSave = !disabled && !stale && (compensateKnown || draft.compensate !== undefined)
+    && validFields && plan !== null && typeof plan !== 'string' && payloadPoints.length > 0 && dailyMl !== null;
   const total = plan && typeof plan !== 'string' ? view.fmt(plan.total, 2) : '';
   const estimate = plan && typeof plan !== 'string' && plan.estimated ? '≈ ' : '';
   const delivered = total ? `${estimate}${t.perDay(total)}` : '';
@@ -323,6 +327,7 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
       daily_ml: dailyMl,
       frequency: draft.frequency,
       active: isOn,
+      ...(draft.compensate === undefined ? {} : { compensate: draft.compensate }),
       expected: draft.expected,
     }, {
       schedule: true,
@@ -348,6 +353,19 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
       ${weekdayGrid(view, draft.frequency, (frequency) => update({ frequency }))}
     </fieldset>
     <div class=${draft.type === 'single' || draft.type === 'auto' ? 'grid2' : 'stack'}>${fields}</div>
+    ${compensateKnown ? nothing : html`<fieldset>
+      <legend>${t.interruptCompensation}</legend>
+      <label>${t.interruptCompensation}<select aria-label=${t.interruptCompensation} ?disabled=${disabled}
+        @change=${(event: Event) => {
+          const value = (event.currentTarget as HTMLSelectElement).value;
+          update({ compensate: value === '' ? undefined : value === 'true' });
+        }}>
+        <option value="" .selected=${live(draft.compensate === undefined)}>${t.compensationChoose}</option>
+        <option value="true" .selected=${live(draft.compensate === true)}>${t.compensationEnabled}</option>
+        <option value="false" .selected=${live(draft.compensate === false)}>${t.compensationDisabled}</option>
+      </select></label>
+      <p class="hint">${t.interruptCompensationHint}</p>
+    </fieldset>`}
     ${!validFields ? html`<p class="field-error" role="alert">${t.fixFields}</p>`
       : typeof plan === 'string' ? html`<p class=${incomplete ? 'hint' : 'field-error'} role="status">${plan}</p>`
       : plan ? preview(view, schedule, plan) : nothing}

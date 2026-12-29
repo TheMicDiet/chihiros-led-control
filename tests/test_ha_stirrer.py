@@ -44,7 +44,7 @@ async def test_linked_stirrer_mirrors_program_and_verbatim_dose(ha: HomeAssistan
     await _add_device(ha, PUMP, pump_count=2)
     stir = await _add_device(ha, STIRRER, stirrer_channel_count=2)
     schedule = {"address": PUMP, "channel": 2, "mode": "timer", "points": [{"start": "08:30", "ml": 2.5}]}
-    await _call(ha, DOMAIN, "set_dosing_schedule", **schedule, daily_ml=2.5, weekdays=["monday"])
+    await _call(ha, DOMAIN, "set_dosing_schedule", compensate=False, **schedule, daily_ml=2.5, weekdays=["monday"])
     assert _payloads(stirrer, 21) == []
     await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP)
     assert stir.data["master_address"] == PUMP
@@ -110,6 +110,7 @@ async def test_stirrer_unlink_restores_standalone_and_rejects_linked_writes(
             ha,
             DOMAIN,
             "set_dosing_schedule",
+            compensate=False,
             address=PUMP,
             channel=channel,
             mode="timer",
@@ -169,6 +170,7 @@ async def test_stirrer_unlink_serializes_inflight_pump_mirroring(ha: HomeAssista
                 DOMAIN,
                 "set_dosing_schedule",
                 {
+                    "compensate": False,
                     "address": PUMP,
                     "channel": 1,
                     "mode": "timer",
@@ -274,6 +276,7 @@ async def _assert_stirrer_count_serializes(
                 DOMAIN,
                 "set_dosing_schedule",
                 {
+                    "compensate": False,
                     "address": pump_addr,
                     "channel": 3,
                     "mode": "timer",
@@ -314,6 +317,7 @@ async def test_stirrer_options_unlink_failure_is_retryable(ha: HomeAssistant, pr
         ha,
         DOMAIN,
         "set_dosing_schedule",
+        compensate=False,
         address=PUMP,
         channel=1,
         mode="timer",
