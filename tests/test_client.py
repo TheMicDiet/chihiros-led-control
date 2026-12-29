@@ -69,10 +69,27 @@ async def test_fan_thresholds_commit_only_after_success() -> None:
     assert (light.fan_start_temp, light.fan_stop_temp) == (40, 35)
 
 
+async def test_fan_presence_is_independent_of_rpm_and_short_frames() -> None:
+    """Extended status reports presence independently of speed; short frames remain unknown."""
+    light, ble = _light("DYVVD3-test")
+    frame = bytearray.fromhex("5b 1b 10 00 01 0b 00 00 19 00 01 00 00 00 00 00 00 22")
+    ble.expect(90, 4, [1], respond=lambda _: [bytes(frame)])
+    await light.query_status()
+    assert light.fan_present is True
+    frame[7] = 100
+    frame[10] = 0
+    await light.query_status()
+    assert light.fan_present is False
+    del frame[10:]
+    await light.query_status()
+    assert light.fan_present is None
+    await light.disconnect()
+
+
 async def test_notifications_gate_by_capability_isolate_subscribers_and_publish_pump_daily() -> None:
     """Fan telemetry gates by model, broken subscribers stay isolated, and pumps publish daily reports."""
     fan_frame = bytes.fromhex("5b 1b 10 00 01 0b 02 58 19 00 01 00 00 00 00 00 48 22")
-    for name, expected in (("DYVVD3-test", FanStatusNotification(27, 600, 25, fan_frame)), ("DYNA2-test", None)):
+    for name, expected in (("DYVVD3-test", FanStatusNotification(27, 600, 25, fan_frame, True)), ("DYNA2-test", None)):
         light, ble = _light(name)
         seen: list[object] = []
         ble.expect(90, 4, [1], respond=lambda _frame, s=seen: [] if s else [fan_frame])

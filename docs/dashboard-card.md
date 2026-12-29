@@ -59,17 +59,31 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 
 ## Lamp
 
-<img src="images/dashboard/light.png" width="408" alt="WRGB II Pro with separate weekday and weekend lighting periods, channel levels and fade times.">
+<img src="images/dashboard/light.png" width="408" alt="WRGB II Pro in Manual mode with red at 120%, green at 80%, blue at 65%, white at 40% and estimated power against a 72 W budget.">
 
 - **Modes:** **Manual** shows power and channel sliders; **Schedule** runs the stored program (neither is highlighted until HA records a successful mode command). Switching modes does not send drafts.
+- **Power-limited lamps:** Manual sliders use the app's rounded channel limits and leave the other channels unchanged. Lower another channel to free up power. A valid blend can display slightly more than the nominal wattage. Lighting periods and curves accept overdrive up to each channel's model limit, with the combined budget checked on save.
+- **Estimated power:** Shows estimated draw and budget in watts. In **Schedule** mode the estimate follows the last program HA sent, updating every minute through fades, curves and acclimatization. A dash means the current blend is unknown.
 - **Daylight chart:** In Schedule mode, the colored lines show the saved program, not measured light. The dashed line marks the current time. For lighting periods, the key shows each channel’s programmed level before any acclimatization reduction.
-- **Manual:** **Master brightness** scales the current mix without changing channel ratios. On WRGB II Pro, VIVID III, and Universal WRGB, turn the lamp on and expand **Color presets** to change the mix while keeping the current master brightness. Compatible RGB lamps also offer **Color temperature** (3000–13000 K). **Estimated light power** is calculated from commanded levels on lamps with known power profiles, not measured at the outlet.
-- **VIVID III:** In Manual mode, expand **Fan** below the light controls to switch fan modes or set the speed. The fan readings stay visible when collapsed.
-- **Edit schedule → Lighting periods:** Open the editor in any mode, including during temporary light. In **Schedule** mode, the overview shows today's levels; expand other days to see theirs. Expand a saved period to change it, or use **Add period** on weekday-capable lamps. **Discard draft** restores the saved schedule. **Save and enable schedule** confirms before overwriting a curve, temporary light, or acclimatization.
-- **Intensity preview:** Each line matches the color beside its channel’s brightness field. Channels at the same level share a line with alternating colors. Drag either handle or use the arrow keys to change both fade durations together. The lamp does not change until you save.
-- **Edit schedule → Custom curve:** Drag or enter a time (`HH:MM`) and adjust the sliders. Use **Previous point** and **Next point** to revisit exact times. With the chart focused, arrows move through time, Page Up/Down jump to the next/previous point, and Home/End select the first/last point.
-- **Add point** / **Remove point** manage all channels at the selected time. **Preview curve** plays the draft on the card without writing to the lamp. **Reset Auto** clears the curve on the lamp without deleting lighting periods or the draft. **Discard draft** restores the last sent curve when available.
+- **Manual:** **Master brightness** scales the current mix. Use the individual channels to set overdrive. On WRGB II Pro, VIVID III, and Universal WRGB, turn the lamp on and expand **Color presets** to change the mix while keeping the current master brightness where the power budget allows. Compatible RGB lamps also offer **Color temperature** (3000–13000 K).
+- **VIVID III:** In Manual mode, expand **Fan** below the light controls to switch fan modes or set the speed. The fan readings stay visible when collapsed. The power display switches from 110 W to 180 W when the lamp reports a connected fan, even if it is stopped.
 - **Settings:** Houses **Temporary light**, **Acclimatization**, and VIVID III fan/protection/indicator controls. Enter both fan temperatures and select **Apply temperatures**. Fan mode and speed changes apply immediately. See [lights](devices.md#lights) for rules and recovery.
+
+### Edit schedule
+
+Open **Edit schedule** from the overview in any mode, including during temporary light. Both editors preview power as you change levels without writing to the lamp. The complete program is checked on save.
+
+**Lighting periods** shows the estimated peak draw for each period. In **Schedule** mode the overview shows today's levels; expand other days to see theirs. Expand a saved period to change it, or use **Add period** on weekday-capable lamps. **Discard draft** restores the saved schedule. **Save and enable schedule** asks for confirmation before replacing a curve, temporary light, or acclimatization.
+
+**Intensity preview:** Each line matches the color beside its channel’s brightness field. Channels at the same level share a line with alternating colors. Drag either handle or use the arrow keys to change both fade durations together.
+
+<img src="images/dashboard/light-periods.png" width="408" alt="WRGB II Pro lighting periods with estimated peak power of 60 out of 72 W on weekdays and 41 out of 72 W on weekends.">
+
+**Custom curve** shows the estimated draw at the selected time. Drag across the graph or enter a time (`HH:MM`), then adjust the channel sliders. Use **Previous point** and **Next point** to revisit exact times. With the chart focused, arrows move through time, Page Up/Down jump to the next/previous point, and Home/End select the first/last point.
+
+**Add point** and **Remove point** apply to all channels at that time. **Preview curve** plays the draft on the card without writing to the lamp. **Reset Auto** clears the curve on the lamp without deleting lighting periods or the draft. **Discard draft** restores the last sent curve when available.
+
+<img src="images/dashboard/light-curve.png" width="408" alt="WRGB II Pro custom curve editor at noon with red at 120% and estimated power of 60 out of 72 W.">
 
 ## Heater
 

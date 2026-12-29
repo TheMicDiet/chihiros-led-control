@@ -24,6 +24,7 @@ from .models import (
     LedSpec,
     MagStirrerSpec,
 )
+from .power_profiles import POWER_PROFILES
 
 
 def _led(
@@ -39,6 +40,9 @@ def _led(
     needs_device_type: bool = False,
     fallback: bool = False,
 ) -> DeviceModel:
+    # All advertised codes sharing a LedSpec must have the same channel limits.
+    if codes and (profile := POWER_PROFILES.get(codes[0])):
+        channel_maxima = {channel: curve.max_level for channel, curve in profile.channels.items()}
     return DeviceModel(
         name,
         codes,
@@ -146,9 +150,10 @@ SUPPORTED_MODELS: tuple[DeviceModel, ...] = (
         WRGB_CHANNELS,
         protocol=LedProtocol.SEA_LED,
     ),
+    _led("WRGB II Slim", ("DYSL60",), RGB_CHANNELS, protocol=LedProtocol.SEA_LED),
     _led(
         "WRGB II Slim",
-        ("DYSILN", "DYSL30", "DYSL45", "DYSL60", "DYSL90", "DYSL120", "DYSL12"),
+        ("DYSILN", "DYSL30", "DYSL45", "DYSL90", "DYSL120", "DYSL12"),
         RGB_CHANNELS,
         protocol=LedProtocol.SEA_LED,
     ),
@@ -161,7 +166,8 @@ SUPPORTED_MODELS: tuple[DeviceModel, ...] = (
         min_fan_speed=25,
     ),
     _led("C II", ("DYNC2N",), WHITE_CHANNELS, protocol=LedProtocol.SEA_LED),
-    _led("C II RGB", ("DYNCRGP", "DYNCRGB"), RGB_CHANNELS, protocol=LedProtocol.SEA_LED),
+    _led("C II RGB", ("DYNCRGB",), RGB_CHANNELS, protocol=LedProtocol.SEA_LED),
+    _led("C II RGB", ("DYNCRGP",), RGB_CHANNELS, protocol=LedProtocol.SEA_LED),
     _led(
         "Universal WRGB",
         ("DYU550", "DYU600", "DYU700", "DYU800", "DYU920", "DYU1000", "DYU1200", "DYU1500"),

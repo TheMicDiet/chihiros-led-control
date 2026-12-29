@@ -3,6 +3,7 @@ import { live } from 'lit/directives/live.js';
 import type { LightLayout } from '../ha';
 import type { View } from '../ui';
 import { channelName } from './light-schedule';
+import { draftPower } from './light-power';
 
 const RGB = ['red', 'green', 'blue'] as const;
 const RGBW = [...RGB, 'white'] as const;
@@ -12,6 +13,7 @@ interface ManualLight {
   keys: readonly string[];
   levels?: readonly number[];
   shown?: readonly number[];
+  channels?: readonly number[];
 }
 
 function manualLight(view: View, id: string): ManualLight {
@@ -21,24 +23,30 @@ function manualLight(view: View, id: string): ManualLight {
   const keys = modes?.includes('rgbw') ? RGBW : modes?.includes('rgb') ? RGB : [attrs?.color ?? ''];
   const components = keys === RGBW ? attrs?.rgbw_color : keys === RGB ? attrs?.rgb_color : [255];
   const brightness = attrs?.brightness;
+  const raw = state?.state === 'on' && attrs?.raw_levels ? keys.map((key) => attrs.raw_levels![key] ?? 0) : undefined;
+  // Retain HA's full component precision for ordinary master and preset edits.
   const levels = state?.state === 'off' ? keys.map(() => 0)
+    : raw?.some((level) => level > 100) ? raw
     : state?.state === 'on' && brightness != null && components?.length === keys.length
-      ? components.map((component) => component * brightness * 100 / 65025) : undefined;
-  return { id, keys, levels, shown: view.lightValues(id) ?? levels };
+      ? components.map((component) => component * brightness * 100 / 65025) : raw;
+  const pending = view.lightValues(id);
+  return { id, keys, levels, shown: pending ?? levels, channels: pending ?? raw ?? levels };
 }
 
 function channelSliders(view: View, layout: LightLayout, light: ManualLight, enabled: boolean) {
-  const { id, keys, shown } = light;
+  const { id, keys, channels: shown } = light;
   const color = keys.length > 1;
   return keys.map((key, index) => {
     const attrs = view.state(id)?.attributes;
     const label = color ? channelName(view, key) : attrs?.friendly_name?.replace(layout.name ?? '', '').trim() || id;
     const value = shown && Math.round(shown[index]);
+    const maximum = Math.max(value ?? 0, view.state(layout.parts.estimated_power)?.attributes.available_levels?.[key]
+      ?? layout.channel_maxima?.[key] ?? 100);
     return html`<div class="lightrow" data-channel=${color || (layout.lights.length > 1 && key) ? key : nothing}>
       <label for=${`${id}-${index}`}>${label}</label>
-      ${shown ? html`<input id=${`${id}-${index}`} type="range" min="0" max="100"
-        style=${`--level:${value}%`} .value=${live(String(value))}
-        ?disabled=${!enabled || !view.available(id)} aria-label=${`${view.heading} · ${view.t.brightness(label)}`}
+      ${shown ? html`<input id=${`${id}-${index}`} type="range" min="0" max=${maximum}
+        style=${`--level:${100 * (value ?? 0) / Math.max(1, maximum)}%`} .value=${live(String(value))}
+        ?disabled=${!enabled || !view.available(id) || maximum === 0} aria-label=${`${view.heading} · ${view.t.brightness(label)}`}
         @input=${(event: Event) => {
           view.selectLightKelvin(undefined);
           view.previewLight(id, shown, index, readSlider(event));
@@ -63,10 +71,12 @@ function masterBrightness(view: View, lights: readonly ManualLight[], available:
   if (lights.length === 1 && lights[0].keys.length === 1) return nothing;
   const label = view.t.lightMasterBrightness;
   const current = peak(lights, false);
+  // Overdrive is selected per channel. Dimming an existing overdriven mix is safe.
+  const maximum = Math.max(100, current);
   return html`<div class="lightrow master-lightrow">
     <label for="light-master-brightness" title=${label}>${view.t.lightMasterShort}</label>
-    <input id="light-master-brightness" aria-label=${label} type="range" min="0" max="100" .value=${live(String(value))}
-      style=${`--level:${value}%`} ?disabled=${!available || current === 0}
+    <input id="light-master-brightness" aria-label=${label} type="range" min="0" max=${maximum} .value=${live(String(value))}
+      style=${`--level:${100 * value / Math.max(1, maximum)}%`} ?disabled=${!available || current === 0 || maximum === 0}
       @input=${(event: Event) => {
         const scale = readSlider(event) / current;
         for (const { id, levels } of lights) {
@@ -78,20 +88,38 @@ function masterBrightness(view: View, lights: readonly ManualLight[], available:
   </div>`;
 }
 
-function colorPresets(view: View, light: ManualLight, presets: LightLayout['color_presets'], enabled: boolean) {
+function colorPresets(view: View, layout: LightLayout, light: ManualLight, presets: LightLayout['color_presets'], enabled: boolean) {
   const { id, keys, levels } = light;
   const colorMode = keys === RGBW ? 'rgbw_color' : keys === RGB ? 'rgb_color' : undefined;
   if (!presets || !colorMode) return nothing;
   const level = levels && Math.max(...levels);
   const brightness = level ? Math.max(1, Math.round(level * 255 / 100)) : 0;
+  const apply = (mix: Readonly<Record<string, number>>) => {
+    view.selectLightKelvin(undefined);
+    if (!level || level <= 100 || !layout.channel_maxima) {
+      view.run(id, 'light.turn_on', { brightness, [colorMode]: keys.map((key) => Math.round(mix[key] * 255 / 100)) });
+      return;
+    }
+    // A new mix changes every channel's headroom. Fit the whole preset, not each slider independently.
+    const blend = (peak: number) => keys.map((key) => Math.round(mix[key] * peak / 100));
+    let low = 0, high = level;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      const values = blend(mid);
+      const power = draftPower(view, layout, Object.fromEntries(keys.map((key, i) => [key, values[i]])));
+      if (!power || power.over) high = mid - 1;
+      else low = mid;
+    }
+    if (low) {
+      view.previewLightLevels(id, blend(low));
+      view.commitLight(id);
+    }
+  };
   return html`<details class="disclosure settings-section">
     <summary>${view.t.lightColorPresets}</summary>
     <div class="chips">${Object.entries(presets).map(([name, mix]) => html`<button class="opt"
       ?disabled=${!enabled || !brightness}
-      @click=${() => {
-        view.selectLightKelvin(undefined);
-        view.run(id, 'light.turn_on', { brightness, [colorMode]: keys.map((key) => Math.round(mix[key] * 255 / 100)) });
-      }}>${view.t.lightPresetNames[name] ?? name}</button>`)}</div>
+      @click=${() => apply(mix)}>${view.t.lightPresetNames[name] ?? name}</button>`)}</div>
   </details>`;
 }
 
@@ -99,7 +127,7 @@ function colorTemperature(view: View, lights: readonly ManualLight[], layout: Li
   const anchors = layout.cct_anchors;
   if (!anchors || anchors.length < 2) return nothing;
   const { t } = view;
-  const scale = value / 100;
+  const scale = Math.min(1, value / 100);
   let match = -1;
   let best = Infinity;
   if (value > 0) for (const [index, { kelvin, levels }] of anchors.entries()) {
@@ -130,25 +158,6 @@ function colorTemperature(view: View, lights: readonly ManualLight[], layout: Li
   </div>`;
 }
 
-function estimatedPower(view: View, lights: readonly ManualLight[], profile: LightLayout['power_profile']) {
-  if (!profile) return nothing;
-  let watts = 0;
-  for (const { keys, levels } of lights) {
-    if (!levels) return nothing;
-    for (let i = 0; i < keys.length; i++) {
-      const calibration = profile.channels[keys[i]];
-      if (!calibration) return nothing;
-      const level = Math.ceil(levels[i]);
-      if (level === 0) continue;
-      const [voltsAt1, voltsAt100, ampsAt100] = calibration;
-      const volts = voltsAt1 + (voltsAt100 - voltsAt1) * (level - 1) / 99;
-      watts += volts * ampsAt100 * level / 100;
-    }
-  }
-  const estimate = watts > 0 ? (watts + profile.overhead) * profile.multiplier : 0;
-  return html`<p class="note">${view.t.lightEstimatedPower} · ${view.fmt(estimate, 1)} W</p>`;
-}
-
 export function renderManualLight(view: View, layout: LightLayout, ids: readonly string[], anyOn: boolean) {
   if (!ids.length) return nothing;
   const lights = ids.map((id) => manualLight(view, id));
@@ -158,8 +167,7 @@ export function renderManualLight(view: View, layout: LightLayout, ids: readonly
     <section class="settings-section">
       ${masterBrightness(view, lights, canAdjust, value)}
       ${lights.map((light) => channelSliders(view, layout, light, anyOn))}
-      ${estimatedPower(view, lights, layout.power_profile)}
     </section>
     ${colorTemperature(view, lights, layout, canAdjust, value)}
-    ${colorPresets(view, lights[0], layout.color_presets, canAdjust)}`;
+    ${colorPresets(view, layout, lights[0], layout.color_presets, canAdjust)}`;
 }

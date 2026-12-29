@@ -85,12 +85,18 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
   });
   const sliderLights = combinedLight ? [combinedLight] : lights;
   const subtitle = temporaryOn ? t.temporaryActive : acclimOn ? t.acclimatization : '';
+  const power = view.state(p.estimated_power);
+  const watts = view.value(p.estimated_power);
+  const budget = power?.attributes.max_show_power;
 
   return html`
     ${view.head(subtitle, anyAvailable,
       powerKnown && manual && !temporaryOn
         ? view.switchButton(t.lamp, anyOn, !anyAvailable, () => view.lampPower(lights, anyOn)) : undefined)}
     ${mode}
+    ${power ? html`<div class="big"><span>${t.estimatedPower}</span>
+      <strong>${watts === null ? '—' : view.fmt(watts, 0)}${budget != null ? ` / ${view.fmt(budget, 0)}` : ''} W</strong>
+    </div>` : nothing}
     ${!temporaryOn && autoState === 'on'
       ? html`<section aria-label=${t.lightSaved}>${storedLight(view, layout)}</section>` : nothing}
     ${temporaryOn || autoState === 'on' ? nothing : manual

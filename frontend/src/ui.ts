@@ -119,6 +119,7 @@ export interface View {
   readonly curveTimeDraft?: string;
   readonly curveTab?: boolean;
   readonly curvePreview: Map<number, number>;
+  previewCurveLevel(id: number, level: number): void;
   readonly lightCurveDemo: boolean;
   showLightCurveDemo(show: boolean): void;
   readonly lightKelvin?: number;

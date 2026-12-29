@@ -87,6 +87,11 @@ export interface EntityState {
     readonly color?: string;
     readonly rgb_color?: readonly number[];
     readonly rgbw_color?: readonly number[];
+    readonly raw_levels?: LightLevels;
+    readonly available_levels?: LightLevels;
+    readonly max_power?: number;
+    readonly display_basis?: number;
+    readonly max_show_power?: number;
     readonly brightness?: number;
     readonly friendly_name?: string;
     readonly unit_of_measurement?: string;
@@ -185,6 +190,16 @@ export type StirrerLayout = Layout<"stirrer"> & {
   readonly available_pumps?: readonly { readonly address: string; readonly name: string }[];
 };
 export type LightLayout = Layout<"light"> & {
+  readonly channel_maxima?: LightLevels | null;
+  readonly power_profile?: {
+    readonly max_power: number;
+    readonly max_show_power: number;
+    readonly power_loss: number;
+    readonly factor: number;
+    readonly raw_budget: number;
+    readonly watts: Readonly<Record<string, readonly number[]>>;
+    readonly minimum_watts?: Readonly<Record<string, readonly number[]>>;
+  } | null;
   readonly scene_channel?: string;
   readonly scene_channels: readonly string[];
   readonly curve_channels?: Readonly<Record<string, number>>;
@@ -194,11 +209,6 @@ export type LightLayout = Layout<"light"> & {
   readonly min_fan_speed?: number;
   readonly color_presets?: Readonly<Record<string, LightLevels>>;
   readonly cct_anchors?: readonly { readonly kelvin: number; readonly levels: LightLevels }[];
-  readonly power_profile?: {
-    readonly overhead: number;
-    readonly multiplier: number;
-    readonly channels: Readonly<Record<string, readonly [voltsAt1: number, voltsAt100: number, ampsAt100: number]>>;
-  };
 };
 export type HeaterLayout = Layout<"heater">;
 export type Co2Layout = Layout<"co2"> & LinkedCo2State & {

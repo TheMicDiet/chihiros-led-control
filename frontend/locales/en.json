@@ -280,7 +280,9 @@
     "compensationChoose": "Choose a setting",
     "compensationEnabled": "Enabled",
     "compensationDisabled": "Disabled",
-    "invalidLightField": "Enter both times, a ramp of 0–255 minutes and whole channel levels from 0 to 100%.",
+    "estimatedPeakPower": "Estimated peak power",
+    "overPowerBudget": "Power limit exceeded. Lower one or more channels.",
+    "invalidLightField": "Enter both times, a ramp of 0–255 minutes and whole levels within each channel’s range.",
     "invalidLightTime": "Start must be before end. Overnight periods are not supported.",
     "lamp": "Lamp",
     "lampOff": "Off",
@@ -296,7 +298,6 @@
     "lightColorPresets": "Color presets",
     "lightColorTemperature": "Color temperature",
     "lightCustomMix": "Custom mix",
-    "lightEstimatedPower": "Estimated light power",
     "lightMasterBrightness": "Master brightness",
     "lightMasterShort": "Master",
     "lightPresetNames": {

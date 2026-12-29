@@ -45,6 +45,7 @@ from .heater_schedule import (
 from .led_controls import LightScheduleStore, light_schedule_store
 from .led_schedule import async_remove_obsolete_light_entities
 from .lib.chihiros_led_control.models import DeviceKind, LedFeature
+from .light import async_register_level_service, async_remove_level_service
 from .master_slave_services import (
     async_register_pump_services,
     async_register_stirrer_link_services,
@@ -266,6 +267,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 _FAMILY_SERVICES = (
     (DeviceKind.CO2_CONTROLLER, async_register_co2_service, async_remove_co2_service),
     (DeviceKind.LED, async_register_schedule_services, async_remove_schedule_services),
+    (DeviceKind.LED, async_register_level_service, async_remove_level_service),
     (DeviceKind.LED, async_register_vivid_fan_service, async_remove_vivid_fan_service),
     (DeviceKind.DOSING_PUMP, async_register_dosing_service, async_remove_dosing_service),
     (DeviceKind.DOSING_PUMP, async_register_pump_services, async_remove_pump_services),

@@ -270,9 +270,9 @@ export const styles = css`
   .curve-series circle { fill: var(--card-background-color); stroke: var(--channel-color); stroke-width: 2; }
   .curve-selection { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 12px; align-items: end; }
   .curve-sliders { display: grid; gap: 4px; }
-  .curve-slider { display: grid; grid-template-columns: minmax(3.2em, 1fr) minmax(0, 3fr) 4ch;
+  .curve-slider { display: grid; grid-template-columns: minmax(3.2em, 1fr) minmax(0, 3fr) 5ch;
     align-items: center; gap: 8px; --tone: var(--channel-color); }
-  .curve-slider output { text-align: end; color: var(--primary-text-color); }
+  .curve-slider output { text-align: end; color: var(--primary-text-color); white-space: nowrap; }
   article .field-error { margin: 0; }
   .co2-period .icon { width: 44px; }
   .co2-period .switchrow { gap: var(--space-group); }

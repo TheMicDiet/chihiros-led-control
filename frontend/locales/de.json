@@ -279,7 +279,9 @@
     "compensationChoose": "Einstellung wählen",
     "compensationEnabled": "Aktiviert",
     "compensationDisabled": "Deaktiviert",
-    "invalidLightField": "Beide Zeiten, eine Rampe von 0–255 Minuten und ganze Kanalwerte von 0 bis 100 % angeben.",
+    "estimatedPeakPower": "Geschätzte Spitzenleistung",
+    "overPowerBudget": "Leistungsgrenze überschritten. Reduziere einen oder mehrere Kanalwerte.",
+    "invalidLightField": "Beide Zeiten, eine Rampe von 0–255 Minuten und ganze Werte im jeweiligen Kanalbereich angeben.",
     "invalidLightTime": "Der Start muss vor dem Ende liegen. Zeiträume über Mitternacht werden nicht unterstützt.",
     "lamp": "Lampe",
     "lampOff": "Aus",
@@ -288,7 +290,6 @@
     "lightCurveCleared": "Home Assistant hat die eigene Kurve gelöscht.",
     "lightColorTemperature": "Farbtemperatur",
     "lightCustomMix": "Eigene Mischung",
-    "lightEstimatedPower": "Geschätzte Lichtleistung",
     "lightMasterBrightness": "Gesamthelligkeit",
     "lightMasterShort": "Gesamt",
     "lightPresetNames": {

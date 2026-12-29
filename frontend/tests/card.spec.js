@@ -936,11 +936,11 @@ test('lamp master dimmer preserves the RGBW mix and only RGB offers color temper
   expect((await state(wrgbLight)).attributes.rgbw_color).toEqual([255, 128, 64, 32]);
   await expect(wrgb.getByRole('slider', { name: 'Color temperature' })).toHaveCount(0);
   await service('light', 'turn_on', { entity_id: wrgbLight, brightness: 255, rgbw_color: [255, 255, 255, 255] });
-  await expect(wrgb.getByText('Estimated light power · 68 W', { exact: true })).toBeVisible();
+  await expect(wrgb.getByText('74 / 72 W', { exact: true })).toBeVisible();
   await expect(master).toBeEnabled();
   await master.press('Home');
   await expect.poll(async () => (await state(wrgbLight)).state).toBe('off');
-  await expect(wrgb.getByText('Estimated light power · 0 W', { exact: true })).toBeVisible();
+  await expect(wrgb.getByText('0 / 72 W', { exact: true })).toBeVisible();
 
   await service('light', 'turn_on', { entity_id: rgbLight, brightness: 128, rgb_color: [10, 255, 40] });
   const cct = rgb.getByRole('slider', { name: 'Color temperature' });
@@ -1123,7 +1123,8 @@ test('VIVID III manual fan panel preserves lamp controls and displays Fahrenheit
   await presets.press('Enter');
   await expect(nature).toBeVisible();
   await presets.press('Enter');
-  await expect(fan.getByText('Estimated light power', { exact: false })).toHaveCount(0);
+  const fanPower = await state(devices.fan.layout.parts.estimated_power);
+  await expect(fan.getByText(new RegExp(`^\\d+ / ${fanPower.attributes.max_show_power} W$`))).toBeVisible();
   const temporary = fan.getByRole('button', { name: /^Temporary light ·/ });
   await expect(temporary).toBeVisible();
   await expect(disclosure).toContainText('50%');
@@ -1210,7 +1211,9 @@ test('light schedule separates weekday RGBW levels, active schedule and later dr
   await sunset.press('Home');
   await expect(sunrise).toHaveValue('0');
   await lightField(lamp, 'Ramp (min)', 30);
-  await lightField(lamp, 'Red (%)', 101);
+  await lightField(lamp, 'Red (%)', 130);
+  await expect(save).toBeEnabled();
+  await lightField(lamp, 'Red (%)', 131);
   await expect(save).toBeDisabled();
   for (const [name, level] of Object.entries({ Red: 75, Blue: 62, White: 30 })) {
     await lightField(lamp, `${name} (%)`, level);
@@ -1225,9 +1228,10 @@ test('light schedule separates weekday RGBW levels, active schedule and later dr
   expect(await greenLine.getAttribute('stroke-dashoffset')).not.toBe(await redLine.getAttribute('stroke-dashoffset'));
   await green.fill('40');
   await expect(greenLine).not.toHaveAttribute('stroke-dasharray');
-  const heights = await lines.evaluateAll((items) => items.map((line) => [
-    line.parentElement.dataset.channel, 100 - line.points[1].y,
-  ]));
+  const maximum = parseInt(await lamp.locator('.ramp-tick').first().textContent(), 10);
+  const heights = await lines.evaluateAll((items, max) => items.map((line) => [
+    line.parentElement.dataset.channel, Math.round((100 - line.points[1].y) * max / 100),
+  ]), maximum);
   expect(Object.fromEntries(heights)).toEqual({ red: 75, green: 40, blue: 62, white: 30 });
   await page.clock.fastForward(60_000);
   await expect(green).toHaveValue('40');
@@ -1371,7 +1375,7 @@ test('lamp schedule tabs separate modes and edit the curve locally', async ({ pa
   await expect(time).not.toHaveValue('09:00');
   await time.fill('09:00');
   await red.press('End');
-  await expect(red).toHaveValue('100');
+  await expect(red).toHaveValue('130');
 
   for (const invalid of ['09:', '49:00']) {
     await time.fill(invalid);
@@ -1380,7 +1384,7 @@ test('lamp schedule tabs separate modes and edit the curve locally', async ({ pa
     for (const control of [red, add, remove, save]) await expect(control).toBeDisabled();
     await time.fill('09:00');
     await expect(red).toBeEnabled();
-    await expect(red).toHaveValue('100');
+    await expect(red).toHaveValue('130');
     await expect(save).toBeEnabled();
   }
   await time.fill('25:30');
@@ -1406,7 +1410,7 @@ test('lamp schedule tabs separate modes and edit the curve locally', async ({ pa
   await confirmDialog(lamp, true);
   await expect(lamp.getByRole('status').filter({ hasText: 'Schedule saved.' })).toHaveCount(1);
   await expect(lamp.getByText('Home Assistant last sent a custom curve. 1 point.')).toBeVisible();
-  expect((await state(p.last_schedule_sent)).attributes.curve).toEqual({ 0: [[540, 100]] });
+  expect((await state(p.last_schedule_sent)).attributes.curve).toEqual({ 0: [[540, 130]] });
   await time.fill('09:00');
   await time.blur();
   await remove.click();
@@ -1414,7 +1418,7 @@ test('lamp schedule tabs separate modes and edit the curve locally', async ({ pa
   const restore = lamp.getByRole('button', { name: 'Discard draft' });
   await restore.click();
   await confirmDialog(lamp, true);
-  await expect(red).toHaveValue('100');
+  await expect(red).toHaveValue('130');
   await expect(restore).toHaveCount(0);
   await back.click();
   await expect(lamp.getByText(/unsaved draft changes/)).toHaveCount(0);
@@ -1442,6 +1446,43 @@ test('lamp schedule tabs separate modes and edit the curve locally', async ({ pa
   await expect(lamp.locator('.light-plan')).toContainText('08:00–17:00');
 });
 
+test('manual lamp edits restore integer channels after a config entry reload', async ({ page }) => {
+  const { entry, layout } = devices.wrgb;
+  const id = layout.parts.rgbw;
+  await service('light', 'turn_on', { entity_id: id, brightness: 128, rgbw_color: [255, 128, 0, 0] });
+  await request(`/api/config/config_entries/entry/${entry}/reload`, {});
+  const lamp = await card(page, 'Test wrgb');
+  const green = lamp.getByRole('slider', { name: /Green brightness/ });
+  await expect(green).toHaveValue('25');
+  expect((await state(id)).attributes.raw_levels).toBeUndefined();
+  await lamp.getByRole('slider', { name: /Red brightness/ }).press('End');
+  await expect.poll(async () => (await state(id)).attributes.raw_levels)
+    .toEqual({ red: 140, green: 25, blue: 0, white: 0 });
+});
+
+test('manual lamp overdrive uses raw levels and shows the remaining power budget', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  const lamp = await card(page, 'Test wrgb');
+  const p = devices.wrgb.layout.parts;
+  await service('light', 'turn_on', { entity_id: p.rgbw, rgbw_color: [255, 0, 0, 0], brightness: 255 });
+  const red = lamp.getByRole('slider', { name: /Red brightness/ });
+  await expect(red).toHaveValue('100');
+  await expect(red).toHaveAttribute('max', '140');
+  await red.press('End');
+  await expect.poll(async () => (await state(p.rgbw)).attributes.raw_levels.red).toBe(140);
+  await expect(lamp.getByRole('slider', { name: 'Master brightness' })).toHaveValue('140');
+  await expect(lamp.getByText('33 / 72 W', { exact: true })).toBeVisible();
+  const green = lamp.getByRole('slider', { name: /Green brightness/ });
+  await green.press('End');
+  await expect.poll(async () => (await state(p.rgbw)).attributes.raw_levels.green).toBe(140);
+  await expect(red).toHaveValue('140');
+  expect(Number(await red.getAttribute('max'))).toBeGreaterThanOrEqual(140);
+  const blue = lamp.getByRole('slider', { name: /Blue brightness/ });
+  await expect.poll(async () => Number(await blue.getAttribute('max'))).toBeLessThan(100);
+  await expect(lamp.getByText('Estimated power', { exact: true })).toBeVisible();
+  await lamp.scrollIntoViewIfNeeded();
+});
+
 test('dual-mode lamp flags the dirty tab and offers Discard draft when no saved scene exists', async ({ page }) => {
   const device_id = devices.wrgb.id;
   const p = devices.wrgb.layout.parts;
@@ -1461,6 +1502,74 @@ test('dual-mode lamp flags the dirty tab and offers Discard draft when no saved 
   await lamp.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(lamp.getByText(/unsaved draft changes/)).toHaveCount(0);
   expect((await state(p.auto_mode)).attributes.saved_curve).toEqual({ 0: [[540, 50]] });
+});
+
+test('manual and scene editors accept a vendor-reachable over-budget blend', async ({ page }) => {
+  const { layout } = devices.wrgb;
+  // WRGB II Pro 60 at all 100s is just above 68 W before display scaling.
+  await service('light', 'turn_on', { entity_id: layout.parts.rgbw, brightness: 255, rgbw_color: [255, 255, 255, 0] });
+  const lamp = await card(page, 'Test wrgb');
+  const white = lamp.getByRole('slider', { name: /White brightness/ });
+  await expect(white).toHaveAttribute('max', '100');
+  await white.press('End');
+  await expect.poll(async () => (await state(layout.parts.rgbw)).attributes.raw_levels)
+    .toEqual({ red: 100, green: 100, blue: 100, white: 100 });
+  await expect(lamp.getByText('74 / 72 W', { exact: true })).toBeVisible();
+  await lamp.getByRole('button', { name: 'Edit schedule', exact: true }).click();
+  await lamp.getByRole('tab', { name: 'Lighting periods', exact: true }).click();
+  await lightField(lamp, 'Start', '09:00');
+  await lightField(lamp, 'End', '18:00');
+  for (const label of ['Red', 'Green', 'Blue', 'White']) await lightField(lamp, `${label} (%)`, 100);
+  await expect(lamp.getByText(/Power limit exceeded/)).toHaveCount(0);
+  await expect(lamp.getByRole('button', { name: 'Save and enable schedule' })).toBeEnabled();
+});
+
+test('daily lamp preview rounds half levels up', async ({ page }) => {
+  const lamp = await card(page, 'Test wrgb');
+  await service('chihiros', 'set_auto_curve', {
+    device_id: devices.wrgb.id, curve: { 0: [[480, 0], [482, 1]] },
+  });
+  await lamp.getByRole('button', { name: 'Edit schedule', exact: true }).click();
+  const time = lamp.getByRole('textbox', { name: 'Time', exact: true });
+  await time.fill('08:01');
+  await time.blur();
+  await expect(lamp.getByRole('slider', { name: 'Red', exact: true })).toHaveValue('1');
+});
+
+test('lamp schedule drafts preview peak and interpolated power without writing', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 900 });
+  const lamp = await card(page, 'Test wrgb');
+  const { id, layout } = devices.wrgb;
+  const p = layout.parts;
+  const curve = { 0: [[480, 0], [600, 140]] };
+  await service('chihiros', 'set_auto_curve', { device_id: id, curve });
+  await lamp.getByRole('button', { name: 'Edit schedule', exact: true }).click();
+  const time = lamp.getByRole('textbox', { name: 'Time', exact: true });
+  await time.fill('09:00');
+  await time.blur();
+  await expect(lamp.getByText('Estimated power · 09:00')).toBeVisible();
+  await expect(lamp.getByText('16 / 72 W', { exact: true })).toBeVisible();
+  const red = lamp.getByRole('slider', { name: 'Red', exact: true });
+  await red.press('End');
+  await expect(lamp.getByText('33 / 72 W', { exact: true })).toBeVisible();
+  await lamp.getByRole('slider', { name: 'Green', exact: true }).press('End');
+  await lamp.getByRole('slider', { name: 'Blue', exact: true }).press('End');
+  await expect(lamp.getByText(/Power limit exceeded/)).toBeVisible();
+  await expect(lamp.getByRole('button', { name: 'Save and enable curve' })).toBeDisabled();
+  await lamp.getByRole('tab', { name: 'Lighting periods', exact: true }).click();
+  await lightField(lamp, 'Start', '09:00');
+  await lightField(lamp, 'End', '18:00');
+  for (const [name, level] of Object.entries({ Red: 120, Green: 80, Blue: 65, White: 40 })) {
+    await lightField(lamp, `${name} (%)`, level);
+  }
+  await expect(lamp.getByText('Estimated peak power')).toBeVisible();
+  await expect(lamp.getByText('60 / 72 W', { exact: true })).toBeVisible();
+  const save = lamp.getByRole('button', { name: 'Save and enable schedule' });
+  await expect(save).toBeEnabled();
+  await lightField(lamp, 'White (%)', 140);
+  await expect(lamp.getByText(/Power limit exceeded/)).toBeVisible();
+  await expect(save).toBeDisabled();
+  expect((await state(p.auto_mode)).attributes.saved_curve).toEqual(curve);
 });
 
 test('CO₂ periods appear and disappear without reloading the dashboard', async ({ page }) => {

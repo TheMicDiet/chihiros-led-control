@@ -6,6 +6,7 @@ import logging
 import math
 from typing import Any, cast
 
+import voluptuous as vol
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_RGB_COLOR,
@@ -15,8 +16,9 @@ from homeassistant.components.light import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_OFF, STATE_ON
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import service
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
@@ -28,11 +30,62 @@ from .models import ChihirosData, LedChihirosData
 from .runtime import LedChihirosClient
 
 _LOGGER = logging.getLogger(__name__)
+_SET_LEVELS = "set_led_levels"
+
+
+def async_register_level_service(hass: HomeAssistant) -> None:
+    """Expose model-unit control through the targeted light entity."""
+    if not hass.services.has_service(DOMAIN, _SET_LEVELS):
+        service.async_register_platform_entity_service(
+            hass,
+            DOMAIN,
+            _SET_LEVELS,
+            entity_domain="light",
+            schema={vol.Required("levels"): [vol.All(int, vol.Range(min=0, max=250))]},
+            func=_async_set_levels,
+        )
+
+
+def async_remove_level_service(hass: HomeAssistant) -> None:
+    """Remove model-unit control when the last light unloads."""
+    if hass.services.has_service(DOMAIN, _SET_LEVELS):
+        hass.services.async_remove(DOMAIN, _SET_LEVELS)
+
+
+async def _async_set_levels(entity: LightEntity, call: ServiceCall) -> None:
+    """Route a complete blend to a power-limited RGB or RGBW lamp."""
+    if not isinstance(entity, ChihirosRGBLightEntity):
+        raise HomeAssistantError("This light does not support raw RGB or RGBW levels")
+    await entity.async_set_levels(call.data["levels"])
 
 
 def _channel_maximum(device: LedChihirosClient, color: str) -> int:
-    """Return the raw model-unit maximum for a Home Assistant channel."""
-    return cast(LedSpec, device.model.spec).max_level(device.colors[color])
+    """Return the raw model-unit maximum for native HA controls."""
+    maximum = cast(LedSpec, device.model.spec).max_level(device.colors[color])
+    # Power-limited models keep overdrive (> 100) for explicit channel levels;
+    # native HA sliders stay on the linear 0..100 scale.
+    if device.power_profile is not None:
+        return min(maximum, 100)
+    return maximum
+
+
+def _fit_power_limit(device: LedChihirosClient, channels: dict[str, int]) -> dict[str, int]:
+    """Scale levels proportionally by the minimum amount needed to fit ``max_power``."""
+    profile = device.power_profile
+    if profile is None:
+        return channels
+    by_id = {device.colors[name]: level for name, level in channels.items()}
+    if not profile.exceeds_limit(by_id):
+        return channels
+    lo, hi = 0.0, 1.0
+    for _ in range(24):
+        mid = (lo + hi) / 2
+        candidate = {ch: int(level * mid) for ch, level in by_id.items()}
+        if profile.exceeds_limit(candidate):
+            hi = mid
+        else:
+            lo = mid
+    return {name: int(level * lo) for name, level in channels.items()}
 
 
 async def async_setup_entry(
@@ -134,6 +187,7 @@ class ChihirosLightEntity(
                 self._data.light_schedule.supersede(self._data, levels)
         except Exception as ex:
             raise HomeAssistantError(f"Failed to set brightness for {self.name}") from ex
+        self.coordinator.async_update_listeners()
 
 
 class ChihirosRGBLightEntity(
@@ -171,6 +225,14 @@ class ChihirosRGBLightEntity(
             self._attr_rgbw_color: tuple[int, ...] | None = (255, 255, 255, 255)
         else:
             self._attr_rgbw_color = None
+        self._last_raw_levels: dict[str, int] | None = None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose raw model-unit channel levels so overdrive states remain visible."""
+        if self._device.power_profile is None or not (levels := self._device.channel_levels):
+            return {}
+        return {"raw_levels": levels}
 
     async def async_added_to_hass(self) -> None:
         """Handle entity about to be added to hass event."""
@@ -186,6 +248,16 @@ class ChihirosRGBLightEntity(
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Instruct the light to turn on."""
+        has_explicit_target = ATTR_BRIGHTNESS in kwargs or ATTR_RGBW_COLOR in kwargs or ATTR_RGB_COLOR in kwargs
+        if not has_explicit_target and self._last_raw_levels is not None:
+            await self._send_raw_channels(self._last_raw_levels)
+            if self._device.power_profile is not None:
+                self._sync_native_color_from_levels(self._last_raw_levels)
+            self._attr_is_on = True
+            self.async_write_ha_state()
+            _LOGGER.debug("Turned on: %s", self.name)
+            return
+
         master_brightness = int(kwargs.get(ATTR_BRIGHTNESS, self._attr_brightness or 255))
 
         if ATTR_RGBW_COLOR in kwargs and self._has_white:
@@ -216,21 +288,71 @@ class ChihirosRGBLightEntity(
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Instruct the light to turn off."""
         _LOGGER.debug("Turning off: %s", self.name)
+        current_levels = self._device.channel_levels
+        if self._device.power_profile is not None and any(current_levels.values()):
+            self._last_raw_levels = current_levels
         channels = dict.fromkeys(self._device.colors, 0)
-        try:
-            async with self.coordinator.async_mode_command(MODE_MANUAL):
-                await self._device.set_brightness(channels)
-                self._data.light_schedule.supersede(self._data, channels)
-        except Exception as ex:
-            raise HomeAssistantError(f"Failed to turn off {self.name}") from ex
+        await self._send_raw_channels(channels, error_prefix="Failed to turn off")
         self._attr_is_on = False
         # Keep _attr_brightness at its last level so toggling back on restores it.
         self.async_write_ha_state()
         _LOGGER.debug("Turned off: %s", self.name)
 
+    async def async_set_levels(self, levels: list[int]) -> None:
+        """Apply exact RGB(W) levels without silently scaling an unsafe blend."""
+        if self._device.power_profile is None:
+            raise HomeAssistantError("This model does not support dynamic power limits")
+        names = ("red", "green", "blue", "white") if self._has_white else ("red", "green", "blue")
+        if len(levels) != len(names):
+            raise HomeAssistantError(f"Expected {len(names)} channel levels")
+        if not any(levels):
+            await self.async_turn_off()
+            return
+        raw = dict(zip(names, levels, strict=True))
+        await self._send_raw_channels(raw, fit=False)
+        # Native HA colours cannot express overdrive. Keep the ratios and expose
+        # exact levels separately for the card.
+        self._sync_native_color_from_levels(raw)
+        self._attr_is_on = True
+        self.async_write_ha_state()
+
+    def _sync_native_color_from_levels(self, levels: dict[str, int]) -> None:
+        """Keep HA's native brightness and RGB(W) color aligned with raw channel levels."""
+        names = ("red", "green", "blue", "white") if self._has_white else ("red", "green", "blue")
+        ordered = [levels.get(name, 0) for name in names]
+        peak = max(ordered, default=0)
+        if peak <= 0:
+            return
+        color = tuple(round(level * 255 / peak) for level in ordered)
+        self._attr_rgb_color = color[:3]
+        if self._has_white:
+            self._attr_rgbw_color = color
+        self._attr_brightness = min(255, max(1, round(peak * 255 / 100)))
+
     def _scale_channel(self, channel: str, value: int, master_brightness: int) -> int:
         """Convert HA colour/brightness units to this channel's raw model units."""
         return math.ceil(value * master_brightness * _channel_maximum(self._device, channel) / (255 * 255))
+
+    async def _send_raw_channels(
+        self,
+        channels: dict[str, int],
+        *,
+        error_prefix: str = "Failed to set brightness for",
+        fit: bool = True,
+    ) -> None:
+        """Send raw channel levels to the device in one BLE transaction."""
+        try:
+            async with self.coordinator.async_mode_command(MODE_MANUAL):
+                if fit:
+                    channels = _fit_power_limit(self._device, channels)
+                _LOGGER.debug("Setting RGB brightness on %s: %s", self.name, channels)
+                await self._device.set_brightness(channels)
+                self._data.light_schedule.supersede(self._data, channels)
+        except Exception as ex:
+            raise HomeAssistantError(f"{error_prefix} {self.name}: {ex}") from ex
+        if any(channels.values()):
+            self._last_raw_levels = dict(channels)
+        self.coordinator.async_update_listeners()
 
     async def _set_rgb_brightness(
         self,
@@ -254,11 +376,4 @@ class ChihirosRGBLightEntity(
                 "green": self._scale_channel("green", g, master_brightness),
                 "blue": self._scale_channel("blue", b, master_brightness),
             }
-
-        _LOGGER.debug("Setting RGB brightness on %s: %s", self.name, channels)
-        try:
-            async with self.coordinator.async_mode_command(MODE_MANUAL):
-                await self._device.set_brightness(channels)
-                self._data.light_schedule.supersede(self._data, channels)
-        except Exception as ex:
-            raise HomeAssistantError(f"Failed to set brightness for {self.name}") from ex
+        await self._send_raw_channels(channels)

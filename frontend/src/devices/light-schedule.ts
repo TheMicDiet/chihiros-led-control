@@ -2,6 +2,7 @@ import { html, nothing, svg, type TemplateResult } from 'lit';
 import { guard } from 'lit/directives/guard.js';
 import type { LightLayout, LightLevels, LightPeriod } from '../ha';
 import { daylightGraph, savedCurveGraph } from './light-curve';
+import { draftPower, powerPreview, type DraftPower } from './light-power';
 import { icon, minutes, type View } from '../ui';
 import { live } from 'lit/directives/live.js';
 import { clock } from './shared';
@@ -51,7 +52,7 @@ function preview(view: View, layout: LightLayout, period: LightPeriod) {
     points: [[0, 0], [start, 0], [start + ramp, level], [end - ramp, level], [end, 0], [1440, 0]] as const,
   }));
   const description = `${daySummary(view, period)} · ${period.start}–${endOf(period)} · ${levelSummary(view, levels)}`;
-  return html`${daylightGraph(view, series, description, levels)}
+  return html`${daylightGraph(view, layout, series, description, levels)}
     ${ramp ? html`<p class="hint">${view.t.lightFades(period.start, clock(start + ramp), clock(end - ramp), endOf(period))}</p>` : nothing}`;
 }
 
@@ -106,13 +107,13 @@ function integer(value: number, max: number): boolean {
 }
 
 // Keep invalid numeric input local until valid.
-function complete(p: LightPeriod): boolean {
-  return !!p.start && !!p.end && integer(p.ramp_up_minutes, 255) && (typeof p.brightness === 'number'
-    ? integer(p.brightness, 100) : Object.values(p.brightness).every((level) => integer(level, 100)));
+function complete(layout: LightLayout, p: LightPeriod): boolean {
+  return !!p.start && !!p.end && integer(p.ramp_up_minutes, 255)
+    && Object.entries(levelsFor(layout, p)).every(([key, level]) => integer(level, layout.channel_maxima?.[key] ?? 100));
 }
 
-function problem(view: View, p: LightPeriod): string | undefined {
-  if (!complete(p)) return view.t.invalidLightField;
+function problem(view: View, layout: LightLayout, p: LightPeriod): string | undefined {
+  if (!complete(layout, p)) return view.t.invalidLightField;
   if (!p.weekdays.length) return view.t.atLeastOneDay;
   const duration = minutes(endOf(p)) - minutes(p.start);
   if (duration <= 0 || p.start === p.end) return view.t.invalidLightTime;
@@ -135,12 +136,13 @@ function moveDay(view: View, periods: readonly LightPeriod[], index: number, day
   }), notice);
 }
 
-function periodEditor(view: View, layout: LightLayout, periods: readonly LightPeriod[], index: number, owners: readonly number[]) {
+function periodEditor(view: View, layout: LightLayout, periods: readonly LightPeriod[], index: number,
+  owners: readonly number[], power: DraftPower | undefined) {
   const { t } = view;
   const p = periods[index];
   const title = t.period(index + 1);
   const levels = levelsFor(layout, p);
-  const error = problem(view, p);
+  const error = problem(view, layout, p);
   const change = (patch: Partial<LightPeriod>) => stage(view, periods.map((item, i) => i === index ? { ...p, ...patch } : item));
   // Repair reused DOM after a row removal without overwriting an edit on unrelated renders.
   const timeField = (key: 'start' | 'end', label: string) => html`<label>${label}
@@ -173,21 +175,22 @@ function periodEditor(view: View, layout: LightLayout, periods: readonly LightPe
   const duration = end - start;
   const validGraph = !!p.start && !!p.end && p.start !== p.end && duration > 0
     && integer(ramp, 255) && ramp * 2 <= duration
-    && Object.values(levels).every((level) => integer(level, 100));
+    && Object.entries(levels).every(([key, level]) => integer(level, layout.channel_maxima?.[key] ?? 100));
   const maxRamp = Math.min(255, Math.floor(duration / 2));
   const rampPosition = validGraph ? ramp / duration * 100 : 0;
   const channels = layout.scene_channels;
   const multi = channels.length > 1;
   const level = (key: string) => levels[key] ?? 0;
   const singleLevel = level(channels[0]);
-  const handleY = multi ? 0 : 100 - singleLevel * 0.92;
+  const maximum = Math.ceil(Math.max(100, ...channels.map((key) => Math.max(layout.channel_maxima?.[key] ?? 100, level(key)))) / 100) * 100;
+  const handleY = multi ? 0 : 100 - singleLevel / maximum * 92;
   const points = (y: number) => `0,100 ${rampPosition},${y} ${100 - rampPosition},${y} 100,100`;
   const series = (key: string) => {
     const value = level(key);
     // Interleave coincident lines so the last channel doesn't hide the others.
     const shared = channels.filter((other) => level(other) === value);
     return svg`<g class="curve-series" data-channel=${key}>
-      <polyline points=${points(100 - value)}
+      <polyline points=${points(100 - value / maximum * 100)}
         stroke-dasharray=${shared.length > 1 ? `8 ${8 * (shared.length - 1)}` : nothing}
         stroke-dashoffset=${shared.length > 1 ? -8 * shared.indexOf(key) : nothing} />
     </g>`;
@@ -221,8 +224,8 @@ function periodEditor(view: View, layout: LightLayout, periods: readonly LightPe
         ${multi ? nothing : html`<span>${view.fmt(singleLevel, 0)}%</span>`}
       </div>
       <div class="ramp-graph" ?data-multi=${multi}>
-        ${multi ? [100, 50, 0].map((tick) => html`<span class="ramp-tick" aria-hidden="true"
-          style=${`top: ${100 - tick}%`}>${view.fmt(tick, 0)}%</span>`) : nothing}
+        ${multi ? [maximum, maximum / 2, 0].map((tick) => html`<span class="ramp-tick" aria-hidden="true"
+          style=${`top: ${100 - tick / maximum * 100}%`}>${view.fmt(tick, 0)}%</span>`) : nothing}
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           ${multi ? svg`
             <path class="ramp-grid" d="M0 0H100 M0 50H100 M0 100H100" />
@@ -236,10 +239,11 @@ function periodEditor(view: View, layout: LightLayout, periods: readonly LightPe
       <div class="ramp-times"><span>${p.start}</span><span>${endOf(p)}</span></div>
     </div>` : nothing}
     <div class="scene-levels">${channels.map((key) =>
-      numberField(`${channelName(view, key)} (%)`, level(key), 100, (value) => {
+      numberField(`${channelName(view, key)} (%)`, level(key), layout.channel_maxima?.[key] ?? 100, (value) => {
         const brightness = Object.fromEntries(channels.map((k) => [k, k === key ? value : level(k)]));
         change({ brightness });
       }, multi ? key : undefined))}</div>
+    ${powerPreview(view, power, t.estimatedPeakPower)}
     ${error ? html`<p class="field-error" role="alert">${error}</p>` : fade}
   </article>`;
 }
@@ -265,7 +269,8 @@ export function lightEditor(view: View, layout: LightLayout) {
     const weekdays = DAYS.filter((day) => !periods.some((p) => daysOf(p).includes(day)));
     stage(view, [...periods, { ...periods[periods.length - 1], weekdays }]);
   };
-  const invalid = periods.some((p) => problem(view, p));
+  const power = periods.map((p) => draftPower(view, layout, levelsFor(layout, p)));
+  const invalid = periods.some((p, index) => power[index]?.over || problem(view, layout, p));
   const owners = layout.supports_weekdays ? DAYS.map((day) => periods.findIndex((p) => daysOf(p).includes(day))) : [];
   const needsConfirm = attrs?.saved_kind === 'curve'
     || view.state(layout.parts.light_temporary_light)?.state === 'on'
@@ -275,9 +280,9 @@ export function lightEditor(view: View, layout: LightLayout) {
     <p class="hint">${layout.supports_weekdays ? t.lightDays : t.lightDailyOnly}</p>
     ${layout.supports_weekdays ? html`<p class="hint day-notice" role="status">${view.lightDayNotice}</p>` : nothing}</div>
     ${periods.map((period, i) => {
-      const editor = periodEditor(view, layout, periods, i, owners);
+      const editor = periodEditor(view, layout, periods, i, owners, power[i]);
       if (i === 0 || !saved?.[i]) return editor;
-      const error = problem(view, period);
+      const error = problem(view, layout, period) ?? (power[i]?.over ? t.overPowerBudget : undefined);
       return html`<details class="disclosure">
         <summary>${t.period(i + 1)} · ${daySummary(view, period)} · ${period.start}–${endOf(period)}
           ${error ? html`<span class="field-error">${error}</span>` : nothing}
