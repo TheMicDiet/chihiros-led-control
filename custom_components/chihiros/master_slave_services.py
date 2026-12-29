@@ -26,7 +26,7 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.util.file import WriteError
 
@@ -140,8 +140,8 @@ SET_CHANNEL_ACTIVE_SCHEMA = vol.Schema(
     {
         **DEVICE_SELECTOR_SCHEMA,
         vol.Required(ATTR_CHANNEL): vol.All(pump_channel, vol.Range(min=1, max=8)),
-        vol.Optional(ATTR_ENABLE, default=True): vol.Boolean(),
-        vol.Optional(ATTR_COMPENSATE, default=False): vol.Boolean(),
+        vol.Optional(ATTR_ENABLE): vol.Boolean(),
+        vol.Optional(ATTR_COMPENSATE): vol.Boolean(),
         vol.Optional(ATTR_FIRST_SETTING): vol.Boolean(),
     }
 )
@@ -305,8 +305,7 @@ async def _apply_channel_setup(
 ) -> None:
     """Mirror channel programming, without installing slots for an inactive legacy pump.
 
-    A full replay (the app's ``startAsSlave``) includes daily settings even
-    if absent from the record, in which case the daily volume defaults to 0.
+    Omit the daily frame if the pump has no recorded daily settings.
     """
     client = stirrer_client(stirrer_device)
     active = setup.get("active", False)
@@ -322,7 +321,7 @@ async def _apply_channel_setup(
             channel,
             active=active,
             compensate=setup.get("compensate", False),
-            dose_per_day_ml=setup.get("dose_per_day_ml", 0.0 if start_as_slave else None),
+            dose_per_day_ml=setup.get("dose_per_day_ml"),
             frequency=setup.get("frequency", 127),
             is_first_setting=start_as_slave or setup.get("first_setting", True),
             mode=mode,
@@ -395,12 +394,13 @@ async def async_mirror_pump_to_stirrer(
             "program the pump with set_dosing_schedule first"
         )
     if delay is None:
-        delay = bool(tracker.device_settings.get("dose_delay", False))
+        delay = tracker.device_settings.get("dose_delay")
     stirrer = stirrer_client(stirrer_data.device)
     skipped = await _replay_recorded_channels(
         master_data, stirrer_data, channel_count=channel_count, clear_count=clear_count
     )
-    await stirrer.set_dose_delay(delay)
+    if delay is not None:
+        await stirrer.set_dose_delay(delay)
     if skipped:
         _LOGGER.warning(
             "Skipped pump channels %s when mirroring to %s: only %s stir channels are configured",
@@ -797,9 +797,13 @@ async def _async_set_channel_active(hass: HomeAssistant, call: ServiceCall) -> N
     _ensure_programmable(data)
     channel = int(call.data[ATTR_CHANNEL]) - 1
     _validate_pump_channel(data, channel)
-    active, compensate = bool(call.data[ATTR_ENABLE]), bool(call.data[ATTR_COMPENSATE])
     flag = call.data.get(ATTR_FIRST_SETTING)
     async with data.dosing_programming.channel_lock(channel):
+        record = data.dosing_programming.channels.get(channel, {})
+        active = call.data.get(ATTR_ENABLE, record.get("active"))
+        compensate = call.data.get(ATTR_COMPENSATE, record.get("compensate"))
+        if active is None or compensate is None or (ATTR_ENABLE not in call.data and ATTR_COMPENSATE not in call.data):
+            raise ServiceValidationError("Set both enable and compensate using chihiros.set_channel_active")
         if active and is_legacy_dosing_pump(data.device):
             await _resume_legacy_channel(hass, data, channel, compensate=compensate, requested_first_setting=flag)
             return
@@ -969,7 +973,7 @@ async def async_restore_standalone_stirrer(
 ) -> None:
     """Restore standalone programs, recovering master ownership on a partial failure."""
     channels = data.dosing_programming.channels
-    pre_seconds = [state.pre_seconds for state in data.stirrer_states]
+    pre_seconds = [state.pre_seconds or 0 for state in data.stirrer_states]
     _validate_standalone_channels(channels, channel_count, pre_seconds)
     for channel in range(channel_count):
         channel_pre = pre_seconds[channel] if channel < len(pre_seconds) else 0

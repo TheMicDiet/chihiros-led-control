@@ -70,19 +70,13 @@ class ChihirosFanEntity(
         self._attr_preset_mode = "Manual"
         self._command_lock = asyncio.Lock()
         self._command_revision = 0
-        self._removed = False
-        self._restore_task: asyncio.Task[None] | None = None
-        self._auto_restored = False
 
     async def async_added_to_hass(self) -> None:
         """Handle entity about to be added to hass event."""
         await super().async_added_to_hass()
-        self._removed = False
-        if self._command_revision == 0 and not self._auto_restored:
+        if self._command_revision == 0:
             if last_state := await self.async_get_last_state():
                 self._restore_attributes(last_state)
-        if self._attr_preset_mode == "Auto" and not self._auto_restored and self._command_revision == 0:
-            self._restore_task = self.hass.async_create_task(self._restore_auto_mode(self._command_revision))
 
     def _restore_attributes(self, last_state: State) -> None:
         """Restore both visible fan state and the remembered manual speed."""
@@ -91,26 +85,6 @@ class ChihirosFanEntity(
         preset = last_state.attributes.get("preset_mode")
         if preset in self._attr_preset_modes:
             self._attr_preset_mode = preset
-
-    async def async_will_remove_from_hass(self) -> None:
-        """Cancel startup work before the old runtime can be unloaded."""
-        self._removed = True
-        if self._restore_task is not None:
-            self._restore_task.cancel()
-            await asyncio.gather(self._restore_task, return_exceptions=True)
-        await super().async_will_remove_from_hass()
-
-    async def _restore_auto_mode(self, revision: int) -> None:
-        """Re-apply Auto only if no later explicit command superseded it."""
-        async with self._command_lock:
-            if self._removed or revision != self._command_revision:
-                return
-            try:
-                async with self.coordinator.async_device_command():
-                    await self._device.set_fan_auto()
-                self._auto_restored = True
-            except Exception:
-                _LOGGER.debug("Failed to restore fan auto mode for %s", self.name, exc_info=True)
 
     @property
     def is_on(self) -> bool:

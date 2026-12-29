@@ -47,14 +47,14 @@ async def test_vivid_fan_speed_fahrenheit_restore_and_availability(ha: HomeAssis
     assert ha.states.get(fan).attributes["percentage"] == 53
     assert _payloads(ble, 15)[-1] == "35"
 
-    await _call(ha, "number", "set_value", entity_id=start, value=104)
-    await _call(ha, "number", "set_value", entity_id=stop, value=95)
+    await _call(ha, DOMAIN, "set_vivid_fan_thresholds", entry_id=entry.entry_id, start_c=40, stop_c=35)
     assert (float(ha.states.get(start).state), float(ha.states.get(stop).state)) == (104, 95)
 
-    ble.expect(90, 45, [40, 35], fail=True)
+    ble.writes.clear()
     assert await ha.config_entries.async_reload(entry.entry_id)
     await ha.async_block_till_done()
     assert (float(ha.states.get(start).state), float(ha.states.get(stop).state)) == (104, 95)
+    assert not _payloads(ble, 45)
 
     await _call(ha, "number", "set_value", entity_id=start, value=113)
     assert _payloads(ble, 45)[-1] == "2d 23"

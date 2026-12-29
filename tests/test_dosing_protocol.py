@@ -137,11 +137,13 @@ def test_stirrer_temp_run_pre_second_and_work_point_validation() -> None:
     unlimited = commands.create_general_temp_run_command(MSG_ID, {2: True})
     assert (unlimited[5], _payload(unlimited)) == (20, [255, 255, 255, 255, 1, 255, 255, 255, 255, 255])
     assert _payload(commands.create_general_temp_run_command(MSG_ID, {0: False}))[2] == 0
-    assert _payload(commands.create_general_temp_run_command(MSG_ID, {7: True}, seconds=90))[:2] == [1, 30]
+    timed = commands.create_general_temp_run_command(MSG_ID, {3: True}, seconds=90)
+    assert _payload(timed) == [1, 30, 255, 255, 255, 1, 255, 255, 255, 255]
     with pytest.raises(ValueError, match="Duration"):
         commands.create_general_temp_run_command(MSG_ID, {0: True}, seconds=15360)
-    with pytest.raises(ValueError, match="Channel"):
-        commands.create_general_temp_run_command(MSG_ID, {8: True})
+    for channel in range(4, 9):
+        with pytest.raises(ValueError, match="channels 1–4"):
+            commands.create_general_temp_run_command(MSG_ID, {0: True, channel: False})
 
     # 60s -> ceil(60/60) + 1 = 2-minute span (inclusive): 08:00..08:02 overlaps 08:02.
     with pytest.raises(ValueError, match="overlap"):

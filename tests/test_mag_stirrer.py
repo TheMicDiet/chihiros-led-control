@@ -43,7 +43,7 @@ async def test_scripted_stirrer_pre_second_and_manual_stir() -> None:
     """Speed/pre-stir uses (0xA5, 42); manual start/stop uses (0xA5, 20)."""
     transport = ScriptedTransport(realtime=False, name="DYMIXR-test")
     device = _make_stirrer(transport)
-    await device.set_pre_second(0, 90)
+    await device.set_pre_second(0, 90, 20)
     await device.stir(2, True)
     await device.stir(2, False, seconds=300)
     await device.disconnect()
@@ -55,6 +55,19 @@ async def test_scripted_stirrer_pre_second_and_manual_stir() -> None:
     start, stop = (frame for frame in transport.writes if frame[5] == 20)
     assert list(start[6:-1]) == [255, 255, 255, 255, 1, 255, 255, 255, 255, 255]
     assert list(stop[6:-1]) == [5, 0, 255, 255, 0, 255, 255, 255, 255, 255]
+
+
+@pytest.mark.component
+async def test_stirrer_rejects_unconfirmed_manual_channels() -> None:
+    """Neither direct manual runs nor speed restarts use unconfirmed channel bytes."""
+    transport = ScriptedTransport(realtime=False, name="DYMIXR-test")
+    device = _make_stirrer(transport)
+    for channel in (4, 7):
+        with pytest.raises(ValueError, match="channels 1–4"):
+            await device.stir(channel, True)
+        with pytest.raises(ValueError, match="channels 1–4"):
+            await device.set_pre_second(channel, 5, 10, restart=True)
+    assert not transport.writes
 
 
 @pytest.mark.component

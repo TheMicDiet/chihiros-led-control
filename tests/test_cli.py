@@ -112,6 +112,21 @@ def test_cli_local_validation_rejects_invalid_inputs_before_bluetooth() -> None:
         result = RUNNER.invoke(app, args)
         assert result.exit_code != 0 and message in unstyle(result.output)
 
+    for args in (
+        ["on", ADDRESS, "5"],
+        ["off", ADDRESS, "8"],
+        ["speed", ADDRESS, "1", "12"],
+        ["speed", ADDRESS, "6", "12", "--pre-seconds", "3", "--restart"],
+    ):
+        peripheral = BluetoothPeripheral("DYMIXR-test")
+        result = RUNNER.invoke(app, ["stirrer", *args], obj=peripheral.access)
+        assert result.exit_code == 2 and peripheral.ble.connections == 0 and not peripheral.ble.writes
+
+    for flag in ("--disable", "--compensate"):
+        peripheral = BluetoothPeripheral("DYTDOS-test")
+        result = RUNNER.invoke(app, ["dosing", "active", ADDRESS, "1", flag], obj=peripheral.access)
+        assert result.exit_code == 2 and peripheral.ble.connections == 0 and not peripheral.ble.writes
+
     for offset in ("721", "-721"):
         peripheral = BluetoothPeripheral("DYNCO2-test")
         result = RUNNER.invoke(

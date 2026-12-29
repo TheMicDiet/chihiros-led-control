@@ -9,14 +9,15 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util.file import WriteError
 
 from .const import CONF_MASTER_ADDRESS, DOMAIN
-from .dosing import serialize_points
+from .dosing import deserialize_points, serialize_points
 from .lib.chihiros_led_control.protocol.dosing import DOSING_SCHEDULE_MAX_POINTS, DosingWorkPoint
 from .lib.chihiros_led_control.protocol.stirrer import (
     STIRRER_MAX_SECONDS,
+    STIRRER_MAX_SPEED,
     stirrer_dosage_for_seconds,
     validate_stirrer_work_points,
 )
@@ -34,6 +35,7 @@ from .stirrer import STIRRER_CHANNEL_MAX, stirrer_client
 
 SERVICE_SET_STIR_SCHEDULE = "set_stir_schedule"
 SERVICE_RESET_STIR_CHANNEL = "reset_stir_channel"
+SERVICE_SET_STIRRER_SETTINGS = "set_stirrer_settings"
 ATTR_CHANNEL = "channel"
 ATTR_STIR_POINTS = "points"
 ATTR_FREQUENCY = "frequency"
@@ -60,6 +62,14 @@ STIR_SCHEDULE_SCHEMA = vol.Schema(
         vol.Optional(ATTR_ACTIVE, default=True): vol.Boolean(),
         # Standalone stirrer programming in the vendor app always uses true.
         vol.Optional(ATTR_FIRST_SETTING, default=True): vol.Boolean(),
+    }
+)
+STIRRER_SETTINGS_SCHEMA = vol.Schema(
+    {
+        **DEVICE_SELECTOR_SCHEMA,
+        vol.Required(ATTR_CHANNEL): _CHANNEL_VALIDATOR,
+        vol.Required("pre_seconds"): vol.All(vol.Coerce(int), vol.Range(min=0, max=STIRRER_MAX_SECONDS)),
+        vol.Required("speed"): vol.All(vol.Coerce(int), vol.Range(min=0, max=STIRRER_MAX_SPEED)),
     }
 )
 RESET_STIR_CHANNEL_SCHEMA = vol.Schema(
@@ -113,6 +123,41 @@ def _require_standalone_stirrer(hass: HomeAssistant, data: StirrerChihirosData) 
     raise HomeAssistantError(f"Config entry for {data.device.name} not found")
 
 
+async def _async_set_stirrer_settings(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Write both settings together without inventing a paired value."""
+    data = resolve_service_device(hass, call.data)
+    if not isinstance(data, StirrerChihirosData):
+        raise HomeAssistantError(f"{data.device.name} is not a magnetic stirrer")
+    channel = int(call.data[ATTR_CHANNEL]) - 1
+    _validate_channel(data, channel)
+    seconds, speed = call.data["pre_seconds"], call.data["speed"]
+    async with data.dosing_programming.channel_lock(-1):
+        async with data.dosing_programming.channel_lock(channel):
+            linked = any(
+                str(entry.data.get(CONF_ADDRESS, "")).upper() == data.device.address.upper()
+                and entry.data.get(CONF_MASTER_ADDRESS)
+                for entry in hass.config_entries.async_entries(DOMAIN)
+            )
+            record = data.dosing_programming.channel_record(channel)
+            if not linked and record and "points" in record:
+                try:
+                    validate_stirrer_work_points(deserialize_points(record["points"]), pre_seconds=seconds)
+                except (KeyError, TypeError, ValueError, OverflowError) as ex:
+                    raise ServiceValidationError(f"Cannot set pre-run: {ex}") from ex
+            state = data.stirrer_states[channel]
+            async with state.lock:
+                try:
+                    if state.running and state.speed != speed:
+                        await stirrer_client(data.device).set_pre_second(channel, seconds, speed, restart=True)
+                    else:
+                        await stirrer_client(data.device).set_pre_second(channel, seconds, speed)
+                except Exception as ex:
+                    raise HomeAssistantError(f"Failed to set stirrer settings: {ex}") from ex
+                state.pre_seconds = seconds
+                state.speed = speed
+            data.coordinator.async_update_listeners()
+
+
 async def _async_set_stir_schedule(hass: HomeAssistant, call: ServiceCall) -> None:
     """Program one stirrer channel in timer mode."""
     data = resolve_service_device(hass, call.data)
@@ -128,7 +173,7 @@ async def _async_set_stir_schedule(hass: HomeAssistant, call: ServiceCall) -> No
         _require_standalone_stirrer(hass, data)
         async with data.dosing_programming.channel_lock(channel):
             points = validate_stir_points(
-                call.data[ATTR_STIR_POINTS], pre_seconds=data.stirrer_states[channel].pre_seconds
+                call.data[ATTR_STIR_POINTS], pre_seconds=data.stirrer_states[channel].pre_seconds or 0
             )
             try:
                 await stirrer_client(data.device).set_stir_schedule(channel, points, frequency=frequency, active=active)
@@ -177,6 +222,13 @@ async def _async_reset_stir_channel(hass: HomeAssistant, call: ServiceCall) -> N
 
 def async_register_stirrer_service(hass: HomeAssistant) -> None:
     """Register the stirrer services for configured stirrers."""
+    if not hass.services.has_service(DOMAIN, SERVICE_SET_STIRRER_SETTINGS):
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_SET_STIRRER_SETTINGS,
+            functools.partial(_async_set_stirrer_settings, hass),
+            schema=STIRRER_SETTINGS_SCHEMA,
+        )
     if not hass.services.has_service(DOMAIN, SERVICE_SET_STIR_SCHEDULE):
         hass.services.async_register(
             DOMAIN,
@@ -195,6 +247,6 @@ def async_register_stirrer_service(hass: HomeAssistant) -> None:
 
 def async_remove_stirrer_service(hass: HomeAssistant) -> None:
     """Remove the stirrer services if registered."""
-    for service in (SERVICE_SET_STIR_SCHEDULE, SERVICE_RESET_STIR_CHANNEL):
+    for service in (SERVICE_SET_STIR_SCHEDULE, SERVICE_RESET_STIR_CHANNEL, SERVICE_SET_STIRRER_SETTINGS):
         if hass.services.has_service(DOMAIN, service):
             hass.services.async_remove(DOMAIN, service)

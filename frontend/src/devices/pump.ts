@@ -449,7 +449,7 @@ function maintenance(view: View, ch: Channel, layout: PumpLayout) {
         ${view.switchButton(`${t.pump(ch.channel)} · ${t.interruptCompensation}`, !!saved?.compensate,
           !view.available(e.schedule) || view.actionState(`compensate_${ch.channel}`) === 'pending',
           () => view.run(e.schedule, 'chihiros.set_channel_active', {
-            channel: ch.channel, enable: view.value(e.schedule) === 'on', compensate: !saved?.compensate,
+            channel: ch.channel, compensate: !saved?.compensate,
           }, { feedbackKey: `compensate_${ch.channel}` }))}
       </div>
       ${view.feedback(`compensate_${ch.channel}`)}

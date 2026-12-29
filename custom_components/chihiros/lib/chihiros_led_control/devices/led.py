@@ -59,8 +59,8 @@ class ChihirosDevice(BaseChihirosDevice):
         """Create an LED device and initialize its optimistic optional state."""
         super().__init__(ble_device, model, advertisement_data, transport=transport, clock=clock)
         self._fan_auto = False
-        self._fan_start_temp = 38
-        self._fan_stop_temp = 33
+        self._fan_start_temp: int | None = None
+        self._fan_stop_temp: int | None = None
         self._temp_protect = False
         self._bluetooth_led = False
         self.last_runtime_notification: RuntimeNotification | None = None
@@ -439,12 +439,12 @@ class ChihirosDevice(BaseChihirosDevice):
         return self._fan_auto
 
     @property
-    def fan_start_temp(self) -> int:
+    def fan_start_temp(self) -> int | None:
         """Return the last fan start temperature in whole degrees Celsius."""
         return self._fan_start_temp
 
     @property
-    def fan_stop_temp(self) -> int:
+    def fan_stop_temp(self) -> int | None:
         """Return the last fan stop temperature in whole degrees Celsius."""
         return self._fan_stop_temp
 

@@ -54,7 +54,7 @@ class ChihirosMagStirrer(BaseChihirosDevice):
         self,
         channel: int,
         seconds: int,
-        speed: int = stirrer.STIRRER_SPEED_DEFAULT,
+        speed: int,
         *,
         restart: bool = False,
     ) -> None:

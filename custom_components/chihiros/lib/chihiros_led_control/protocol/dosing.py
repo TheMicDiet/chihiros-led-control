@@ -14,6 +14,7 @@ DOSE_VOLUME_MAX_ML = 6553.5
 MANUAL_DOSE_VOLUME_MIN_ML = 0.2
 MANUAL_DOSE_VOLUME_MAX_ML = 999.9
 DOSING_SCHEDULE_MAX_PAYLOAD = 50
+STIRRER_MANUAL_CHANNEL_MAX = 4
 
 
 class DosingMode(IntEnum):
@@ -317,13 +318,14 @@ def create_general_temp_run_command(
     generalTempSet builds ``[min, sec]`` then ``addAll`` the channel bytes at
     0x91fdb8/0x920030). Channel bytes default to 255 and are overlaid with
     1 (run) / 0 (stop) per the ``states`` mapping. A ``seconds`` of ``None``
-    encodes the unlimited duration ``[255, 255]``. Note: the app only ever
-    overlays the first 4 channel bytes; addressing channels 4-7 here is an
-    unobserved generalization.
+    encodes the unlimited duration ``[255, 255]``. The app only overlays
+    the first four channel bytes. Keep the others untouched until confirmed
+    on hardware with model, firmware and observed effect recorded.
     """
     channel_bytes = [255] * 8
     for channel, run in states.items():
-        _validate_dosing_channel(channel)
+        if not 0 <= channel < STIRRER_MANUAL_CHANNEL_MAX:
+            raise ValueError(f"Manual stirring is only supported on channels 1–{STIRRER_MANUAL_CHANNEL_MAX}")
         channel_bytes[channel] = 1 if run else 0
     if seconds is None:
         duration = [255, 255]
@@ -404,6 +406,7 @@ __all__ = [
     "MANUAL_DOSE_VOLUME_MIN_ML",
     "MANUAL_DOSE_VOLUME_MAX_ML",
     "DOSING_SCHEDULE_MAX_PAYLOAD",
+    "STIRRER_MANUAL_CHANNEL_MAX",
     "DOSING_SCHEDULE_MAX_POINTS",
     "DosingMode",
     "DosingWorkPoint",

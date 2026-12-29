@@ -587,7 +587,7 @@ async def test_legacy_pump_clock_subtypes_and_validation_guards(legacy_pump) -> 
     with pytest.raises(ValueError, match="between 0 and 3"):
         await pump.reset_channel(4)
     with pytest.raises(ValueError, match="without reprogramming"):
-        await pump.set_channel_active(0)
+        await pump.set_channel_active(0, active=True, compensate=False)
     with pytest.raises(ValueError, match="5-second"):
         await pump.calibrate_channel(0, seconds=10)
     with pytest.raises(ValueError, match="at most 24"):

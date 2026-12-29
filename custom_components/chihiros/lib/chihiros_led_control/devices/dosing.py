@@ -160,7 +160,7 @@ class ChihirosDosingPump(BaseChihirosDevice):
         self._validate_channel(channel)
         await self._program_daily(channel, dose_per_day_ml, frequency, is_first_setting)
 
-    async def set_channel_active(self, channel: int, *, active: bool = True, compensate: bool = False) -> None:
+    async def set_channel_active(self, channel: int, *, active: bool, compensate: bool) -> None:
         """Set channel state; on DYDOSE-8 disabling clears the schedule slots."""
         self._validate_channel(channel)
         if active and self.uses_dydose_8_protocol:

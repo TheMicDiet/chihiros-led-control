@@ -31,6 +31,7 @@ from .protocol.dosing import (
     DOSE_VOLUME_MAX_ML,
     MANUAL_DOSE_VOLUME_MAX_ML,
     MANUAL_DOSE_VOLUME_MIN_ML,
+    STIRRER_MANUAL_CHANNEL_MAX,
     DosingMode,
     DosingWorkPoint,
 )
@@ -58,6 +59,7 @@ CliDevice = (
     ChihirosDevice | ChihirosDosingPump | ChihirosFan | ChihirosMagStirrer | ChihirosHeater | ChihirosCo2Controller
 )
 ChannelArg = Annotated[int, typer.Argument(min=1, max=8)]
+ManualStirChannelArg = Annotated[int, typer.Argument(min=1, max=STIRRER_MANUAL_CHANNEL_MAX)]
 EnableOpt = Annotated[bool, typer.Option("--enable/--disable")]
 TemperatureArg = Annotated[float, typer.Argument(min=0, max=HEATER_MAX_TEMPERATURE_C)]
 PowerArg = Annotated[int, typer.Argument(min=0, max=HEATER_MAX_POWER_WATTS)]
@@ -522,8 +524,8 @@ def dosing_program(
 def dosing_active(
     device_address: str,
     channel: ChannelArg,
-    enable: EnableOpt = True,
-    compensate: Annotated[bool, typer.Option("--compensate/--no-compensate")] = False,
+    enable: EnableOpt,
+    compensate: Annotated[bool, typer.Option("--compensate/--no-compensate")],
 ) -> None:
     """Set channel state. To re-enable legacy DYDOSE, use schedule or program."""
     _run(
@@ -611,7 +613,7 @@ def dosing_today(device_address: str) -> None:
 @stirrer_app.command("on")
 def stirrer_on(
     device_address: str,
-    channel: ChannelArg,
+    channel: ManualStirChannelArg,
     seconds: Annotated[int | None, typer.Option(min=0, max=15359)] = None,
 ) -> None:
     """Manually start one stirrer channel (optionally for a limited time)."""
@@ -619,7 +621,7 @@ def stirrer_on(
 
 
 @stirrer_app.command("off")
-def stirrer_off(device_address: str, channel: ChannelArg) -> None:
+def stirrer_off(device_address: str, channel: ManualStirChannelArg) -> None:
     """Manually stop one stirrer channel."""
     _run(device_address, DeviceKind.MAG_STIRRER, lambda dev: dev.stir(channel - 1, False))
 
@@ -629,10 +631,12 @@ def stirrer_speed(
     device_address: str,
     channel: ChannelArg,
     speed: Annotated[int, typer.Argument(min=0, max=STIRRER_MAX_SPEED)],
-    pre_seconds: Annotated[int, typer.Option(min=0, max=999)] = 0,
+    pre_seconds: Annotated[int, typer.Option(min=0, max=999)],
     restart: Annotated[bool, typer.Option("--restart/--no-restart")] = False,
 ) -> None:
     """Set a stirrer channel's speed and pre-stir time."""
+    if restart and channel > STIRRER_MANUAL_CHANNEL_MAX:
+        raise typer.BadParameter(f"Restart is only supported on channels 1–{STIRRER_MANUAL_CHANNEL_MAX}")
     _run(
         device_address,
         DeviceKind.MAG_STIRRER,

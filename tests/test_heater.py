@@ -206,6 +206,32 @@ def test_heater_scene_validation_and_midnight_normalization() -> None:
 
 
 @pytest.mark.component
+async def test_unknown_heater_settings_never_write_shared_frames() -> None:
+    """Partial writes and scene replacement must not invent either setting."""
+    transport = ScriptedTransport(name="DYHET-test", realtime=False)
+    device = _make_heater(transport)
+    try:
+        assert device.setting_temperature_celsius is None and device.power_watts is None
+        for operation in (
+            lambda: device.set_temperature(26),
+            lambda: device.set_power(600),
+            lambda: device.set_state(temperature_c=26),
+            lambda: device.set_state(power_watts=600),
+            lambda: device.replace_scenes([]),
+        ):
+            with pytest.raises(ValueError, match="set both"):
+                await operation()
+            assert _sent_frames(transport) == []
+
+        await device.set_state(26, 600)
+        assert _sent_frames(transport) == [(43, [1, 26, 0, 60])]
+        await device.set_power(800)
+        assert _sent_frames(transport)[-1] == (43, [0, 26, 0, 80])
+    finally:
+        await device.disconnect()
+
+
+@pytest.mark.component
 async def test_heater_temperature_write_follows_app_slider() -> None:
     """Send one manual-mode/state pair per tenth, using refreshed configured power."""
     cases = (
@@ -236,6 +262,8 @@ async def test_failed_heater_temperature_step_stops_at_last_completed_pair() -> 
     transport = ScriptedTransport(name="DYHET-test", realtime=False)
     transport.expect(90, 43, [0, 25, 20, 20], fail=True)
     device = _make_heater(transport)
+    device.restore_setting_temperature(25.0)
+    device.restore_power(200)
     try:
         with pytest.raises(BleakError, match="scripted write failure"):
             await device.set_temperature(25.3)
@@ -257,6 +285,8 @@ async def test_concurrent_heater_setters_preserve_both_values() -> None:
     for preserve_mode, payloads in cases:
         transport = ScriptedTransport(name="DYHET-test", realtime=False)
         device = _make_heater(transport)
+        device.restore_setting_temperature(25.0)
+        device.restore_power(200)
         hold = transport.pause("write", mode=43)
         target = device.set_state(22.5, 600) if preserve_mode else device.set_temperature(25.2)
         first_write = asyncio.create_task(target)
@@ -368,6 +398,8 @@ async def test_shared_and_restored_state_drive_manual_mutations() -> None:
     """Shared and restored target/power pairs drive subsequent manual and mode-preserving writes."""
     transport = ScriptedTransport(realtime=False, name="DYHET-test")
     device = _make_heater(transport)
+    device.restore_setting_temperature(25.0)
+    device.restore_power(200)
     try:
         await device.set_temperature(25.1)
         await device.set_power(800)
@@ -435,7 +467,7 @@ async def test_heater_notifications_keep_measurements_separate_and_drop_invalid_
             None,
         )
         transport.notify(_heater_temp_frame(30, 258))
-        assert (device.measured_power_watts, device.setting_temperature_celsius, device.power_watts) == (30, 25.0, 800)
+        assert (device.measured_power_watts, device.setting_temperature_celsius, device.power_watts) == (30, None, 800)
         assert device.current_temperature_celsius == pytest.approx(25.8)
         transport.notify(bytes.fromhex("5b060e017b25001e0bff00fa00"))
         assert (
@@ -445,7 +477,7 @@ async def test_heater_notifications_keep_measurements_separate_and_drop_invalid_
         ) == (
             30,
             25.0,
-            25.0,
+            None,
         )
         await device.set_temperature(25.1)
         assert list(next(f for f in transport.writes if f[5] == 43)[6:-1]) == [0, 25, 10, 80]
@@ -462,7 +494,7 @@ async def test_heater_notifications_keep_measurements_separate_and_drop_invalid_
     bad_ble.expect(90, 4, [1], respond=lambda _frame: [bad_frame])
     await bad_dev.query_status()
     await bad_dev.disconnect()
-    assert received == [] and bad_dev.last_heater_power_notification is None and bad_dev.power_watts == 200
+    assert received == [] and bad_dev.last_heater_power_notification is None and bad_dev.power_watts is None
 
 
 async def _assert_power_readback(method: str, flag: int, reported_power: int) -> None:
@@ -509,6 +541,8 @@ async def _assert_cold_heater_mutation(
     transport.expect(90, 4, [1], respond=report_state)
     transport.expect(90, 43, respond=apply_state)
     device = _make_heater(transport)
+    if method == "set_power":
+        device.restore_setting_temperature(25.0)
     try:
         await getattr(device, method)(*args)
         await device.set_temperature(next_target)
@@ -548,6 +582,7 @@ async def _assert_scene_replacement_stage(stage: str) -> None:
     else:
         transport.expect(90, 5, [command, 255, 255], respond=[_heater_power_frame(800, 0)])
     device = _make_heater(transport)
+    device.restore_setting_temperature(25.0)
     try:
         await device.replace_scenes([])
         assert _sent_frames(transport)[-1] == (43, [1, 25, 0, 80]) and device.power_watts == 800
@@ -561,6 +596,7 @@ async def test_heater_scene_replacement_and_later_power_readback() -> None:
     transport = ScriptedTransport(name="DYHET-test", realtime=False)
     transport.expect(90, 4, [1], respond=[_heater_power_frame(600, 734032)])
     device = _make_heater(transport)
+    device.restore_setting_temperature(25.0)
     try:
         await device.replace_scenes([])
         assert _sent_frames(transport) == [(5, [40, 255, 255]), (5, [18, 255, 255]), (43, [1, 25, 0, 60])]

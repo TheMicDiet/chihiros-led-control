@@ -61,6 +61,7 @@ from .models import (
     StirrerChannelState,
     StirrerChihirosData,
 )
+from .number import async_register_vivid_fan_service, async_remove_vivid_fan_service
 from .runtime import (
     Co2ChihirosClient,
     FanChihirosClient,
@@ -70,7 +71,11 @@ from .runtime import (
 )
 from .schedule_services import async_register_schedule_services, async_remove_schedule_services
 from .standalone_fan import FanScheduleStore, async_register_fan_service, async_remove_fan_service, fan_schedule_store
-from .stirrer import entry_stirrer_channel_count, set_stirrer_pre_run_entities_enabled
+from .stirrer import (
+    async_remove_unconfirmed_stir_switches,
+    entry_stirrer_channel_count,
+    set_stirrer_pre_run_entities_enabled,
+)
 from .stirrer_services import async_register_stirrer_service, async_remove_stirrer_service
 
 _LOGGER = logging.getLogger(__name__)
@@ -159,6 +164,7 @@ async def _async_create_entry_data(
     address = coordinator.address
     kind = client.device_kind
     if kind is DeviceKind.MAG_STIRRER:
+        async_remove_unconfirmed_stir_switches(hass, entry, address)
         states = [StirrerChannelState() for _ in range(entry_stirrer_channel_count(entry))]
         programming = DosingProgrammingTracker(hass, address)
         await programming.async_load()
@@ -257,6 +263,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 _FAMILY_SERVICES = (
     (DeviceKind.CO2_CONTROLLER, async_register_co2_service, async_remove_co2_service),
     (DeviceKind.LED, async_register_schedule_services, async_remove_schedule_services),
+    (DeviceKind.LED, async_register_vivid_fan_service, async_remove_vivid_fan_service),
     (DeviceKind.DOSING_PUMP, async_register_dosing_service, async_remove_dosing_service),
     (DeviceKind.DOSING_PUMP, async_register_pump_services, async_remove_pump_services),
     (DeviceKind.MAG_STIRRER, async_register_stirrer_service, async_remove_stirrer_service),

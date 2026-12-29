@@ -69,7 +69,7 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 - **Intensity preview:** Each line matches the color beside its channel’s brightness field. Channels at the same level share a line with alternating colors. Drag either handle or use the arrow keys to change both fade durations together. The lamp does not change until you save.
 - **Edit schedule → Custom curve:** Drag or enter a time (`HH:MM`) and adjust the sliders. Use **Previous point** and **Next point** to revisit exact times. With the chart focused, arrows move through time, Page Up/Down jump to the next/previous point, and Home/End select the first/last point.
 - **Add point** / **Remove point** manage all channels at the selected time. **Preview curve** plays the draft on the card without writing to the lamp. **Reset Auto** clears the curve on the lamp without deleting lighting periods or the draft. **Discard draft** restores the last sent curve when available.
-- **Settings:** Houses **Temporary light**, **Acclimatization**, and VIVID III fan/protection/indicator controls (immediate writes). See [lights](devices.md#lights) for rules and recovery.
+- **Settings:** Houses **Temporary light**, **Acclimatization**, and VIVID III fan/protection/indicator controls. Enter both fan temperatures and select **Apply temperatures**. Fan mode and speed changes apply immediately. See [lights](devices.md#lights) for rules and recovery.
 
 ## Heater
 
@@ -94,10 +94,10 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 
 <img src="images/dashboard/stirrer.png" width="408" alt="Magnetic stirrer linked to the Fertilizer Doser, with Macronutrients at speed 14 and Micronutrients at speed 20.">
 
-- **Overview:** Each channel shows a switch, speed setting (0–20) and the next standalone timer's day, time and duration. **Last command: On/Off** reflects HA's last request, not motor state.
+- **Overview:** Each channel shows speed and the next standalone timer's day, time and duration. Only channels 1–4 have manual switches. **Last command: On/Off** reflects HA's last request, not motor state.
 - **Channel names:** A linked channel follows the matching pump’s liquid name unless you give the stirrer channel its own name. Clear that field to follow the pump again. If the liquid name is blank or unavailable, or you unlink the pump, the card shows your custom name or the channel number.
 - **Edit channel timers:** Open the editor from a standalone channel on the overview. Set run durations in **seconds** (1–999 s), then **Save schedule** or **Discard draft**. **Reset channel** clears that channel’s saved timers.
-- **Settings:** Rename channels and set **Pre-run** (0–999 s before a scheduled dose or timer point). Expand **Pump linking** to link a dosing pump and copy its saved schedule. Once linked, use **Sync now** or **Unlink pump** to restore saved [standalone timers](devices.md#timer-schedules).
+- **Settings:** Rename channels and set **Speed** (0–20) and **Pre-run** (0–999 s before a scheduled dose or timer point) together the first time. Expand **Pump linking** to link a dosing pump and copy its saved schedule. Once linked, use **Sync now** or **Unlink pump** to restore saved [standalone timers](devices.md#timer-schedules).
 
 ## Cooling fan
 

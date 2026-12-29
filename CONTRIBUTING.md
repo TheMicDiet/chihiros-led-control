@@ -15,6 +15,10 @@ step-by-step instructions on recording the Bluetooth traffic between the
 official My Chihiros app and the device. Captures like these are how new
 device protocols get reverse-engineered.
 
+## Device write safety
+
+Follow the [device write rules](docs/architecture.md#device-write-safety) for every new control, including CLI and card actions. In the existing CI test suites, cover cold start, reload and partial updates with simulated BLE. Assert **no unintended command** on restore or rejection, then check the exact payload after an explicit paired update. Test the first unsupported channel as well as the last supported one. A new channel count or payload needs hardware evidence, not just space in the frame.
+
 ## Development environment
 
 Set up the development environment with uv:

@@ -440,7 +440,8 @@ export function renderHeater(view: View, layout: HeaterLayout, page: 'overview' 
     ${p.heater_mode ? html`<div class="actions">
       <button data-settings-trigger="schedule" @click=${() => view.open(undefined, 'schedule')}>${t.editLightSchedule}</button>
     </div>` : nothing}
-    ${mode === 'auto' ? renderAutoDefaults(view, p, fahrenheit) : nothing}
+    ${mode === 'auto' || target === null || view.value(p.heater_power) === null || view.heaterAutoDefaultsDraft
+      ? renderAutoDefaults(view, p, fahrenheit) : nothing}
     ${!view.compact && tempId && unit ? html`<chihiros-temperature-history
       .hass=${view.hass} .view=${view} .entity=${tempId} .unit=${unit} .labels=${t}>
     </chihiros-temperature-history>` : nothing}`;

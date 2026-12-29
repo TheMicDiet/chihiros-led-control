@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
-from typing import cast
+from typing import Any, cast
 
+import voluptuous as vol
 from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, UnitOfTemperature, UnitOfVolume
-from homeassistant.core import HomeAssistant, State, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.core import HomeAssistant, ServiceCall, State, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -31,8 +33,9 @@ from .heater import (
 from .led_controls import light_control_entities
 from .lib.chihiros_led_control.models import LedFeature
 from .lib.chihiros_led_control.protocol.dosing import MANUAL_DOSE_VOLUME_MAX_ML, MANUAL_DOSE_VOLUME_MIN_ML
-from .models import ChihirosData, DosingChihirosData, HeaterChihirosData, StirrerChihirosData
+from .models import ChihirosData, DosingChihirosData, HeaterChihirosData, LedChihirosData, StirrerChihirosData
 from .runtime import DosingChihirosClient, LedChihirosClient, has_led_feature
+from .service_utils import DEVICE_SELECTOR_SCHEMA, finite_float, resolve_service_device
 from .standalone_fan import standalone_fan_entities
 from .stirrer import ChihirosStirPreRunNumber, ChihirosStirSpeedNumber
 
@@ -65,7 +68,8 @@ async def async_setup_entry(
         entities.extend(container_entities(chihiros_data, "number"))
     if has_led_feature(chihiros_data.device, LedFeature.FAN):
         device = cast(LedChihirosClient, chihiros_data.device)
-        pair = FanTemperaturePair()
+        assert isinstance(chihiros_data, LedChihirosData)
+        pair = chihiros_data.fan_temperature_pair = FanTemperaturePair()
         entities.extend(
             (
                 ChihirosFanStartTempNumber(chihiros_data, device, pair),
@@ -162,34 +166,26 @@ class ChihirosDosingVolumeNumber(NumberEntity, RestoreEntity):
 
 
 class FanTemperaturePair:
-    """Share startup restoration and atomic temperature updates for one device."""
+    """Share display state and serialize paired writes."""
 
     def __init__(self) -> None:
-        """Initialize the pair's command and lifecycle state."""
+        """Start with no trusted settings or display values."""
         self.lock = asyncio.Lock()
-        self.revision = 0
         self.initialized = False
-        self.active_entities: set[ChihirosFanTempNumberBase] = set()
-        self.restored: tuple[int, int] | None = None
-        self.restore_task: asyncio.Task[None] | None = None
+        self.values: list[int | None] = [None, None]
+        self.trusted = False
 
-    async def _restore_temperatures(
-        self, hass: HomeAssistant, data: ChihirosData, device: LedChihirosClient, revision: int
-    ) -> None:
-        """Apply the shared snapshot without depending on any one entity's lifetime."""
-        async with self.lock:
-            if not self.active_entities or revision != self.revision:
-                return
-            if self.restored is None:
-                return
-            try:
-                async with data.coordinator.async_device_command():
-                    await device.set_fan_start_stop_temp(*self.restored)
-            except Exception:
-                _LOGGER.debug("Failed to restore fan temperature for %s", device.address, exc_info=True)
-                return
-            self.restored = None
-            async_dispatcher_send(hass, _fan_temp_signal(device.address))
+    async def async_write(self, hass: HomeAssistant, data: LedChihirosData, start: int, stop: int) -> None:
+        """Write and publish an explicitly selected pair; caller holds the lock."""
+        try:
+            async with data.coordinator.async_device_command():
+                await data.device.set_fan_start_stop_temp(start, stop)
+        except Exception as ex:
+            raise HomeAssistantError(f"Failed to set fan temperatures for {data.title}") from ex
+        self.values = [start, stop]
+        self.trusted = True
+        self.initialized = True
+        async_dispatcher_send(hass, _fan_temp_signal(data.device.address))
 
 
 class ChihirosFanTempNumberBase(ChihirosCoordinatorEntity, NumberEntity, RestoreEntity):
@@ -214,60 +210,46 @@ class ChihirosFanTempNumberBase(ChihirosCoordinatorEntity, NumberEntity, Restore
         self._pair = pair
 
     async def async_added_to_hass(self) -> None:
-        """Snapshot the stored pair once and defer its device write."""
+        """Restore display values without writing or trusting legacy defaults."""
         await super().async_added_to_hass()
-        self._pair.active_entities.add(self)
-        last_state = await self.async_get_last_state()
-        if not self._pair.initialized and self._pair.revision == 0:
-            self._pair.initialized = True
-            value = self._stored_value(last_state) if last_state is not None else None
-            self._pair.restored = self._restored_temperature_pair(value, self._partner_restored_value())
-        if (
-            self._pair.restored is not None
-            and self._pair.revision == 0
-            and (self._pair.restore_task is None or self._pair.restore_task.done())
-        ):
-            self._pair.restore_task = self.hass.async_create_task(
-                self._pair._restore_temperatures(self.hass, self._data, self._device, self._pair.revision)
-            )
+        async with self._pair.lock:
+            if not self._pair.initialized:
+                self._pair.initialized = True
+                own = await self.async_get_last_state()
+                partner = self._partner_restored_state()
+                states = (own, partner) if self._is_start else (partner, own)
+                values = [self._stored_value(state) if state is not None else None for state in states]
+                self._pair.values = [round(value) if value is not None else None for value in values]
+                if own is not None:
+                    saved = own.attributes.get("confirmed_thresholds")
+                    if (
+                        isinstance(saved, (list, tuple))
+                        and len(saved) == 2
+                        and all(type(value) is int for value in saved)
+                        and 15 <= saved[1] <= saved[0] - FAN_TEMP_HYSTERESIS <= 58
+                    ):
+                        self._pair.values = list(saved)
+                        self._pair.trusted = True
         self.async_on_remove(
             async_dispatcher_connect(self.hass, _fan_temp_signal(self._device.address), self._async_temp_updated)
         )
 
-    async def async_will_remove_from_hass(self) -> None:
-        """Cancel shared restoration only after the last active number leaves."""
-        self._pair.active_entities.discard(self)
-        if not self._pair.active_entities and self._pair.restore_task is not None:
-            self._pair.restore_task.cancel()
-            await asyncio.gather(self._pair.restore_task, return_exceptions=True)
-        await super().async_will_remove_from_hass()
-
     @callback
     def _async_temp_updated(self) -> None:
-        """Use the device-side pair after either temperature is changed."""
         self.async_write_ha_state()
 
     @property
     def native_value(self) -> float | None:
-        """Return the configured fan temperature."""
-        if self._pair.restored is not None:
-            return float(self._pair.restored[0 if self._is_start else 1])
-        return self._current_value()
+        """Show the last temperature, including display-only legacy values."""
+        value = self._pair.values[0 if self._is_start else 1]
+        return float(value) if value is not None else None
 
-    def _current_value(self) -> float:
-        """Return this number's device-side value."""
-        raise NotImplementedError
-
-    def _restored_temperature_pair(self, value: float | None, partner: float | None) -> tuple[int, int] | None:
-        """Build one normalized startup snapshot, including a disabled partner."""
-        if (value, partner) == (None, None):
-            return None
-        start, stop = (value, partner) if self._is_start else (partner, value)
-        start_temp = int(start if start is not None else self._device.fan_start_temp)
-        stop_temp = int(stop if stop is not None else self._device.fan_stop_temp)
-        stop_temp = max(self._attr_native_min_value, min(stop_temp, self._attr_native_max_value - FAN_TEMP_HYSTERESIS))
-        start_temp = min(self._attr_native_max_value, max(start_temp, stop_temp + FAN_TEMP_HYSTERESIS))
-        return start_temp, stop_temp
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Keep the confirmed pair together even if one entity is disabled."""
+        if self._pair.trusted:
+            return {"confirmed_thresholds": list(self._pair.values)}
+        return {}
 
     def _stored_value(self, state: State) -> float | None:
         """Parse a saved temperature in its displayed unit, accepting legacy Celsius states."""
@@ -283,8 +265,8 @@ class ChihirosFanTempNumberBase(ChihirosCoordinatorEntity, NumberEntity, Restore
             return value
         return None
 
-    def _partner_restored_value(self) -> float | None:
-        """Return the paired number's restored value from the restore store, if any."""
+    def _partner_restored_state(self) -> State | None:
+        """Return the paired number's restored state, even when disabled."""
         partner_unique_id = chihiros_unique_id(self._device.address, self._partner_unique_id_suffix)
         registry = er.async_get(self.hass)
         partner_entity_id = registry.async_get_entity_id("number", DOMAIN, partner_unique_id)
@@ -297,24 +279,22 @@ class ChihirosFanTempNumberBase(ChihirosCoordinatorEntity, NumberEntity, Restore
         )
         if stored_state is None:
             return None
-        return self._stored_value(stored_state.state)
-
-    def _temperature_pair(self, value: float) -> tuple[int, int]:
-        """Derive this command's pair while holding the shared lock."""
-        raise NotImplementedError
+        return stored_state.state
 
     async def async_set_native_value(self, value: float) -> None:
-        """Read, derive, write and commit both temperatures as one operation."""
+        """Change one threshold only when its partner was explicitly confirmed."""
         async with self._pair.lock:
-            start_temp, stop_temp = self._temperature_pair(value)
-            try:
-                async with self.coordinator.async_device_command():
-                    await self._device.set_fan_start_stop_temp(start_temp, stop_temp)
-            except Exception as ex:
-                raise HomeAssistantError(f"Failed to set fan temperature for {self.name}") from ex
-            self._pair.revision += 1
-            self._pair.restored = None
-            async_dispatcher_send(self.hass, _fan_temp_signal(self._device.address))
+            if not self._pair.trusted:
+                raise ServiceValidationError("Set both fan temperatures using chihiros.set_vivid_fan_thresholds first")
+            start, stop = self._pair.values
+            if self._is_start:
+                start = round(value)
+            else:
+                stop = round(value)
+            assert start is not None and stop is not None
+            if start < stop + FAN_TEMP_HYSTERESIS:
+                raise ServiceValidationError("Fan start temperature must be at least 2 °C above stop temperature")
+            await self._pair.async_write(self.hass, cast(LedChihirosData, self._data), start, stop)
 
 
 class ChihirosFanStartTempNumber(ChihirosFanTempNumberBase):
@@ -329,18 +309,6 @@ class ChihirosFanStartTempNumber(ChihirosFanTempNumberBase):
         super().__init__(data, device, pair, "fan_start_temp")
         self._partner_unique_id_suffix = "fan_stop_temp"
 
-    def _current_value(self) -> float:
-        """Return the fan start temperature stored on the device client."""
-        return float(self._device.fan_start_temp)
-
-    def _temperature_pair(self, value: float) -> tuple[int, int]:
-        """Set the start temperature, keeping the stop temperature below it."""
-        start_temp = max(int(value), self._attr_native_min_value + FAN_TEMP_HYSTERESIS)
-        partner = self._pair.restored[1] if self._pair.restored is not None else self._device.fan_stop_temp
-        stop_temp = min(partner, start_temp - FAN_TEMP_HYSTERESIS)
-        stop_temp = max(self._attr_native_min_value, stop_temp)
-        return start_temp, stop_temp
-
 
 class ChihirosFanStopTempNumber(ChihirosFanTempNumberBase):
     """Number entity for the VIVID3 fan auto-mode stop temperature."""
@@ -353,14 +321,48 @@ class ChihirosFanStopTempNumber(ChihirosFanTempNumberBase):
         super().__init__(data, device, pair, "fan_stop_temp")
         self._partner_unique_id_suffix = "fan_start_temp"
 
-    def _current_value(self) -> float:
-        """Return the fan stop temperature stored on the device client."""
-        return float(self._device.fan_stop_temp)
 
-    def _temperature_pair(self, value: float) -> tuple[int, int]:
-        """Set the stop temperature, keeping the start temperature above it."""
-        stop_temp = min(int(value), self._attr_native_max_value - FAN_TEMP_HYSTERESIS)
-        partner = self._pair.restored[0] if self._pair.restored is not None else self._device.fan_start_temp
-        start_temp = max(partner, stop_temp + FAN_TEMP_HYSTERESIS)
-        start_temp = min(self._attr_native_max_value, start_temp)
-        return start_temp, stop_temp
+def _validate_vivid_thresholds(data: dict[str, Any]) -> dict[str, Any]:
+    start, stop = data["start_c"], data["stop_c"]
+    if not (start.is_integer() and stop.is_integer() and 15 <= stop <= start - FAN_TEMP_HYSTERESIS <= 58):
+        raise vol.Invalid("Fan temperatures must be whole degrees from 15 to 60, with start at least 2 above stop")
+    return data
+
+
+_VIVID_THRESHOLDS_SCHEMA = vol.All(
+    vol.Schema(
+        {
+            **DEVICE_SELECTOR_SCHEMA,
+            vol.Required("start_c"): finite_float,
+            vol.Required("stop_c"): finite_float,
+        }
+    ),
+    _validate_vivid_thresholds,
+)
+
+
+async def _async_set_vivid_fan_thresholds(hass: HomeAssistant, call: ServiceCall) -> None:
+    data = resolve_service_device(hass, call.data)
+    if not isinstance(data, LedChihirosData) or not has_led_feature(data.device, LedFeature.FAN):
+        raise ServiceValidationError("Select a VIVID III light with a fan")
+    pair = data.fan_temperature_pair
+    assert pair is not None
+    async with pair.lock:
+        await pair.async_write(hass, data, int(call.data["start_c"]), int(call.data["stop_c"]))
+
+
+def async_register_vivid_fan_service(hass: HomeAssistant) -> None:
+    """Register the paired lamp temperature action."""
+    if not hass.services.has_service(DOMAIN, "set_vivid_fan_thresholds"):
+        hass.services.async_register(
+            DOMAIN,
+            "set_vivid_fan_thresholds",
+            functools.partial(_async_set_vivid_fan_thresholds, hass),
+            schema=_VIVID_THRESHOLDS_SCHEMA,
+        )
+
+
+def async_remove_vivid_fan_service(hass: HomeAssistant) -> None:
+    """Remove the paired lamp temperature action."""
+    if hass.services.has_service(DOMAIN, "set_vivid_fan_thresholds"):
+        hass.services.async_remove(DOMAIN, "set_vivid_fan_thresholds")

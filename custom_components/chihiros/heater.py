@@ -16,7 +16,7 @@ from homeassistant.components.select import SelectEntity
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_OFF, STATE_ON, UnitOfTemperature
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -30,6 +30,7 @@ from .coordinator import (
     MODES,
 )
 from .entity import ChihirosCoordinatorEntity
+from .lib.chihiros_led_control.devices.heater import HeaterSettingsUnknownError
 from .lib.chihiros_led_control.protocol.heater import (
     HEATER_MAX_POWER_WATTS,
     HEATER_MAX_TEMPERATURE_C,
@@ -86,6 +87,10 @@ class ChihirosHeaterNumber(ChihirosHeaterEntity, RestoreNumber):
     async def async_added_to_hass(self) -> None:
         """Restore the last value written through Home Assistant, without re-sending it."""
         await super().async_added_to_hass()
+        if isinstance(self, (ChihirosHeaterTemperatureNumber, ChihirosHeaterPowerNumber)):
+            state = await self.async_get_last_state()
+            if state is None or state.attributes.get("heater_setting_known") is not True:
+                return
         value = await self._async_restore_native_value()
         if value is None or not self.native_min_value <= value <= self.native_max_value:
             return
@@ -129,6 +134,8 @@ class ChihirosHeaterNumber(ChihirosHeaterEntity, RestoreNumber):
         async with self._write_lock:
             try:
                 await self._async_write_value(value)
+            except HeaterSettingsUnknownError as ex:
+                raise ServiceValidationError(str(ex)) from ex
             except Exception as ex:
                 raise HomeAssistantError(f"Failed to set {self.name}") from ex
             self._restored_value = value
@@ -148,6 +155,11 @@ class ChihirosHeaterTemperatureNumber(ChihirosHeaterNumber):
     def __init__(self, data: HeaterChihirosData) -> None:
         """Initialize the target temperature number."""
         super().__init__(data, "heater_temperature", "heater_temperature")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, bool]:
+        """Mark values recorded after paired-setting provenance was introduced."""
+        return {"heater_setting_known": self._client.setting_temperature_celsius is not None}
 
     def _fallback_value(self) -> float | None:
         """Return the client's tracked target temperature, never a measurement."""
@@ -175,9 +187,15 @@ class ChihirosHeaterPowerNumber(ChihirosHeaterNumber):
         """Initialize the power number."""
         super().__init__(data, "heater_power", "heater_power")
 
+    @property
+    def extra_state_attributes(self) -> dict[str, bool]:
+        """Mark values recorded after paired-setting provenance was introduced."""
+        return {"heater_setting_known": self._client.power_watts is not None}
+
     def _fallback_value(self) -> float | None:
         """Return the client's ordered write/readback state, not an old coordinator snapshot."""
-        return float(self._client.power_watts)
+        power = self._client.power_watts
+        return float(power) if power is not None else None
 
     def _restore_client_value(self, value: float) -> None:
         """Restore shared power only if no authoritative readback has arrived."""

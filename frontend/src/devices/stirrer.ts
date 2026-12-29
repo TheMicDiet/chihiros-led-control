@@ -86,7 +86,7 @@ function scheduleDirty(view: View, layout: StirrerLayout): boolean {
   const draft = view.stirScheduleDraft;
   if (!draft) return false;
   const channel = layout.channels.find((ch) => ch.channel === draft.channel);
-  const base = draftFromSaved(draft.channel, view.state(channel?.entities.switch)?.attributes.saved_stir_schedule);
+  const base = draftFromSaved(draft.channel, view.state(channel?.entities.switch ?? channel?.entities.speed)?.attributes.saved_stir_schedule);
   return draft.active !== base.active || draft.frequency !== base.frequency
     || draft.points.length !== base.points.length
     || draft.points.some((point, index) => point.start !== base.points[index].start || point.seconds !== base.points[index].seconds);
@@ -100,7 +100,7 @@ function changeTimerChannel(view: View, layout: StirrerLayout, channel: number, 
   }
   const apply = () => {
     const ch = layout.channels.find((item) => item.channel === channel);
-    const saved = view.state(ch?.entities.switch)?.attributes.saved_stir_schedule;
+    const saved = view.state(ch?.entities.switch ?? ch?.entities.speed)?.attributes.saved_stir_schedule;
     view.setStirScheduleDraft(draftFromSaved(channel, saved));
     done?.();
   };
@@ -117,18 +117,18 @@ function changeTimerChannel(view: View, layout: StirrerLayout, channel: number, 
 function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResult | typeof nothing {
   const { t } = view;
   const channels = layout.channels || [];
-  const firstSwitch = channels.find((ch) => ch.entities.switch)?.entities.switch;
-  if (!channels.length || !firstSwitch) return nothing;
+  if (!channels.length) return nothing;
   const initialChannel = channels.find((ch) => ch.channel === view.stirScheduleChannel) ?? channels[0];
-  const initialSaved = view.state(initialChannel.entities.switch)?.attributes.saved_stir_schedule;
+  const initialSaved = view.state(initialChannel.entities.switch ?? initialChannel.entities.speed)?.attributes.saved_stir_schedule;
   const draft = view.stirScheduleDraft ?? draftFromSaved(initialChannel.channel, initialSaved);
   const selectedChannel = channels.find((ch) => ch.channel === draft.channel) ?? channels[0];
-  const saved = view.state(selectedChannel.entities.switch)?.attributes.saved_stir_schedule;
+  const scheduleId = selectedChannel.entities.switch ?? selectedChannel.entities.speed;
+  const saved = view.state(scheduleId)?.attributes.saved_stir_schedule;
   const preSeconds = Math.max(0, Math.round(view.numberValue(selectedChannel.entities.pre_run) ?? 0));
   const saving = view.actionState('stir_schedule') === 'pending' || view.actionState('stir_reset') === 'pending';
   const allValid = draft.points.length > 0 && draft.points.every((point) => validPoint(point, preSeconds));
   const overlap = hasOverlap(draft.points, preSeconds);
-  const canSave = !saving && view.available(selectedChannel.entities.switch ?? firstSwitch) && allValid && !overlap && draft.frequency > 0;
+  const canSave = !saving && view.available(scheduleId) && allValid && !overlap && draft.frequency > 0;
   const updateDraft = (patch: Partial<typeof draft>) => view.setStirScheduleDraft({ ...draft, ...patch });
   const updatePoint = (index: number, patch: Partial<StirPointDraft>) => {
     updateDraft({
@@ -139,7 +139,7 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
   const sendSchedule = () => {
     if (!canSave) return;
     view.run(
-      selectedChannel.entities.switch ?? firstSwitch,
+      scheduleId,
       'chihiros.set_stir_schedule',
       {
         channel: selectedChannel.channel,
@@ -182,7 +182,7 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
     ${saved?.active && saved.points.length ? html`<p class="next-event">${nextRun(view, saved)}</p>` : nothing}
     <div class="switchrow">
       <div class="grow"><strong>${t.stirScheduleActive}</strong></div>
-      ${view.switchButton(t.stirScheduleActive, draft.active, !view.available(selectedChannel.entities.switch ?? firstSwitch),
+      ${view.switchButton(t.stirScheduleActive, draft.active, !view.available(scheduleId),
         () => updateDraft({ active: !draft.active }))}
     </div>
     <fieldset>
@@ -219,7 +219,7 @@ function renderScheduleSection(view: View, layout: StirrerLayout): TemplateResul
     ${draft.points.length < MAX_STIR_POINTS ? html`<div class="actions">
       <button @click=${() => updateDraft({ points: [...draft.points, { start: nextFreeStart(draft.points, preSeconds), seconds: '60' }] })}>${t.stirScheduleAdd}</button>
     </div>` : nothing}
-    ${view.command(t.resetChannel, selectedChannel.entities.switch ?? firstSwitch, 'chihiros.reset_stir_channel',
+    ${view.command(t.resetChannel, scheduleId, 'chihiros.reset_stir_channel',
       { channel: selectedChannel.channel }, {
         confirm: t.stirResetChannelConfirm(selectedChannel.channel),
         confirmLabel: t.resetChannel,
@@ -247,7 +247,7 @@ function masterSection(view: View, layout: StirrerLayout, linked: boolean, maste
   const pumps = layout.available_pumps ?? [];
   const feedback = 'stir_master';
   const disabled = view.actionState(feedback) === 'pending'
-    || !layout.channels.some((ch) => view.available(ch.entities.switch));
+    || !layout.channels.some((ch) => view.available(ch.entities.switch ?? ch.entities.speed));
   const link = (event: SubmitEvent) => {
     event.preventDefault();
     const select = (event.currentTarget as HTMLFormElement).elements.namedItem('master_address') as HTMLSelectElement;
@@ -288,12 +288,38 @@ function masterSection(view: View, layout: StirrerLayout, linked: boolean, maste
   </details>`;
 }
 
+function channelSettings(view: View, ch: StirrerLayout['channels'][number]) {
+  const { t } = view;
+  const { speed, pre_run } = ch.entities;
+  const context = t.channel(ch.channel);
+  if (view.value(speed) !== null && view.value(pre_run) !== null) {
+    return view.field(`${context} · ${t.preRun}`, pre_run, 'number');
+  }
+  const key = `stir_settings_${ch.channel}`;
+  const submit = (event: SubmitEvent) => {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget as HTMLFormElement);
+    view.runDevice(key, 'chihiros.set_stirrer_settings', {
+      channel: ch.channel, speed: Number(fields.get('speed')), pre_seconds: Number(fields.get('pre_seconds')),
+    });
+  };
+  return html`<form @submit=${submit}>
+    <fieldset class="stack" ?disabled=${!view.available(pre_run) || view.actionState(key) === 'pending'}>
+      <legend>${context}</legend>
+      <label>${t.speed}<input name="speed" type="number" min="0" max="20" required></label>
+      <label>${t.preRun}<input name="pre_seconds" type="number" min="0" max="999" required></label>
+      <button class="primary" type="submit">${t.applyStirSettings}</button>
+      ${view.feedback(key)}
+    </fieldset>
+  </form>`;
+}
+
 export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview' | 'schedule' | 'settings'): TemplateResult {
   const { t } = view;
   const channels = layout.channels || [];
   let master = layout.master;
   for (const { entities } of channels) {
-    const liveMaster = view.state(entities.switch)?.attributes.stirrer_master;
+    const liveMaster = view.state(entities.switch ?? entities.speed)?.attributes.stirrer_master;
     if (liveMaster === undefined) continue;
     master = liveMaster;
     break;
@@ -324,25 +350,21 @@ export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview
       <section class="settings-section">
         <h3>${t.beforeDose}</h3>
         <p class="hint">${t.preRunHint}</p>
-        ${preRunChannels.length ? html`<p class="hint">${t.immediateHint}</p>
-          <div class="grid2">${repeat(preRunChannels, (ch) => ch.channel, (ch) => {
-            const context = t.channel(ch.channel);
-            return view.field(`${context} · ${t.preRun}`, ch.entities.pre_run, 'number');
-          })}</div>` : nothing}
+        <div class="grid2">${repeat(preRunChannels, (ch) => ch.channel, (ch) => channelSettings(view, ch))}</div>
         ${channels.some((ch) => !view.state(ch.entities.pre_run))
           ? html`<p class="hint">${t.enablePreRun}</p>` : nothing}
       </section>
       ${linked ? nothing : masterSection(view, layout, linked, master, masterName)}`;
   }
   return html`${view.head(linked && master ? t.master(masterName ?? master) : t.stirChannels(channels.length),
-    channels.some((ch) => view.available(ch.entities.switch)))}
+    channels.some((ch) => view.available(ch.entities.switch ?? ch.entities.speed)))}
     ${repeat(channels, (ch) => ch.channel, (ch) => {
       const id = ch.entities.speed;
       const speedObj = view.state(id);
       const speed = view.numberValue(id);
       const switchObj = view.state(ch.entities.switch);
       const state = switchObj?.state;
-      const saved = linked ? undefined : switchObj?.attributes.saved_stir_schedule;
+      const saved = linked ? undefined : (switchObj ?? speedObj)?.attributes.saved_stir_schedule;
       const name = view.value(ch.entities.name)?.trim() || inheritedName(ch);
       const title = name || t.channel(ch.channel);
       const preRun = num(view.value(ch.entities.pre_run));
@@ -367,12 +389,14 @@ export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview
               view.weekdayIndex, `${point.start} · ${t.durationSeconds(point.seconds)}`);
           })
         : [];
-      return html`<article class="stir-channel">${view.switchControl(title, ch.entities.switch, status)}
+      return html`<article class="stir-channel">
+        ${ch.entities.switch ? view.switchControl(title, ch.entities.switch, status)
+          : html`<div class="switchrow"><div class="grow"><strong>${title}</strong><span>${status}</span></div></div>`}
         <div class="stir-speed">
           ${speedObj && speed !== null ? html`<input id=${`${id}-speed`} type="range"
             min=${min} max=${max} style=${`--level:${max > min ? 100 * (speed - min) / (max - min) : 0}%`}
             step=${speedObj.attributes.step ?? 1} .value=${live(String(speed))}
-            ?disabled=${!view.available(id) || !view.available(ch.entities.switch)}
+            ?disabled=${!view.available(id) || !view.available(ch.entities.switch ?? ch.entities.speed)}
             aria-label=${`${title} ${label}`} title=${label}
             @input=${(event: Event) => view.previewNumber(id, Number((event.currentTarget as HTMLInputElement).value))}
             @change=${() => view.commitNumber(id)}>` : html`<span></span>`}
@@ -383,7 +407,7 @@ export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview
         ${view.feedback(id)}
         ${!linked && view.stirScheduleDraft?.channel === ch.channel && scheduleDirty(view, layout)
           ? html`<p class="warn">${t.draftPending}</p>` : nothing}
-        ${!linked && ch.entities.switch ? html`<div class="actions"><button
+        ${!linked && (ch.entities.switch || id) ? html`<div class="actions"><button
           data-settings-trigger=${`schedule-${ch.channel}`}
           aria-label=${`${title} · ${t.stirEditTimers}`}
           ?disabled=${view.actionState('stir_schedule') === 'pending'}

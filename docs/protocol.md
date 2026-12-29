@@ -140,7 +140,7 @@ Periodic status (`0x5b / 0x0b`, ~3 s interval; trailing byte not XOR checksum):
 | --- | --- | --- |
 | Manual fan speed | `0x5a / 0x0f` | `[speed_pct]` (min 25%) |
 | Fan auto mode | `0x5a / 0x05` | `[0x11, 0xff, 0xff]` |
-| Fan start/stop temps | `0xa5 / 0x2d` | `[start, stop]` (defaults 38 / 33 °C) |
+| Fan start/stop temps | `0xa5 / 0x2d` | `[start, stop]` in °C, both required |
 | Temp protection on / off | `0x5a / 0x05` | `[0x30\|0x31, 0xff, 0xff]` (`5a 01 08 00 01 05 30 ff ff 3d` / `...31 ff ff 3c`) |
 | Indicator LED on / off | `0x5a / 0x05` | `[0x33\|0x32, 0xff, 0xff]` (`5a 01 08 00 01 05 33 ff ff 3e` / `...32 ff ff 3f`) |
 
@@ -211,8 +211,8 @@ Uses shared dosing timer framing (`minutes = dosage_ml / 0.6`). Fire-and-forget 
 
 | Cmd | Mode | Params | Meaning |
 | ---: | ---: | --- | --- |
-| `0xa5` | `42` | `[ch, sec_hi, sec_lo, speed]` | Pre-stir seconds (0–999) + speed (0–20, default 20) |
-| `0xa5` | `20` | `[min, sec, 8 channel bytes]` | Manual run/stop (`255`=ignore, `1`=run, `0`=stop; `min/sec=255` unlimited) |
+| `0xa5` | `42` | `[ch, sec_hi, sec_lo, speed]` | Pre-stir seconds (0–999) + speed (0–20), both required |
+| `0xa5` | `20` | `[min, sec, 8 channel bytes]` | Manual run/stop on channels 1–4 only (`255`=ignore, `1`=run, `0`=stop; `min/sec=255` unlimited). The final four bytes are unconfirmed. |
 
 Speed changes stop the channel, resend `(0xa5, 42)`, and restart. Do not rely on finite duration bytes to stop a stirrer.
 
