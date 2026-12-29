@@ -31,7 +31,7 @@ from .service_utils import (
     pump_channel,
     resolve_service_device,
 )
-from .stirrer import STIRRER_CHANNEL_MAX, stirrer_client
+from .stirrer import STIRRER_CHANNEL_MAX, async_write_stirrer_settings, require_pre_run, stirrer_client
 
 SERVICE_SET_STIR_SCHEDULE = "set_stir_schedule"
 SERVICE_RESET_STIR_CHANNEL = "reset_stir_channel"
@@ -144,18 +144,8 @@ async def _async_set_stirrer_settings(hass: HomeAssistant, call: ServiceCall) ->
                     validate_stirrer_work_points(deserialize_points(record["points"]), pre_seconds=seconds)
                 except (KeyError, TypeError, ValueError, OverflowError) as ex:
                     raise ServiceValidationError(f"Cannot set pre-run: {ex}") from ex
-            state = data.stirrer_states[channel]
-            async with state.lock:
-                try:
-                    if state.running and state.speed != speed:
-                        await stirrer_client(data.device).set_pre_second(channel, seconds, speed, restart=True)
-                    else:
-                        await stirrer_client(data.device).set_pre_second(channel, seconds, speed)
-                except Exception as ex:
-                    raise HomeAssistantError(f"Failed to set stirrer settings: {ex}") from ex
-                state.pre_seconds = seconds
-                state.speed = speed
-            data.coordinator.async_update_listeners()
+            async with data.stirrer_states[channel].lock:
+                await async_write_stirrer_settings(data, channel, seconds, speed)
 
 
 async def _async_set_stir_schedule(hass: HomeAssistant, call: ServiceCall) -> None:
@@ -172,9 +162,8 @@ async def _async_set_stir_schedule(hass: HomeAssistant, call: ServiceCall) -> No
     async with data.dosing_programming.channel_lock(-1):
         _require_standalone_stirrer(hass, data)
         async with data.dosing_programming.channel_lock(channel):
-            points = validate_stir_points(
-                call.data[ATTR_STIR_POINTS], pre_seconds=data.stirrer_states[channel].pre_seconds or 0
-            )
+            seconds = require_pre_run(data.stirrer_states[channel].pre_seconds, channel)
+            points = validate_stir_points(call.data[ATTR_STIR_POINTS], pre_seconds=seconds)
             try:
                 await stirrer_client(data.device).set_stir_schedule(channel, points, frequency=frequency, active=active)
             except ValueError as ex:

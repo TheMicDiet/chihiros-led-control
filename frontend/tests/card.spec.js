@@ -14,6 +14,10 @@ async function card(page, title) {
 }
 function field(cardElement, id) { return cardElement.locator(`input[data-entity="${id}"]`); }
 
+function configureStirrer(channel) {
+  return service('chihiros', 'set_stirrer_settings', { device_id: devices.stirrer.id, channel, speed: 12, pre_seconds: 0 });
+}
+
 test.describe.configure({ mode: 'serial' });
 test.beforeAll(async () => {
   test.setTimeout(240_000);
@@ -124,8 +128,9 @@ test('compact cards keep the next dose and expand without losing timer settings'
     await service('chihiros', 'set_dosing_schedule', {
       device_id: pump.id, channel: 2, mode: 'single', daily_ml: 2, points: [{ start: '08:00', ml: 2 }], frequency: 64,
     });
+    await configureStirrer(2);
     await service('chihiros', 'set_stir_schedule', {
-      device_id: stirrer.id, channel: 1, active: true, points: [{ start: '08:00', seconds: 90 }],
+      device_id: stirrer.id, channel: 2, active: true, points: [{ start: '08:00', seconds: 90 }],
     });
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.goto(`${origin}/${path}/overview`);
@@ -147,10 +152,10 @@ test('compact cards keep the next dose and expand without losing timer settings'
     await expect(timeline).toBeVisible();
     await mixer.getByRole('button', { name: 'Collapse card' }).click();
     await expect(timeline).toHaveCount(0);
-    await mixer.getByRole('button', { name: /Channel 1 · Edit channel timers/ }).click();
+    await mixer.getByRole('button', { name: /Channel 2 · Edit channel timers/ }).click();
     await expect(mixer.getByLabel('Duration (s)')).toHaveValue('90');
   } finally {
-    await service('chihiros', 'reset_stir_channel', { device_id: stirrer.id, channel: 1 });
+    await service('chihiros', 'reset_stir_channel', { device_id: stirrer.id, channel: 2 });
     await service('chihiros', 'reset_dosing_channel', { device_id: pump.id, channel: 2 });
   }
 });
@@ -857,6 +862,7 @@ test('linking a pump replaces standalone stirrer controls without a page reload'
   const settings = stirrer.getByRole('button', { name: 'Settings · Test stirrer' });
   const back = stirrer.getByRole('button', { name: 'Back', exact: true });
   const timeline = stirrer.getByRole('img', { name: /08:15 · 1 min/ });
+  await configureStirrer(1);
   await service('chihiros', 'set_stir_schedule', {
     device_id, channel: 1, active: true, points: [{ start: '08:15', seconds: 60 }],
   });
@@ -2122,6 +2128,7 @@ test('stirrer Channel 1 draft seeds from saved schedule and uses Monday-MSB bitm
   const stirrer = await card(page, 'Test stirrer');
   const ch1 = devices.stirrer.layout.channels[0].entities.switch;
   const ch1Name = devices.stirrer.layout.channels[0].entities.name;
+  await configureStirrer(1);
   await service('chihiros', 'set_stir_schedule', {
     device_id: devices.stirrer.id,
     channel: 1,
@@ -2156,6 +2163,7 @@ test('stirrer Channel 1 draft seeds from saved schedule and uses Monday-MSB bitm
 });
 
 test('stirrer keeps edits made while a timer save is awaiting acknowledgement', async ({ page }) => {
+  await configureStirrer(2);
   const response = await holdResponses(page, (msg) => msg.type === 'call_service' && msg.service === 'set_stir_schedule');
   await page.reload();
   const stirrer = await card(page, 'Test stirrer');
@@ -2174,6 +2182,7 @@ test('stirrer keeps edits made while a timer save is awaiting acknowledgement', 
 });
 
 test('stirrer keeps the selected channel after saving its timer', async ({ page }) => {
+  await configureStirrer(2);
   const stirrer = await card(page, 'Test stirrer');
   const ch2 = devices.stirrer.layout.channels[1].entities.switch;
   const edit = stirrer.getByRole('button', { name: 'Channel 2 · Edit channel timers', exact: true });

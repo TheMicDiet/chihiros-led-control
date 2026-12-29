@@ -23,12 +23,14 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.util.file import WriteError
 
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .dosing import deserialize_points
 from .entity import ChihirosCoordinatorEntity, chihiros_unique_id
 from .lib.chihiros_led_control.models import DeviceKind
 from .lib.chihiros_led_control.protocol.stirrer import (
+    STIRRER_MAX_SECONDS,
     STIRRER_MAX_SPEED,
     stirrer_seconds_for_dosage,
     validate_stirrer_work_points,
@@ -70,6 +72,54 @@ def stirrer_client(device: object) -> StirrerChihirosClient:
     if not is_stirrer_capable(device):
         raise HomeAssistantError(f"{getattr(device, 'name', device)} is not a magnetic stirrer")
     return cast(StirrerChihirosClient, device)
+
+
+def stored_stirrer_settings(settings: dict[str, Any], channel: int) -> tuple[int, int] | None:
+    """Load only complete settings recorded after a successful paired write."""
+    pair = settings.get(f"stirrer_{channel}")
+    if not isinstance(pair, dict):
+        return None
+    seconds, speed = pair.get("pre_seconds"), pair.get("speed")
+    if type(seconds) is not int or not 0 <= seconds <= STIRRER_MAX_SECONDS:
+        return None
+    if type(speed) is not int or not 0 <= speed <= STIRRER_MAX_SPEED:
+        return None
+    return seconds, speed
+
+
+def stirrer_states(settings: dict[str, Any], count: int) -> list[StirrerChannelState]:
+    """Restore channel settings without relying on enabled number entities."""
+    states = [StirrerChannelState() for _ in range(count)]
+    for channel, state in enumerate(states):
+        if pair := stored_stirrer_settings(settings, channel):
+            state.pre_seconds, state.speed = pair
+    return states
+
+
+def require_pre_run(seconds: int | None, channel: int) -> int:
+    """Never validate timer duration or overlap against an assumed zero."""
+    if seconds is None:
+        raise ServiceValidationError(
+            f"Set speed and pre-run for channel {channel + 1} using chihiros.set_stirrer_settings"
+        )
+    return seconds
+
+
+async def async_write_stirrer_settings(data: StirrerChihirosData, channel: int, seconds: int, speed: int) -> None:
+    """Send and persist the pair while the caller holds the channel state lock."""
+    state = data.stirrer_states[channel]
+    try:
+        await data.device.set_pre_second(channel, seconds, speed, restart=state.running and state.speed != speed)
+    except Exception as ex:
+        raise HomeAssistantError(f"Failed to set stirrer settings: {ex}") from ex
+    state.pre_seconds, state.speed = seconds, speed
+    try:
+        pair = {"pre_seconds": seconds, "speed": speed}
+        await data.dosing_programming.async_record_device({f"stirrer_{channel}": pair})
+    except WriteError as ex:
+        raise HomeAssistantError(f"Stirrer settings were applied but could not be saved: {ex}") from ex
+    finally:
+        data.coordinator.async_update_listeners()
 
 
 def async_remove_excess_stirrer_entities(
@@ -210,11 +260,7 @@ class ChihirosStirSwitch(
             self.async_write_ha_state()
 
 
-class ChihirosStirNumberBase(
-    ChihirosCoordinatorEntity,
-    NumberEntity,
-    RestoreEntity,
-):
+class ChihirosStirNumberBase(ChihirosCoordinatorEntity, NumberEntity):
     """Base for the per-channel stir speed and pre-run numbers.
 
     Both values ride on one ``(0xA5, 42)`` frame (``stirrerPreSecond``), so
@@ -227,12 +273,10 @@ class ChihirosStirNumberBase(
     _attr_native_step = 1
 
     _unique_id_suffix = ""
-    _restart_when_running = False
 
-    def __init__(self, device: StirrerChihirosClient, chihiros_data: StirrerChihirosData, channel: int) -> None:
+    def __init__(self, chihiros_data: StirrerChihirosData, channel: int) -> None:
         """Initialize the number for one stir channel."""
         super().__init__(chihiros_data, f"stir_channel_{channel + 1}_{self._unique_id_suffix}")
-        self._device = device
         self._chihiros_data = chihiros_data
         self._state = _channel_states(chihiros_data)[channel]
         self._channel = channel
@@ -243,40 +287,15 @@ class ChihirosStirNumberBase(
         """Return this number's value from the shared channel state."""
         raise NotImplementedError
 
-    def _write_state(self, value: int) -> None:
-        """Store this number's value into the shared channel state."""
-        raise NotImplementedError
-
     def _paired_values(self, value: int) -> tuple[int | None, int | None]:
         """Return the proposed pre-run and speed without changing committed state."""
         raise NotImplementedError
-
-    async def async_added_to_hass(self) -> None:
-        """Restore the last configured value into the shared state (no write)."""
-        await super().async_added_to_hass()
-        if last_state := await self.async_get_last_state():
-            if not last_state.attributes.get("user_configured"):
-                return
-            try:
-                value = int(float(last_state.state))
-            except (ValueError, OverflowError):
-                return
-            if self.native_min_value <= value <= self.native_max_value:
-                self._write_state(value)
 
     @property
     def native_value(self) -> float | None:
         """Return the current optimistic value."""
         value = self._read_state()
         return float(value) if value is not None else None
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        """Mark explicitly configured values and expose channel schedule metadata."""
-        attributes = {"user_configured": self._read_state() is not None}
-        if self._unique_id_suffix == "speed":
-            attributes.update(_schedule_attributes(self, self._chihiros_data, self._channel))
-        return attributes
 
     async def async_set_native_value(self, value: float) -> None:
         """Write the value to the device and update the shared state."""
@@ -289,24 +308,13 @@ class ChihirosStirNumberBase(
                 raise ServiceValidationError(
                     "Set both pre-run and speed using the chihiros.set_stirrer_settings action first"
                 )
-            client = stirrer_client(self._device)
-            try:
-                if self._state.running and self._restart_when_running:
-                    await client.set_pre_second(self._channel, seconds, speed, restart=True)
-                else:
-                    await client.set_pre_second(self._channel, seconds, speed)
-            except Exception as ex:
-                raise HomeAssistantError(f"Failed to set {self.name}") from ex
-            # A failed/cancelled call may have sent a prefix; it is not a local commit.
-            self._write_state(clamped)
-        self.async_write_ha_state()
+            await async_write_stirrer_settings(self._chihiros_data, self._channel, seconds, speed)
 
 
 class ChihirosStirSpeedNumber(ChihirosStirNumberBase):
     """Number entity for one channel's app stir-speed setting (0-20)."""
 
     _attr_native_max_value = STIRRER_MAX_SPEED
-    _restart_when_running = True
     _unique_id_suffix = "speed"
     _attr_translation_key = "stir_speed"
 
@@ -314,9 +322,10 @@ class ChihirosStirSpeedNumber(ChihirosStirNumberBase):
         """Return the channel's stir speed."""
         return self._state.speed
 
-    def _write_state(self, value: int) -> None:
-        """Store the channel's stir speed."""
-        self._state.speed = value
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose the channel's schedule even when its switch is disabled."""
+        return _schedule_attributes(self, self._chihiros_data, self._channel)
 
     def _paired_values(self, value: int) -> tuple[int | None, int | None]:
         """Pair the requested speed with the committed pre-run duration."""
@@ -336,9 +345,9 @@ class ChihirosStirPreRunNumber(ChihirosStirNumberBase):
     _unique_id_suffix = "pre_run"
     _attr_translation_key = "stir_pre_run"
 
-    def __init__(self, device: StirrerChihirosClient, chihiros_data: StirrerChihirosData, channel: int) -> None:
+    def __init__(self, chihiros_data: StirrerChihirosData, channel: int) -> None:
         """Keep the saved timers available for pre-run validation."""
-        super().__init__(device, chihiros_data, channel)
+        super().__init__(chihiros_data, channel)
         self._programming = chihiros_data.dosing_programming
 
     async def async_set_native_value(self, value: float) -> None:
@@ -356,10 +365,6 @@ class ChihirosStirPreRunNumber(ChihirosStirNumberBase):
     def _read_state(self) -> int | None:
         """Return the channel's pre-stir seconds."""
         return self._state.pre_seconds
-
-    def _write_state(self, value: int) -> None:
-        """Store the channel's pre-stir seconds."""
-        self._state.pre_seconds = value
 
     def _paired_values(self, value: int) -> tuple[int | None, int | None]:
         """Pair the requested pre-run duration with the committed speed."""

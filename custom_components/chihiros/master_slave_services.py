@@ -20,7 +20,7 @@ from __future__ import annotations
 import datetime
 import functools
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import voluptuous as vol
@@ -59,7 +59,13 @@ from .service_utils import (
     pump_channel,
     resolve_service_device,
 )
-from .stirrer import STIRRER_CHANNEL_MAX, set_stirrer_pre_run_entities_enabled, stirrer_client
+from .stirrer import (
+    STIRRER_CHANNEL_MAX,
+    require_pre_run,
+    set_stirrer_pre_run_entities_enabled,
+    stirrer_client,
+    stored_stirrer_settings,
+)
 from .stirrer_services import (
     ATTR_ACTIVE,
     ATTR_CHANNEL,
@@ -908,7 +914,7 @@ def _resolve_stirrer_target(hass: HomeAssistant, call: ServiceCall) -> tuple[Sti
     return data, _require_config_entry(hass, data)
 
 
-def _validate_standalone_setup(setup: dict[str, Any], *, pre_seconds: int = 0) -> tuple[list[DosingWorkPoint], int]:
+def _validate_standalone_setup(setup: dict[str, Any], *, pre_seconds: int) -> tuple[list[DosingWorkPoint], int]:
     """Validate a saved schedule before making any destructive writes."""
     mode, points = _recorded_schedule(setup)
     if mode != DosingMode.TIMER or not points:
@@ -923,17 +929,16 @@ def _validate_standalone_setup(setup: dict[str, Any], *, pre_seconds: int = 0) -
 
 
 async def _restore_stirrer_channel(
-    client: StirrerChihirosClient, channel: int, setup: dict[str, Any] | None, *, pre_seconds: int = 0
+    client: StirrerChihirosClient, channel: int, program: tuple[bool, list[DosingWorkPoint], int] | None
 ) -> None:
     """Restore a standalone timer or remove the mirrored slots."""
-    active = bool(setup and setup.get("active"))
-    points, frequency = _validate_standalone_setup(setup, pre_seconds=pre_seconds) if setup else ([], 127)
-    if not active:
+    if program is None or not program[0]:
         # Inactive standalone writes do not replace timer slots. Reset first
         # so a later activation cannot resurrect a mirrored pump schedule.
         await client.program_channel(channel, active=False)
         await client.send_frame(create_reset_dosing_channel_command(client.get_next_msg_id(), channel))
-    if setup:
+    if program is not None:
+        active, points, frequency = program
         await client.set_stir_schedule(channel, points, frequency=frequency, active=active)
 
 
@@ -956,30 +961,34 @@ async def _recover_master_channels(
     return failures
 
 
-def _validate_standalone_channels(
-    channels: dict[int, dict[str, Any]], channel_count: int, pre_seconds: Sequence[int] = ()
-) -> None:
-    """Validate all stored schedules before restoring any channel."""
-    for channel in range(channel_count):
-        if setup := channels.get(channel):
-            channel_pre = pre_seconds[channel] if channel < len(pre_seconds) else 0
-            try:
-                _validate_standalone_setup(setup, pre_seconds=channel_pre)
-            except (KeyError, TypeError, ValueError, OverflowError) as err:
-                raise HomeAssistantError(f"Corrupt standalone programming for channel {channel + 1}: {err}") from err
+def _standalone_programs(
+    data: StirrerChihirosData, channel_count: int
+) -> dict[int, tuple[bool, list[DosingWorkPoint], int]]:
+    """Validate every saved timer before clearing even one mirrored channel."""
+    programs = {}
+    settings = data.dosing_programming.device_settings
+    for channel, setup in data.dosing_programming.channels.items():
+        if channel >= channel_count or not setup:
+            continue
+        # The options flow can expand the channel count while unlinking.
+        pair = stored_stirrer_settings(settings, channel)
+        seconds = require_pre_run(pair[0] if pair else None, channel)
+        try:
+            points, frequency = _validate_standalone_setup(setup, pre_seconds=seconds)
+        except (KeyError, TypeError, ValueError, OverflowError) as err:
+            raise HomeAssistantError(f"Corrupt standalone programming for channel {channel + 1}: {err}") from err
+        programs[channel] = (bool(setup.get("active")), points, frequency)
+    return programs
 
 
 async def async_restore_standalone_stirrer(
     data: StirrerChihirosData, channel_count: int, master: DosingChihirosData | None
 ) -> None:
     """Restore standalone programs, recovering master ownership on a partial failure."""
-    channels = data.dosing_programming.channels
-    pre_seconds = [state.pre_seconds or 0 for state in data.stirrer_states]
-    _validate_standalone_channels(channels, channel_count, pre_seconds)
+    programs = _standalone_programs(data, channel_count)
     for channel in range(channel_count):
-        channel_pre = pre_seconds[channel] if channel < len(pre_seconds) else 0
         try:
-            await _restore_stirrer_channel(data.device, channel, channels.get(channel), pre_seconds=channel_pre)
+            await _restore_stirrer_channel(data.device, channel, programs.get(channel))
         except Exception as err:
             failures = await _recover_master_channels(data, master, range(channel + 1))
             if failures:

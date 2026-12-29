@@ -234,6 +234,29 @@ async def test_heater_legacy_implicit_defaults_are_not_restored(ha: HomeAssistan
     assert not _payloads(ble, 43)
 
 
+async def test_heater_settings_survive_unavailable_reload(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Unavailable HA states retain confirmed native setpoints for subsequent paired writes."""
+    ble = ScriptedResponder()
+    proxy.advertise(HEATER, "DYHET-test", ble)
+    entry = await _add_device(ha, HEATER)
+    temp = _entity(ha, entry, "number", "heater_temperature")
+    power = _entity(ha, entry, "number", "heater_power")
+    await _call(ha, DOMAIN, "set_heater_auto_defaults", entry_id=entry.entry_id, temperature_c=26, power_watts=600)
+
+    coordinator = ha.data[DOMAIN][entry.entry_id].coordinator
+    coordinator._available = False  # noqa: SLF001 - simulate the Bluetooth device going offline
+    coordinator.async_update_listeners()
+    await ha.async_block_till_done()
+    assert ha.states.is_state(temp, "unavailable") and ha.states.is_state(power, "unavailable")
+
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert float(ha.states.get(temp).state) == 26 and float(ha.states.get(power).state) == 600
+    ble.writes.clear()
+    await _call(ha, "number", "set_value", entity_id=power, value=800)
+    assert _payloads(ble, 43) == ["00 1a 00 50"]
+
+
 async def test_heater_unknown_pair_rejects_writes_and_survives_reload(
     ha: HomeAssistant, proxy: PeripheralProxy
 ) -> None:

@@ -58,7 +58,6 @@ from .models import (
     FanChihirosData,
     HeaterChihirosData,
     LedChihirosData,
-    StirrerChannelState,
     StirrerChihirosData,
 )
 from .number import FanTemperaturePair, async_register_vivid_fan_service, async_remove_vivid_fan_service
@@ -76,6 +75,7 @@ from .stirrer import (
     async_remove_excess_stirrer_entities,
     entry_stirrer_channel_count,
     set_stirrer_pre_run_entities_enabled,
+    stirrer_states,
 )
 from .stirrer_services import async_register_stirrer_service, async_remove_stirrer_service
 
@@ -167,9 +167,9 @@ async def _async_create_entry_data(
     if kind is DeviceKind.MAG_STIRRER:
         channel_count = entry_stirrer_channel_count(entry)
         async_remove_excess_stirrer_entities(hass, entry, address, channel_count)
-        states = [StirrerChannelState() for _ in range(channel_count)]
         programming = DosingProgrammingTracker(hass, address)
         await programming.async_load()
+        states = stirrer_states(programming.device_settings, channel_count)
         return StirrerChihirosData(entry.title, client, coordinator, states, programming)
     if kind is DeviceKind.DOSING_PUMP:
         totals = DosingDailyTotals(hass, address, entry_pump_count(entry, client))

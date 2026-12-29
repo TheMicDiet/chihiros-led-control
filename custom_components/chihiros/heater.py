@@ -8,10 +8,11 @@ settings are restored as assumptions without re-sending commands.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from typing import Any
 
 from homeassistant.components.button import ButtonEntity
-from homeassistant.components.number import NumberDeviceClass, NumberMode, RestoreNumber
+from homeassistant.components.number import NumberDeviceClass, NumberExtraStoredData, NumberMode, RestoreNumber
 from homeassistant.components.select import SelectEntity
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.components.switch import SwitchEntity
@@ -62,6 +63,13 @@ class ChihirosHeaterEntity(ChihirosCoordinatorEntity):
         self._attr_translation_key = translation_key
 
 
+@dataclass
+class HeaterNumberStoredData(NumberExtraStoredData):
+    """Native number data with provenance preserved while unavailable."""
+
+    heater_setting_known: bool
+
+
 class ChihirosHeaterNumber(ChihirosHeaterEntity, RestoreNumber):
     """Base for setpoints restored without re-sending commands.
 
@@ -89,9 +97,15 @@ class ChihirosHeaterNumber(ChihirosHeaterEntity, RestoreNumber):
         """Restore the last value written through Home Assistant, without re-sending it."""
         await super().async_added_to_hass()
         if isinstance(self, (ChihirosHeaterTemperatureNumber, ChihirosHeaterPowerNumber)):
-            state = await self.async_get_last_state()
-            if state is None or state.attributes.get("heater_setting_known") is not True:
-                return
+            extra = await self.async_get_last_extra_data()
+            stored = extra.as_dict() if extra is not None else {}
+            if "heater_setting_known" in stored:
+                if stored["heater_setting_known"] is not True:
+                    return
+            else:
+                state = await self.async_get_last_state()
+                if state is None or state.attributes.get("heater_setting_known") is not True:
+                    return
         value = await self._async_restore_native_value()
         if value is None or not self.native_min_value <= value <= self.native_max_value:
             return
@@ -100,6 +114,19 @@ class ChihirosHeaterNumber(ChihirosHeaterEntity, RestoreNumber):
         except ValueError:
             return
         self._restored_value = value
+
+    @property
+    def extra_restore_state_data(self) -> HeaterNumberStoredData:
+        """Store provenance with native data, even when the HA state is unavailable."""
+        value = self.native_value
+        return HeaterNumberStoredData(
+            self.native_max_value,
+            self.native_min_value,
+            self.native_step,
+            self.native_unit_of_measurement,
+            value,
+            value is not None,
+        )
 
     async def _async_restore_native_value(self) -> float | None:
         """Prefer native number data; older versions only saved the displayed state."""

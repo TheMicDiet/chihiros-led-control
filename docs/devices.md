@@ -109,6 +109,8 @@ data:
 
 ### Timer schedules
 
+Set speed and pre-run for each channel before saving timers or unlinking a pump that will restore those timers. Use `pre_seconds: 0` for no pre-run. Home Assistant remembers both settings even if a number entity is disabled.
+
 On an unlinked stirrer, use **Settings → Timer schedule** or `chihiros.set_stir_schedule`. Run times are in seconds (1–999 s, encoded with the vendor app's 0.6 mL/s equivalence), validated against the app's 1-minute buffer overlap rule (including pre-run seconds), and always use `first_setting: true` (rejects `false`). Use `chihiros.reset_stir_channel` to clear a channel's programming on the device and in Home Assistant.
 
 **Breaking change:** Replace `minutes` with `seconds` in `set_stir_schedule` automations and templates reading `saved_stir_schedule`. The old field is no longer accepted. Keep the same number to reproduce the previous device command. For an intended five-minute run, use `seconds: 300` instead. Run time plus pre-run must not exceed 999 seconds. Changing pre-run also checks saved timers for overlaps.

@@ -117,8 +117,8 @@ def _stirrer_numbers(chihiros_data: ChihirosData) -> list[NumberEntity]:
         entity
         for channel in range(len(chihiros_data.stirrer_states))
         for entity in (
-            ChihirosStirSpeedNumber(chihiros_data.device, chihiros_data, channel),
-            ChihirosStirPreRunNumber(chihiros_data.device, chihiros_data, channel),
+            ChihirosStirSpeedNumber(chihiros_data, channel),
+            ChihirosStirPreRunNumber(chihiros_data, channel),
         )
     ]
 
