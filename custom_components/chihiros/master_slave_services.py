@@ -125,6 +125,7 @@ SET_DOSING_SCHEDULE_SCHEMA = vol.Schema(
         vol.Exclusive(ATTR_WEEKDAYS, "repeat"): vol.All(list, vol.Length(min=1), [vol.In(WEEKDAY_VALUES)]),
         vol.Exclusive(ATTR_FREQUENCY, "repeat"): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
         vol.Optional(ATTR_ACTIVE, default=True): vol.Boolean(),
+        vol.Optional(ATTR_COMPENSATE): vol.Boolean(),
         # When omitted, the pump client queries and then uses the channel's cached counter.
         vol.Optional(ATTR_FIRST_SETTING): vol.Boolean(),
         vol.Optional(ATTR_DAILY_ML): vol.All(finite_float, vol.Range(min=0, max=DOSE_VOLUME_MAX_ML)),
@@ -730,7 +731,8 @@ def _same_dosing_program(record: dict[str, Any], setup: dict[str, Any]) -> bool:
     def point_time(point: dict[str, Any]) -> tuple[int, int]:
         return point["start_hour"], point["start_minute"]
 
-    return all(record.get(key) == setup[key] for key in ("active", "mode", "dose_per_day_ml", "frequency")) and sorted(
+    keys = ("active", "compensate", "mode", "dose_per_day_ml", "frequency")
+    return all(record.get(key) == setup[key] for key in keys) and sorted(
         record.get("points", ()), key=point_time
     ) == sorted(setup["points"], key=point_time)
 
@@ -751,7 +753,9 @@ async def _async_program_dosing_schedule(
     record = data.dosing_programming.channels.get(channel, {})
     if active and daily_ml is None and is_legacy_dosing_pump(data.device) and not _has_monday_first_settings(record):
         raise _weekday_mask_required(channel)
-    compensate = bool(record.get("compensate", False))
+    compensate = request.get(ATTR_COMPENSATE, record.get("compensate"))
+    if compensate is None:
+        raise ServiceValidationError("Set compensate using chihiros.set_dosing_schedule")
     setup: dict[str, Any] = {
         "active": active,
         "compensate": compensate,

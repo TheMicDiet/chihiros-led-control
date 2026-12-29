@@ -246,6 +246,7 @@ set_dosing_schedule:
     first-setting flag. If no reply arrives, use the last known counter
     (initially zero), like the app. An explicit first_setting in YAML bypasses
     the query and requires daily_ml.
+    Set compensate explicitly if interrupt compensation is unknown; otherwise it is preserved.
     Use YAML mode.
   fields:
     device_id:
@@ -332,6 +333,11 @@ set_dosing_schedule:
       name: Active
       description: Whether the channel is active.
       default: true
+      selector:
+        boolean:
+    compensate:
+      name: Interrupt compensation
+      description: Whether to catch up missed doses after a power interruption. Required when the setting is unknown.
       selector:
         boolean:
     daily_ml:
