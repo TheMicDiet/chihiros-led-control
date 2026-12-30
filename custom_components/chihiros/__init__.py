@@ -7,7 +7,7 @@ from contextlib import AsyncExitStack
 from typing import cast
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_ADDRESS, Platform
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
@@ -18,7 +18,7 @@ from .calibration_flow import calibration_issue_id
 from .co2 import Co2Schedule, async_remove_obsolete_co2_entities, co2_schedule_store
 from .co2_linking import async_notify_light_entries_changed
 from .co2_services import async_register_co2_service, async_remove_co2_service
-from .const import CONF_CO2_DELAY_MINUTES, CONF_CO2_MASTER_ADDRESS, CONF_MASTER_ADDRESS, DOMAIN
+from .const import DOMAIN
 from .container import legacy_dosing_containers_store
 from .coordinator import HEATER_STATUS_INTERVAL, ChihirosDataUpdateCoordinator, commanded_mode_store
 from .dose_estimate import async_start_dose_counting
@@ -252,35 +252,9 @@ async def _async_close_family_data(chihiros_data: ChihirosData) -> None:
         await chihiros_data.dosing_totals.async_close()
 
 
-def _unlink_removed_master(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Clear dangling master pointers in other entries when a device is permanently removed."""
-    address = str(entry.data.get(CONF_ADDRESS, "") or entry.unique_id or "").upper()
-    if not address:
-        return
-    data_by_entry = hass.data.get(DOMAIN, {})
-    for other in hass.config_entries.async_entries(DOMAIN):
-        if other.entry_id == entry.entry_id:
-            continue
-        updated = dict(other.data)
-        changed = False
-        if str(updated.get(CONF_MASTER_ADDRESS, "")).upper() == address:
-            updated.pop(CONF_MASTER_ADDRESS, None)
-            changed = True
-        if str(updated.get(CONF_CO2_MASTER_ADDRESS, "")).upper() == address:
-            updated.pop(CONF_CO2_MASTER_ADDRESS, None)
-            updated[CONF_CO2_DELAY_MINUTES] = 0
-            changed = True
-        if not changed:
-            continue
-        hass.config_entries.async_update_entry(other, data=updated)
-        if (other_data := data_by_entry.get(other.entry_id)) is not None:
-            other_data.coordinator.async_update_listeners()
-
-
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Discard command history when the device is removed, not on reload."""
     ir.async_delete_issue(hass, DOMAIN, calibration_issue_id(entry.entry_id))
-    _unlink_removed_master(hass, entry)
     await commanded_mode_store(hass, entry.entry_id).async_remove()
     await co2_schedule_store(hass, entry.entry_id).async_remove()
     if entry.unique_id is not None:

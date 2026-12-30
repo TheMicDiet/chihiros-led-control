@@ -259,10 +259,12 @@ class ChihirosCalibrationRepairFlow(RepairsFlow):
         if issue_id is not None:
             ir.async_delete_issue(self.hass, DOMAIN, issue_id)
 
-    def _require_loaded_pump(self) -> DosingChihirosData | None:
-        """Resolve the current loaded pump entry, dismissing the issue if gone."""
+    def _require_loaded_pump(self, *, check_pump: bool = False) -> DosingChihirosData | None:
+        """Resolve the current loaded pump entry, dismissing the issue if gone or out of range."""
         data = self.hass.data.get(DOMAIN, {}).get(self._entry_id) if self._entry_id else None
-        if not isinstance(data, DosingChihirosData):
+        if not isinstance(data, DosingChihirosData) or (
+            check_pump and self._calibration_pump >= data.dosing_totals.pump_count
+        ):
             self._async_dismiss_issue()
             return None
         self._calibration_data = data
@@ -281,7 +283,7 @@ class ChihirosCalibrationRepairFlow(RepairsFlow):
 
     async def async_step_calibrate_run(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Run the fixed 5 s timed calibration dose (app wizard step 1)."""
-        if (data := self._require_loaded_pump()) is None:
+        if (data := self._require_loaded_pump(check_pump=True)) is None:
             return self.async_abort(reason="not_dosing_pump")
         if user_input is not None:
             try:
@@ -307,7 +309,7 @@ class ChihirosCalibrationRepairFlow(RepairsFlow):
 
     async def async_step_calibrate_measure(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Enter the measured volume (app wizard step 2)."""
-        if (data := self._require_loaded_pump()) is None:
+        if (data := self._require_loaded_pump(check_pump=True)) is None:
             return self.async_abort(reason="not_dosing_pump")
         errors: dict[str, str] = {}
         if user_input is not None:
@@ -328,7 +330,7 @@ class ChihirosCalibrationRepairFlow(RepairsFlow):
 
     async def async_step_calibrate_test(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Dose a known 4 mL volume (app wizard step 3, "Dose 4ml" button)."""
-        if (data := self._require_loaded_pump()) is None:
+        if (data := self._require_loaded_pump(check_pump=True)) is None:
             return self.async_abort(reason="not_dosing_pump")
         if user_input is not None:
             try:
