@@ -20,10 +20,13 @@ export const pumpStyles = css`
   .pump-timeline { direction: ltr; padding: 4px 2px 0; }
   .pump-timeline-rail { position: relative; height: 4px; background: var(--rail); border-radius: 2px; }
   .pump-dose-tick { position: absolute; top: -3px; width: 10px; height: 10px;
-    background: var(--liquid); transform: translateX(-50%); border-radius: 50%;
-    outline: 1px solid color-mix(in srgb, var(--liquid) 35%, var(--primary-text-color)); }
+    background: var(--liquid, var(--primary-color)); transform: translateX(-50%); border-radius: 50%;
+    outline: 1px solid color-mix(in srgb, var(--liquid, var(--primary-color)) 35%, var(--primary-text-color)); }
+  .pump-dose-tick[data-past] { opacity: .45; }
+  .pump-timeline[data-dense] .pump-dose-tick { width: 3px; height: 10px; top: -3px; border-radius: 2px; outline: 0; }
   .pump-now { top: -7px; height: 18px; }
   .pump-timeline .hours { margin-top: var(--space-control); }
   ha-card[compact] .reservoir { width: 30px; height: 56px; }
   ha-card[compact] .supply { min-width: 36px; }
+  ha-card[compact] .pump-schedule-summary { display: none; }
 `;

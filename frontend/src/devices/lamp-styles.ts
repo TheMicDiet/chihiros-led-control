@@ -9,6 +9,7 @@ export const lampStyles = css`
   .daylight-series circle { fill: var(--channel-color, var(--instrument)); }
   .daylight-series polyline { fill: none; stroke: var(--channel-color, var(--instrument)); stroke-width: 2.5; stroke-linejoin: round; }
   .daylight-now { stroke: var(--primary-text-color); stroke-width: 1; stroke-dasharray: 3 3; }
+  .daylight-now-dot { fill: var(--channel-color, var(--instrument)); stroke: var(--card-background-color); stroke-width: 1.5; }
   .daylight-key { display: flex; flex-wrap: wrap; gap: var(--space-tight) var(--space-group); font-size: var(--type-meta); }
   .daylight-key span { display: inline-flex; align-items: center; gap: 5px; }
   .daylight-key i { width: 14px; height: 3px; background: var(--channel-color, var(--instrument)); border-radius: 2px; }

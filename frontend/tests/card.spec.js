@@ -245,6 +245,8 @@ test('pump 2 once daily saves its selected weekdays while paused', async ({ page
   expect(saved.points).toHaveLength(1);
   expect(saved.points[0]).toMatchObject({ start_hour: 7, start_minute: 35, volume_ml: 2.5 });
   await pump.getByRole('button', { name: 'Back' }).click();
+  await expect(pump.locator('.pump-schedule-summary')).toContainText('Once daily');
+  await expect(pump.locator('.pump-schedule-summary')).toContainText('2.5 mL/day');
   await openPumpSchedule(pump, 2);
   await expect(pump.getByRole('button', { name: 'Monday' })).toHaveAttribute('aria-pressed', 'true');
   await expect(pump.getByRole('button', { name: 'Tuesday' })).toHaveAttribute('aria-pressed', 'true');
@@ -295,7 +297,8 @@ test('pump 2 hourly validates and displays the quantized delivered volume', asyn
   await expect(save).toBeDisabled();
   await setScheduleField(pump, 'Daily dose (mL)', '5');
   await expect(pump.locator('.draft-actions')).toContainText('4.8 mL/day · 24 × 0.2 mL');
-  await expect(pump.locator('.draft-actions').getByText(/5 mL requested/)).toBeVisible();
+  await expect(pump.getByText(/5 mL requested/)).toBeVisible();
+  await expect(pump.locator('.pump-timeline[data-dense] .pump-dose-tick')).toHaveCount(24);
   await pump.locator('summary').click();
   const times = pump.locator('.dose-times span');
   await expect(times).toHaveCount(24);
@@ -1266,9 +1269,10 @@ test('light schedule separates weekday RGBW levels, active schedule and later dr
   expect(saved[1].brightness.blue).toBe(90);
   await lamp.locator('summary').filter({ hasText: 'Period 2' }).click();
   await lightField(lamp, 'Blue (%)', 10, 2);
-  await expect(lamp.getByText(/unsaved draft changes/)).toBeVisible();
+  await expect(lamp.getByRole('button', { name: 'Discard draft', exact: true })).toBeVisible();
   await expect(savedLevels).toBeVisible();
   await back.click();
+  await expect(lamp.getByText(/unsaved draft changes/)).toBeVisible();
   await settings.click();
   await expect(acclim).toBeEnabled();
   await acclim.click();
@@ -1304,9 +1308,8 @@ test('light schedule separates weekday RGBW levels, active schedule and later dr
   await expect(lamp.getByLabel('Period 2 · Blue (%)')).toHaveCount(0);
   expect((await state(p.auto_mode)).attributes.saved_periods).toEqual(saved);
   await lamp.getByRole('button', { name: 'Discard draft' }).click();
-  await confirmDialog(lamp, true);
   await expect(lamp.getByLabel('Period 2 · Blue (%)')).toHaveValue('90');
-  await expect(lamp.getByText(/unsaved draft changes/)).toHaveCount(0);
+  await expect(lamp.getByRole('button', { name: 'Discard draft' })).toHaveCount(0);
 });
 
 test('lamp schedule tabs separate modes and edit the curve locally', async ({ page }) => {
@@ -1391,6 +1394,16 @@ test('lamp schedule tabs separate modes and edit the curve locally', async ({ pa
   }
   await time.fill('25:30');
   await time.blur();
+  await red.evaluate((el) => {
+    el.value = '80';
+    el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+  });
+  const redSeries = chart.locator('.curve-series[data-channel="red"]');
+  const redLive = redSeries.locator('.curve-live');
+  await expect(redLive).toBeVisible();
+  await expect(redLive).toHaveAttribute('r', '4.5');
+  await expect.poll(async () => (await redSeries.locator('polyline').getAttribute('points'))?.trim().split(/\s+/).length).toBe(2);
+  expect((await state(p.last_schedule_sent)).state).toBe(last.state);
   await add.click();
   await expect(chart.getByText('48:00', { exact: true })).toBeVisible();
   await lamp.getByRole('button', { name: 'Previous point' }).click();
@@ -1398,12 +1411,16 @@ test('lamp schedule tabs separate modes and edit the curve locally', async ({ pa
   await lamp.getByRole('button', { name: 'Next point' }).click();
   await expect(time).toHaveValue('25:30');
   await remove.click();
-  const preview = lamp.getByRole('img', { name: 'Preview curve', exact: true });
   await lamp.getByRole('button', { name: 'Preview curve', exact: true }).click();
-  await expect(preview).toBeVisible();
+  await expect(chart).toHaveAttribute('data-previewing', '');
+  await expect(lamp.locator('.curve-chart')).toHaveCount(1);
+  const stopPreview = lamp.getByRole('button', { name: 'Stop preview', exact: true });
+  await expect(stopPreview).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => await time.inputValue()).not.toBe('00:00');
   expect((await state(p.last_schedule_sent)).state).toBe(last.state);
-  await lamp.getByRole('button', { name: 'Stop preview', exact: true }).click();
-  await expect(preview).toHaveCount(0);
+  await stopPreview.click();
+  await expect(chart).not.toHaveAttribute('data-previewing', '');
+  await expect(time).toHaveValue('25:30');
 
   await save.click();
   await confirmDialog(lamp, false);
@@ -1412,14 +1429,15 @@ test('lamp schedule tabs separate modes and edit the curve locally', async ({ pa
   await confirmDialog(lamp, true);
   await expect(lamp.getByRole('status').filter({ hasText: 'Schedule saved.' })).toHaveCount(1);
   await expect(lamp.getByText('Home Assistant last sent a custom curve. 1 point.')).toBeVisible();
-  expect((await state(p.last_schedule_sent)).attributes.curve).toEqual({ 0: [[540, 130]] });
+  expect((await state(p.last_schedule_sent)).attributes.curve).toEqual({
+    0: [[540, 130]], 1: [[540, 0]], 2: [[540, 0]], 3: [[540, 0]],
+  });
   await time.fill('09:00');
   await time.blur();
   await remove.click();
   await expect(save).toBeDisabled();
   const restore = lamp.getByRole('button', { name: 'Discard draft' });
   await restore.click();
-  await confirmDialog(lamp, true);
   await expect(red).toHaveValue('130');
   await expect(restore).toHaveCount(0);
   await back.click();
@@ -1427,18 +1445,12 @@ test('lamp schedule tabs separate modes and edit the curve locally', async ({ pa
   await edit.click();
   await expect(curveTab).toHaveAttribute('aria-selected', 'true');
   await red.press('Home');
-  const reset = lamp.getByRole('button', { name: 'Reset Auto', exact: true });
-  await reset.click();
-  await confirmDialog(lamp, false);
-  expect((await state(p.auto_mode)).attributes.saved_kind).toBe('curve');
-  await reset.click();
-  await confirmDialog(lamp, true);
+  await service('chihiros', 'reset_auto_curve', { device_id: devices.fan.id });
   await expect.poll(async () => (await state(p.auto_mode)).attributes.saved_kind).toBe('cleared');
   await expect(lamp.getByText('Home Assistant cleared the custom curve.', { exact: true })).toBeVisible();
   await expect(red).toHaveValue('0');
   await expect(lamp.getByRole('button', { name: 'Discard draft', exact: true })).toBeVisible();
   await lamp.getByRole('button', { name: 'Discard draft', exact: true }).click();
-  await confirmDialog(lamp, true);
   await curveTab.press('Home');
   await expect(periods).toBeFocused();
   await lightField(lamp, 'Start', '08:00');
@@ -1550,10 +1562,19 @@ test('dual-mode lamp flags the dirty tab and offers Discard draft when no saved 
   await lightField(lamp, 'End', '22:00');
   await expect(periodsTab).toHaveAttribute('data-dirty', 'true');
   await expect(curveTab).not.toHaveAttribute('data-dirty');
+  await lightField(lamp, 'End', '17:00');
+  await expect(periodsTab).not.toHaveAttribute('data-dirty');
+  await lightField(lamp, 'End', '22:00');
+  await expect(periodsTab).toHaveAttribute('data-dirty', 'true');
+  await lamp.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(lamp.getByText('Lighting periods has unsaved draft changes.', { exact: false })).toBeVisible();
+  await lamp.getByRole('button', { name: 'Edit schedule', exact: true }).click();
+  await expect(periodsTab).toHaveAttribute('aria-selected', 'true');
   await lamp.getByRole('button', { name: 'Discard draft' }).click();
-  await confirmDialog(lamp, true);
   await expect(periodsTab).not.toHaveAttribute('data-dirty');
   await lamp.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(lamp.locator('.daylight-now-dot').first()).toBeVisible();
+  await expect(lamp.locator('.daylight-key')).toContainText('%');
   await expect(lamp.getByText(/unsaved draft changes/)).toHaveCount(0);
   expect((await state(p.auto_mode)).attributes.saved_curve).toEqual({ 0: [[540, 50]] });
 });
@@ -2424,7 +2445,7 @@ test('stirrer keeps edits made while a timer save is awaiting acknowledgement', 
   await expect(stirrer.locator('.receipt')).toHaveText('Updating…');
   await start.fill('11:30');
   response.release();
-  await expect(stirrer.locator('.receipt')).toBeEmpty();
+  await expect(stirrer.locator('.receipt')).toHaveText('Timer schedule saved.');
   await expect(start).toHaveValue('11:30');
   await stirrer.getByRole('button', { name: 'Discard draft', exact: true }).click();
   await expect(start).toHaveValue('10:15');

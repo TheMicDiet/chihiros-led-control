@@ -88,7 +88,6 @@ export class Co2Editor {
   private draft?: { expected: Periods; periods: Periods };
   private pending = false;
   private error?: string;
-  private saved?: Periods;
   private overrideMinutes = '30';
   private masterDraft?: { address: string; delay: string };
 
@@ -97,7 +96,6 @@ export class Co2Editor {
   private stage(expected: Periods, periods: Periods) {
     this.draft = sameProgram(expected, periods) ? undefined : { expected, periods };
     this.error = undefined;
-    this.saved = undefined;
     this.update();
   }
 
@@ -105,7 +103,6 @@ export class Co2Editor {
     if (this.pending) return;
     if (!periods.length && expected.length && !(await view.confirm(view.t.co2Clear, view.t.saveSchedule, true))) return;
     this.pending = true;
-    this.saved = undefined;
     this.error = undefined;
     this.update();
     this.error = await this.save(expected, periods);
@@ -120,7 +117,7 @@ export class Co2Editor {
         }
       } else {
         this.draft = undefined;
-        this.saved = periods;
+        view.notify(view.t.scheduleSaved);
       }
     }
     this.update();
@@ -241,16 +238,13 @@ export class Co2Editor {
     const { periods, unavailable, recovery } = savedProgram(view, layout);
     const head = settings ? view.settingsHead(view.heading, t.editLightSchedule)
       : view.head(periods.length || recovery || unavailable ? '' : t.noPeriods, !unavailable);
-    if (recovery) return html`${head}${settings ? nothing : this.valveNotice(view)}<p class="warn" role="alert">${t.co2RecoverHint}</p>
+    if (recovery) return html`${head}${settings ? nothing : this.valveNotice(view)}<p class="alert" role="alert">${t.co2RecoverHint}</p>
       ${view.command(t.co2Recover, recovery, 'switch.turn_off', {}, { confirm: t.co2RecoverConfirm, disabled: this.pending })}`;
     if (unavailable) return html`${head}${settings ? nothing : this.valveNotice(view)}<p class="warn">${t.co2Unavailable}</p>`;
     return html`${head}
       ${!settings && this.draft ? html`<p class="warn">${t.co2Dirty}</p>` : nothing}
       ${settings ? this.editor(view, periods) : this.overview(view, layout, periods)}
-      ${this.error ? html`<p class="warn" role="alert">${this.error}</p>` : nothing}
-      ${this.pending || (settings && this.saved && this.saved.length === periods.length
-        && this.saved.every((row, i) => row.start === periods[i].start && row.end === periods[i].end && row.enabled === periods[i].enabled))
-        ? html`<p class="note" role="status">${this.pending ? t.updating : t.scheduleSaved}</p>` : nothing}`;
+      ${this.error ? html`<p class="alert" role="alert">${this.error}</p>` : nothing}`;
   }
 
   private renderLinked(view: View, layout: Co2Layout, settings: boolean): TemplateResult {

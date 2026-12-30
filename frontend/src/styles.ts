@@ -90,10 +90,12 @@ export const styles = css`
   .grow { flex: 1; min-width: 0; }
   .sub, .hint, .offline { margin: 0; font-size: var(--type-meta); font-weight: var(--weight-normal); color: var(--muted); }
   :is(h2, h3, label, .daylight-key) + :is(.sub, .hint) { margin-top: var(--space-tight); }
-  .receipt { position: sticky; bottom: 0; align-self: center; padding: 6px 12px; border-radius: 9px;
-    background: var(--primary-text-color); color: var(--card-background-color); font-size: var(--type-meta);
-    text-align: center; pointer-events: none; }
-  .receipt:empty { position: absolute; padding: 0; }
+  .receipt { position: sticky; bottom: 8px; z-index: 3; align-self: center; margin-top: calc(-1 * var(--row-gap));
+    padding: 7px 14px; border-radius: 999px; max-width: calc(100% - 16px);
+    background: var(--primary-text-color); color: var(--card-background-color);
+    font-size: var(--type-meta); font-weight: var(--weight-emphasis);
+    box-shadow: 0 4px 12px rgb(0 0 0 / 22%); text-align: center; pointer-events: none; }
+  .receipt:empty { position: absolute; margin: 0; padding: 0; box-shadow: none; }
   .expand[aria-expanded=true] svg { transform: rotate(180deg); }
   ha-card[overview] { --row-gap: var(--space-control); gap: var(--row-gap); }
   ha-card[compact] { --row-gap: var(--space-tight); padding: var(--space-group); }
@@ -102,9 +104,10 @@ export const styles = css`
   .offline { font-weight: var(--weight-emphasis); color: var(--primary-text-color); }
   .offline::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-inline-end: 6px;
     border-radius: 50%; background: var(--warning-color); }
-  .note, .warn { margin: 0; font-size: var(--type-body); padding: 9px 12px; border-radius: 9px;
+  .note, .warn, .alert { margin: 0; font-size: var(--type-body); padding: 9px 12px; border-radius: 9px;
     background: var(--secondary-background-color); }
   .warn { background: color-mix(in srgb, var(--warning-color) 18%, var(--card-background-color)); }
+  .alert { color: var(--error-ink); background: color-mix(in srgb, var(--error-color) 14%, var(--card-background-color)); }
   article, .settings-section:not(details), .stack { display: flex; flex-direction: column; gap: var(--space-group); }
   article + article, .settings-section, .lightrow + .switchrow {
     border-top: 1px solid var(--divider-color); padding-top: var(--space-group);
@@ -207,6 +210,7 @@ export const styles = css`
   .draft-actions { position: sticky; bottom: 0; z-index: 1;
     display: flex; gap: var(--space-control); padding: var(--space-control) 0 max(var(--space-control), env(safe-area-inset-bottom));
     border-top: 1px solid var(--divider-color); background: var(--card-background-color); }
+  ha-card[data-kind=light] .draft-actions { position: static; padding-bottom: 0; }
   .draft-actions:not(.actions) { flex-direction: column; }
   .draft-actions > strong { font-size: var(--type-section); }
   .draft-actions > .hint { margin: 0; }
@@ -272,6 +276,8 @@ export const styles = css`
   .curve-grid line { stroke: var(--divider-color); }
   .curve-grid text { fill: var(--secondary-text-color); font-size: var(--type-axis); }
   .curve-cursor { stroke: var(--primary-text-color); stroke-width: 1.5; stroke-dasharray: 4 3; }
+  .curve-chart[data-previewing] .curve-cursor { stroke: var(--accent-ink); stroke-dasharray: none; stroke-width: 2; }
+  .curve-live { fill: var(--channel-color); stroke: var(--card-background-color); stroke-width: 1.5; pointer-events: none; }
   .curve-series, .curve-slider { --channel-color: var(--primary-text-color); }
   [data-channel="red"] { --channel-color: #da4a57; }
   [data-channel="green"] { --channel-color: #32904f; }
@@ -298,7 +304,7 @@ export const styles = css`
   .heater-saved p { margin: 4px 0; }
   .schedule-active { margin: 0; color: var(--primary-text-color); }
   .schedule-active > strong { font-size: var(--type-section); }
-  ha-card:has(.draft-actions) :is(input, select, button, summary, [tabindex]) { scroll-margin-block-end: 14rem; }
+  ha-card:not([data-kind=light]):has(.draft-actions) :is(input, select, button, summary, [tabindex]) { scroll-margin-block-end: 14rem; }
   @media (max-height: 480px) {
     .draft-actions { position: static; }
   }

@@ -164,7 +164,7 @@ function renderScheduleSection(
     </div>
     ${saved.length ? html`<button class="text-action" ?disabled=${!available || stale} @click=${clear}>${t.fanScheduleClear}</button>` : nothing}
     </fieldset>
-    ${pending ? html`<p class="note" role="status">${t.updating}</p>` : stale ? nothing : view.feedback('fan_schedule')}
+    ${stale ? nothing : view.feedback('fan_schedule')}
   </section>`;
 }
 

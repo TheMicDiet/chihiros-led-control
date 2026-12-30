@@ -121,7 +121,7 @@ export interface View {
   readonly curvePreview: Map<number, number>;
   previewCurveLevel(id: number, level: number): void;
   readonly lightCurveDemo: boolean;
-  showLightCurveDemo(show: boolean): void;
+  showLightCurveDemo(show: boolean, end?: number): void;
   readonly lightKelvin?: number;
   selectLightKelvin(kelvin?: number): void;
   readonly stirScheduleChannel?: number;
@@ -158,6 +158,7 @@ export interface View {
   switchControl(label: string, id: EntityId, sub?: string, options?: ActionOptions): TemplateResult | typeof nothing;
   doseButton(id: EntityId, volumeId: EntityId, name: string, channel: number): TemplateResult;
   feedback(id: EntityId): TemplateResult | typeof nothing;
+  notify(message: string): void;
   options(id: EntityId, cls: "seg" | "chips", labels?: Readonly<Record<string, string>>): TemplateResult;
   selectOption(id: EntityId, option: string): void;
   fmt(value: unknown, digits?: number): string;

@@ -14,7 +14,7 @@ import {
   type View,
 } from '../ui';
 import './pump-calibration';
-import { calculate, doseTimeline, nextDose, preview } from './pump-plan';
+import { calculate, doseTimeline, nextDose, preview, type Plan } from './pump-plan';
 import { clock, formatDays, weekdayGrid, withUnit } from './shared';
 
 // My Chihiros 2.8.59 _ColorSelectWidget.getColors; the zero-based index is sent unchanged.
@@ -30,6 +30,16 @@ type Point = SavedSchedule['points'][number];
 
 function modeName(view: View, type: string): string {
   return view.t.doseModes[type as keyof typeof view.t.doseModes] ?? type;
+}
+
+function overviewScheduleSummary(view: View, saved: SavedSchedule, plan?: Plan): string {
+  const { t } = view;
+  const parts = [modeName(view, saved.type)];
+  const days = formatDays(view, saved.frequency);
+  if (days) parts.push(days);
+  if (plan) parts.push(`${plan.estimated ? '≈ ' : ''}${t.perDay(view.fmt(plan.total, 2))}`);
+  else if (saved.daily_ml !== null) parts.push(t.perDay(view.fmt(saved.daily_ml)));
+  return parts.join(' · ');
 }
 
 function savedPlan(view: View, saved: SavedSchedule, legacy: boolean, editable: boolean): string {
@@ -309,6 +319,8 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
   }
 
   const { schedule, payloadPoints, dailyMl, validFields, incomplete } = evaluateDraft(draft);
+  const channelIndex = layout.channels.indexOf(ch);
+  const color = view.colors?.[channelIndex] || CHANNEL_COLORS[attrs?.last_sent_color ?? -1] || 'var(--primary-color)';
   const plan = validFields ? calculate(view, schedule, layout.legacy_pump) : null;
   const canSave = !disabled && !stale && (compensateKnown || draft.compensate !== undefined)
     && validFields && plan !== null && typeof plan !== 'string' && payloadPoints.length > 0 && dailyMl !== null;
@@ -370,12 +382,12 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
     </div>`}
     ${!validFields ? html`<p class="field-error" role="alert">${t.fixFields}</p>`
       : typeof plan === 'string' ? html`<p class=${incomplete ? 'hint' : 'field-error'} role="status">${plan}</p>`
-      : plan ? preview(view, schedule, plan) : nothing}
+      : plan ? preview(view, schedule, plan, color) : nothing}
+    ${plan && typeof plan !== 'string' && plan.estimated ? html`<p class="hint">${t.estimate}</p>` : nothing}
+    ${plan && typeof plan !== 'string' && plan.rounded ? html`<p class="warn">${t.roundedDose(view.fmt(schedule.daily_ml))}</p>` : nothing}
     <footer class="draft-actions">
       ${summary ? html`<strong role="status">${summary}</strong>` : nothing}
-      ${plan && typeof plan !== 'string' && plan.estimated ? html`<p class="hint">${t.estimate}</p>` : nothing}
-      ${plan && typeof plan !== 'string' && plan.rounded ? html`<p class="warn">${t.roundedDose(view.fmt(schedule.daily_ml))}</p>` : nothing}
-      ${stale ? html`<p class="warn" role="alert">${t.pumpScheduleStale}</p>`
+      ${stale ? html`<p class="alert" role="alert">${t.pumpScheduleStale}</p>`
         : dirty ? html`<p class="hint" role="status">${t.draftPending}</p>` : nothing}
       <div class="actions">
         <button type="button" ?disabled=${(!dirty && !stale) || pending}
@@ -533,11 +545,11 @@ function channelView(view: View, ch: Channel, index: number, legacy: boolean): T
   const on = schedule === 'on';
   const attributes = view.state(e.schedule)?.attributes;
   const written = attributes?.schedule_type;
-  const saved = on && attributes?.schedule_editable !== false ? attributes?.saved_schedule : undefined;
+  const saved = attributes?.schedule_editable !== false ? attributes?.saved_schedule : undefined;
   const frequency = saved?.frequency ?? 0;
   const result = saved && frequency > 0 && frequency <= 127 ? calculate(view, saved, legacy) : undefined;
   const plan = typeof result === 'string' ? undefined : result;
-  const next = plan && nextDose(view, frequency, plan);
+  const next = on && plan && nextDose(view, frequency, plan);
   const low = alertEnabled && share !== null && share < LOW;
   const localDraft = view.pumpScheduleDrafts.get(ch.channel);
   const dirty = Boolean(localDraft && isDraftDirty(localDraft));
@@ -569,6 +581,7 @@ function channelView(view: View, ch: Channel, index: number, legacy: boolean): T
           <span>${level}</span>
           ${low ? html`<span class="warn">${t.lowVolume}</span>` : nothing}
           ${next ? html`<span class="next-event">${next}</span>` : nothing}
+          ${saved ? html`<span class="pump-schedule-summary">${overviewScheduleSummary(view, saved, plan)}</span>` : nothing}
           ${status || todayText ? html`<span class="dose-status">
             ${status ? html`<span>${status}</span>` : nothing}
             ${todayText ? html`<span>${todayText}</span>` : nothing}
@@ -579,7 +592,7 @@ function channelView(view: View, ch: Channel, index: number, legacy: boolean): T
         schedule === null || (!written && !on) || view.actionState(e.schedule) === 'pending',
         () => view.toggle(e.schedule, on ? { confirm: t.deactivateClearConfirm } : undefined))}</div>
     ${view.feedback(e.schedule)}
-    ${plan ? doseTimeline(view, frequency, plan) : nothing}
+    ${on && plan ? doseTimeline(view, frequency, plan) : nothing}
     ${schedule === 'off' && !written ? html`<p class="hint">${t.saveFirst}</p>` : nothing}
     ${dirty ? html`<p class="warn">${written ? t.unsavedDraft : t.draftPending}</p>` : nothing}
     <div class="actions">${view.doseButton(e.dose, e.dose_volume, name, ch.channel)}

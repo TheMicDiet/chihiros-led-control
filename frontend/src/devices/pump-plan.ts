@@ -4,7 +4,7 @@ import type { View } from '../ui';
 import { clock, timelineHours } from './shared';
 
 type Dose = { at: number; ml: number };
-type Plan = { doses: Dose[]; total: number; rounded: boolean; estimated: boolean };
+export type Plan = { doses: Dose[]; total: number; rounded: boolean; estimated: boolean };
 
 // Match dose_estimate.py. Only DYDOSE is known to divide integer tenths and
 // use a fixed, truncated interval with the last slot at or before the end.
@@ -68,26 +68,35 @@ export function nextDose(view: View, frequency: number, plan: Plan): string | un
   return undefined;
 }
 
-export function doseTimeline(view: View, frequency: number, plan: Plan) {
-  if (view.compact || !(frequency & (0x40 >> view.weekdayIndex)) || !plan.doses.length) return nothing;
+function doseRail(view: View, plan: Plan, showNow: boolean) {
   const minute = view.minuteOfDay;
-  const now = `${view.t.now}: ${clock(minute)}`;
+  const dense = plan.doses.length > 8;
   const doseLabel = ({ at, ml }: Dose) => `${clock(at)} · ${plan.estimated ? '≈ ' : ''}${view.fmt(ml, 3)} mL`;
-  return html`<div class="pump-timeline" role="img" aria-label=${`${plan.doses.map(doseLabel).join(', ')}, ${now}`}>
+  const aria = showNow
+    ? `${plan.doses.map(doseLabel).join(', ')}, ${view.t.now}: ${clock(minute)}`
+    : plan.doses.map(doseLabel).join(', ');
+  return html`<div class="pump-timeline" ?data-dense=${dense} role="img" aria-label=${aria}>
     <div class="pump-timeline-rail">
-      ${plan.doses.map(({ at }) => html`<span class="pump-dose-tick" style=${`left:${at / 14.4}%`}></span>`)}
-      <span class="pump-now" style=${`left:${minute / 14.4}%`}></span>
+      ${plan.doses.map((dose) => html`<span class="pump-dose-tick" title=${doseLabel(dose)}
+        ?data-past=${showNow && dose.at <= minute} style=${`left:${dose.at / 14.4}%`}></span>`)}
+      ${showNow ? html`<span class="pump-now" style=${`left:${minute / 14.4}%`}></span>` : nothing}
     </div>
     ${timelineHours}
   </div>`;
 }
 
-export function preview(view: View, schedule: SavedSchedule, plan: Plan) {
+export function doseTimeline(view: View, frequency: number, plan: Plan) {
+  if (view.compact || !(frequency & (0x40 >> view.weekdayIndex)) || !plan.doses.length) return nothing;
+  return doseRail(view, plan, true);
+}
+
+export function preview(view: View, schedule: SavedSchedule, plan: Plan, color?: string) {
   const { doses } = plan;
   const { t } = view;
   const fixed = schedule.type === 'timer';
   const times = html`<div class="dose-times">${doses.map(({ at, ml }) => html`<span>${clock(at)}${fixed ? ` · ${view.fmt(ml)} mL` : ''}</span>`)}</div>`;
-  return html`<div class="dose-preview">
+  return html`<div class="dose-preview" style=${color ? `--liquid:${color}` : nothing}>
+    ${doseRail(view, plan, false)}
     ${doses.length > 8 ? html`<details><summary>${t.allTimes} · ${clock(doses[0].at)}–${clock(doses[doses.length - 1].at)}</summary>${times}</details>` : times}
   </div>`;
 }

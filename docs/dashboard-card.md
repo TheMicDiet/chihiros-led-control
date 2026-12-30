@@ -46,7 +46,7 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 <img src="images/dashboard/pump-settings.png" width="408" alt="Pump schedule editor showing three doses at 08:00, 14:00 and 20:00. The pump rounds a requested 5 mL down to three 1.6 mL doses.">
 
 - **Reservoir:** Shows estimated liquid left, today's dosed volume, and refill estimate. The dots below each channel mark today's planned doses, not confirmed deliveries. Use **Refilled** (with confirmation) for a full refill or edit **In the container now** for a partial refill.
-- **Next dose:** Calculated from the active saved schedule in Home Assistant's time zone, not a draft. Split doses on pumps with unknown rounding are marked estimated. A low-volume warning appears below 20% if alerts are enabled.
+- **Next dose:** Calculated from the active saved schedule in Home Assistant's time zone, not a draft. A compact schedule summary stays visible even while paused. Split doses on pumps with unknown rounding are marked estimated. A low-volume warning appears below 20% if alerts are enabled.
 - **Dose now:** Confirms liquid and exact amount before sending a single non-retried manual dose. If HA can't confirm the result, check the pump before dosing again.
 - **Edit schedule** beside **Dose now:** Pick **Once daily**, **Hourly**, **Fixed times** (≤4 doses), or **Windows** (≤2 windows). The summary beside Save shows the calculated daily amount and, for equal doses, the count and amount per dose. Check for rounding before saving. **Discard draft** restores the saved schedule. Saving keeps a paused channel paused.
 - If another client changes the schedule or pauses the channel while you edit, discard the stale draft and review the latest schedule before saving again.
@@ -59,12 +59,12 @@ colors: ["#0d9488", "#7c3aed"] # optional; pump channel colors in order
 
 ## Lamp
 
-<img src="images/dashboard/light.png" width="408" alt="WRGB II Pro in Manual mode with red at 120%, green at 80%, blue at 65%, white at 40% and estimated power against a 72 W budget.">
+<img src="images/dashboard/light.png" width="408" alt="WRGB II Pro in Manual mode with red at 120%, green at 80%, blue at 65%, white at 40% and estimated power of 60 W.">
 
 - **Modes:** **Manual** shows power and channel sliders; **Schedule** runs the stored program (neither is highlighted until HA records a successful mode command). Switching modes does not send drafts.
 - **Power-limited lamps:** Manual, lighting period, and custom curve sliders keep each channel's full model range with a notch at 100%. The track shows the active level in the channel color, tinted available headroom, and a muted blocked zone above the app's rounded ceiling. Dragging updates estimated wattage and remaining headroom live and stops at the ceiling without changing other channels. Lower another channel to free up power. A valid blend can display slightly more than the nominal wattage. Lighting periods also keep numeric fields for exact entry, and the full program (including interpolated curve minutes across midnight) is checked on save.
 - **Estimated power:** Shows estimated draw in watts with a bar against the lamp's power budget. In **Schedule** mode the estimate follows the last program HA sent, updating every minute through fades, curves and acclimatization. A dash means the current blend is unknown.
-- **Daylight chart:** In Schedule mode, the colored lines show the saved program, not measured light. The dashed line marks the current time. For lighting periods, the key shows each channel’s programmed level before any acclimatization reduction.
+- **Daylight chart:** In Schedule mode, the colored lines show the saved program, not measured light. The dashed line marks the current time with a dot on each channel. For lighting periods, the key shows each channel’s peak programmed level before any acclimatization reduction; for custom curves, it shows the current interpolated level.
 - **Manual:** **Master brightness** scales the current mix. Use the individual channels to set overdrive. On WRGB II Pro, VIVID III, and Universal WRGB, turn the lamp on and expand **Color presets** to change the mix while keeping the current master brightness where the power budget allows. Compatible RGB lamps also offer **Color temperature** (3000–13000 K).
 - **VIVID III:** In Manual mode, expand **Fan** below the light controls to switch fan modes or set the speed. The fan readings stay visible when collapsed. The power display switches from 110 W to 180 W when the lamp reports a connected fan, even if it is stopped.
 - **Settings:** Houses **Temporary light**, **Acclimatization**, and VIVID III fan/protection/indicator controls. Enter both fan temperatures and select **Apply temperatures**. Fan mode and speed changes apply immediately. See [lights](devices.md#lights) for rules and recovery.
@@ -77,13 +77,13 @@ Open **Edit schedule** from the overview in any mode, including during temporary
 
 **Intensity preview:** Each line matches the color beside its channel’s brightness field. Channels at the same level share a line with alternating colors. Drag either handle or use the arrow keys to change both fade durations together.
 
-<img src="images/dashboard/light-periods.png" width="408" alt="WRGB II Pro lighting periods with estimated peak power of 60 out of 72 W on weekdays and 41 out of 72 W on weekends.">
+<img src="images/dashboard/light-periods.png" width="408" alt="WRGB II Pro lighting periods with estimated peak power of 60 W on weekdays and 41 W on weekends.">
 
 **Custom curve** shows the estimated draw at the selected time. Drag across the graph or enter a time (`HH:MM`), then adjust the channel sliders. Use **Previous point** and **Next point** to revisit exact times. With the chart focused, arrows move through time, Page Up/Down jump to the next/previous point, and Home/End select the first/last point.
 
-**Add point** and **Remove point** apply to all channels at that time. On power-limited lamps the curve repeats daily: `25:30` and `01:30` refer to the same point. **Preview curve** plays the draft on the card without writing to the lamp. **Reset Auto** clears the curve on the lamp without deleting lighting periods or the draft. **Discard draft** restores the last sent curve when available.
+**Add point** and **Remove point** apply to all channels at that time. On power-limited lamps the curve repeats daily: `25:30` and `01:30` refer to the same point. **Preview curve** sweeps the chart cursor across the draft to show channel levels and estimated power over time without writing to the lamp. **Discard draft** restores the last sent curve when available.
 
-<img src="images/dashboard/light-curve.png" width="408" alt="WRGB II Pro custom curve editor at noon with red at 120% and estimated power of 60 out of 72 W.">
+<img src="images/dashboard/light-curve.png" width="408" alt="WRGB II Pro custom curve editor at noon with red at 120% and estimated power of 60 W.">
 
 ## Heater
 
