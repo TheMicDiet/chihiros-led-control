@@ -462,6 +462,9 @@ def dosing_schedule(
     channel: ChannelArg,
     points: Annotated[list[str], typer.Argument()],
     mode: Annotated[str, typer.Option(case_sensitive=False)] = "timer",
+    compensate: Annotated[
+        bool | None, typer.Option("--compensate/--no-compensate", help="Required for legacy DYDOSE schedule writes.")
+    ] = None,
 ) -> None:
     """Replace one pump channel's schedule.
 
@@ -470,7 +473,11 @@ def dosing_schedule(
     """
     dosing_mode = _parse_mode(mode)
     work_points = _parse_work_points(points, dosing_mode)
-    _run(device_address, DeviceKind.DOSING_PUMP, lambda dev: dev.set_schedule(channel - 1, dosing_mode, work_points))
+    _run(
+        device_address,
+        DeviceKind.DOSING_PUMP,
+        lambda dev: dev.set_schedule(channel - 1, dosing_mode, work_points, compensate=compensate),
+    )
 
 
 @dosing_app.command("program")
@@ -482,7 +489,9 @@ def dosing_program(
     daily_ml: Annotated[float | None, typer.Option(min=0, max=DOSE_VOLUME_MAX_ML)] = None,
     weekdays: Annotated[list[WeekdaySelect] | None, typer.Option()] = None,
     enable: EnableOpt = True,
-    compensate: Annotated[bool, typer.Option("--compensate/--no-compensate")] = False,
+    compensate: Annotated[
+        bool | None, typer.Option("--compensate/--no-compensate", help="Required when writing channel activation.")
+    ] = None,
     first_setting: Annotated[
         bool | None, typer.Option("--first-setting/--not-first-setting", show_default=False)
     ] = None,

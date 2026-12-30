@@ -175,7 +175,7 @@ class ChihirosDosingPump(BaseChihirosDevice):
         channel: int,
         *,
         active: bool,
-        compensate: bool = False,
+        compensate: bool | None = None,
         dose_per_day_ml: float | None = None,
         frequency: int | None = None,
         is_first_setting: bool | None = None,
@@ -191,6 +191,7 @@ class ChihirosDosingPump(BaseChihirosDevice):
         are not replayed on failure.
         ``mode=None`` skips slots. DYDOSE-8 also skips slots for inactive
         channels and preserves them on an active daily-settings-only write.
+        Specify compensation whenever the activation frame is written.
         """
         self._validate_channel(channel)
         state = self._program_state_frames(channel, active=active, compensate=compensate, mode=mode)
@@ -274,10 +275,12 @@ class ChihirosDosingPump(BaseChihirosDevice):
             await self._send_command(command, retry)
 
     def _program_state_frames(
-        self, channel: int, *, active: bool, compensate: bool, mode: commands.DosingMode | None
+        self, channel: int, *, active: bool, compensate: bool | None, mode: commands.DosingMode | None
     ) -> list[bytearray]:
         if self.uses_dydose_8_protocol and active and mode is None:
             return []  # A daily-settings-only write must not clear the existing slots.
+        if compensate is None:
+            raise ValueError("Specify interrupt compensation explicitly when programming channel activation")
         return [
             commands.create_dosing_active_compensation_command(
                 _TEMPLATE_MSG_ID, channel, active=active, compensate=compensate
@@ -304,20 +307,26 @@ class ChihirosDosingPump(BaseChihirosDevice):
         return commands.create_dosing_schedule_command(msg_id or self.get_next_msg_id, channel, mode, points)
 
     async def set_schedule(
-        self, channel: int, mode: commands.DosingMode, points: Sequence[commands.DosingWorkPoint]
+        self,
+        channel: int,
+        mode: commands.DosingMode,
+        points: Sequence[commands.DosingWorkPoint],
+        *,
+        compensate: bool | None = None,
     ) -> None:
         """Replace one channel's schedule with the given work points.
 
-        DYDOSE-8 requires a clear first. This preserves the daily volume and
-        weekday mask but disables interrupt compensation; use ``program_channel``
-        to explicitly set compensation as part of the replacement.
+        DYDOSE-8 requires an activation frame first; specify compensation for it.
+        Other pumps replace just the slots without touching activation settings.
         """
         self._validate_channel(channel)
         cmds: list[bytearray] = []
         if self.uses_dydose_8_protocol:
+            if compensate is None:
+                raise ValueError("Specify interrupt compensation explicitly when replacing a DYDOSE schedule")
             cmds.append(
                 commands.create_dosing_active_compensation_command(
-                    self.get_next_msg_id(), channel, active=True, compensate=False
+                    self.get_next_msg_id(), channel, active=True, compensate=compensate
                 )
             )
         cmds.extend(self._schedule_frames(channel, mode, points))

@@ -359,12 +359,12 @@ async def test_pump_programming_readback_caching_and_edge_cases(legacy_pump) -> 
     ble, pump = legacy_pump
     points = [DosingWorkPoint(8, 0, volume_ml=1.0)]
     with pytest.raises(ValueError, match="daily volume"):
-        await pump.program_channel(0, active=True, frequency=64, mode=DosingMode.TIMER, points=points)
+        await pump.program_channel(0, active=True, compensate=False, frequency=64, mode=DosingMode.TIMER, points=points)
     assert not ble.writes and ble.connections == 0
 
     ble.expect(165, 4, [5], respond=[dydose_daily_frame()])
     assert await pump.program_channel(
-        0, active=True, frequency=64, dose_per_day_ml=1.0, mode=DosingMode.TIMER, points=points
+        0, active=True, compensate=False, frequency=64, dose_per_day_ml=1.0, mode=DosingMode.TIMER, points=points
     )
     assert _trace(ble)[2:] == ["a5: 04 05", "a5: 20 00 00 01", "a5: 1b 00 40 01 00 00 0a", "a5: 15 00 03 08 00 00 0a"]
 
@@ -395,7 +395,8 @@ async def test_generic_programming_multiframe_and_daily_setter(legacy_pump) -> N
     replies = iter([[], [header + b"\x00\x05\x00\x06"], [header + b"\x00\x00"], []])
     g_ble.expect(165, 4, [5], respond=lambda _f: next(replies))
     for channel, expected in ((0, True), (1, False), (1, False), (0, True)):
-        assert await g_pump.program_channel(channel, active=True, dose_per_day_ml=1.0) is expected
+        result = await g_pump.program_channel(channel, active=True, compensate=False, dose_per_day_ml=1.0)
+        assert result is expected
     assert _trace(g_ble)[2::3] == ["a5: 04 05"] * 4 and [f[9] for f in g_ble.writes[4::3]] == [0, 1, 1, 0]
 
     await g_pump.set_schedule(0, DosingMode.TIMER, [DosingWorkPoint(hour, 0, volume_ml=1) for hour in range(14)])
@@ -428,7 +429,7 @@ async def test_programming_uses_concurrent_poll_and_connection_setup_replies(leg
     hold = ble.pause("write", mode=4)
     poll = asyncio.create_task(pump.query_dosed_today())
     await hold.wait()
-    settings = {"mode": DosingMode.TIMER, "points": [DosingWorkPoint(8, 0, volume_ml=1)]}
+    settings = {"compensate": False, "mode": DosingMode.TIMER, "points": [DosingWorkPoint(8, 0, volume_ml=1)]}
     program = asyncio.create_task(pump.program_channel(0, active=True, dose_per_day_ml=1.0, **settings))
     await asyncio.sleep(0)
     hold.release.set()
@@ -535,7 +536,12 @@ async def test_partial_program_write_and_cancellation_are_not_replayed(caplog: p
         ble.expect(165, 27, respond=lambda _f, et=error_type: (_ for _ in ()).throw(et("scripted delivery failure")))
         with pytest.raises(BleakError, match="may be partially programmed"):
             await pump.program_channel(
-                0, active=True, dose_per_day_ml=1.0, mode=DosingMode.TIMER, points=[DosingWorkPoint(8, 0, volume_ml=1)]
+                0,
+                active=True,
+                compensate=False,
+                dose_per_day_ml=1.0,
+                mode=DosingMode.TIMER,
+                points=[DosingWorkPoint(8, 0, volume_ml=1)],
             )
         assert _trace(ble)[2:] == ["a5: 04 05", "a5: 20 00 00 01", "a5: 1b 00 7f 01 00 00 0a"]
         assert ble.connections == 1 and not ble.is_connected
@@ -546,7 +552,12 @@ async def test_partial_program_write_and_cancellation_are_not_replayed(caplog: p
     hold = c_ble.pause("write", mode=27)
     task = asyncio.create_task(
         c_pump.program_channel(
-            0, active=True, dose_per_day_ml=1.0, mode=DosingMode.TIMER, points=[DosingWorkPoint(8, 0, volume_ml=1)]
+            0,
+            active=True,
+            compensate=False,
+            dose_per_day_ml=1.0,
+            mode=DosingMode.TIMER,
+            points=[DosingWorkPoint(8, 0, volume_ml=1)],
         )
     )
     await hold.wait()
@@ -578,7 +589,12 @@ async def test_legacy_pump_clock_subtypes_and_validation_guards(legacy_pump) -> 
     ble, pump = legacy_pump
     with pytest.raises(ValueError, match="valid wall-clock time"):
         await pump.program_channel(
-            0, active=True, dose_per_day_ml=1.0, mode=DosingMode.TIMER, points=[DosingWorkPoint(25, 0, volume_ml=1)]
+            0,
+            active=True,
+            compensate=False,
+            dose_per_day_ml=1.0,
+            mode=DosingMode.TIMER,
+            points=[DosingWorkPoint(25, 0, volume_ml=1)],
         )
     with pytest.raises(ValueError, match="Frequency must be"):
         await pump.program_channel(0, active=True, dose_per_day_ml=1.0, frequency=256)
@@ -591,14 +607,16 @@ async def test_legacy_pump_clock_subtypes_and_validation_guards(legacy_pump) -> 
     with pytest.raises(ValueError, match="5-second"):
         await pump.calibrate_channel(0, seconds=10)
     with pytest.raises(ValueError, match="at most 24"):
-        await pump.set_schedule(0, DosingMode.TIMER, [DosingWorkPoint(8, i, volume_ml=1) for i in range(25)])
+        await pump.set_schedule(
+            0, DosingMode.TIMER, [DosingWorkPoint(8, i, volume_ml=1) for i in range(25)], compensate=False
+        )
     with pytest.raises(ValueError, match="same day"):
-        await pump.set_schedule(0, DosingMode.FREE, [DosingWorkPoint(23, 0, duration_minutes=120)])
+        await pump.set_schedule(0, DosingMode.FREE, [DosingWorkPoint(23, 0, duration_minutes=120)], compensate=False)
     with pytest.raises(ValueError, match="distinct dose minutes"):
         window = DosingWorkPoint(8, 0, duration_minutes=120)
-        await pump.set_schedule(0, DosingMode.FREE, [window, window])
+        await pump.set_schedule(0, DosingMode.FREE, [window, window], compensate=False)
     assert not ble.writes
-    await pump.set_schedule(0, DosingMode.TIMER, [DosingWorkPoint(8, 0, volume_ml=1)])
+    await pump.set_schedule(0, DosingMode.TIMER, [DosingWorkPoint(8, 0, volume_ml=1)], compensate=False)
     await pump.program_channel(0, active=True, dose_per_day_ml=1.5, is_first_setting=False)
     assert _trace(ble)[2:] == ["a5: 20 00 00 01", "a5: 15 00 03 08 00 00 0a", "a5: 1b 00 7f 01 01 00 0f"]
 

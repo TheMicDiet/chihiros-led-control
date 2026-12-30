@@ -69,9 +69,9 @@ function pointAt(time: string) {
   return { start_hour: Math.floor(value / 60), start_minute: value % 60 };
 }
 
-function draftFromSaved(saved: SavedSchedule | null | undefined, active: boolean): PumpScheduleDraft {
+function draftFromSaved(saved: SavedSchedule | null | undefined, active: boolean, compensate: boolean | null): PumpScheduleDraft {
   const base: PumpScheduleDraft = {
-    expected: { schedule: saved ?? null, active },
+    expected: { schedule: saved ?? null, active, compensate },
     type: 'single',
     frequency: 127,
     doseTime: '09:00',
@@ -124,7 +124,8 @@ function sameSchedule(a: SavedSchedule | null | undefined, b: SavedSchedule | nu
 }
 
 function isDraftDirty(draft: PumpScheduleDraft): boolean {
-  const base = draftFromSaved(draft.expected.schedule, draft.expected.active);
+  const { schedule, active, compensate } = draft.expected;
+  const base = draftFromSaved(schedule, active, compensate);
   if (draft.compensate !== undefined || draft.type !== base.type || draft.frequency !== base.frequency) return true;
   if (draft.type === 'single') return draft.doseTime !== base.doseTime || parseNumber(draft.dailyMl) !== parseNumber(base.dailyMl);
   if (draft.type === 'auto') {
@@ -266,16 +267,17 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
   const e = ch.entities;
   const attrs = view.state(e.schedule)?.attributes;
   const saved = attrs?.saved_schedule;
-  const compensateKnown = typeof attrs?.compensate === 'boolean';
+  const compensate = typeof attrs?.compensate === 'boolean' ? attrs.compensate : null;
+  const compensateKnown = compensate !== null;
   const localDraft = view.pumpScheduleDrafts.get(ch.channel);
   const isOn = view.value(e.schedule) === 'on';
-  const draft = localDraft ?? draftFromSaved(saved, isOn);
+  const draft = localDraft ?? draftFromSaved(saved, isOn, compensate);
   const dirty = Boolean(localDraft && isDraftDirty(localDraft));
   const available = view.available(e.schedule);
   const feedbackKey = `pump_schedule_${ch.channel}`;
   const pending = view.actionState(feedbackKey) === 'pending';
   const stale = available && !pending && (draft.expected.active !== isOn || !sameSchedule(draft.expected.schedule, saved)
-    || (draft.compensate !== undefined && compensateKnown));
+    || draft.expected.compensate !== compensate);
   const disabled = pending || !available;
   const update = (patch: Partial<PumpScheduleDraft>) => view.setPumpScheduleDraft(ch.channel, { ...draft, ...patch });
   const dailyVal = parseNumber(draft.dailyMl);

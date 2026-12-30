@@ -443,6 +443,12 @@ test('invalid schedule draft cannot save or enable the previous values', async (
   await pump.getByRole('button', { name: 'Save schedule' }).click();
   await expect.poll(async () => (await state(channel.schedule)).attributes.saved_schedule?.daily_ml).toBe(6);
   expect((await state(channel.schedule)).attributes.compensate).toBe(true);
+  await draft.fill('7');
+  await service('chihiros', 'set_channel_active', { device_id: devices.pump.id, channel: 1, compensate: false });
+  await expect(pump.getByRole('alert')).toBeVisible();
+  await expect(pump.getByRole('button', { name: 'Save schedule' })).toBeDisabled();
+  await pump.locator('.draft-actions button').first().click();
+  await expect(draft).toHaveValue('6');
   await pump.getByRole('button', { name: 'Monday' }).click();
   await pump.getByRole('button', { name: 'Back' }).click();
   await expect(pump.getByText(/Draft changed/)).toBeVisible();
