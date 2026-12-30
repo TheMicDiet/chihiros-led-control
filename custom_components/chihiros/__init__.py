@@ -10,9 +10,11 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.file import WriteError
 
+from .calibration_flow import calibration_issue_id
 from .co2 import Co2Schedule, async_remove_obsolete_co2_entities, co2_schedule_store
 from .co2_linking import async_notify_light_entries_changed
 from .co2_services import async_register_co2_service, async_remove_co2_service
@@ -232,6 +234,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         except WriteError:
             _LOGGER.exception("Could not save device state while unloading %s", entry.title)
         finally:
+            ir.async_delete_issue(hass, DOMAIN, calibration_issue_id(entry.entry_id))
             _async_update_services(hass)
             await chihiros_data.device.disconnect()
     return unload_ok
@@ -251,6 +254,7 @@ async def _async_close_family_data(chihiros_data: ChihirosData) -> None:
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Discard command history when the device is removed, not on reload."""
+    ir.async_delete_issue(hass, DOMAIN, calibration_issue_id(entry.entry_id))
     await commanded_mode_store(hass, entry.entry_id).async_remove()
     await co2_schedule_store(hass, entry.entry_id).async_remove()
     if entry.unique_id is not None:

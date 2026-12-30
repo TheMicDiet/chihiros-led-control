@@ -159,6 +159,8 @@
     "doseConflict": "Zwei Dosen um {at} Uhr. Uhrzeit oder Anzahl ändern.",
     "doseDelay": "Dosierverzögerung",
     "doseDelayAdminOnly": "Nur Home Assistant-Administratoren können die Dosierverzögerung ändern.",
+    "co2MasterAdminOnly": "Nur Home Assistant-Administratoren können das verknüpfte Master-Licht ändern.",
+    "stirMasterAdminOnly": "Nur Home Assistant-Administratoren können die verknüpfte Hauptpumpe ändern.",
     "doseDelayDisabled": "Dosierverzögerung deaktiviert.",
     "doseDelayEnabled": "Dosierverzögerung aktiviert.",
     "doseDelayHint": "Gilt sofort für die gesamte Pumpe (Abstand zwischen Kanälen).",

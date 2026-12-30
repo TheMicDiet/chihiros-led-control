@@ -2,7 +2,7 @@ import { html, nothing, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
 import { repeat } from 'lit/directives/repeat.js';
 import type { EntityState, StirrerLayout } from '../ha';
-import { icon, minutes, num, type StirPointDraft, type View } from '../ui';
+import { icon, isAdmin, minutes, num, type StirPointDraft, type View } from '../ui';
 import { clock, daySegments, weekdayGrid } from './shared';
 
 const MAX_STIR_POINTS = 16;
@@ -246,12 +246,14 @@ function masterSection(view: View, layout: StirrerLayout, linked: boolean, maste
   const { t } = view;
   const pumps = layout.available_pumps ?? [];
   const feedback = 'stir_master';
+  const admin = isAdmin(view);
   const disabled = view.actionState(feedback) === 'pending'
     || !layout.channels.some((ch) => view.available(ch.entities.switch ?? ch.entities.speed));
+  const adminDisabled = disabled || !admin;
   const link = (event: SubmitEvent) => {
     event.preventDefault();
     const select = (event.currentTarget as HTMLFormElement).elements.namedItem('master_address') as HTMLSelectElement;
-    if (!disabled && select.value) {
+    if (!adminDisabled && select.value) {
       view.runDevice(feedback, 'chihiros.set_stirrer_master', { master_address: select.value }, {
         success: t.stirMasterLinked,
       });
@@ -260,11 +262,12 @@ function masterSection(view: View, layout: StirrerLayout, linked: boolean, maste
   if (linked) return html`<section class="settings-section">
     <h3>${t.stirMasterPump}</h3>
     <p class="hint">${master ? html`${t.master(masterName ?? master)} · ` : nothing}${t.stirScheduleFromPump}</p>
+    ${admin ? nothing : html`<p class="hint">${t.stirMasterAdminOnly}</p>`}
       <div class="actions">
         <button ?disabled=${disabled} @click=${() => view.runDevice(feedback, 'chihiros.mirror_stirrer', {}, {
           success: t.stirMirrorDone,
         })}>${t.stirMirrorFromPump}</button>
-        <button ?disabled=${disabled} @click=${() => view.runDevice(feedback, 'chihiros.set_stirrer_master', {}, {
+        <button ?disabled=${adminDisabled} @click=${() => view.runDevice(feedback, 'chihiros.set_stirrer_master', {}, {
           confirm: t.stirMasterUnlinkConfirm, confirmLabel: t.stirMasterUnlink, success: t.stirMasterUnlinked,
         })}>${t.stirMasterUnlink}</button>
       </div>
@@ -273,15 +276,15 @@ function masterSection(view: View, layout: StirrerLayout, linked: boolean, maste
   return html`<details class="disclosure settings-section">
     <summary>${t.stirLinkOptions}</summary>
     <div class="stack">
-      ${pumps.length ? html`<p class="hint">${t.linkPump}</p>
+      ${pumps.length ? html`<p class="hint">${admin ? t.linkPump : t.stirMasterAdminOnly}</p>
       <form class="stack" @submit=${link}>
         <label>${t.stirMasterPump}
-          <select name="master_address" required ?disabled=${disabled}>
+          <select name="master_address" required ?disabled=${adminDisabled}>
             <option value="">${t.stirChoosePump}</option>
             ${pumps.map(({ address, name }) => html`<option value=${address}>${name} (${address})</option>`)}
           </select>
         </label>
-        <div class="actions"><button type="submit" class="primary" ?disabled=${disabled}>${t.stirMasterLink}</button></div>
+        <div class="actions"><button type="submit" class="primary" ?disabled=${adminDisabled}>${t.stirMasterLink}</button></div>
       </form>` : html`<p class="hint">${t.stirNoPumps}</p>`}
       ${view.feedback(feedback)}
     </div>

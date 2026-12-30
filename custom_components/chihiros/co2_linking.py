@@ -166,27 +166,25 @@ async def async_set_co2_master(
     delay: int,
     sync_now: bool = True,
 ) -> None:
-    """Update the link, then cancel old scenes or synchronize the new master."""
-    new_data = dict(entry.data)
+    """Cancel old scenes before unlinking, or persist the link and synchronize the new master."""
     if master is None:
+        try:
+            await async_cancel_synced_scenes(data)
+        except _LINK_ERRORS as ex:
+            raise HomeAssistantError(f"Failed to cancel old CO2 scenes; master link kept: {ex}") from ex
+        new_data = dict(entry.data)
         new_data.pop(CONF_CO2_MASTER_ADDRESS, None)
         new_data[CONF_CO2_DELAY_MINUTES] = 0
-    else:
-        new_data[CONF_CO2_MASTER_ADDRESS] = master.device.address
-        new_data[CONF_CO2_DELAY_MINUTES] = delay
+        hass.config_entries.async_update_entry(entry, data=new_data)
+        data.coordinator.async_update_listeners()
+        return
+    new_data = {**entry.data, CONF_CO2_MASTER_ADDRESS: master.device.address, CONF_CO2_DELAY_MINUTES: delay}
     hass.config_entries.async_update_entry(entry, data=new_data)
     try:
-        if master is None:
-            await async_cancel_synced_scenes(data)
-        elif sync_now:
+        if sync_now:
             await async_sync_co2_from_light(entry, data, master, force=True)
     except _LINK_ERRORS as ex:
-        message = (
-            "Unlinked master, but failed to cancel old CO2 scenes"
-            if master is None
-            else "Linked master, but syncing CO2 scenes failed"
-        )
-        raise HomeAssistantError(f"{message}: {ex}") from ex
+        raise HomeAssistantError(f"Linked master, but syncing CO2 scenes failed: {ex}") from ex
     finally:
         data.coordinator.async_update_listeners()
 

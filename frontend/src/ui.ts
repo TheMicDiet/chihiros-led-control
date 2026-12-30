@@ -180,6 +180,10 @@ export interface View {
   moreInfo(id: EntityId): void;
 }
 
+export function isAdmin(view: View): boolean {
+  return view.hass?.user?.is_admin === true;
+}
+
 export function num(value: unknown): number | null {
   const parsed = typeof value === "number" ? value : typeof value === "string" ? Number.parseFloat(value) : NaN;
   return Number.isFinite(parsed) ? parsed : null;

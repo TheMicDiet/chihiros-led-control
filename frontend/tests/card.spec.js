@@ -461,6 +461,8 @@ test('dose delay is editable only by a Home Assistant administrator', async ({ b
   await pump.getByRole('button', { name: 'Pump 1 settings' }).click();
   await expect(pump.getByRole('switch', { name: 'Dose delay' })).toBeEnabled();
 
+  await service('chihiros', 'set_stirrer_master', { device_id: devices.stirrer.id, master_device_id: devices.pump.id, mirror: false });
+  await service('chihiros', 'set_co2_master', { device_id: devices.newCo2.id, master_address: 'FA:CE:C0:00:00:02', delay_minutes: 0, sync_now: false });
   const { user } = await ws({ type: 'config/auth/create', name: 'Aquarist', group_ids: ['system-users'] });
   const credentials = { username: 'aquarist', password: randomUUID() };
   await ws({ type: 'config/auth_provider/homeassistant/create', user_id: user.id, ...credentials });
@@ -471,8 +473,26 @@ test('dose delay is editable only by a Home Assistant administrator', async ({ b
     await regularPump.getByRole('button', { name: 'Pump 1 settings' }).click();
     await expect(regularPump.getByRole('switch', { name: 'Dose delay' })).toBeDisabled();
     await expect(regularPump.getByText('Only Home Assistant administrators can change dose delay.')).toBeVisible();
+    await regularPump.getByRole('button', { name: 'Back', exact: true }).click();
+
+    const regularStirrer = await card(regularPage, 'Test stirrer');
+    await regularStirrer.getByRole('button', { name: 'Settings · Test stirrer' }).click();
+    await expect(regularStirrer.getByText('Only Home Assistant administrators can change the linked master pump.')).toBeVisible();
+    await expect(regularStirrer.getByRole('button', { name: 'Sync now' })).toBeEnabled();
+    await expect(regularStirrer.getByRole('button', { name: 'Unlink pump' })).toBeDisabled();
+    await regularStirrer.getByRole('button', { name: 'Back', exact: true }).click();
+
+    const regularCo2 = await card(regularPage, 'Test newCo2');
+    await regularCo2.getByRole('button', { name: 'Settings · Test newCo2' }).click();
+    await expect(regularCo2.getByText('Only Home Assistant administrators can change the linked master light.')).toBeVisible();
+    await expect(regularCo2.getByRole('combobox', { name: 'Master light' })).toBeDisabled();
+    await expect(regularCo2.getByLabel('Delay offset (min)')).toBeDisabled();
+    await expect(regularCo2.getByRole('button', { name: 'Sync now' })).toBeEnabled();
+    await expect(regularCo2.getByRole('button', { name: 'Unlink' })).toBeDisabled();
   } finally {
     await regularPage.close();
+    await service('chihiros', 'set_stirrer_master', { device_id: devices.stirrer.id });
+    await service('chihiros', 'set_co2_master', { device_id: devices.newCo2.id });
   }
 });
 
