@@ -166,7 +166,19 @@ def test_dosing_program_flags_and_readback_fallbacks() -> None:
             peripheral.ble.expect(165, 4, [5], respond=[dydose_daily_frame(second=27)])
         result = RUNNER.invoke(
             app,
-            ["dosing", "program", ADDRESS, "2", "08:30:2.5", "--daily-ml", "10", "--weekdays", "monday", *flags],
+            [
+                "dosing",
+                "program",
+                ADDRESS,
+                "2",
+                "08:30:2.5",
+                "--daily-ml",
+                "10",
+                "--weekdays",
+                "monday",
+                "--no-compensate",
+                *flags,
+            ],
             obj=peripheral.access,
         )
         assert result.exit_code == 0, result.output or result.exception
@@ -182,7 +194,15 @@ def test_dosing_program_flags_and_readback_fallbacks() -> None:
         peripheral = BluetoothPeripheral("DYDOSE-test")
         result = RUNNER.invoke(
             app,
-            ["dosing", "program", ADDRESS, "1", "08:30:2.5", *(["--daily-ml", "10"] if daily else [])],
+            [
+                "dosing",
+                "program",
+                ADDRESS,
+                "1",
+                "08:30:2.5",
+                "--no-compensate",
+                *(["--daily-ml", "10"] if daily else []),
+            ],
             obj=peripheral.access,
         )
         assert result.exit_code == 0, result.output or result.exception
@@ -190,6 +210,34 @@ def test_dosing_program_flags_and_readback_fallbacks() -> None:
             [4, 32, 27, 21] if daily else [32, 21]
         )
         assert not daily or peripheral.ble.writes[-2][9] == 0
+
+
+@pytest.mark.parametrize(
+    ("model", "command", "writes_activation"),
+    [
+        ("DYDOSE-test", "schedule", True),
+        ("DYTDOS-test", "schedule", False),
+        ("DYDOSE-test", "program", True),
+        ("DYTDOS-test", "program", True),
+    ],
+)
+def test_dosing_cli_only_writes_explicit_compensation(model: str, command: str, writes_activation: bool) -> None:
+    """Missing compensation is rejected before BLE when the write shares an activation frame."""
+    args = ["dosing", command, ADDRESS, "1", "08:30:2.5"]
+    peripheral = BluetoothPeripheral(model)
+    result = RUNNER.invoke(app, args, obj=peripheral.access)
+    if not writes_activation:
+        assert result.exit_code == 0, result.output
+        assert [frame[5] for frame in peripheral.ble.writes if frame[0] == 165] == [21]
+        return
+
+    assert result.exit_code == 2 and "interrupt compensation" in unstyle(result.output)
+    assert peripheral.ble.writes == []
+    for option, byte in (("--compensate", "01"), ("--no-compensate", "00")):
+        peripheral = BluetoothPeripheral(model)
+        result = RUNNER.invoke(app, [*args, option], obj=peripheral.access)
+        assert result.exit_code == 0, result.output or result.exception
+        assert [frame[6:-1].hex(" ") for frame in peripheral.ble.writes if frame[5] == 32] == [f"00 {byte} 01"]
 
 
 def test_cli_surfaces_failed_dose_without_repeating_it() -> None:

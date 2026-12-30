@@ -5,11 +5,14 @@ from __future__ import annotations
 import logging
 
 import voluptuous as vol
+from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, Unauthorized, UnknownUser
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util.file import WriteError
 
 from .const import DOMAIN
+from .entity import chihiros_unique_id
 from .lib.chihiros_led_control.protocol.dosing import (
     DOSING_CHANNEL_MAX,
     MANUAL_DOSE_VOLUME_MAX_ML,
@@ -51,6 +54,23 @@ def _dosing_target(hass: HomeAssistant, call: ServiceCall) -> tuple[DosingChihir
     return data, pump_idx
 
 
+async def async_require_pump_channel_control(
+    call: ServiceCall, data: DosingChihirosData, channel: int, *, platform: str, part: str
+) -> None:
+    """Apply the corresponding entity's control permission to a direct pump action."""
+    if (user_id := call.context.user_id) is None:
+        return
+    user = await call.hass.auth.async_get_user(user_id)
+    if user is None:
+        raise UnknownUser(context=call.context, permission=POLICY_CONTROL, user_id=user_id)
+    if user.is_admin:
+        return
+    unique_id = chihiros_unique_id(data.coordinator.address, f"dosing_pump_{channel + 1}_{part}")
+    entity_id = er.async_get(call.hass).async_get_entity_id(platform, DOMAIN, unique_id)
+    if entity_id is None or not user.permissions.check_entity(entity_id, POLICY_CONTROL):
+        raise Unauthorized(context=call.context, permission=POLICY_CONTROL, user_id=user_id)
+
+
 def async_register_dosing_service(hass: HomeAssistant) -> None:
     """Register the manual dosing service for configured pumps."""
     if hass.services.has_service(DOMAIN, SERVICE_DOSE_ML):
@@ -58,6 +78,7 @@ def async_register_dosing_service(hass: HomeAssistant) -> None:
 
     async def async_dose_ml(call: ServiceCall) -> None:
         data, pump_idx = _dosing_target(hass, call)
+        await async_require_pump_channel_control(call, data, pump_idx, platform="button", part="dose")
         await async_trigger_dose_ml(hass, data, pump_idx, float(call.data[ATTR_ML]))
 
     hass.services.async_register(DOMAIN, SERVICE_DOSE_ML, async_dose_ml, schema=DOSE_ML_SCHEMA)

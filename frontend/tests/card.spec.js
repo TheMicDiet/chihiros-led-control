@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { test, expect } from '@playwright/test';
 import { addDevice, login, onboard, origin, request, service, state, ws } from './home-assistant.js';
 
@@ -443,10 +444,36 @@ test('invalid schedule draft cannot save or enable the previous values', async (
   await pump.getByRole('button', { name: 'Save schedule' }).click();
   await expect.poll(async () => (await state(channel.schedule)).attributes.saved_schedule?.daily_ml).toBe(6);
   expect((await state(channel.schedule)).attributes.compensate).toBe(true);
+  await draft.fill('7');
+  await service('chihiros', 'set_channel_active', { device_id: devices.pump.id, channel: 1, compensate: false });
+  await expect(pump.getByRole('alert')).toBeVisible();
+  await expect(pump.getByRole('button', { name: 'Save schedule' })).toBeDisabled();
+  await pump.locator('.draft-actions button').first().click();
+  await expect(draft).toHaveValue('6');
   await pump.getByRole('button', { name: 'Monday' }).click();
   await pump.getByRole('button', { name: 'Back' }).click();
   await expect(pump.getByText(/Draft changed/)).toBeVisible();
   await expect(pump.getByRole('switch', { name: /Pump 1 schedule/ })).toBeEnabled();
+});
+
+test('dose delay is editable only by a Home Assistant administrator', async ({ browser, page }) => {
+  const pump = await card(page, 'Test pump');
+  await pump.getByRole('button', { name: 'Pump 1 settings' }).click();
+  await expect(pump.getByRole('switch', { name: 'Dose delay' })).toBeEnabled();
+
+  const { user } = await ws({ type: 'config/auth/create', name: 'Aquarist', group_ids: ['system-users'] });
+  const credentials = { username: 'aquarist', password: randomUUID() };
+  await ws({ type: 'config/auth_provider/homeassistant/create', user_id: user.id, ...credentials });
+  const regularPage = await browser.newPage();
+  try {
+    await login(regularPage, '/chihiros-cards/overview', Object.keys(devices).length, credentials);
+    const regularPump = await card(regularPage, 'Test pump');
+    await regularPump.getByRole('button', { name: 'Pump 1 settings' }).click();
+    await expect(regularPump.getByRole('switch', { name: 'Dose delay' })).toBeDisabled();
+    await expect(regularPump.getByText('Only Home Assistant administrators can change dose delay.')).toBeVisible();
+  } finally {
+    await regularPage.close();
+  }
 });
 
 test('clearing a liquid name restores the pump label', async ({ page }) => {
