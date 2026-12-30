@@ -20,7 +20,7 @@ from __future__ import annotations
 import datetime
 import functools
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 import voluptuous as vol
@@ -509,7 +509,12 @@ async def _record_and_propagate(
 
 
 async def _record_and_mirror(
-    hass: HomeAssistant, data: DosingChihirosData, channel: int, setup: dict[str, Any]
+    hass: HomeAssistant,
+    data: DosingChihirosData,
+    channel: int,
+    setup: dict[str, Any],
+    *,
+    schedule_request: Mapping[str, Any] | None = None,
 ) -> None:
     """Persist and mirror an accepted write, retaining unsuccessful steps."""
     previous = data.pending_writes.get(channel)
@@ -519,6 +524,7 @@ async def _record_and_mirror(
         setup=data.dosing_programming.history.accepted(setup),
         storage=True,
         stirrers=set(_channel_stirrers(hass, data.device.address)),
+        schedule_request=schedule_request,
     )
     data.pending_writes[channel] = pending
     await _retry_dosing_write(hass, data, channel)
@@ -716,6 +722,11 @@ async def _async_set_dosing_schedule(hass: HomeAssistant, call: ServiceCall) -> 
     async with data.dosing_programming.channel_lock(channel):
         expected = call.data.get("expected")
         if expected is not None:
+            pending = data.pending_writes.get(channel)
+            if pending is not None and pending.schedule_request == call.data:
+                # The pump already accepted this exact draft, so only retry unfinished follow-up work.
+                await _retry_dosing_write(hass, data, channel)
+                return
             record = data.dosing_programming.channel_record(channel)
             if (
                 expected["schedule"] != saved_dosing_schedule(record, is_legacy_dosing_pump(data.device))
@@ -784,7 +795,7 @@ async def _async_program_dosing_schedule(
     except ValueError as ex:
         raise HomeAssistantError(str(ex)) from ex
     _update_dosing_daily_record(setup, first_setting)
-    await _record_and_mirror(hass, data, channel, setup)
+    await _record_and_mirror(hass, data, channel, setup, schedule_request=request if "expected" in request else None)
 
 
 def _update_dosing_daily_record(setup: dict[str, Any], first_setting: bool | None) -> None:

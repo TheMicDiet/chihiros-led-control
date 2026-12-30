@@ -158,6 +158,7 @@
     "doseConfirm": "Adagolsz most {ml} mL-t ebből: {name}?",
     "doseConflict": "Két adag esik erre az időpontra: {at}. Módosítsd az időpontot vagy az adagszámot.",
     "doseDelay": "Adagolási késleltetés",
+    "doseDelayAdminOnly": "Csak a Home Assistant rendszergazdái módosíthatják az adagolási késleltetést.",
     "doseDelayDisabled": "Adagolási késleltetés kikapcsolva.",
     "doseDelayEnabled": "Adagolási késleltetés bekapcsolva.",
     "doseDelayHint": "Azonnal az egész pumpára vonatkozik (csatornák közötti szünet).",

@@ -72,10 +72,10 @@ export async function service(domain, action, data) {
 
 export function state(id) { return request(`/api/states/${id}`); }
 
-export async function login(page, path, count) {
+export async function login(page, path, count, { username, password } = credentials) {
   await page.goto(`${origin}${path}`);
-  await page.locator('input[name="username"]').fill(credentials.username);
-  await page.locator('input[name="password"]').fill(credentials.password);
+  await page.locator('input[name="username"]').fill(username);
+  await page.locator('input[name="password"]').fill(password);
   await page.getByRole('button', { name: /log in/i }).click();
   await expect(page.locator('chihiros-card h2')).toHaveCount(count, { timeout: 15_000 });
 }
