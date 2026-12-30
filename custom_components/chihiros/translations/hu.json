@@ -248,7 +248,7 @@
                 },
                 "expected": {
                     "name": "Elvárt ütemezés",
-                    "description": "Opcionális pillanatkép schedule és active mezőkkel; elutasítja a mentést, ha bármelyik megváltozott."
+                    "description": "Opcionális pillanatkép a schedule, active és compensate mezőkkel. Ha bármelyik megváltozott, a mentés nem lehetséges."
                 },
                 "mode": {
                     "name": "Adagolási mód"
@@ -262,11 +262,12 @@
                     "description": "Napi adag szükséges. Napi adaggal az üres lista minden napot jelent. Napi adag nélkül hagyd el a meglévő ismétlés megtartásához."
                 },
                 "active": {
-                    "name": "Csatorna engedélyezése"
+                    "name": "Csatorna engedélyezése",
+                    "description": "Ismeretlen állapot esetén kötelező. Egyébként kihagyva változatlan marad."
                 },
                 "compensate": {
                     "name": "Kimaradások pótlása",
-                    "description": "Áramkimaradás után pótolja az aznapi kimaradt adagokat, amint visszatér az áram (CR2032 elem szükséges). Kötelező, ha a beállítás ismeretlen."
+                    "description": "Áramkimaradás után pótolja az aznapi kimaradt adagokat (CR2032 elem szükséges). Kapcsold ki, ha a pótlás túladagolást okozhat. Kötelező, ha a beállítás ismeretlen."
                 },
                 "daily_ml": {
                     "name": "Napi adag",
@@ -304,6 +305,10 @@
                 "first_setting": {
                     "name": "Első beállítás",
                     "description": "Felülbírálja a first_setting jelzőt régebbi DYDOSE csatorna aktiválásakor."
+                },
+                "confirm_legacy_reprogram": {
+                    "name": "Újraprogramozás megerősítése",
+                    "description": "Régebbi pumpáknál a kimaradások pótlásának módosítása éjfélig szüneteltetheti a hátralévő ütemezett adagokat."
                 }
             }
         },

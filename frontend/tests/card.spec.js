@@ -127,7 +127,7 @@ test('compact cards keep the next dose and expand without losing timer settings'
       .map(({ id }) => ({ type: 'custom:chihiros-card', device: id, compact: true })) }] } });
   try {
     await service('chihiros', 'set_dosing_schedule', {
-      device_id: pump.id, channel: 2, compensate: false, mode: 'single', daily_ml: 2, points: [{ start: '08:00', ml: 2 }], frequency: 64,
+      device_id: pump.id, channel: 2, compensate: false, active: true, mode: 'single', daily_ml: 2, points: [{ start: '08:00', ml: 2 }], frequency: 64,
     });
     await configureStirrer(2);
     await service('chihiros', 'set_stir_schedule', {
@@ -199,6 +199,8 @@ async function pumpScheduleEditor(page) {
   await service('chihiros', 'reset_dosing_channel', { device_id: devices.pump.id, channel: 2 });
   await expect.poll(async () => (await state(e.schedule)).attributes.saved_schedule).toBeNull();
   await openPumpSchedule(pump, 2);
+  const activation = pump.getByRole('combobox', { name: 'Schedule activation' });
+  if (await activation.count()) await activation.selectOption('false');
   await pump.getByRole('combobox', { name: 'Interrupt compensation' }).selectOption('false');
   await expect(pump.getByRole('button', { name: 'Monday' })).toHaveAttribute('aria-pressed', 'true');
   for (const name of ['Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']) {
@@ -425,6 +427,10 @@ test('invalid schedule draft cannot save or enable the previous values', async (
   await expect(compensation).toHaveValue('');
   await expect(pump.getByRole('button', { name: 'Save schedule' })).toBeDisabled();
   await compensation.selectOption('true');
+  const activation = pump.getByRole('combobox', { name: 'Schedule activation' });
+  await expect(activation).toHaveValue('');
+  await expect(pump.getByRole('button', { name: 'Save schedule' })).toBeDisabled();
+  await activation.selectOption('false');
   await expect(pump.getByRole('button', { name: 'Save schedule' })).toBeEnabled();
   await draft.fill('999999');
   await expect(pump.getByRole('button', { name: 'Save schedule' })).toBeDisabled();
@@ -457,6 +463,48 @@ test('invalid schedule draft cannot save or enable the previous values', async (
   await pump.getByRole('button', { name: 'Back' }).click();
   await expect(pump.getByText(/Draft changed/)).toBeVisible();
   await expect(pump.getByRole('switch', { name: /Pump 1 schedule/ })).toBeEnabled();
+});
+
+test('active legacy compensation requires confirmation while generic pumps do not', async ({ page }) => {
+  const requests = [];
+  await page.routeWebSocket('**/api/websocket', (client) => {
+    const server = client.connectToServer();
+    client.onMessage((data) => {
+      for (const msg of [JSON.parse(data.toString())].flat()) {
+        if (msg.type === 'call_service' && msg.domain === 'chihiros' && msg.service === 'set_channel_active') requests.push(msg);
+      }
+      server.send(data);
+    });
+    server.onMessage((data) => client.send(data));
+  });
+  for (const device of [devices.pump, devices.generic]) {
+    await service('chihiros', 'set_dosing_schedule', {
+      device_id: device.id, channel: 2, compensate: false, active: true,
+      mode: 'single', daily_ml: 2, points: [{ start: '08:00', ml: 2 }],
+    });
+  }
+  await page.reload();
+  const legacy = await card(page, 'Test pump');
+  await legacy.getByRole('button', { name: 'Pump 2 settings' }).click();
+  const legacySwitch = legacy.getByRole('switch', { name: 'Pump 2 · Interrupt compensation' });
+  await legacySwitch.click();
+  expect(await confirmDialog(legacy, false)).toContain('may pause remaining scheduled doses');
+  expect(requests).toHaveLength(0);
+  expect((await state(devices.pump.layout.channels[1].entities.schedule)).attributes.compensate).toBe(false);
+  await legacySwitch.click();
+  await confirmDialog(legacy, true);
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0].service_data.confirm_legacy_reprogram).toBe(true);
+  await expect(legacySwitch).toHaveAttribute('aria-checked', 'true');
+
+  const generic = await card(page, 'Test generic');
+  await generic.getByRole('button', { name: 'Pump 2 settings' }).click();
+  const genericSwitch = generic.getByRole('switch', { name: 'Pump 2 · Interrupt compensation' });
+  await genericSwitch.click();
+  await expect.poll(() => requests.length).toBe(2);
+  expect(requests[1].service_data.confirm_legacy_reprogram).toBeUndefined();
+  await expect(genericSwitch).toHaveAttribute('aria-checked', 'true');
+  await expect(generic.getByRole('dialog')).toHaveCount(0);
 });
 
 test('dose delay is editable only by a Home Assistant administrator', async ({ browser, page }) => {
@@ -1486,12 +1534,17 @@ test('lamp schedule tabs separate modes and edit the curve locally', async ({ pa
   await edit.click();
   await expect(curveTab).toHaveAttribute('aria-selected', 'true');
   await red.press('Home');
-  await service('chihiros', 'reset_auto_curve', { device_id: devices.fan.id });
+  const reset = lamp.getByRole('button', { name: 'Reset Auto', exact: true });
+  await reset.click();
+  await confirmDialog(lamp, false);
+  expect((await state(p.auto_mode)).attributes.saved_kind).toBe('curve');
+  await expect(lamp.getByRole('button', { name: 'Discard draft', exact: true })).toBeVisible();
+  await reset.click();
+  await confirmDialog(lamp, true);
   await expect.poll(async () => (await state(p.auto_mode)).attributes.saved_kind).toBe('cleared');
   await expect(lamp.getByText('Home Assistant cleared the custom curve.', { exact: true })).toBeVisible();
-  await expect(red).toHaveValue('0');
-  await expect(lamp.getByRole('button', { name: 'Discard draft', exact: true })).toBeVisible();
-  await lamp.getByRole('button', { name: 'Discard draft', exact: true }).click();
+  await expect(lamp.getByRole('button', { name: 'Discard draft', exact: true })).toHaveCount(0);
+  await expect(reset).toHaveCount(0);
   await curveTab.press('Home');
   await expect(periods).toBeFocused();
   await lightField(lamp, 'Start', '08:00');

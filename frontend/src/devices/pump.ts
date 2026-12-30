@@ -79,7 +79,7 @@ function pointAt(time: string) {
   return { start_hour: Math.floor(value / 60), start_minute: value % 60 };
 }
 
-function draftFromSaved(saved: SavedSchedule | null | undefined, active: boolean, compensate: boolean | null): PumpScheduleDraft {
+function draftFromSaved(saved: SavedSchedule | null | undefined, active: boolean | null, compensate: boolean | null): PumpScheduleDraft {
   const base: PumpScheduleDraft = {
     expected: { schedule: saved ?? null, active, compensate },
     type: 'single',
@@ -136,7 +136,7 @@ function sameSchedule(a: SavedSchedule | null | undefined, b: SavedSchedule | nu
 function isDraftDirty(draft: PumpScheduleDraft): boolean {
   const { schedule, active, compensate } = draft.expected;
   const base = draftFromSaved(schedule, active, compensate);
-  if (draft.compensate !== undefined || draft.type !== base.type || draft.frequency !== base.frequency) return true;
+  if (draft.active !== undefined || draft.compensate !== undefined || draft.type !== base.type || draft.frequency !== base.frequency) return true;
   if (draft.type === 'single') return draft.doseTime !== base.doseTime || parseNumber(draft.dailyMl) !== parseNumber(base.dailyMl);
   if (draft.type === 'auto') {
     return parseNumber(draft.hourlyMinute) !== parseNumber(base.hourlyMinute) || parseNumber(draft.dailyMl) !== parseNumber(base.dailyMl);
@@ -280,13 +280,14 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
   const compensate = typeof attrs?.compensate === 'boolean' ? attrs.compensate : null;
   const compensateKnown = compensate !== null;
   const localDraft = view.pumpScheduleDrafts.get(ch.channel);
-  const isOn = view.value(e.schedule) === 'on';
-  const draft = localDraft ?? draftFromSaved(saved, isOn, compensate);
+  const active = typeof attrs?.active === 'boolean' ? attrs.active : null;
+  const draft = localDraft ?? draftFromSaved(saved, active, compensate);
+  const selectedActive = active ?? draft.active;
   const dirty = Boolean(localDraft && isDraftDirty(localDraft));
   const available = view.available(e.schedule);
   const feedbackKey = `pump_schedule_${ch.channel}`;
   const pending = view.actionState(feedbackKey) === 'pending';
-  const stale = available && !pending && (draft.expected.active !== isOn || !sameSchedule(draft.expected.schedule, saved)
+  const stale = available && !pending && (draft.expected.active !== active || !sameSchedule(draft.expected.schedule, saved)
     || draft.expected.compensate !== compensate);
   const disabled = pending || !available;
   const update = (patch: Partial<PumpScheduleDraft>) => view.setPumpScheduleDraft(ch.channel, { ...draft, ...patch });
@@ -324,7 +325,7 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
   const channelIndex = layout.channels.indexOf(ch);
   const color = view.colors?.[channelIndex] || CHANNEL_COLORS[attrs?.last_sent_color ?? -1] || 'var(--primary-color)';
   const plan = validFields ? calculate(view, schedule, layout.legacy_pump) : null;
-  const canSave = !disabled && !stale && (compensateKnown || draft.compensate !== undefined)
+  const canSave = !disabled && !stale && selectedActive !== undefined && (compensateKnown || draft.compensate !== undefined)
     && validFields && plan !== null && typeof plan !== 'string' && payloadPoints.length > 0 && dailyMl !== null;
   const total = plan && typeof plan !== 'string' ? view.fmt(plan.total, 2) : '';
   const estimate = plan && typeof plan !== 'string' && plan.estimated ? '≈ ' : '';
@@ -340,19 +341,30 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
       points: payloadPoints,
       daily_ml: dailyMl,
       frequency: draft.frequency,
-      active: isOn,
+      active: selectedActive!,
       ...(draft.compensate === undefined ? {} : { compensate: draft.compensate }),
       expected: draft.expected,
     }, {
       schedule: true,
       feedbackKey,
-      confirm: isOn ? `${view.value(e.liquid) || t.pump(ch.channel)} · ${estimate}${t.total(total)}\n\n${t.catchUpConfirm}` : undefined,
-      success: isOn ? t.scheduleSaved : t.savedPaused,
+      confirm: selectedActive ? `${view.value(e.liquid) || t.pump(ch.channel)} · ${estimate}${t.total(total)}\n\n${t.catchUpConfirm}` : undefined,
+      success: selectedActive ? t.scheduleSaved : t.savedPaused,
       onSuccess: () => view.setPumpScheduleDraft(ch.channel, undefined),
     });
   };
   return html`<div><p class="hint">${t.scheduleHint}</p>
-      ${isOn ? nothing : html`<p class="hint">${t.staysPaused}</p>`}</div>
+      ${selectedActive === false ? html`<p class="hint">${t.staysPaused}</p>` : nothing}</div>
+    ${active === null ? html`<div><label>${t.activationChoice}
+      <select aria-label=${t.activationChoice} ?data-placeholder=${draft.active === undefined} ?disabled=${disabled}
+        @change=${(event: Event) => {
+          const value = (event.currentTarget as HTMLSelectElement).value;
+          update({ active: value === '' ? undefined : value === 'true' });
+        }}>
+        <option value="" .selected=${live(draft.active === undefined)}>${t.activationChoose}</option>
+        <option value="true" .selected=${live(draft.active === true)}>${t.activationEnabled}</option>
+        <option value="false" .selected=${live(draft.active === false)}>${t.activationPaused}</option>
+      </select>
+    </label></div>` : nothing}
     <div>
       <label>${t.type}
         <select ?disabled=${disabled} aria-describedby="dose-mode-help"
@@ -461,10 +473,14 @@ function settings(view: View, ch: Channel, layout: PumpLayout, schedule: boolean
           <span>${t.interruptCompensationHint}${compensateKnown ? '' : ` ${t.interruptCompensationUnknown}`}</span>
         </div>
         ${view.switchButton(`${t.pump(ch.channel)} · ${t.interruptCompensation}`, saved?.compensate === true,
-          !compensateKnown || !view.available(e.schedule) || view.actionState(`compensate_${ch.channel}`) === 'pending',
-          () => view.run(e.schedule, 'chihiros.set_channel_active', {
-            channel: ch.channel, compensate: !saved?.compensate,
-          }, { feedbackKey: `compensate_${ch.channel}` }))}
+          !compensateKnown || typeof saved?.active !== 'boolean' || !view.available(e.schedule) || view.actionState(`compensate_${ch.channel}`) === 'pending',
+          () => {
+            const confirmLegacy = layout.legacy_pump && saved?.active === true;
+            view.run(e.schedule, 'chihiros.set_channel_active', {
+              channel: ch.channel, compensate: !saved?.compensate,
+              ...(confirmLegacy ? { confirm_legacy_reprogram: true } : {}),
+            }, { feedbackKey: `compensate_${ch.channel}`, confirm: confirmLegacy ? t.legacyReprogramConfirm : undefined });
+          })}
       </div>
       ${view.feedback(`compensate_${ch.channel}`)}
     </section>

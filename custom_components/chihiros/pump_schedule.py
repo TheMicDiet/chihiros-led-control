@@ -114,7 +114,7 @@ class ChihirosPumpScheduleSwitch(ChihirosContainerEntity, SwitchEntity):
 
     @property
     def is_on(self) -> bool | None:
-        """Show off until a schedule has been enabled through HA."""
+        """Show the last known activation, or unknown after a failed programming write."""
         return self._record().get("active", False)
 
     @property
@@ -130,6 +130,8 @@ class ChihirosPumpScheduleSwitch(ChihirosContainerEntity, SwitchEntity):
             "schedule_type": mode,
             "schedule_editable": _is_schedule_editable(record, frequency) if mode else True,
             "saved_schedule": saved,
+            "active": record.get("active"),
+            "programming_uncertain": record.get("programming_uncertain", False),
             "compensate": record.get("compensate"),
             "dose_delay": programming.device_settings.get("dose_delay") if programming else None,
             "volume_alert": programming.volume_alert(self._pump_idx) if programming else True,

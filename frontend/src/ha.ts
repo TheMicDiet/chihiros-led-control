@@ -68,6 +68,7 @@ export interface EntityState {
     readonly start_percent?: number | null;
     readonly duration_days?: number | null;
     readonly schedule_editable?: boolean;
+    readonly active?: boolean | null;
     readonly compensate?: boolean | null;
     readonly dose_delay?: boolean | null;
     readonly volume_alert?: boolean;
@@ -117,7 +118,7 @@ export interface DosingPoint {
   readonly count?: number;
 }
 
-export type ServiceData = Record<string, boolean | string | number | readonly number[] | readonly LightPeriod[] | readonly Co2Period[] | readonly DosingPoint[] | readonly { readonly start: string; readonly seconds: number }[] | readonly FanPeriod[] | readonly { readonly start: string; readonly end: string; readonly temperature_c: number }[] | LightCurve | { readonly schedule: SavedSchedule | null; readonly active: boolean }>;
+export type ServiceData = Record<string, boolean | string | number | readonly number[] | readonly LightPeriod[] | readonly Co2Period[] | readonly DosingPoint[] | readonly { readonly start: string; readonly seconds: number }[] | readonly FanPeriod[] | readonly { readonly start: string; readonly end: string; readonly temperature_c: number }[] | LightCurve | { readonly schedule: SavedSchedule | null; readonly active: boolean | null; readonly compensate: boolean | null }>;
 
 export interface HomeAssistant {
   readonly themes?: { readonly darkMode: boolean };

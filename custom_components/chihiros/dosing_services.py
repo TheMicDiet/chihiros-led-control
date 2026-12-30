@@ -119,7 +119,7 @@ async def async_trigger_dose_ml(
 
     try:
         await async_broadcast_frame_to_linked_stirrers(
-            hass, chihiros_data.device.address, manual_dose_frame, "manual dose"
+            hass, chihiros_data, manual_dose_frame, "manual dose", channel=pump_idx
         )
     except Exception as ex:  # noqa: BLE001 — the physical dose already succeeded
         _LOGGER.warning(

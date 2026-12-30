@@ -20,15 +20,17 @@ from ha_harness import (  # noqa: E402
     _entity,
     _payloads,
     _pump,
+    _pump_store,
 )
 from ha_harness import ha as ha  # noqa: E402
 from ha_harness import proxy as proxy  # noqa: E402
 from ha_peripheral import PeripheralProxy  # noqa: E402
+from homeassistant.auth.const import GROUP_ID_USER  # noqa: E402
 from homeassistant.config_entries import SOURCE_USER  # noqa: E402
 from homeassistant.const import CONF_ADDRESS  # noqa: E402
-from homeassistant.core import HomeAssistant  # noqa: E402
+from homeassistant.core import Context, HomeAssistant  # noqa: E402
 from homeassistant.data_entry_flow import FlowResultType, InvalidData  # noqa: E402
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError  # noqa: E402
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized  # noqa: E402
 from homeassistant.helpers import entity_registry as er  # noqa: E402
 
 from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
@@ -44,7 +46,9 @@ async def test_linked_stirrer_mirrors_program_and_verbatim_dose(ha: HomeAssistan
     await _add_device(ha, PUMP, pump_count=2)
     stir = await _add_device(ha, STIRRER, stirrer_channel_count=2)
     schedule = {"address": PUMP, "channel": 2, "mode": "timer", "points": [{"start": "08:30", "ml": 2.5}]}
-    await _call(ha, DOMAIN, "set_dosing_schedule", compensate=False, **schedule, daily_ml=2.5, weekdays=["monday"])
+    await _call(
+        ha, DOMAIN, "set_dosing_schedule", active=True, compensate=False, **schedule, daily_ml=2.5, weekdays=["monday"]
+    )
     assert _payloads(stirrer, 21) == []
     await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP)
     assert stir.data["master_address"] == PUMP
@@ -61,6 +65,100 @@ async def test_linked_stirrer_mirrors_program_and_verbatim_dose(ha: HomeAssistan
     assert "master_address" not in stir.data
     before = list(stirrer.writes)
     await _call(ha, DOMAIN, "dose_ml", address=PUMP, pump=2, ml=3.5)
+    assert stirrer.writes == before
+
+
+@pytest.mark.parametrize("pump_name", ["DYDOSE-test", "DYTDOS-test"])
+@pytest.mark.parametrize(
+    "record",
+    [
+        {"active": None, "compensate": False},
+        {"active": False, "compensate": None},
+        {"active": False, "compensate": False, "programming_uncertain": True},
+    ],
+)
+async def test_stirrer_replay_rejects_unknown_records_before_any_write(
+    ha: HomeAssistant, proxy: PeripheralProxy, pump_name: str, record: dict
+) -> None:
+    """A later incomplete channel blocks the entire replay, including earlier resets."""
+    proxy.advertise(PUMP, pump_name, ScriptedResponder())
+    stirrer = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", stirrer)
+    await _pump_store(ha, "programming").async_save({"channels": {"1": record}})
+    await _add_device(ha, PUMP, pump_count=2)
+    await _add_device(ha, STIRRER, stirrer_channel_count=2)
+    before = list(stirrer.writes)
+    with pytest.raises(ServiceValidationError, match="unknown|uncertain"):
+        await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP)
+    assert stirrer.writes == before
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP, mirror=False)
+    with pytest.raises(ServiceValidationError, match="unknown|uncertain"):
+        await _call(ha, DOMAIN, "mirror_stirrer", address=STIRRER)
+    assert stirrer.writes == before
+
+
+async def test_stirrer_explicit_replay_requires_admin(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """An authenticated non-admin cannot reprogram the linked stirrer."""
+    _pump(proxy)
+    stirrer = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", stirrer)
+    await _add_device(ha, PUMP, pump_count=2)
+    await _add_device(ha, STIRRER, stirrer_channel_count=2)
+    await _call(ha, DOMAIN, "set_channel_active", address=PUMP, channel=1, enable=False, compensate=True)
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP, mirror=False)
+    await ha.auth.async_create_user("owner")
+    user = await ha.auth.async_create_user("controller", group_ids=[GROUP_ID_USER])
+    before = list(stirrer.writes)
+    with pytest.raises(Unauthorized):
+        await ha.services.async_call(
+            DOMAIN, "mirror_stirrer", {"address": STIRRER}, blocking=True, context=Context(user_id=user.id)
+        )
+    assert stirrer.writes == before
+    await _call(ha, DOMAIN, "mirror_stirrer", address=STIRRER)
+    assert _payloads(stirrer, 32) == ["00 01 00", "01 00 00"]
+
+
+async def test_stirrer_replay_ignores_records_beyond_master_count(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Reducing the master count leaves old records but does not replay their timers."""
+    _pump(proxy)
+    stirrer = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", stirrer)
+    entry = await _add_device(ha, PUMP, pump_count=4)
+    await _add_device(ha, STIRRER, stirrer_channel_count=4)
+    for channel in (2, 3):
+        await _call(
+            ha,
+            DOMAIN,
+            "set_dosing_schedule",
+            address=PUMP,
+            channel=channel,
+            active=True,
+            compensate=True,
+            mode="timer",
+            points=[{"start": "08:30", "ml": 2.5}],
+            daily_ml=2.5,
+            first_setting=True,
+        )
+    ha.config_entries.async_update_entry(entry, options={"pump_count": 2})
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP)
+    assert _payloads(stirrer, 21) == ["01 03 08 1e 00 19"]
+    assert _payloads(stirrer, 5) == ["19 ff ff", "1b ff ff", "1c ff ff"]
+
+
+async def test_stirrer_channel_reset_broadcast_respects_mapping(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """An out-of-range channel reset must stay on the pump."""
+    _pump(proxy)
+    stirrer = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", stirrer)
+    await _add_device(ha, PUMP, pump_count=4)
+    await _add_device(ha, STIRRER, stirrer_channel_count=2)
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP, mirror=False)
+    await _call(ha, DOMAIN, "reset_dosing_channel", address=PUMP, channel=2)
+    assert _payloads(stirrer, 5)[-1] == "1a ff ff"
+    before = list(stirrer.writes)
+    await _call(ha, DOMAIN, "reset_dosing_channel", address=PUMP, channel=3)
     assert stirrer.writes == before
 
 
@@ -110,6 +208,7 @@ async def test_stirrer_unlink_restores_standalone_and_rejects_linked_writes(
             ha,
             DOMAIN,
             "set_dosing_schedule",
+            active=True,
             compensate=False,
             address=PUMP,
             channel=channel,
@@ -170,6 +269,7 @@ async def test_stirrer_unlink_serializes_inflight_pump_mirroring(ha: HomeAssista
                 DOMAIN,
                 "set_dosing_schedule",
                 {
+                    "active": True,
                     "compensate": False,
                     "address": PUMP,
                     "channel": 1,
@@ -276,6 +376,7 @@ async def _assert_stirrer_count_serializes(
                 DOMAIN,
                 "set_dosing_schedule",
                 {
+                    "active": True,
                     "compensate": False,
                     "address": pump_addr,
                     "channel": 3,
@@ -317,6 +418,7 @@ async def test_stirrer_options_unlink_failure_is_retryable(ha: HomeAssistant, pr
         ha,
         DOMAIN,
         "set_dosing_schedule",
+        active=True,
         compensate=False,
         address=PUMP,
         channel=1,

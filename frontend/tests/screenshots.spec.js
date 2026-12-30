@@ -23,7 +23,7 @@ async function configurePump(device) {
     await service('text', 'set_value', { entity_id: e.liquid, value: liquid });
     await service('number', 'set_value', { entity_id: e.container_size, value: 500 });
     await service('number', 'set_value', { entity_id: e.container_remaining, value: remaining });
-    await service('chihiros', 'set_dosing_schedule', { device_id: device.id, channel: i + 1, compensate: false, ...schedule });
+    await service('chihiros', 'set_dosing_schedule', { device_id: device.id, channel: i + 1, compensate: false, active: true, ...schedule });
   }
 }
 

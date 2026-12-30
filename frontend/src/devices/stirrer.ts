@@ -246,7 +246,7 @@ function masterSection(view: View, layout: StirrerLayout, linked: boolean, maste
   const { t } = view;
   const pumps = layout.available_pumps ?? [];
   const feedback = 'stir_master';
-  const disabled = view.actionState(feedback) === 'pending'
+  const disabled = view.hass?.user?.is_admin !== true || view.actionState(feedback) === 'pending'
     || !layout.channels.some((ch) => view.available(ch.entities.switch ?? ch.entities.speed));
   const link = (event: SubmitEvent) => {
     event.preventDefault();

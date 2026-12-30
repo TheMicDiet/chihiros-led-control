@@ -318,7 +318,7 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
   const saved = attrs?.saved_curve;
   const draft = view.lightCurveDraft ?? saved ?? {};
   const dirty = curveDraftDirty(view, layout);
-  const saving = view.actionState('light_curve') === 'pending';
+  const saving = view.actionState('light_curve') === 'pending' || view.actionState('light_curve_reset') === 'pending';
   const step = layout.curve_time_step ?? 1;
   const minute = view.curveMinute;
   const invalidTime = view.curveTimeDraft !== undefined;
@@ -423,6 +423,16 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
       </button>
     </div>` : nothing}
     <footer class="draft-actions">
+      ${attrs?.saved_kind === 'curve' ? view.command(t.lightResetAuto, apply, 'chihiros.reset_auto_curve', {}, {
+        disabled: saving || view.state(p.light_temporary_light)?.state === 'on',
+        confirm: t.lightResetAutoConfirm, destructive: true, schedule: true, feedbackKey: 'light_curve_reset',
+        onSuccess: () => {
+          view.showLightCurveDemo(false);
+          view.setCurveTimeDraft(undefined);
+          view.setLightCurveDraft(undefined);
+        },
+      }) : nothing}
+      ${view.feedback('light_curve_reset')}
       <div class="actions">
         ${dirty ? html`<button type="button" ?disabled=${saving}
           @click=${() => view.setLightCurveDraft(undefined)}>${t.discardDraft}</button>` : nothing}

@@ -276,7 +276,7 @@
                 },
                 "expected": {
                     "name": "Erwarteter Zeitplan",
-                    "description": "Optionaler Schnappschuss mit schedule und active; lehnt das Speichern ab, wenn sich einer der Werte geändert hat."
+                    "description": "Optionaler Schnappschuss mit schedule, active und compensate. Das Speichern wird abgelehnt, wenn sich ein Wert geändert hat."
                 },
                 "mode": {
                     "name": "Dosiermodus"
@@ -290,11 +290,12 @@
                     "description": "Erfordert eine Tagesdosis. Mit Tagesdosis bedeutet eine leere Auswahl täglich. Ohne Tagesdosis das Feld weglassen, um die Wiederholung beizubehalten."
                 },
                 "active": {
-                    "name": "Kanal aktivieren"
+                    "name": "Kanal aktivieren",
+                    "description": "Erforderlich, wenn der Zustand unbekannt ist. Ansonsten bleibt er beim Weglassen unverändert."
                 },
                 "compensate": {
                     "name": "Unterbrechungen ausgleichen",
-                    "description": "Holt nach einem Stromausfall verpasste Dosen desselben Tages nach, sobald der Strom zurückkehrt (CR2032-Batterie erforderlich). Erforderlich, wenn die Einstellung unbekannt ist."
+                    "description": "Holt nach einem Stromausfall verpasste Dosen desselben Tages nach (CR2032-Batterie erforderlich). Deaktiviere die Funktion, wenn das Nachholen zu einer Überdosierung führen könnte. Erforderlich, wenn die Einstellung unbekannt ist."
                 },
                 "daily_ml": {
                     "name": "Tagesdosis",
@@ -332,6 +333,10 @@
                 "first_setting": {
                     "name": "Erste Einstellung",
                     "description": "Überschreibt das First-Setting-Flag beim Aktivieren eines älteren DYDOSE-Kanals mit täglichen Einstellungen."
+                },
+                "confirm_legacy_reprogram": {
+                    "name": "Neuprogrammierung bestätigen",
+                    "description": "Bei älteren Pumpen kann das Ändern des Unterbrechungsausgleichs die restlichen geplanten Dosen bis Mitternacht aussetzen."
                 }
             }
         },

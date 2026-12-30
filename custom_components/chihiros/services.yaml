@@ -266,7 +266,8 @@ set_dosing_schedule:
     first-setting flag. If no reply arrives, use the last known counter
     (initially zero), like the app. An explicit first_setting in YAML bypasses
     the query and requires daily_ml.
-    Set compensate explicitly if interrupt compensation is unknown; otherwise it is preserved.
+    Specify active and compensate when their values are unknown. Omitted
+    values are preserved only when Home Assistant has a confirmed value.
     If providing an expected snapshot in YAML, include its schedule, activation, and compensation
     (null when unknown).
     Use YAML mode.
@@ -291,7 +292,7 @@ set_dosing_schedule:
           mode: box
     expected:
       name: Expected schedule
-      description: Optional snapshot with schedule and active fields; rejects the write if either has changed.
+      description: Optional snapshot with schedule, active, and compensate fields. Rejects the write if any has changed.
       selector:
         object:
     mode:
@@ -353,8 +354,7 @@ set_dosing_schedule:
         boolean:
     active:
       name: Active
-      description: Whether the channel is active.
-      default: true
+      description: Whether the channel is active. Required when unknown.
       selector:
         boolean:
     compensate:
@@ -382,7 +382,8 @@ set_channel_active:
     includes daily_ml and a Monday-first weekday mask. When replaying those
     daily settings, read the pump's dosed-today counter unless first_setting
     is supplied in YAML. The flag only applies to this
-    legacy enable operation with daily settings.
+    legacy enable operation with daily settings. Changing compensation
+    on an active legacy schedule requires confirm_legacy_reprogram.
   fields:
     device_id:
       name: Device
@@ -415,6 +416,11 @@ set_channel_active:
     first_setting:
       name: First setting
       description: Override the first-setting flag when enabling a legacy DYDOSE channel with daily settings.
+      selector:
+        boolean:
+    confirm_legacy_reprogram:
+      name: Confirm reprogramming
+      description: Confirm that changing compensation on an active legacy pump may pause its remaining scheduled doses until midnight.
       selector:
         boolean:
 
@@ -509,7 +515,7 @@ mirror_stirrer:
   description: >
     Replay the linked master pump's recorded channel programming onto the
     stirrer (the vendor app's "start as slave" sequence, including the dose
-    delay frame).
+    delay frame). Requires administrator access.
   fields:
     device_id:
       name: Device
