@@ -1,8 +1,6 @@
 import { css } from 'lit';
 
 export const lampStyles = css`
-  .light-draft-actions { flex-wrap: wrap; }
-  .light-draft-actions > .actions:has(button.primary) { margin-inline-start: auto; }
   .daylight { min-width: 0; margin: 4px 0; }
   .lightrow[data-channel] { --tone: var(--channel-color); }
   .daylight-chart { display: block; width: 100%; overflow: visible; }

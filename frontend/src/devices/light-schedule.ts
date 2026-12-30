@@ -2,7 +2,7 @@ import { html, nothing, svg, type TemplateResult } from 'lit';
 import { guard } from 'lit/directives/guard.js';
 import type { LightLayout, LightLevels, LightPeriod } from '../ha';
 import { daylightGraph, savedCurveGraph } from './light-curve';
-import { draftPower, powerPreview, type DraftPower } from './light-power';
+import { draftPower, powerPreview, powerSliderState, type DraftPower } from './light-power';
 import { icon, minutes, type View } from '../ui';
 import { live } from 'lit/directives/live.js';
 import { clock } from './shared';
@@ -149,8 +149,8 @@ function periodEditor(view: View, layout: LightLayout, periods: readonly LightPe
     <input type="time" required aria-label=${`${title} · ${label}`}
       .value=${guard([periods.length, p[key]], () => live(p[key]))}
       @input=${(event: Event) => change({ [key]: (event.currentTarget as HTMLInputElement).value })}></label>`;
-  const numberField = (label: string, value: number, max: number, update: (value: number) => void, channel?: string) =>
-    html`<label><span data-channel=${channel ?? nothing}>${label}</span>
+  const numberField = (label: string, value: number, max: number, update: (value: number) => void) =>
+    html`<label><span>${label}</span>
     <input type="number" min="0" max=${max} step="1" required aria-label=${`${title} · ${label}`}
       aria-invalid=${!integer(value, max)}
       .value=${guard([periods.length, value], () => live(Number.isNaN(value) ? '' : String(value)))}
@@ -238,11 +238,48 @@ function periodEditor(view: View, layout: LightLayout, periods: readonly LightPe
       </div>
       <div class="ramp-times"><span>${p.start}</span><span>${endOf(p)}</span></div>
     </div>` : nothing}
-    <div class="scene-levels">${channels.map((key) =>
-      numberField(`${channelName(view, key)} (%)`, level(key), layout.channel_maxima?.[key] ?? 100, (value) => {
-        const brightness = Object.fromEntries(channels.map((k) => [k, k === key ? value : level(k)]));
-        change({ brightness });
-      }, multi ? key : undefined))}</div>
+    <div class="scene-levels">${(() => {
+      const hasPowerBudget = Boolean(layout.power_profile);
+      const currentLevels = channels.map((key) => level(key));
+      return channels.map((key, channelIndex) => {
+        const current = level(key);
+        const name = channelName(view, key);
+        const max = layout.channel_maxima?.[key] ?? 100;
+        const sliderValue = Number.isFinite(current) ? Math.max(0, Math.min(max, Math.round(current))) : 0;
+        const { trackMax, ceiling, overdrive, style } = powerSliderState(
+          layout,
+          channels,
+          currentLevels,
+          channelIndex,
+          sliderValue,
+        );
+        const updateChannel = (value: number) => {
+          const brightness = Object.fromEntries(channels.map((k) => [k, k === key ? value : level(k)]));
+          change({ brightness });
+        };
+        return html`<div class="scene-level-row" data-channel=${multi ? key : nothing}>
+          <span class="scene-level-label">${name}</span>
+          <input type="range" min="0" max=${trackMax} step="1"
+            class=${hasPowerBudget ? 'power-slider' : nothing}
+            data-available=${hasPowerBudget ? ceiling : nothing}
+            ?data-overdrive=${overdrive}
+            style=${style} .value=${live(String(sliderValue))}
+            aria-label=${`${title} · ${t.brightness(name)}`}
+            @input=${(event: Event) => {
+              const input = event.currentTarget as HTMLInputElement;
+              const clamped = Math.min(input.valueAsNumber, ceiling);
+              if (input.valueAsNumber !== clamped) input.value = String(clamped);
+              if (clamped === sliderValue) return;
+              updateChannel(clamped);
+            }}>
+          <input type="number" min="0" max=${trackMax} step="1" required
+            aria-label=${`${title} · ${name} (%)`}
+            aria-invalid=${!integer(current, trackMax)}
+            .value=${guard([periods.length, current], () => live(Number.isNaN(current) ? '' : String(current)))}
+            @input=${(event: Event) => updateChannel((event.currentTarget as HTMLInputElement).valueAsNumber)}>
+        </div>`;
+      });
+    })()}</div>
     ${powerPreview(view, power, t.estimatedPeakPower)}
     ${error ? html`<p class="field-error" role="alert">${error}</p>` : fade}
   </article>`;
@@ -292,20 +329,25 @@ export function lightEditor(view: View, layout: LightLayout) {
     })}
     ${layout.supports_weekdays && periods.length < 7 ? html`<div class="actions"><button
       ?disabled=${periods.some((p) => !p.weekdays.length)} @click=${add}>${t.addLightPeriod}</button></div>` : nothing}
-    ${dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing}
-    <div class="actions draft-actions light-draft-actions">
-    ${dirty ? html`<div class="actions"><button ?disabled=${pending} @click=${() => {
-      const msg = saved?.length ? t.discardLightDraft : t.discardUnsavedLightDraft;
-      void view.confirm(msg, t.discardDraft, true).then((ok) => {
-        if (ok) view.setLightSceneDraft(undefined);
-      });
-    }}>${t.discardDraft}</button></div>` : nothing}
-    ${view.command(t.applyLightSchedule, apply, 'chihiros.set_schedule', { periods }, {
-      disabled: invalid || pending, primary: true,
-      confirm: needsConfirm ? t.replaceConfirm : undefined, success: t.scheduleSaved, schedule: true,
-      feedbackKey: 'light_schedule',
-      onSuccess: () => view.setLightSceneDraft(undefined),
-    })}
-    </div>
+    <footer class="draft-actions">
+      ${dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing}
+      <div class="actions">
+        ${dirty ? html`<button type="button" ?disabled=${pending} @click=${() => {
+          const msg = saved?.length ? t.discardLightDraft : t.discardUnsavedLightDraft;
+          void view.confirm(msg, t.discardDraft, true).then((ok) => {
+            if (ok) view.setLightSceneDraft(undefined);
+          });
+        }}>${t.discardDraft}</button>` : nothing}
+        <button type="button" class="primary" ?disabled=${invalid || pending || !view.available(apply)}
+          @click=${() => view.run(apply, 'chihiros.set_schedule', { periods }, {
+            confirm: needsConfirm ? t.replaceConfirm : undefined,
+            success: t.scheduleSaved,
+            schedule: true,
+            feedbackKey: 'light_schedule',
+            onSuccess: () => view.setLightSceneDraft(undefined),
+          })}>${pending ? t.updating : t.applyLightSchedule}</button>
+      </div>
+      ${view.feedback('light_schedule')}
+    </footer>
   </section>`;
 }

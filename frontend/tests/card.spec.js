@@ -936,11 +936,12 @@ test('lamp master dimmer preserves the RGBW mix and only RGB offers color temper
   expect((await state(wrgbLight)).attributes.rgbw_color).toEqual([255, 128, 64, 32]);
   await expect(wrgb.getByRole('slider', { name: 'Color temperature' })).toHaveCount(0);
   await service('light', 'turn_on', { entity_id: wrgbLight, brightness: 255, rgbw_color: [255, 255, 255, 255] });
-  await expect(wrgb.getByText('74 / 72 W', { exact: true })).toBeVisible();
+  await expect(wrgb.getByText('74 W', { exact: true })).toBeVisible();
+  await expect(wrgb.locator('.power-meter .track i')).toHaveAttribute('style', 'width:100%');
   await expect(master).toBeEnabled();
   await master.press('Home');
   await expect.poll(async () => (await state(wrgbLight)).state).toBe('off');
-  await expect(wrgb.getByText('0 / 72 W', { exact: true })).toBeVisible();
+  await expect(wrgb.getByText('0 W', { exact: true })).toBeVisible();
 
   await service('light', 'turn_on', { entity_id: rgbLight, brightness: 128, rgb_color: [10, 255, 40] });
   const cct = rgb.getByRole('slider', { name: 'Color temperature' });
@@ -1124,7 +1125,8 @@ test('VIVID III manual fan panel preserves lamp controls and displays Fahrenheit
   await expect(nature).toBeVisible();
   await presets.press('Enter');
   const fanPower = await state(devices.fan.layout.parts.estimated_power);
-  await expect(fan.getByText(new RegExp(`^\\d+ / ${fanPower.attributes.max_show_power} W$`))).toBeVisible();
+  await expect(fan.getByText(/^\d+ W$/)).toBeVisible();
+  await expect(fan.locator('.power-meter .track i')).toHaveCount(1);
   const temporary = fan.getByRole('button', { name: /^Temporary light ·/ });
   await expect(temporary).toBeVisible();
   await expect(disclosure).toContainText('50%');
@@ -1485,19 +1487,52 @@ test('manual lamp overdrive uses raw levels and shows the remaining power budget
   const p = devices.wrgb.layout.parts;
   await service('light', 'turn_on', { entity_id: p.rgbw, rgbw_color: [255, 0, 0, 0], brightness: 255 });
   const red = lamp.getByRole('slider', { name: /Red brightness/ });
+  const green = lamp.getByRole('slider', { name: /Green brightness/ });
+  const blue = lamp.getByRole('slider', { name: /Blue brightness/ });
   await expect(red).toHaveValue('100');
   await expect(red).toHaveAttribute('max', '140');
+  await expect(red).toHaveAttribute('data-available', '140');
   await red.press('End');
   await expect.poll(async () => (await state(p.rgbw)).attributes.raw_levels.red).toBe(140);
   await expect(lamp.getByRole('slider', { name: 'Master brightness' })).toHaveValue('140');
-  await expect(lamp.getByText('33 / 72 W', { exact: true })).toBeVisible();
-  const green = lamp.getByRole('slider', { name: /Green brightness/ });
-  await green.press('End');
+  await expect(lamp.getByText('33 W', { exact: true })).toBeVisible();
+  // Live drag previews wattage and sibling headroom before committing.
+  await green.evaluate((el) => {
+    el.value = '140';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await expect(lamp.getByText('69 W', { exact: true })).toBeVisible();
+  await expect(blue).toHaveAttribute('max', '140');
+  const liveAvailable = Number(await blue.getAttribute('data-available'));
+  expect(liveAvailable).toBeLessThan(100);
+  // Dragging past the live ceiling clamps without exceeding it.
+  await blue.evaluate((el, cap) => {
+    el.value = '140';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    if (Number(el.value) !== cap) throw new Error(`Expected clamped value ${cap}, got ${el.value}`);
+  }, liveAvailable);
+  await expect(blue).toHaveValue(String(liveAvailable));
+  await blue.evaluate((el) => {
+    el.value = '0';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await green.dispatchEvent('change');
   await expect.poll(async () => (await state(p.rgbw)).attributes.raw_levels.green).toBe(140);
   await expect(red).toHaveValue('140');
-  expect(Number(await red.getAttribute('max'))).toBeGreaterThanOrEqual(140);
-  const blue = lamp.getByRole('slider', { name: /Blue brightness/ });
-  await expect.poll(async () => Number(await blue.getAttribute('max'))).toBeLessThan(100);
+  await expect(blue).toHaveAttribute('max', '140');
+  await expect.poll(async () => Number(await blue.getAttribute('data-available'))).toBeLessThan(100);
+  await expect(blue).toBeEnabled();
+  // Even with zero remaining headroom, the slider stays enabled and clamped at 0.
+  await service('chihiros', 'set_led_levels', { device_id: devices.wrgb.id, levels: [140, 140, 39, 0] });
+  const white = lamp.getByRole('slider', { name: /White brightness/ });
+  await expect(white).toHaveAttribute('data-available', '0');
+  await expect(white).toBeEnabled();
+  await white.evaluate((el) => {
+    el.value = '50';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    if (el.value !== '0') throw new Error(`Expected clamped value 0, got ${el.value}`);
+  });
+  await expect(white).toHaveValue('0');
   await expect(lamp.getByText('Estimated power', { exact: true })).toBeVisible();
   await lamp.scrollIntoViewIfNeeded();
 });
@@ -1529,11 +1564,13 @@ test('manual and scene editors accept a vendor-reachable over-budget blend', asy
   await service('light', 'turn_on', { entity_id: layout.parts.rgbw, brightness: 255, rgbw_color: [255, 255, 255, 0] });
   const lamp = await card(page, 'Test wrgb');
   const white = lamp.getByRole('slider', { name: /White brightness/ });
-  await expect(white).toHaveAttribute('max', '100');
+  await expect(white).toHaveAttribute('max', '140');
+  await expect(white).toHaveAttribute('data-available', '100');
   await white.press('End');
   await expect.poll(async () => (await state(layout.parts.rgbw)).attributes.raw_levels)
     .toEqual({ red: 100, green: 100, blue: 100, white: 100 });
-  await expect(lamp.getByText('74 / 72 W', { exact: true })).toBeVisible();
+  await expect(lamp.getByText('74 W', { exact: true })).toBeVisible();
+  await expect(lamp.locator('.power-meter .track i')).toHaveAttribute('style', 'width:100%');
   await lamp.getByRole('button', { name: 'Edit schedule', exact: true }).click();
   await lamp.getByRole('tab', { name: 'Lighting periods', exact: true }).click();
   await lightField(lamp, 'Start', '09:00');
@@ -1583,13 +1620,14 @@ test('lamp power limits and VIVID III previews work without the power sensor', a
     await expect(lamp.getByText('Estimated power', { exact: true })).toHaveCount(0);
     const blue = lamp.getByRole('slider', { name: /Blue brightness/ });
     await expect(blue).toBeEnabled();
-    const maximum = Number(await blue.getAttribute('max'));
+    await expect(blue).toHaveAttribute('max', '140');
+    const maximum = Number(await blue.getAttribute('data-available'));
     expect(maximum).toBeLessThan(100);
     await blue.press('End');
     await expect.poll(async () => (await state(wrgb.layout.parts.rgbw)).attributes.raw_levels.blue).toBe(maximum);
     const vivid = await card(page, 'Test fan');
     await vivid.getByRole('button', { name: 'Edit schedule', exact: true }).click();
-    await expect(vivid.getByText('32 / 110 W', { exact: true })).toBeVisible();
+    await expect(vivid.getByText('32 W', { exact: true })).toBeVisible();
   } finally {
     await setPowerSensors(null);
   }
@@ -1619,14 +1657,20 @@ test('lamp schedule drafts preview peak and interpolated power without writing',
   await time.fill('09:00');
   await time.blur();
   await expect(lamp.getByText('Estimated power · 09:00')).toBeVisible();
-  await expect(lamp.getByText('16 / 72 W', { exact: true })).toBeVisible();
+  await expect(lamp.getByText('16 W', { exact: true })).toBeVisible();
   const red = lamp.getByRole('slider', { name: 'Red', exact: true });
   await red.press('End');
-  await expect(lamp.getByText('33 / 72 W', { exact: true })).toBeVisible();
+  await expect(lamp.getByText('33 W', { exact: true })).toBeVisible();
   await lamp.getByRole('slider', { name: 'Green', exact: true }).press('End');
-  await lamp.getByRole('slider', { name: 'Blue', exact: true }).press('End');
-  await expect(lamp.getByText(/Power limit exceeded/)).toBeVisible();
-  await expect(lamp.getByRole('button', { name: 'Save and enable curve' })).toBeDisabled();
+  await expect(lamp.getByText('69 W', { exact: true })).toBeVisible();
+  const blue = lamp.getByRole('slider', { name: 'Blue', exact: true });
+  await expect(blue).toHaveAttribute('max', '140');
+  await expect(blue).toHaveAttribute('data-available', '36');
+  await blue.press('End');
+  await expect(blue).toHaveValue('36');
+  await expect(lamp.getByText('72 W', { exact: true })).toBeVisible();
+  await expect(lamp.getByText(/Power limit exceeded/)).toHaveCount(0);
+  await expect(lamp.getByRole('button', { name: 'Save and enable curve' })).toBeEnabled();
   await lamp.getByRole('tab', { name: 'Lighting periods', exact: true }).click();
   await lightField(lamp, 'Start', '09:00');
   await lightField(lamp, 'End', '18:00');
@@ -1634,8 +1678,21 @@ test('lamp schedule drafts preview peak and interpolated power without writing',
     await lightField(lamp, `${name} (%)`, level);
   }
   await expect(lamp.getByText('Estimated peak power')).toBeVisible();
-  await expect(lamp.getByText('60 / 72 W', { exact: true })).toBeVisible();
+  await expect(lamp.getByText('60 W', { exact: true })).toBeVisible();
   const save = lamp.getByRole('button', { name: 'Save and enable schedule' });
+  await expect(save).toBeEnabled();
+  const periodWhite = lamp.getByRole('slider', { name: 'Period 1 · White brightness', exact: true });
+  await expect(periodWhite).toHaveAttribute('max', '140');
+  const whiteAvailable = Number(await periodWhite.getAttribute('data-available'));
+  expect(whiteAvailable).toBeGreaterThan(40);
+  expect(whiteAvailable).toBeLessThan(140);
+  await periodWhite.evaluate((el, cap) => {
+    el.value = '140';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    if (Number(el.value) !== cap) throw new Error(`Expected clamped value ${cap}, got ${el.value}`);
+  }, whiteAvailable);
+  await expect(periodWhite).toHaveValue(String(whiteAvailable));
+  await expect(lamp.getByText(/Power limit exceeded/)).toHaveCount(0);
   await expect(save).toBeEnabled();
   await lightField(lamp, 'White (%)', 140);
   await expect(lamp.getByText(/Power limit exceeded/)).toBeVisible();

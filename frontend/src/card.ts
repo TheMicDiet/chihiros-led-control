@@ -506,7 +506,10 @@ class ChihirosCard extends LitElement implements View {
   private renderConfirm(): TemplateResult | typeof nothing {
     const state = this.confirmState;
     if (!state) return nothing;
-    return html`<dialog class="confirm-dialog" aria-label=${state.confirmLabel ?? this.t.confirm}
+    return html`<dialog class="confirm-dialog"
+      data-kind=${this.deviceLayout?.kind ?? nothing}
+      ?data-dark=${this.home?.themes?.darkMode}
+      aria-label=${state.confirmLabel ?? this.t.confirm}
       aria-describedby="confirmation-message"
       @cancel=${(ev: Event) => { ev.preventDefault(); this.resolveConfirm(false); }}
       @click=${(ev: MouseEvent) => { if (ev.target === ev.currentTarget) this.resolveConfirm(false); }}>

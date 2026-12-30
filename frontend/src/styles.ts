@@ -6,12 +6,18 @@ export const controlStates = css`
     :is(button, summary, input[type=range]):not(:disabled, [aria-disabled=true]):hover {
       --interaction: color-mix(in srgb, currentColor 9%, transparent);
     }
+    :is(.actions .primary, .confirm-dialog .danger):not(:disabled, [aria-disabled=true]):hover {
+      --interaction: rgb(0 0 0 / 14%);
+    }
     :is(input:not([type=range]), select):enabled:not(:focus, [aria-invalid=true]):hover {
       border-color: var(--muted);
     }
   }
   :is(button, summary, input[type=range]):not(:disabled, [aria-disabled=true]):active {
     --interaction: color-mix(in srgb, currentColor 16%, transparent);
+  }
+  :is(.actions .primary, .confirm-dialog .danger):not(:disabled, [aria-disabled=true]):active {
+    --interaction: rgb(0 0 0 / 22%);
   }
   :is(button, summary):not(.switch, :disabled, [aria-disabled=true]):is(:hover, :active) {
     background-image: linear-gradient(var(--interaction), var(--interaction));
@@ -38,16 +44,10 @@ export const styles = css`
     --space-group: 12px;
     --space-section: 16px;
   }
-  ha-card, dialog { font-size: var(--type-body); font-weight: var(--weight-normal); }
-  strong, h2, h3 { font-weight: var(--weight-emphasis); }
-  ha-card {
-    container-type: inline-size;
-    padding: var(--space-section);
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-group);
+  ha-card, dialog {
+    font-size: var(--type-body);
+    font-weight: var(--weight-normal);
     line-height: 1.4;
-    overflow-wrap: anywhere;
     font-variant-numeric: tabular-nums;
     --selection: color-mix(in srgb, var(--primary-color) 18%, var(--card-background-color));
     --muted: var(--secondary-text-color);
@@ -59,13 +59,22 @@ export const styles = css`
     --device-ink: color-mix(in srgb, var(--instrument) 55%, var(--primary-text-color));
     --device-tint: color-mix(in srgb, var(--instrument) 13%, var(--card-background-color));
   }
-  ha-card[data-dark] { --instrument: var(--device-dark, var(--primary-color)); }
-  ha-card[data-kind=light]   { --device-light: #b7791f; --device-dark: #f2bf62; }
-  ha-card[data-kind=pump]    { --device-light: #0d9488; --device-dark: #51d4c3; }
-  ha-card[data-kind=stirrer] { --device-light: #805ad5; --device-dark: #bb9afa; }
-  ha-card[data-kind=co2]     { --device-light: #27864a; --device-dark: #6bd793; }
-  ha-card[data-kind=heater]  { --device-light: #d65c3a; --device-dark: #ff9778; }
-  ha-card[data-kind=fan]     { --device-light: #2878c8; --device-dark: #78baff; }
+  strong, h2, h3 { font-weight: var(--weight-emphasis); }
+  ha-card {
+    container-type: inline-size;
+    padding: var(--space-section);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-group);
+    overflow-wrap: anywhere;
+  }
+  :is(ha-card, dialog)[data-dark] { --instrument: var(--device-dark, var(--primary-color)); }
+  :is(ha-card, dialog)[data-kind=light]   { --device-light: #b7791f; --device-dark: #f2bf62; }
+  :is(ha-card, dialog)[data-kind=pump]    { --device-light: #0d9488; --device-dark: #51d4c3; }
+  :is(ha-card, dialog)[data-kind=stirrer] { --device-light: #805ad5; --device-dark: #bb9afa; }
+  :is(ha-card, dialog)[data-kind=co2]     { --device-light: #27864a; --device-dark: #6bd793; }
+  :is(ha-card, dialog)[data-kind=heater]  { --device-light: #d65c3a; --device-dark: #ff9778; }
+  :is(ha-card, dialog)[data-kind=fan]     { --device-light: #2878c8; --device-dark: #78baff; }
   .device-mark { display: flex; flex: none; color: color-mix(in srgb, var(--instrument) 45%, var(--muted)); }
   .active-reading { color: var(--device-ink); }
   .device-mark svg { width: 25px; height: 25px; fill: none; stroke: currentColor;
@@ -183,11 +192,9 @@ export const styles = css`
     border-color: transparent;
   }
   .confirm-dialog .danger { --action-color: var(--error-color); }
-  @supports (color: contrast-color(black)) and (color: color(from red srgb r g b / 1)) {
+  @supports (color: oklch(from red min(l, 0.54) calc(c * min(1, 0.54 / max(l, 0.001))) h / 1)) {
     .actions .primary, .confirm-dialog .danger {
-      --action-fill: color(from var(--action-color) srgb r g b / 1);
-      background: var(--action-fill);
-      color: contrast-color(var(--action-fill));
+      background: oklch(from var(--action-color) min(l, 0.54) calc(c * min(1, 0.54 / max(l, 0.001))) h / 1);
     }
   }
   .text-action { align-self: flex-end; max-width: 100%; min-height: 44px; padding: 6px 8px;
@@ -211,6 +218,8 @@ export const styles = css`
   input, select { box-sizing: border-box; min-height: 44px; min-width: 0; width: 100%; color: var(--primary-text-color);
     background: var(--card-background-color); border: 1px solid var(--divider-color); border-radius: 10px;
     padding: 0 10px; font: inherit; font-size: var(--type-section); font-weight: var(--weight-normal); }
+  select[data-placeholder] { color: var(--muted); }
+  select option { color: var(--primary-text-color); }
   .seg, .weekdays { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
   .seg { padding: 4px; border-radius: 12px; background: var(--secondary-background-color); }
   .chips { display: flex; flex-wrap: wrap; gap: var(--space-control); }
@@ -242,10 +251,17 @@ export const styles = css`
   .power-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-control); }
   .power-presets .opt { padding: 6px 8px; text-align: center; }
   .light-plan { display: grid; gap: var(--space-tight); }
-  .scene-levels { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; align-items: end; }
-  .scene-levels:has(:nth-child(5)) { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }
-  @container (max-width: 355px) {
-    .scene-levels:has(:nth-child(4)) { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .scene-levels { display: grid; gap: 6px; }
+  .scene-level-row { display: grid; grid-template-columns: minmax(68px, 24%) minmax(0, 1fr) 68px;
+    align-items: center; gap: 10px; min-height: 44px; }
+  .scene-level-row[data-channel] { --tone: var(--channel-color); }
+  .scene-level-label { font-size: var(--type-body); font-weight: var(--weight-emphasis); color: var(--muted); white-space: nowrap; }
+  .scene-level-row[data-channel] .scene-level-label::before { content: ''; display: inline-block; width: 10px; height: 10px;
+    margin-inline-end: 5px; border-radius: 50%; background: var(--channel-color, currentColor); }
+  .scene-level-row input[type=number] { text-align: end; padding-inline: 8px; }
+  @container (max-width: 280px) {
+    .scene-level-row { grid-template-columns: minmax(0, 1fr) 68px; gap: 4px 8px; }
+    .scene-level-label { grid-column: 1 / -1; }
   }
   .curve-chart { display: block; width: 100%; background: var(--secondary-background-color);
     border-radius: 10px; user-select: none; }
@@ -342,8 +358,6 @@ export const styles = css`
     font-size: var(--type-axis); color: var(--muted); }
   .ramp-grid { stroke: var(--divider-color); }
   .ramp-guides { stroke: var(--instrument); stroke-dasharray: 4 3; }
-  .scene-levels [data-channel]::before { content: ''; display: inline-block; width: 10px; height: 10px;
-    margin-inline-end: 5px; border-radius: 50%; background: var(--channel-color, currentColor); }
   .switchrow strong { display: block; font-size: var(--type-body); }
   .switchrow span { display: block; font-size: var(--type-meta); color: var(--muted); }
   .lightrow { display: grid; grid-template-columns: minmax(64px, 22%) minmax(0, 1fr) minmax(4ch, max-content);
@@ -374,8 +388,28 @@ export const styles = css`
   input[type=range]:disabled { cursor: default; }
   input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: 4px; background: var(--track); }
   input[type=range]::-moz-range-track { height: 6px; border-radius: 4px; background: var(--track); }
+  input[type=range].power-slider {
+    --track: linear-gradient(to right,
+      var(--fill) 0 var(--level, 0%),
+      color-mix(in srgb, var(--fill) 32%, var(--card-background-color)) var(--level, 0%) var(--available, 100%),
+      var(--rail) var(--available, 100%) 100%);
+  }
+  input[type=range].power-slider[data-overdrive] {
+    --track:
+      linear-gradient(to right,
+        transparent calc(var(--nominal) - 1px),
+        var(--card-background-color) calc(var(--nominal) - 1px) calc(var(--nominal) + 1px),
+        transparent calc(var(--nominal) + 1px)),
+      linear-gradient(to right,
+        var(--fill) 0 var(--level, 0%),
+        color-mix(in srgb, var(--fill) 32%, var(--card-background-color)) var(--level, 0%) var(--available, 100%),
+        var(--rail) var(--available, 100%) 100%);
+  }
+  input[type=range].power-slider::-webkit-slider-runnable-track { height: 8px; }
+  input[type=range].power-slider::-moz-range-track { height: 8px; }
   input[type=range]::-webkit-slider-thumb { appearance: none; width: 18px; height: 18px; margin-top: -6px;
     background: var(--fill); border: 2px solid var(--card-background-color); border-radius: 50%; outline: 1px solid var(--fill); }
+  input[type=range].power-slider::-webkit-slider-thumb { margin-top: -5px; }
   input[type=range]::-moz-range-thumb { width: 14px; height: 14px; background: var(--fill);
     border: 2px solid var(--card-background-color); border-radius: 50%; outline: 1px solid var(--fill); }
   @media (forced-colors: active) {
@@ -383,15 +417,18 @@ export const styles = css`
   }
   :is(.confirm-dialog, .calibration-dialog) { box-sizing: border-box; width: min(360px, calc(100vw - 32px));
     max-height: calc(100dvh - 32px); padding: 20px; border: 1px solid var(--divider-color);
-    border-radius: 14px; background: var(--card-background-color); color: var(--primary-text-color);
-    overflow-wrap: anywhere; box-shadow: 0 12px 32px rgb(0 0 0 / 28%); }
-  :is(.confirm-dialog, .calibration-dialog)::backdrop { background: rgb(0 0 0 / 45%); }
+    border-radius: var(--ha-card-border-radius, 14px);
+    background: var(--ha-dialog-surface-background, var(--card-background-color));
+    color: var(--primary-text-color); overflow-wrap: anywhere;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 24%); }
+  :is(.confirm-dialog, .calibration-dialog)::backdrop { background: rgb(0 0 0 / 50%); }
   .calibration-dialog { width: min(400px, calc(100vw - 32px)); line-height: 1.45; }
   @media (max-width: 360px) {
     .confirm-dialog .actions { flex-direction: column; }
   }
   .calibration-dialog p { margin: 0; }
-  .confirm-dialog p { margin: 0 0 16px; line-height: 1.45; white-space: pre-line; }
+  .confirm-dialog p { margin: 0 0 20px; font-size: var(--type-body); color: var(--primary-text-color);
+    line-height: 1.45; text-wrap: pretty; white-space: pre-line; }
   .big { justify-content: space-between; flex-wrap: wrap; align-items: last baseline; }
   .big .value, .stepper strong { font-size: var(--type-target); font-weight: var(--weight-emphasis); line-height: 1.15; }
   .big .metric .value { font-size: var(--type-reading); }
@@ -422,6 +459,8 @@ export const styles = css`
   .meterhead strong { color: var(--primary-text-color); }
   .meter .track { margin-top: 6px; }
   .meter .track i { display: block; height: 100%; background: var(--instrument); }
+  .power-meter[data-over] .track i { background: var(--error-color); }
+  .power-meter[data-over] .meterhead strong { color: var(--error-ink); }
   ${controlStates}
   @container (max-width: 335px) {
     .grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }

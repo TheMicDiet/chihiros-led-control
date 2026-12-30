@@ -3,7 +3,7 @@ import { live } from 'lit/directives/live.js';
 import type { LightLayout } from '../ha';
 import type { View } from '../ui';
 import { channelName } from './light-schedule';
-import { draftPower } from './light-power';
+import { draftPower, powerSliderState, type DraftPower } from './light-power';
 
 const RGB = ['red', 'green', 'blue'] as const;
 const RGBW = [...RGB, 'white'] as const;
@@ -15,6 +15,7 @@ interface ManualLight {
   raw?: readonly number[];
   shown?: readonly number[];
   channels?: readonly number[];
+  pending?: readonly number[];
 }
 
 function manualLight(view: View, id: string): ManualLight {
@@ -31,48 +32,61 @@ function manualLight(view: View, id: string): ManualLight {
     : state?.state === 'on' && brightness != null && components?.length === keys.length
       ? components.map((component) => component * brightness * 100 / 65025) : raw;
   const pending = view.lightValues(id);
-  return { id, keys, levels, raw, shown: pending ?? levels, channels: pending ?? raw ?? levels };
+  return { id, keys, levels, raw, shown: pending ?? levels, channels: pending ?? raw ?? levels, pending };
 }
 
-// The estimated power entity is optional. Its slider ceilings can also be
-// recovered from the same calibration tables used by the schedule editor.
-function sliderLimit(layout: LightLayout, light: ManualLight, index: number): number {
-  const profile = layout.power_profile;
-  const { keys, raw } = light;
-  const key = keys[index];
-  if (!profile || !raw) return layout.channel_maxima?.[key] ?? 100;
-  let otherWatts = 0;
-  for (let i = 0; i < keys.length; i++) {
-    if (i !== index) otherWatts += profile.watts[keys[i]][raw[i]];
+export function manualPreviewPower(
+  view: View,
+  layout: LightLayout,
+  ids: readonly string[],
+): DraftPower | undefined {
+  if (!layout.power_profile) return undefined;
+  const lights = ids.map((id) => manualLight(view, id));
+  if (!lights.some((light) => light.pending !== undefined)) return undefined;
+  const levels: Record<string, number> = {};
+  for (const light of lights) {
+    if (!light.channels) return undefined;
+    for (let i = 0; i < light.keys.length; i++) {
+      levels[light.keys[i]] = Math.max(0, Math.round(light.channels[i] ?? 0));
+    }
   }
-  const budget = profile.raw_budget - otherWatts;
-  const thresholds = profile.minimum_watts?.[key] ?? profile.watts[key];
-  let low = 0, high = thresholds.length - 1;
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2);
-    if (thresholds[mid] <= budget) low = mid;
-    else high = mid - 1;
-  }
-  return low;
+  return draftPower(view, layout, levels);
 }
 
 function channelSliders(view: View, layout: LightLayout, light: ManualLight, enabled: boolean) {
-  const { id, keys, channels: shown } = light;
+  const { id, keys, channels: shown, pending } = light;
   const color = keys.length > 1;
+  const hasPowerBudget = Boolean(layout.power_profile);
   return keys.map((key, index) => {
     const attrs = view.state(id)?.attributes;
     const label = color ? channelName(view, key) : attrs?.friendly_name?.replace(layout.name ?? '', '').trim() || id;
     const value = shown && Math.round(shown[index]);
-    const maximum = Math.max(value ?? 0, view.state(layout.parts.estimated_power)?.attributes.available_levels?.[key]
-      ?? sliderLimit(layout, light, index));
+    const availableOverride = hasPowerBudget && pending === undefined
+      ? view.state(layout.parts.estimated_power)?.attributes.available_levels?.[key]
+      : undefined;
+    const { trackMax, ceiling, overdrive, style } = powerSliderState(
+      layout,
+      keys,
+      shown ?? [],
+      index,
+      value ?? 0,
+      availableOverride,
+    );
     return html`<div class="lightrow" data-channel=${color || (layout.lights.length > 1 && key) ? key : nothing}>
       <label for=${`${id}-${index}`}>${label}</label>
-      ${shown ? html`<input id=${`${id}-${index}`} type="range" min="0" max=${maximum}
-        style=${`--level:${100 * (value ?? 0) / Math.max(1, maximum)}%`} .value=${live(String(value))}
-        ?disabled=${!enabled || !view.available(id) || maximum === 0} aria-label=${`${view.heading} · ${view.t.brightness(label)}`}
+      ${shown ? html`<input id=${`${id}-${index}`} type="range" min="0" max=${trackMax}
+        class=${hasPowerBudget ? 'power-slider' : nothing}
+        data-available=${hasPowerBudget ? ceiling : nothing}
+        ?data-overdrive=${overdrive}
+        style=${style} .value=${live(String(value))}
+        ?disabled=${!enabled || !view.available(id)} aria-label=${`${view.heading} · ${view.t.brightness(label)}`}
         @input=${(event: Event) => {
+          const input = event.currentTarget as HTMLInputElement;
+          const clamped = Math.min(input.valueAsNumber, ceiling);
+          if (input.valueAsNumber !== clamped) input.value = String(clamped);
+          if (clamped === value) return;
           view.selectLightKelvin(undefined);
-          view.previewLight(id, shown, index, readSlider(event));
+          view.previewLight(id, shown, index, clamped);
         }}
         @change=${() => view.commitLight(id)}>` : html`<span></span>`}
       <output>${value == null ? '—' : `${value}%`}</output>

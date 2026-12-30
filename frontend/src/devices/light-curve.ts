@@ -2,7 +2,7 @@ import { html, nothing, svg } from 'lit';
 import { live } from 'lit/directives/live.js';
 import type { LightCurve, LightLayout } from '../ha';
 import type { View } from '../ui';
-import { draftPower, powerPreview } from './light-power';
+import { draftPower, powerPreview, powerSliderState } from './light-power';
 import { channelName } from './light-schedule';
 import { clock } from './shared';
 
@@ -244,6 +244,9 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
     const level = view.curvePreview.get(id) ?? (layout.power_profile ? dailyLevel(points, minute) : levelAt(points, minute));
     return { id, name, points, at, has: at !== undefined, canAdd: points.length < MAX_POINTS, level };
   });
+  const hasPowerBudget = Boolean(layout.power_profile);
+  const keys = series.map((item) => item.name);
+  const currentLevels = series.map((item) => item.level);
   const power = layout.power_profile && view.curveTimeDraft === undefined
     ? draftPower(view, layout, Object.fromEntries(series.map(({ name, level }) => [name, level])))
     : undefined;
@@ -274,23 +277,34 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
     ${step === 30 && times.length > 14 ? html`<p class="warn" role="alert">${t.curvePointLimit(times.length)}</p>` : nothing}
     ${powerPreview(view, power, `${t.estimatedPower} · ${clock(minute)}`)}
     <div class="curve-sliders">
-      ${series.map(({ id, name, level, at, has, canAdd }) => html`<label class="curve-slider" data-channel=${name}>
+      ${series.map(({ id, name, level, at, has, canAdd }, channelIndex) => {
+        const { trackMax, ceiling, overdrive, style } = powerSliderState(layout, keys, currentLevels, channelIndex, level);
+        return html`<label class="curve-slider" data-channel=${name}>
         <span>${channelName(view, name)}</span>
-        <input type="range" min="0" max=${layout.channel_maxima?.[name] ?? 100} step="1" style=${live(`--level:${level / (layout.channel_maxima?.[name] ?? 100) * 100}%`)} .value=${live(String(level))}
+        <input type="range" min="0" max=${trackMax} step="1"
+          class=${hasPowerBudget ? 'power-slider' : nothing}
+          data-available=${hasPowerBudget ? ceiling : nothing}
+          ?data-overdrive=${overdrive}
+          style=${live(style)} .value=${live(String(level))}
           aria-label=${channelName(view, name)} ?disabled=${saving || invalidTime || (!has && !canAdd)}
           @input=${(ev: Event) => {
             if (view.curveTimeDraft !== undefined) return;
             const input = ev.currentTarget as HTMLInputElement;
-            view.previewCurveLevel(id, input.valueAsNumber);
+            const clamped = Math.min(input.valueAsNumber, ceiling);
+            if (input.valueAsNumber !== clamped) input.value = String(clamped);
+            view.previewCurveLevel(id, clamped);
           }}
           @change=${(ev: Event) => {
             if (view.curveTimeDraft !== undefined) return;
-            const level = (ev.currentTarget as HTMLInputElement).valueAsNumber;
+            const input = ev.currentTarget as HTMLInputElement;
+            const clamped = Math.min(input.valueAsNumber, ceiling);
+            if (input.valueAsNumber !== clamped) input.value = String(clamped);
             view.curvePreview.delete(id);
-            stage(addLevel(draft, id, at ?? minute, level));
+            stage(addLevel(draft, id, at ?? minute, clamped));
           }}>
         <output .value=${live(`${level}%`)}></output>
-      </label>`)}
+      </label>`;
+      })}
     </div>
     <div class="actions">
       <button ?disabled=${saving || invalidTime || !missing.length} @click=${() => {
@@ -312,20 +326,25 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
       disabled: saving || view.state(p.light_temporary_light)?.state === 'on',
       confirm: t.lightResetAutoConfirm, destructive: true, schedule: true, feedbackKey: 'light_curve_reset',
     })}
-    ${dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing}
-    <div class="actions draft-actions light-draft-actions">
-    ${dirty ? html`<div class="actions"><button ?disabled=${saving} @click=${() => {
-      const msg = saved ? t.discardCurveDraft : t.discardUnsavedCurveDraft;
-      void view.confirm(msg, t.discardDraft, true).then((ok) => {
-        if (ok) view.setLightCurveDraft(undefined);
-      });
-    }}>${t.discardDraft}</button></div>` : nothing}
-    ${view.command(t.applyCurve, apply, 'chihiros.set_auto_curve', { curve: draft }, {
-      disabled: saving || invalidTime || !totalPoints || !!power?.over, primary: true,
-      confirm: confirm ? t.replaceConfirm : undefined, success: t.scheduleSaved, schedule: true,
-      feedbackKey: 'light_curve',
-      onSuccess: () => view.setLightCurveDraft(undefined),
-    })}
-    </div>
+    <footer class="draft-actions">
+      ${dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing}
+      <div class="actions">
+        ${dirty ? html`<button type="button" ?disabled=${saving} @click=${() => {
+          const msg = saved ? t.discardCurveDraft : t.discardUnsavedCurveDraft;
+          void view.confirm(msg, t.discardDraft, true).then((ok) => {
+            if (ok) view.setLightCurveDraft(undefined);
+          });
+        }}>${t.discardDraft}</button>` : nothing}
+        <button type="button" class="primary" ?disabled=${saving || invalidTime || !totalPoints || !!power?.over || !view.available(apply)}
+          @click=${() => view.run(apply, 'chihiros.set_auto_curve', { curve: draft }, {
+            confirm: confirm ? t.replaceConfirm : undefined,
+            success: t.scheduleSaved,
+            schedule: true,
+            feedbackKey: 'light_curve',
+            onSuccess: () => view.setLightCurveDraft(undefined),
+          })}>${view.actionState('light_curve') === 'pending' ? t.updating : t.applyCurve}</button>
+      </div>
+      ${view.feedback('light_curve')}
+    </footer>
   </section>`;
 }

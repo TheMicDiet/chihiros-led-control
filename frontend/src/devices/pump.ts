@@ -353,19 +353,21 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
       ${weekdayGrid(view, draft.frequency, (frequency) => update({ frequency }))}
     </fieldset>
     <div class=${draft.type === 'single' || draft.type === 'auto' ? 'grid2' : 'stack'}>${fields}</div>
-    ${compensateKnown ? nothing : html`<fieldset>
-      <legend>${t.interruptCompensation}</legend>
-      <label>${t.interruptCompensation}<select aria-label=${t.interruptCompensation} ?disabled=${disabled}
-        @change=${(event: Event) => {
-          const value = (event.currentTarget as HTMLSelectElement).value;
-          update({ compensate: value === '' ? undefined : value === 'true' });
-        }}>
-        <option value="" .selected=${live(draft.compensate === undefined)}>${t.compensationChoose}</option>
-        <option value="true" .selected=${live(draft.compensate === true)}>${t.compensationEnabled}</option>
-        <option value="false" .selected=${live(draft.compensate === false)}>${t.compensationDisabled}</option>
-      </select></label>
-      <p class="hint">${t.interruptCompensationHint}</p>
-    </fieldset>`}
+    ${compensateKnown ? nothing : html`<div>
+      <label>${t.interruptCompensation}
+        <select aria-label=${t.interruptCompensation} aria-describedby="pump-compensation-help"
+          ?data-placeholder=${draft.compensate === undefined} ?disabled=${disabled}
+          @change=${(event: Event) => {
+            const value = (event.currentTarget as HTMLSelectElement).value;
+            update({ compensate: value === '' ? undefined : value === 'true' });
+          }}>
+          <option value="" .selected=${live(draft.compensate === undefined)}>${t.compensationChoose}</option>
+          <option value="true" .selected=${live(draft.compensate === true)}>${t.compensationEnabled}</option>
+          <option value="false" .selected=${live(draft.compensate === false)}>${t.compensationDisabled}</option>
+        </select>
+      </label>
+      <p id="pump-compensation-help" class="hint">${t.interruptCompensationHint}</p>
+    </div>`}
     ${!validFields ? html`<p class="field-error" role="alert">${t.fixFields}</p>`
       : typeof plan === 'string' ? html`<p class=${incomplete ? 'hint' : 'field-error'} role="status">${plan}</p>`
       : plan ? preview(view, schedule, plan) : nothing}

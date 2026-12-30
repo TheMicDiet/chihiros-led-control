@@ -2,9 +2,11 @@ import { html, nothing, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
 import type { LightLayout } from '../ha';
 import type { View } from '../ui';
+import { num } from '../ui';
 import { renderThresholds } from './fan';
 import { lightCurveEditor } from './light-curve';
-import { renderManualLight } from './light-manual';
+import { manualPreviewPower, renderManualLight } from './light-manual';
+import { powerMeter } from './light-power';
 import { lightEditor, sceneDraftDirty, storedLight } from './light-schedule';
 
 export function renderLight(view: View, layout: LightLayout, page: 'overview' | 'schedule' | 'settings'): TemplateResult {
@@ -86,17 +88,18 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
   const sliderLights = combinedLight ? [combinedLight] : lights;
   const subtitle = temporaryOn ? t.temporaryActive : acclimOn ? t.acclimatization : '';
   const power = view.state(p.estimated_power);
-  const watts = view.value(p.estimated_power);
-  const budget = power?.attributes.max_show_power;
+  const previewPower = manual && !temporaryOn && layout.power_profile
+    ? manualPreviewPower(view, layout, sliderLights)
+    : undefined;
+  const watts = previewPower ? previewPower.watts : num(view.value(p.estimated_power));
+  const budget = previewPower ? previewPower.budget : power?.attributes.max_show_power;
 
   return html`
     ${view.head(subtitle, anyAvailable,
       powerKnown && manual && !temporaryOn
         ? view.switchButton(t.lamp, anyOn, !anyAvailable, () => view.lampPower(lights, anyOn)) : undefined)}
     ${mode}
-    ${power ? html`<div class="big"><span>${t.estimatedPower}</span>
-      <strong>${watts === null ? '—' : view.fmt(watts, 0)}${budget != null ? ` / ${view.fmt(budget, 0)}` : ''} W</strong>
-    </div>` : nothing}
+    ${power ? powerMeter(view, t.estimatedPower, watts, budget) : nothing}
     ${!temporaryOn && autoState === 'on'
       ? html`<section aria-label=${t.lightSaved}>${storedLight(view, layout)}</section>` : nothing}
     ${temporaryOn || autoState === 'on' ? nothing : manual

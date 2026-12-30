@@ -129,7 +129,7 @@ test('capture dashboard documentation', async ({ page }) => {
   await expect(card('pump').getByText(/360 \/ 500 mL/)).toBeVisible();
   await expect(card('pump').getByText(/140 \/ 500 mL/)).toBeVisible();
   await expect(card('light').getByText(/Red 120%/)).toBeVisible();
-  await expect(card('light').getByText(/^\d+ \/ 72 W$/)).toBeVisible();
+  await expect(card('light').getByText(/^\d+ W$/)).toBeVisible();
   await expect(card('light').getByRole('img', { name: /Red 120%.*Blue 65%.*Now: 11:00/ })).toBeVisible();
   await expect(card('pump').getByRole('img', { name: /08:00 · 1.6 mL, 14:00 · 1.6 mL, 20:00 · 1.6 mL/ })).toBeVisible();
   await expect(card('heater').getByText('Target', { exact: true })).toBeVisible();
@@ -173,7 +173,7 @@ test('capture dashboard documentation', async ({ page }) => {
   // Keep the schedule in the overview and show the same blend's wattage in manual mode.
   await service('chihiros', 'set_led_levels', { device_id: devices.light.id, levels: [120, 80, 65, 40] });
   await expect(card('light').getByRole('slider', { name: /Red brightness/ })).toHaveValue('120');
-  await expect(card('light').getByText(/^\d+ \/ 72 W$/)).toBeVisible();
+  await expect(card('light').getByText(/^\d+ W$/)).toBeVisible();
   await card('light').screenshot({ ...options, path: join(output, 'light.png') });
   const editPump = card('pump').getByRole('button', { name: 'Edit schedule · Pump 1' });
   await editPump.click();
@@ -193,7 +193,7 @@ test('capture dashboard documentation', async ({ page }) => {
   await edit.click();
   await expect(lamp.getByText('Estimated peak power')).toHaveCount(2);
   await lamp.locator('summary').filter({ hasText: /^Period 2/ }).click();
-  await expect(lamp.getByText('41 / 72 W', { exact: true })).toBeVisible();
+  await expect(lamp.getByText('41 W', { exact: true })).toBeVisible();
   const lampHeight = await lamp.evaluate((el) => Math.ceil(el.getBoundingClientRect().height));
   await page.setViewportSize({ width, height: lampHeight + 128 });
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -213,7 +213,7 @@ test('capture dashboard documentation', async ({ page }) => {
   const time = lamp.getByRole('textbox', { name: 'Time', exact: true });
   await time.fill('12:00');
   await time.blur();
-  await expect(lamp.getByText('60 / 72 W', { exact: true })).toBeVisible();
+  await expect(lamp.getByText('60 W', { exact: true })).toBeVisible();
   await page.mouse.move(0, 0);
   await lamp.screenshot({ ...options, path: join(output, 'light-curve.png') });
 
