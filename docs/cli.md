@@ -53,15 +53,15 @@ chihirosctl reset-settings "$device" --controller-mode custom_curve
 
 ## Dosing pumps
 
-On legacy pumps, `schedule` clears old slots without changing weekday mask or daily volume; `active --disable` clears slots (it does not stop a running dose), and `active --enable` cannot restore them. Use `program` with `--daily-ml` and `--weekdays` to reprogram a DYDOSE-8 after upgrading. Use `--seconds 5` for legacy calibration.
+On legacy pumps, `schedule` clears old slots without changing weekday mask or daily volume and requires `--compensate` or `--no-compensate`. On other pumps it changes only the slots. `program` requires the same choice whenever it writes activation settings; an active DYDOSE daily-volume-only update does not write activation settings. On legacy pumps, `active --disable` clears slots (it does not stop a running dose), and `active --enable` cannot restore them. Use `program` with `--daily-ml` and `--weekdays` to reprogram a DYDOSE-8 after upgrading. Use `--seconds 5` for legacy calibration.
 
-`dose` and `calibrate` run the pump — double-check channel and amount.
+`dose` and `calibrate` run the pump — double-check channel and amount. The examples below leave interrupt compensation off; choose `--compensate` instead if you want to enable it.
 
 ```bash
 chihirosctl dosing dose "$device" 1 2.5
 chihirosctl dosing program "$device" 1 08:00:5.5 20:00:5.5 \
-    --daily-ml 11 --weekdays monday --weekdays tuesday
-chihirosctl dosing schedule "$device" 1 08:00:5.5 20:00:5.5
+    --daily-ml 11 --weekdays monday --weekdays tuesday --no-compensate
+chihirosctl dosing schedule "$device" 1 08:00:5.5 20:00:5.5 --no-compensate
 chihirosctl dosing active "$device" 1 --disable --no-compensate
 chihirosctl dosing calibrate "$device" 1 --seconds 5
 chihirosctl dosing reset "$device" 1

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -61,6 +62,7 @@ class PendingDosingWrite:
     setup: dict[str, Any]
     storage: bool
     stirrers: set[str]
+    schedule_request: Mapping[str, Any] | None = None
 
 
 @dataclass

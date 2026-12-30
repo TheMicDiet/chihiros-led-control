@@ -267,6 +267,8 @@ set_dosing_schedule:
     (initially zero), like the app. An explicit first_setting in YAML bypasses
     the query and requires daily_ml.
     Set compensate explicitly if interrupt compensation is unknown; otherwise it is preserved.
+    If providing an expected snapshot in YAML, include its schedule, activation, and compensation
+    (null when unknown).
     Use YAML mode.
   fields:
     device_id:

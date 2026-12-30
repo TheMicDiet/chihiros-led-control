@@ -20,7 +20,7 @@ from __future__ import annotations
 import datetime
 import functools
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 import voluptuous as vol
@@ -33,6 +33,7 @@ from homeassistant.util.file import WriteError
 from .const import CONF_MASTER_ADDRESS, DOMAIN
 from .dose_history import effective_monday_first_frequency
 from .dosing import deserialize_points, is_legacy_dosing_pump, serialize_points
+from .dosing_services import async_require_pump_channel_control
 from .lib.chihiros_led_control.protocol.dosing import (
     DOSE_VOLUME_MAX_ML,
     DOSING_CHANNEL_MAX,
@@ -140,6 +141,7 @@ SET_DOSING_SCHEDULE_SCHEMA = vol.Schema(
                 },
             ),
             vol.Required("active"): vol.Boolean(),
+            vol.Required(ATTR_COMPENSATE): vol.Any(None, vol.Boolean()),
         },
     }
 )
@@ -507,7 +509,12 @@ async def _record_and_propagate(
 
 
 async def _record_and_mirror(
-    hass: HomeAssistant, data: DosingChihirosData, channel: int, setup: dict[str, Any]
+    hass: HomeAssistant,
+    data: DosingChihirosData,
+    channel: int,
+    setup: dict[str, Any],
+    *,
+    schedule_request: Mapping[str, Any] | None = None,
 ) -> None:
     """Persist and mirror an accepted write, retaining unsuccessful steps."""
     previous = data.pending_writes.get(channel)
@@ -517,6 +524,7 @@ async def _record_and_mirror(
         setup=data.dosing_programming.history.accepted(setup),
         storage=True,
         stirrers=set(_channel_stirrers(hass, data.device.address)),
+        schedule_request=schedule_request,
     )
     data.pending_writes[channel] = pending
     await _retry_dosing_write(hass, data, channel)
@@ -557,6 +565,16 @@ async def _mirror_dose_delay(hass: HomeAssistant, address: str, enabled: bool) -
         raise HomeAssistantError("; ".join(failures))
 
 
+async def _async_pump_schedule_target(hass: HomeAssistant, call: ServiceCall) -> tuple[DosingChihirosData, int]:
+    """Resolve and authorize a channel programming action before any writes."""
+    data = resolve_service_device(hass, call.data)
+    _ensure_programmable(data)
+    channel = int(call.data[ATTR_CHANNEL]) - 1
+    _validate_pump_channel(data, channel)
+    await async_require_pump_channel_control(call, data, channel, platform="switch", part="schedule")
+    return data, channel
+
+
 async def _async_set_dose_delay(hass: HomeAssistant, call: ServiceCall) -> None:
     """Set the pump's dose-delay flag, record it, and mirror it to linked stirrers."""
     data = resolve_service_device(hass, call.data)
@@ -576,10 +594,7 @@ async def _async_set_dose_delay(hass: HomeAssistant, call: ServiceCall) -> None:
 
 async def _async_set_volume_alert(hass: HomeAssistant, call: ServiceCall) -> None:
     """Persist one pump channel's low-container alert preference in Home Assistant."""
-    data = resolve_service_device(hass, call.data)
-    _ensure_programmable(data)
-    channel = int(call.data[ATTR_CHANNEL]) - 1
-    _validate_pump_channel(data, channel)
+    data, channel = await _async_pump_schedule_target(hass, call)
     enabled = bool(call.data[ATTR_ENABLED])
     async with data.dosing_programming.channel_lock(channel):
         try:
@@ -590,10 +605,7 @@ async def _async_set_volume_alert(hass: HomeAssistant, call: ServiceCall) -> Non
 
 async def _async_reset_dosing_channel(hass: HomeAssistant, call: ServiceCall) -> None:
     """Reset one pump channel, drop its record, and broadcast the reset frame."""
-    data = resolve_service_device(hass, call.data)
-    _ensure_programmable(data)
-    channel = int(call.data[ATTR_CHANNEL]) - 1
-    _validate_pump_channel(data, channel)
+    data, channel = await _async_pump_schedule_target(hass, call)
     async with data.dosing_programming.channel_lock(channel):
         frame = await data.device.reset_channel(channel)
         data.pending_writes.pop(channel, None)
@@ -611,10 +623,7 @@ async def _async_reset_dosing_channel(hass: HomeAssistant, call: ServiceCall) ->
 
 async def _async_reset_total_dosed(hass: HomeAssistant, call: ServiceCall) -> None:
     """Zero one pump channel's lifetime dosed counter."""
-    data = resolve_service_device(hass, call.data)
-    _ensure_programmable(data)
-    channel = int(call.data[ATTR_CHANNEL]) - 1
-    _validate_pump_channel(data, channel)
+    data, channel = await _async_pump_schedule_target(hass, call)
     async with data.dosing_programming.channel_lock(channel):
         await data.device.reset_total_dosed(channel)
         try:
@@ -626,12 +635,9 @@ async def _async_reset_total_dosed(hass: HomeAssistant, call: ServiceCall) -> No
 
 async def _async_set_dosing_channel_color(hass: HomeAssistant, call: ServiceCall) -> None:
     """Set one DYTDOSE pump channel's color index (0–255)."""
-    data = resolve_service_device(hass, call.data)
-    _ensure_programmable(data)
+    data, channel = await _async_pump_schedule_target(hass, call)
     if is_legacy_dosing_pump(data.device):
         raise HomeAssistantError("Channel color is not supported on legacy DYDOSE pumps")
-    channel = int(call.data[ATTR_CHANNEL]) - 1
-    _validate_pump_channel(data, channel)
     color = int(call.data["color"])
     await _async_apply_channel_color(data, channel, color)
 
@@ -712,17 +718,21 @@ def saved_dosing_schedule(record: dict[str, Any], legacy_pump: bool) -> dict[str
 
 async def _async_set_dosing_schedule(hass: HomeAssistant, call: ServiceCall) -> None:
     """Program one pump channel and mirror it to linked stirrers."""
-    data = resolve_service_device(hass, call.data)
-    _ensure_programmable(data)
-    channel = int(call.data[ATTR_CHANNEL]) - 1
-    _validate_pump_channel(data, channel)
+    data, channel = await _async_pump_schedule_target(hass, call)
     async with data.dosing_programming.channel_lock(channel):
         expected = call.data.get("expected")
         if expected is not None:
+            pending = data.pending_writes.get(channel)
+            if pending is not None and pending.schedule_request == call.data:
+                # The pump already accepted this exact draft, so only retry unfinished follow-up work.
+                await _retry_dosing_write(hass, data, channel)
+                return
             record = data.dosing_programming.channel_record(channel)
-            if expected["schedule"] != saved_dosing_schedule(record, is_legacy_dosing_pump(data.device)) or expected[
-                "active"
-            ] != record.get("active", False):
+            if (
+                expected["schedule"] != saved_dosing_schedule(record, is_legacy_dosing_pump(data.device))
+                or expected["active"] != record.get("active", False)
+                or expected[ATTR_COMPENSATE] != record.get(ATTR_COMPENSATE)
+            ):
                 raise HomeAssistantError(translation_domain=DOMAIN, translation_key="pump_schedule_stale")
         await _async_program_dosing_schedule(hass, data, channel, call.data, active=call.data[ATTR_ACTIVE])
 
@@ -785,7 +795,7 @@ async def _async_program_dosing_schedule(
     except ValueError as ex:
         raise HomeAssistantError(str(ex)) from ex
     _update_dosing_daily_record(setup, first_setting)
-    await _record_and_mirror(hass, data, channel, setup)
+    await _record_and_mirror(hass, data, channel, setup, schedule_request=request if "expected" in request else None)
 
 
 def _update_dosing_daily_record(setup: dict[str, Any], first_setting: bool | None) -> None:
@@ -804,10 +814,7 @@ def _has_current_dosing_draft(data: DosingChihirosData, record: dict[str, Any], 
 
 async def _async_set_channel_active(hass: HomeAssistant, call: ServiceCall) -> None:
     """Enable or disable a pump channel and mirror it to linked stirrers."""
-    data = resolve_service_device(hass, call.data)
-    _ensure_programmable(data)
-    channel = int(call.data[ATTR_CHANNEL]) - 1
-    _validate_pump_channel(data, channel)
+    data, channel = await _async_pump_schedule_target(hass, call)
     flag = call.data.get(ATTR_FIRST_SETTING)
     async with data.dosing_programming.channel_lock(channel):
         record = data.dosing_programming.channels.get(channel, {})
@@ -840,11 +847,14 @@ def async_register_pump_services(hass: HomeAssistant) -> None:
     register(
         SERVICE_SET_CHANNEL_ACTIVE, functools.partial(_async_set_channel_active, hass), schema=SET_CHANNEL_ACTIVE_SCHEMA
     )
-    register(
-        SERVICE_SET_DOSE_DELAY,
-        functools.partial(_async_set_dose_delay, hass),
-        schema=SET_DOSE_DELAY_SCHEMA,
-    )
+    if not hass.services.has_service(DOMAIN, SERVICE_SET_DOSE_DELAY):
+        async_register_admin_service(
+            hass,
+            DOMAIN,
+            SERVICE_SET_DOSE_DELAY,
+            functools.partial(_async_set_dose_delay, hass),
+            schema=SET_DOSE_DELAY_SCHEMA,
+        )
     register(
         SERVICE_RESET_DOSING_CHANNEL,
         functools.partial(_async_reset_dosing_channel, hass),

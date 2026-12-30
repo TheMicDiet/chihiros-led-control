@@ -33,12 +33,13 @@ from ha_harness import (  # noqa: E402
 from ha_harness import ha as ha  # noqa: E402
 from ha_harness import proxy as proxy  # noqa: E402
 from ha_peripheral import PeripheralProxy  # noqa: E402
+from homeassistant.auth.const import GROUP_ID_READ_ONLY, GROUP_ID_USER  # noqa: E402
 from homeassistant.components.repairs import repairs_flow_manager  # noqa: E402
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState  # noqa: E402
 from homeassistant.const import CONF_ADDRESS  # noqa: E402
-from homeassistant.core import HomeAssistant  # noqa: E402
+from homeassistant.core import Context, HomeAssistant  # noqa: E402
 from homeassistant.data_entry_flow import FlowResultType, InvalidData  # noqa: E402
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError  # noqa: E402
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized  # noqa: E402
 from homeassistant.helpers import entity_registry as er  # noqa: E402
 from homeassistant.helpers import issue_registry as ir  # noqa: E402
 from homeassistant.helpers.storage import Store  # noqa: E402
@@ -183,9 +184,13 @@ async def test_pump_schedule_snapshot_rejects_stale_schedule_and_activation(
         "daily_ml": 2,
         "active": False,
     }
-    empty = {"schedule": None, "active": False}
+    empty = {"schedule": None, "active": False, "compensate": None}
     await _call(ha, DOMAIN, "set_dosing_schedule", compensate=False, **request, expected=empty)
-    snapshot = {"schedule": dict(ha.states.get(switch).attributes["saved_schedule"]), "active": False}
+    snapshot = {
+        "schedule": dict(ha.states.get(switch).attributes["saved_schedule"]),
+        "active": False,
+        "compensate": False,
+    }
     before = list(pump.writes)
     with pytest.raises(HomeAssistantError) as error:
         await _call(ha, DOMAIN, "set_dosing_schedule", **request, expected=empty)
@@ -210,6 +215,72 @@ async def test_pump_schedule_snapshot_rejects_stale_schedule_and_activation(
     assert pump.writes == before
 
 
+@pytest.mark.parametrize("initial", [None, False])
+async def test_pump_schedule_snapshot_rejects_compensation_only_change(
+    ha: HomeAssistant, proxy: PeripheralProxy, initial: bool | None
+) -> None:
+    """A competing compensation edit makes a draft stale without changing schedule or activation."""
+    pump = _pump(proxy)
+    await _add_device(ha, PUMP, pump_count=2)
+    if initial is not None:
+        await _call(ha, DOMAIN, "set_channel_active", address=PUMP, channel=1, enable=False, compensate=initial)
+    await _call(ha, DOMAIN, "set_channel_active", address=PUMP, channel=1, enable=False, compensate=True)
+    before = list(pump.writes)
+    with pytest.raises(HomeAssistantError) as error:
+        await _call(
+            ha,
+            DOMAIN,
+            "set_dosing_schedule",
+            address=PUMP,
+            channel=1,
+            mode="single",
+            points=[{"start": "08:00", "ml": 2}],
+            daily_ml=2,
+            active=False,
+            compensate=False,
+            expected={"schedule": None, "active": False, "compensate": initial},
+        )
+    assert error.value.translation_key == "pump_schedule_stale"
+    assert pump.writes == before
+
+
+async def test_direct_pump_services_respect_control_permissions(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Read-only users cannot actuate a pump; ordinary users with control can."""
+    pump = _pump(proxy)
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    await ha.auth.async_create_user("owner")
+    reader = await ha.auth.async_create_user("observer", group_ids=[GROUP_ID_READ_ONLY])
+    controller = await ha.auth.async_create_user("aquarist", group_ids=[GROUP_ID_USER])
+    target = {"entry_id": entry.entry_id}
+    dose = {**target, "pump": 1, "ml": 1}
+    schedule = {
+        **target,
+        "channel": 1,
+        "mode": "single",
+        "points": [{"start": "08:00", "ml": 2}],
+        "daily_ml": 2,
+        "active": False,
+        "compensate": True,
+        "first_setting": True,
+    }
+    before = list(pump.writes)
+    for service, payload in (
+        ("dose_ml", dose),
+        ("set_dosing_schedule", schedule),
+        ("set_channel_active", {**target, "channel": 1, "enable": False, "compensate": True}),
+        ("reset_dosing_channel", {**target, "channel": 1}),
+        ("set_dose_delay", {**target, "enabled": True}),
+    ):
+        with pytest.raises(Unauthorized):
+            await ha.services.async_call(DOMAIN, service, payload, blocking=True, context=Context(user_id=reader.id))
+        assert pump.writes == before
+
+    for service, payload in (("dose_ml", dose), ("set_dosing_schedule", schedule)):
+        await ha.services.async_call(DOMAIN, service, payload, blocking=True, context=Context(user_id=controller.id))
+    assert _payloads(pump, 27)[-2:] == ["00 00 02 00 0a", "00 7f 01 00 00 14"]
+    assert _payloads(pump, 32)[-1] == "00 01 00"
+
+
 async def test_pump_schedule_snapshot_is_checked_under_channel_lock(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
     """A queued save must see a change made before it acquires the channel lock."""
     pump = _pump(proxy)
@@ -229,7 +300,7 @@ async def test_pump_schedule_snapshot_is_checked_under_channel_lock(ha: HomeAssi
                 points=[{"start": "08:00", "ml": 2}],
                 daily_ml=2,
                 active=False,
-                expected={"schedule": None, "active": False},
+                expected={"schedule": None, "active": False, "compensate": None},
             )
         )
         await asyncio.sleep(0)
@@ -241,8 +312,9 @@ async def test_pump_schedule_snapshot_is_checked_under_channel_lock(ha: HomeAssi
     assert pump.writes == before
 
 
+@pytest.mark.parametrize("with_snapshot", [False, True])
 async def test_pump_editor_retries_only_failed_mirror_and_preserves_compensation(
-    ha: HomeAssistant, proxy: PeripheralProxy
+    ha: HomeAssistant, proxy: PeripheralProxy, with_snapshot: bool
 ) -> None:
     """A failed slave replay is retried without repeating the accepted pump or other slave writes."""
     pump = ScriptedResponder()
@@ -276,36 +348,42 @@ async def test_pump_editor_retries_only_failed_mirror_and_preserves_compensation
             raise BleakError("stirrer unavailable")
         return []
 
+    request = {
+        "address": PUMP,
+        "channel": 1,
+        "mode": "single",
+        "points": [{"start": "08:00" if with_snapshot else "09:00", "ml": 2}],
+        "daily_ml": 2,
+    }
+    if with_snapshot:
+        request.update(
+            compensate=False,
+            expected={
+                "schedule": ha.states.get(switch).attributes["saved_schedule"],
+                "active": True,
+                "compensate": True,
+            },
+        )
     failed.expect(165, 32, [0], respond=reply)
     with pytest.raises(HomeAssistantError, match="linked stirrers"):
-        await _call(
-            ha,
-            DOMAIN,
-            "set_dosing_schedule",
-            address=PUMP,
-            channel=1,
-            mode="single",
-            points=[{"start": "09:00", "ml": 2}],
-            daily_ml=2,
-        )
+        await _call(ha, DOMAIN, "set_dosing_schedule", **request)
     assert ha.states.is_state(switch, "on")
-    assert _payloads(pump, 32)[-1] == "00 01 01"
-    assert _payloads(healthy, 32)[-1] == "00 01 01"
-    pump_before, healthy_before = list(pump.writes), list(healthy.writes)
+    expected_frame = "00 00 01" if with_snapshot else "00 01 01"
+    assert _payloads(pump, 32)[-1] == expected_frame
+    assert _payloads(healthy, 32)[-1] == expected_frame
+    pump_before, healthy_before, failed_before = list(pump.writes), list(healthy.writes), list(failed.writes)
     failing = False
-    await _call(
-        ha,
-        DOMAIN,
-        "set_dosing_schedule",
-        address=PUMP,
-        channel=1,
-        mode="single",
-        points=[{"start": "09:00", "ml": 2}],
-        daily_ml=2,
-    )
+    if with_snapshot:
+        with pytest.raises(HomeAssistantError) as error:
+            await _call(ha, DOMAIN, "set_dosing_schedule", **{**request, "compensate": True})
+        assert error.value.translation_key == "pump_schedule_stale"
+        assert pump.writes == pump_before
+        assert failed.writes == failed_before
+    await _call(ha, DOMAIN, "set_dosing_schedule", **request)
     assert pump.writes == pump_before
     assert healthy.writes == healthy_before
-    assert _payloads(failed, 32)[-1] == "00 01 01"
+    assert failed.writes != failed_before
+    assert _payloads(failed, 32)[-1] == expected_frame
     assert _payloads(failed, 21)[-1] == _payloads(pump, 21)[-1]
 
     failing = True
@@ -342,29 +420,34 @@ async def test_pump_storage_failure_publishes_and_retries_only_storage(
         daily_ml=2,
     )
     schedule = _entity(ha, entry, "switch", "dosing_pump_1_schedule")
+    request = {
+        "address": PUMP,
+        "channel": 1,
+        "mode": "single",
+        "points": [{"start": "08:00", "ml": 2}],
+        "daily_ml": 2,
+        "first_setting": True,
+        "compensate": True,
+        "expected": {
+            "schedule": ha.states.get(schedule).attributes["saved_schedule"],
+            "active": True,
+            "compensate": False,
+        },
+    }
     path = Path(ha.config.path(".storage", f"chihiros_dosing_programming_{PUMP.lower().replace(':', '_')}"))
     path.unlink()
     path.mkdir()
     try:
         with pytest.raises(HomeAssistantError, match="local storage"):
-            await _call(ha, DOMAIN, "set_channel_active", address=PUMP, channel=1, enable=True)
-        assert ha.states.is_state(schedule, "on")
+            await _call(ha, DOMAIN, "set_dosing_schedule", **request)
+        assert ha.states.get(schedule).attributes["compensate"] is True
         pump_before, stirrer_before = list(pump.writes), list(stirrer.writes)
     finally:
         path.rmdir()
-    await _call(
-        ha,
-        DOMAIN,
-        "set_dosing_schedule",
-        address=PUMP,
-        channel=1,
-        mode="single",
-        points=[{"start": "08:00", "ml": 2}],
-        daily_ml=2,
-    )
+    await _call(ha, DOMAIN, "set_dosing_schedule", **request)
     assert pump.writes == pump_before
     assert stirrer.writes == stirrer_before
-    assert json.loads(path.read_text())["data"]["channels"]["0"]["active"] is True
+    assert json.loads(path.read_text())["data"]["channels"]["0"]["compensate"] is True
 
     path.unlink()
     path.mkdir()
