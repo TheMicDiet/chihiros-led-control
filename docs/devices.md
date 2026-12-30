@@ -104,7 +104,7 @@ data:
 
 - **Monday-first weekday migration:** The library uses Monday-first clock sync and masks matching My Chihiros 2.8.59 (`0x40` Mon, `0x01` Sun, `0x7F` everyday). Even a status check syncs the clock without rewriting old Sunday-first masks, which can run on the wrong day. There is no automatic migration: disable channels first, reprogram with `daily_ml` and named `weekdays`, and verify with water.
 - **Disabling & resuming:** `chihiros.set_channel_active` disables a channel by clearing its time slots (leaving mask and daily volume intact). A full HA save in Monday-first order is required before HA can enable, edit active slots, or mirror an active legacy channel.
-- **Interrupt compensation:** `chihiros.set_channel_active` sends `enable` and `compensate` together. Supply both if the other setting is unknown. Updating only compensation preserves the recorded activation state. A new full schedule starts with compensation off unless already configured.
+- **Interrupt compensation:** `chihiros.set_channel_active` sends `enable` and `compensate` together. Supply both if the other setting is unknown. Updating only compensation preserves the recorded activation state. When compensation is unknown, `set_dosing_schedule` requires `compensate` explicitly.
 - **24-slot & rounding limits:** Auto divides daily volume by 24; free mode divides by total dose count, spacing doses by `floor((end − start) / (count − 1))`. Both truncate each dose down to 0.1 mL (e.g. 5 mL ÷ 24 = 24 × 0.2 mL = 4.8 mL). See [legacy firmware limits](protocol.md#legacy-dydose--dydosed-firmware).
 
 ## Magnetic stirrers

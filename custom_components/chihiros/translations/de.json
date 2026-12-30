@@ -294,7 +294,7 @@
                 },
                 "compensate": {
                     "name": "Unterbrechungen ausgleichen",
-                    "description": "Ausgefallene Dosierungen nachholen. Erforderlich, wenn die Einstellung unbekannt ist."
+                    "description": "Holt nach einem Stromausfall verpasste Dosen desselben Tages nach, sobald der Strom zurückkehrt (CR2032-Batterie erforderlich). Erforderlich, wenn die Einstellung unbekannt ist."
                 },
                 "daily_ml": {
                     "name": "Tagesdosis",
@@ -327,7 +327,7 @@
                 },
                 "compensate": {
                     "name": "Unterbrechungen ausgleichen",
-                    "description": "Ausgefallene Dosierungen nachholen. Beim ersten Mal beide Schalter angeben."
+                    "description": "Holt nach einem Stromausfall verpasste Dosen desselben Tages nach, sobald der Strom zurückkehrt (CR2032-Batterie erforderlich). Beim ersten Mal beide Schalter angeben."
                 },
                 "first_setting": {
                     "name": "Erste Einstellung",

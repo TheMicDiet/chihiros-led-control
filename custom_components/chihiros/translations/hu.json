@@ -266,7 +266,7 @@
                 },
                 "compensate": {
                     "name": "Kimaradások pótlása",
-                    "description": "A kimaradt adagok pótlása. Kötelező, ha a beállítás ismeretlen."
+                    "description": "Áramkimaradás után pótolja az aznapi kimaradt adagokat, amint visszatér az áram (CR2032 elem szükséges). Kötelező, ha a beállítás ismeretlen."
                 },
                 "daily_ml": {
                     "name": "Napi adag",
@@ -299,7 +299,7 @@
                 },
                 "compensate": {
                     "name": "Kimaradások pótlása",
-                    "description": "A kimaradt adagok utólagos pótlása. Először mindkét kapcsoló értékét add meg."
+                    "description": "Áramkimaradás után pótolja az aznapi kimaradt adagokat, amint visszatér az áram (CR2032 elem szükséges). Először mindkét kapcsoló értékét add meg."
                 },
                 "first_setting": {
                     "name": "Első beállítás",

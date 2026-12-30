@@ -2530,7 +2530,8 @@ test('dosing pump shows the reservoir level and exposes volume alert and interru
   await expect(alertSwitch).toHaveAttribute('aria-checked', 'false');
   const compSwitch = pump.getByRole('switch', { name: /Interrupt compensation/ });
   await expect(compSwitch).toBeDisabled();
-  await expect(pump.getByText('Choose interrupt compensation in the schedule editor or set the channel state explicitly first.')).toBeVisible();
+  await expect(pump.getByText(/If power fails during a scheduled dose.*CR2032 backup battery/)).toBeVisible();
+  await expect(pump.getByText(/Not set yet — choose it when saving a schedule or set the channel state explicitly first\./)).toBeVisible();
   await service('chihiros', 'set_channel_active', { device_id: devices.pump.id, channel: 1, enable: false, compensate: false });
   await expect(compSwitch).toBeEnabled();
   await compSwitch.click();

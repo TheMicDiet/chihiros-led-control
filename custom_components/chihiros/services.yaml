@@ -357,7 +357,7 @@ set_dosing_schedule:
         boolean:
     compensate:
       name: Interrupt compensation
-      description: Whether to catch up missed doses after a power interruption. Required when the setting is unknown.
+      description: Catch up same-day doses missed during a power outage once power returns (requires a CR2032 backup battery). Turn off if catching up could overdose the tank. Required when unknown.
       selector:
         boolean:
     daily_ml:
@@ -407,7 +407,7 @@ set_channel_active:
         boolean:
     compensate:
       name: Compensate
-      description: Whether interrupt compensation is enabled for the channel. Omit only if known.
+      description: Catch up same-day doses missed during a power outage once power returns (requires a CR2032 backup battery). Omit only if known.
       selector:
         boolean:
     first_setting:

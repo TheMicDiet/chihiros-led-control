@@ -415,6 +415,7 @@ function settings(view: View, ch: Channel, layout: PumpLayout, schedule: boolean
     ${editable || draft ? editor(view, ch, layout) : external}`;
 
   const size = num(view.value(e.container_size));
+  const compensateKnown = saved?.compensate === true || saved?.compensate === false;
   const doseDelayTarget = layout.channels.find((channel) => view.available(channel.entities.schedule))?.entities.schedule
     ?? layout.channels[0]?.entities.schedule;
   const doseDelayOn = !!view.state(doseDelayTarget)?.attributes.dose_delay;
@@ -443,15 +444,27 @@ function settings(view: View, ch: Channel, layout: PumpLayout, schedule: boolean
       </div>
       ${view.feedback(`volume_alert_${ch.channel}`)}
     </section>
-    ${doseDelayTarget ? html`<section class="settings-section">
-      <div class="switchrow">
+    <section class="settings-section">
+      ${doseDelayTarget ? html`<div class="switchrow">
         <div class="grow"><strong>${t.doseDelay}</strong><span>${t.doseDelayHint}</span></div>
         ${view.switchButton(t.doseDelay, doseDelayOn, doseDelayPending || !view.available(doseDelayTarget),
           () => view.run(doseDelayTarget, 'chihiros.set_dose_delay', { enabled: !doseDelayOn },
             { success: doseDelayOn ? t.doseDelayDisabled : t.doseDelayEnabled, feedbackKey: 'dose_delay' }))}
       </div>
-      ${view.feedback('dose_delay')}
-    </section>` : nothing}
+      ${view.feedback('dose_delay')}` : nothing}
+      <div class="switchrow">
+        <div class="grow">
+          <strong>${t.interruptCompensation}</strong>
+          <span>${t.interruptCompensationHint}${compensateKnown ? '' : ` ${t.interruptCompensationUnknown}`}</span>
+        </div>
+        ${view.switchButton(`${t.pump(ch.channel)} · ${t.interruptCompensation}`, saved?.compensate === true,
+          !compensateKnown || !view.available(e.schedule) || view.actionState(`compensate_${ch.channel}`) === 'pending',
+          () => view.run(e.schedule, 'chihiros.set_channel_active', {
+            channel: ch.channel, compensate: !saved?.compensate,
+          }, { feedbackKey: `compensate_${ch.channel}` }))}
+      </div>
+      ${view.feedback(`compensate_${ch.channel}`)}
+    </section>
     <section class="settings-section">
       <h3>${t.manualDosing}</h3>
       <p class="hint">${t.manualHint}</p>
@@ -464,7 +477,6 @@ function maintenance(view: View, ch: Channel, layout: PumpLayout) {
   const { t } = view;
   const e = ch.entities;
   const saved = view.state(e.schedule)?.attributes;
-  const compensateKnown = saved?.compensate === true || saved?.compensate === false;
   const rawCalibration = view.value(e.last_calibration);
   const lastCalibration = rawCalibration ? view.formatDateTime(rawCalibration) : null;
   return html`
@@ -477,15 +489,6 @@ function maintenance(view: View, ch: Channel, layout: PumpLayout) {
         <chihiros-pump-calibration .hass=${view.hass} .labels=${t} .issue=${layout.calibration_issue}
           .button=${layout.parts.dosing_pump_calibrate} .channel=${ch.channel}
           .available=${view.available(layout.parts.dosing_pump_calibrate)}></chihiros-pump-calibration>`) : nothing}
-      <div class="switchrow">
-        <div class="grow"><strong>${t.interruptCompensation}</strong><span>${compensateKnown ? t.interruptCompensationHint : t.interruptCompensationUnknown}</span></div>
-        ${view.switchButton(`${t.pump(ch.channel)} · ${t.interruptCompensation}`, saved?.compensate === true,
-          !compensateKnown || !view.available(e.schedule) || view.actionState(`compensate_${ch.channel}`) === 'pending',
-          () => view.run(e.schedule, 'chihiros.set_channel_active', {
-            channel: ch.channel, compensate: !saved?.compensate,
-          }, { feedbackKey: `compensate_${ch.channel}` }))}
-      </div>
-      ${view.feedback(`compensate_${ch.channel}`)}
       ${!layout.legacy_pump ? html`
         <div class="settings-section">
           <strong>${t.channelColor}</strong>
