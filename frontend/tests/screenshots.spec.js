@@ -80,7 +80,7 @@ async function configureCo2(card) {
   await card.getByLabel('New period 2 · End').fill('20:00');
   await card.getByRole('switch', { name: /New period 2/ }).click();
   await card.getByRole('button', { name: 'Save schedule' }).click();
-  await expect(card.getByText('Schedule saved.')).toBeVisible();
+  await expect(card.page().getByRole('status').filter({ hasText: 'Schedule saved.' }).last()).toBeVisible();
 }
 
 test('capture dashboard documentation', async ({ page }) => {

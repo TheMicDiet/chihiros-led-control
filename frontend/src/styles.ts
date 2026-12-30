@@ -90,12 +90,6 @@ export const styles = css`
   .grow { flex: 1; min-width: 0; }
   .sub, .hint, .offline { margin: 0; font-size: var(--type-meta); font-weight: var(--weight-normal); color: var(--muted); }
   :is(h2, h3, label, .daylight-key) + :is(.sub, .hint) { margin-top: var(--space-tight); }
-  .receipt { position: sticky; bottom: 8px; z-index: 3; align-self: center; margin-top: calc(-1 * var(--row-gap));
-    padding: 7px 14px; border-radius: 999px; max-width: calc(100% - 16px);
-    background: var(--primary-text-color); color: var(--card-background-color);
-    font-size: var(--type-meta); font-weight: var(--weight-emphasis);
-    box-shadow: 0 4px 12px rgb(0 0 0 / 22%); text-align: center; pointer-events: none; }
-  .receipt:empty { position: absolute; margin: 0; padding: 0; box-shadow: none; }
   .expand[aria-expanded=true] svg { transform: rotate(180deg); }
   ha-card[overview] { --row-gap: var(--space-control); gap: var(--row-gap); }
   ha-card[compact] { --row-gap: var(--space-tight); padding: var(--space-group); }

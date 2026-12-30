@@ -128,9 +128,6 @@ class ChihirosCard extends LitElement implements View {
   private tracked: readonly string[] = [];
   private settings = false;
   private expanded = false;
-  private servicePending = false;
-  private toast?: string;
-  private toastTimer?: number;
   private settingsTrigger = "device";
   private pumpChannel: number | null = null;
   private timeFormat?: Intl.DateTimeFormat;
@@ -199,29 +196,15 @@ class ChihirosCard extends LitElement implements View {
     this.registryReady = false;
   }
 
-  private clearToast(): void {
-    window.clearTimeout(this.toastTimer);
-    this.toastTimer = undefined;
-    this.toast = undefined;
-  }
-
   notify(message: string): void {
-    this.clearToast();
-    this.toast = message;
-    this.requestUpdate();
-    if (!this.isConnected) return;
-    this.toastTimer = window.setTimeout(() => {
-      this.toastTimer = undefined;
-      if (this.toast === message) {
-        this.toast = undefined;
-        this.requestUpdate();
-      }
-    }, 6000);
+    this.dispatchEvent(new CustomEvent("hass-notification", {
+      bubbles: true,
+      composed: true,
+      detail: { id: this.config?.device ? `chihiros-${this.config.device}` : "chihiros", message },
+    }));
   }
 
   private clearTransientTimers(): void {
-    this.servicePending = false;
-    this.clearToast();
     for (const edit of this.selectEdits.values()) window.clearTimeout(edit.ackTimer);
     this.selectEdits.clear();
     for (const timer of this.actionTimers) window.clearTimeout(timer);
@@ -505,7 +488,6 @@ class ChihirosCard extends LitElement implements View {
       data-kind=${this.deviceLayout?.kind ?? nothing} ?data-dark=${this.home?.themes?.darkMode}>
       ${this.home?.connected === false ? html`<p class="warn">${this.t.disconnected}</p>` : nothing}
       ${this.body()}
-      <span class="receipt" role="status">${this.home?.connected === false ? nothing : this.servicePending ? this.t.updating : this.toast ?? nothing}</span>
     </ha-card>${this.renderConfirm()}`;
   }
 
@@ -833,7 +815,6 @@ class ChihirosCard extends LitElement implements View {
     if (this.actions.get(statusKey)?.pending || options.disabled || this.blocked(options.depends ?? [])) return;
     if (options.confirm && !(await this.confirm(options.confirm, options.confirmLabel, options.destructive))) return;
     this.flushStep();
-    this.clearToast();
     const status: ActionStatus = { pending: true, schedule: options.schedule };
     this.actions.set(statusKey, status);
     this.requestUpdate();
@@ -1234,8 +1215,6 @@ class ChihirosCard extends LitElement implements View {
         if (status) status.message = this.t.fixFields;
         return false;
       }
-      this.servicePending = true;
-      this.requestUpdate();
       try {
         await home.callService(domain, service, domain === "chihiros" ? { device_id: device, ...data } : { entity_id: id, ...data });
         if (device !== this.config?.device) return false;
@@ -1264,7 +1243,6 @@ class ChihirosCard extends LitElement implements View {
         return false;
       } finally {
         if (device === this.config?.device) {
-          this.servicePending = false;
           this.requestUpdate();
         }
       }
