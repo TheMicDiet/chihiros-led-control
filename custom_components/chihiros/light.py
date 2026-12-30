@@ -16,9 +16,9 @@ from homeassistant.components.light import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_OFF, STATE_ON
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import service
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
@@ -28,22 +28,43 @@ from .entity import ChihirosCoordinatorEntity
 from .lib.chihiros_led_control.models import LedSpec
 from .models import ChihirosData, LedChihirosData
 from .runtime import LedChihirosClient
+from .service_utils import DEVICE_SELECTOR_SCHEMA, resolve_service_device
 
 _LOGGER = logging.getLogger(__name__)
 _SET_LEVELS = "set_led_levels"
 
 
+def _single_entity_id(value: Any) -> str:
+    """Accept a single entity ID string or a 1-element list from HA's target selector."""
+    if isinstance(value, list):
+        if len(value) != 1:
+            raise vol.Invalid("Select a single Chihiros light entity")
+        value = value[0]
+    if not isinstance(value, str) or not value:
+        raise vol.Invalid("Expected a non-empty entity_id")
+    return value
+
+
+def _level_int(value: Any) -> int:
+    """Validate a raw channel level, rejecting booleans and non-integers."""
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 250:
+        raise vol.Invalid("Expected an integer level between 0 and 250")
+    return value
+
+
+SET_LEVELS_SCHEMA = vol.Schema(
+    {
+        **DEVICE_SELECTOR_SCHEMA,
+        vol.Exclusive("entity_id", "device"): _single_entity_id,
+        vol.Required("levels"): vol.All(list, [_level_int]),
+    }
+)
+
+
 def async_register_level_service(hass: HomeAssistant) -> None:
-    """Expose model-unit control through the targeted light entity."""
+    """Expose model-unit control for power-limited RGB and RGBW lights."""
     if not hass.services.has_service(DOMAIN, _SET_LEVELS):
-        service.async_register_platform_entity_service(
-            hass,
-            DOMAIN,
-            _SET_LEVELS,
-            entity_domain="light",
-            schema={vol.Required("levels"): [vol.All(int, vol.Range(min=0, max=250))]},
-            func=_async_set_levels,
-        )
+        hass.services.async_register(DOMAIN, _SET_LEVELS, _async_set_levels_service, schema=SET_LEVELS_SCHEMA)
 
 
 def async_remove_level_service(hass: HomeAssistant) -> None:
@@ -52,10 +73,33 @@ def async_remove_level_service(hass: HomeAssistant) -> None:
         hass.services.async_remove(DOMAIN, _SET_LEVELS)
 
 
-async def _async_set_levels(entity: LightEntity, call: ServiceCall) -> None:
+def _resolve_level_light_by_entity_id(hass: HomeAssistant, entity_id: str) -> ChihirosRGBLightEntity:
+    entry = er.async_get(hass).async_get(entity_id)
+    if entry is None or entry.platform != DOMAIN or entry.domain != "light":
+        raise HomeAssistantError(f"Chihiros light entity not found: {entity_id}")
+    data = hass.data.get(DOMAIN, {}).get(entry.config_entry_id)
+    if not isinstance(data, LedChihirosData):
+        raise HomeAssistantError(f"Chihiros light entity is not loaded: {entity_id}")
+    if data.device.power_profile is None:
+        raise HomeAssistantError("This model does not support dynamic power limits")
+    if data.rgb_light is None or data.rgb_light.entity_id != entity_id:
+        raise HomeAssistantError(f"Light entity {entity_id} is not loaded or does not support raw RGB/RGBW levels")
+    return data.rgb_light
+
+
+async def _async_set_levels_service(call: ServiceCall) -> None:
     """Route a complete blend to a power-limited RGB or RGBW lamp."""
-    if not isinstance(entity, ChihirosRGBLightEntity):
-        raise HomeAssistantError("This light does not support raw RGB or RGBW levels")
+    if entity_id := call.data.get("entity_id"):
+        entity = _resolve_level_light_by_entity_id(call.hass, entity_id)
+    else:
+        data = resolve_service_device(call.hass, call.data)
+        if not isinstance(data, LedChihirosData):
+            raise HomeAssistantError(f"{data.device.name} is not a light")
+        if data.device.power_profile is None:
+            raise HomeAssistantError("This model does not support dynamic power limits")
+        if data.rgb_light is None:
+            raise HomeAssistantError(f"Light entity for {data.device.name} is not loaded or is disabled")
+        entity = data.rgb_light
     await entity.async_set_levels(call.data["levels"])
 
 
@@ -184,10 +228,10 @@ class ChihirosLightEntity(
             async with self.coordinator.async_mode_command(MODE_MANUAL):
                 levels = {self._color: brightness}
                 await self._device.set_brightness(levels)
+                self.coordinator.async_record_mode(MODE_MANUAL, notify=False)
                 self._data.light_schedule.supersede(self._data, levels)
         except Exception as ex:
             raise HomeAssistantError(f"Failed to set brightness for {self.name}") from ex
-        self.coordinator.async_update_listeners()
 
 
 class ChihirosRGBLightEntity(
@@ -239,10 +283,17 @@ class ChihirosRGBLightEntity(
             return {}
         return {"raw_levels": dict(levels)}
 
+    @callback
+    def _clear_rgb_light(self) -> None:
+        if self._data.rgb_light is self:
+            self._data.rgb_light = None
+
     async def async_added_to_hass(self) -> None:
         """Handle entity about to be added to hass event."""
         _LOGGER.debug("Called async_added_to_hass: %s", self.name)
         await super().async_added_to_hass()
+        self._data.rgb_light = self
+        self.async_on_remove(self._clear_rgb_light)
         if (last_state := await self.async_get_last_state()) and last_state.state in (STATE_ON, STATE_OFF):
             self._attr_is_on = last_state.state == STATE_ON
             self._attr_brightness = last_state.attributes.get("brightness")
@@ -345,6 +396,7 @@ class ChihirosRGBLightEntity(
                 self._attr_rgbw_color = color
         elif not turn_off:
             self._sync_native_color_from_levels(channels)
+        self.coordinator.async_record_mode(MODE_MANUAL, notify=False)
         store.supersede(self._data, channels)
 
     async def _send_raw_channels(

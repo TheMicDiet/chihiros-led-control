@@ -391,6 +391,16 @@ def _validate_channel_level(chihiros_data: ChihirosData, channel: int, level: in
         raise HomeAssistantError(f"{kind} level must be between 0 and {maximum} for {chihiros_data.device.name}")
 
 
+def _validate_power_levels(chihiros_data: ChihirosData, levels: dict[int, int]) -> None:
+    if (profile := chihiros_data.device.power_profile) is None:
+        return
+    full = {**dict.fromkeys(chihiros_data.device.colors.values(), 0), **levels}
+    try:
+        profile.validate_levels(full)
+    except ValueError as ex:
+        raise HomeAssistantError(str(ex)) from ex
+
+
 def validate_schedule_brightness(chihiros_data: ChihirosData, data: dict[str, Any]) -> None:
     """Validate schedule channel levels against the device model."""
     supported = set(chihiros_data.device.colors)
@@ -400,6 +410,7 @@ def validate_schedule_brightness(chihiros_data: ChihirosData, data: dict[str, An
             raise HomeAssistantError(f"{chihiros_data.device.name} does not expose any controllable channels")
         channel = chihiros_data.device.colors[_primary_channel(chihiros_data.device.colors)]
         _validate_channel_level(chihiros_data, channel, brightness, kind="Schedule")
+        _validate_power_levels(chihiros_data, {channel: brightness})
         return
     if not brightness:
         raise HomeAssistantError("Schedule levels must contain at least one channel")
@@ -410,6 +421,9 @@ def validate_schedule_brightness(chihiros_data: ChihirosData, data: dict[str, An
         )
     for color, level in brightness.items():
         _validate_channel_level(chihiros_data, chihiros_data.device.colors[color], level, kind="Schedule")
+    _validate_power_levels(
+        chihiros_data, {chihiros_data.device.colors[color]: level for color, level in brightness.items()}
+    )
 
 
 async def _async_replace_schedule(chihiros_data: LedChihirosData, periods: list[dict[str, Any]]) -> None:
@@ -481,6 +495,14 @@ def validate_auto_curve(chihiros_data: ChihirosData, curve: dict[int, list[list[
     _validate_curve_channels(chihiros_data, curve)
     for channel, points in curve.items():
         _validate_curve_channel_points(chihiros_data, channel, points)
+    if (profile := chihiros_data.device.power_profile) is not None:
+        all_points = [
+            (channel, minutes, level) for channel, channel_points in curve.items() for minutes, level in channel_points
+        ]
+        try:
+            profile.validate_curve(all_points)
+        except ValueError as ex:
+            raise HomeAssistantError(str(ex)) from ex
 
 
 def parse_schedule_time(value: str) -> datetime:

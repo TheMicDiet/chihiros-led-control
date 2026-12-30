@@ -71,7 +71,7 @@ class LightScheduleWrite:
                 minute, start.hour * 60 + start.minute, end.hour * 60 + end.minute or 1439, period["ramp_up_minutes"]
             )
             if not factor:
-                return {}
+                continue
             levels = period["brightness"]
             if isinstance(levels, int):
                 primary = channels["white"] if "white" in channels else min(channels.values())

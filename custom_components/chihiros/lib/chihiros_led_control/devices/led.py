@@ -425,7 +425,9 @@ class ChihirosDevice(BaseChihirosDevice):
                 )
                 return prelude
 
-            return WriteBoundary(0, invalidate, reconnect if self._channel_levels else self._connection_prelude)
+            return WriteBoundary(
+                0, invalidate, reconnect if self._channel_levels else self._connection_prelude_without_replay
+            )
         replay = self._auto_mode and self._should_replay_owned_schedule()
         return self._mode_write_boundary(
             before_write, prelude=self._connection_prelude_without_replay if replay else None

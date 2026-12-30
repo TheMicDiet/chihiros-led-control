@@ -970,12 +970,18 @@ async def test_raw_manual_blend_survives_reload_and_restart(tmp_path: Path) -> N
     async with _running_ha(tmp_path, peripheral) as ha:
         entry = await _add_device(ha, LIGHT)
         light = _entity(ha, entry, "light", "rgbw")
+        power = _entity(ha, entry, "sensor", "estimated_power")
         await _call(ha, DOMAIN, "set_led_levels", entity_id=light, levels=[140, 0, 0, 0])
+        expected_watts = ha.states.get(power).state
+        assert expected_watts != "unknown"
         ble.writes.clear()
         assert await ha.config_entries.async_reload(entry.entry_id)
         await ha.async_block_till_done(wait_background_tasks=True)
         assert not _payloads(ble, 7)
         assert ha.states.get(light).attributes["raw_levels"] == expected
+        reloaded_power = ha.states.get(power)
+        assert reloaded_power.state == expected_watts
+        assert "available_levels" in reloaded_power.attributes
         await _call(ha, "light", "turn_on", entity_id=light)
         assert ha.states.get(light).attributes["raw_levels"] == expected
         assert "00 8c" in _payloads(ble, 7)
@@ -985,6 +991,7 @@ async def test_raw_manual_blend_survives_reload_and_restart(tmp_path: Path) -> N
     async with _running_ha(tmp_path, peripheral) as ha:
         await ha.async_block_till_done(wait_background_tasks=True)
         assert not _payloads(ble, 7)
+        assert ha.states.get(power).state == "0"
         await _call(ha, "light", "turn_on", entity_id=light)
         assert ha.states.get(light).attributes["raw_levels"] == expected
         assert "00 8c" in _payloads(ble, 7)
@@ -1169,3 +1176,89 @@ async def test_device_entities_exposes_power_profile_limits_and_minimum_watts(
     assert vivid_profile["max_power"] == 152
     assert vivid_profile["max_show_power"] == 110
     assert "minimum_watts" not in vivid_profile
+
+
+async def test_vivid3_estimated_power_survives_reconnect_query(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Reconnecting for status must not drop Manual-mode estimated power to unknown."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYVVD3-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    data = ha.data[DOMAIN][entry.entry_id]
+    light = _entity(ha, entry, "light", "rgbw")
+    power = _entity(ha, entry, "sensor", "estimated_power")
+
+    await _call(ha, DOMAIN, "set_led_levels", entity_id=light, levels=[130, 100, 100, 0])
+    assert ha.states.get(power).state == "102"
+    await data.device.disconnect()
+
+    frame = bytearray.fromhex("5b 1b 10 00 01 0b 00 00 19 00 01 00 00 00 00 00 00 22")
+    ble.expect(90, 4, [1], respond=lambda _: [bytes(frame)])
+    await data.device.query_status()
+    await ha.async_block_till_done()
+    assert ha.states.get(power).state == "166"
+    assert ha.states.get(power).attributes["fan_present"] is True
+
+    await data.device.disconnect()
+    frame[10] = 0
+    await data.device.query_status()
+    await ha.async_block_till_done()
+    assert ha.states.get(power).state == "102"
+    assert ha.states.get(power).attributes["fan_present"] is False
+
+
+async def test_set_led_levels_rejects_invalid_targets_and_booleans(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """set_led_levels rejects non-lights, disabled lights, and boolean levels instead of no-oping."""
+    import voluptuous as vol
+    from ha_harness import PUMP
+
+    pump_ble = ScriptedResponder()
+    proxy.advertise(PUMP, "DYDOSE-test", pump_ble)
+    pump_entry = await _add_device(ha, PUMP, pump_count=2)
+    registry = er.async_get(ha)
+    pump_entity = _entity(ha, pump_entry, "switch", "dosing_pump_1_schedule")
+    pump_device_id = registry.async_get(pump_entity).device_id
+
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYWPR120-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    light = _entity(ha, entry, "light", "rgbw")
+    device_id = registry.async_get(light).device_id
+
+    with pytest.raises(HomeAssistantError, match="not a light"):
+        await _call(ha, DOMAIN, "set_led_levels", device_id=pump_device_id, levels=[10, 0, 0, 0])
+    with pytest.raises(vol.MultipleInvalid):
+        await _call(ha, DOMAIN, "set_led_levels", device_id=device_id, levels=[True, 0, 0, 0])
+
+    registry.async_update_entity(light, disabled_by=er.RegistryEntryDisabler.USER)
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    with pytest.raises(HomeAssistantError, match="disabled"):
+        await _call(ha, DOMAIN, "set_led_levels", device_id=device_id, levels=[10, 0, 0, 0])
+    assert not _payloads(ble, 7)
+
+
+async def test_auto_to_manual_emits_coherent_light_state(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Switching from auto to manual publishes MODE_MANUAL and raw_levels in the same state event."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYWPR120-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    light = _entity(ha, entry, "light", "rgbw")
+    power = _entity(ha, entry, "sensor", "estimated_power")
+
+    await _call(ha, DOMAIN, "set_auto_curve", entry_id=entry.entry_id, curve={"0": [[480, 100]]})
+    events = []
+    unsub = ha.bus.async_listen("state_changed", events.append)
+    try:
+        await _call(ha, DOMAIN, "set_led_levels", entity_id=light, levels=[68, 120, 100, 100])
+        await ha.async_block_till_done()
+    finally:
+        unsub()
+
+    light_on_events = [
+        event.data["new_state"]
+        for event in events
+        if event.data.get("entity_id") == light and event.data["new_state"].state == "on"
+    ]
+    assert light_on_events
+    assert light_on_events[0].attributes["raw_levels"] == {"red": 68, "green": 120, "blue": 100, "white": 100}
+    assert ha.states.get(power).state == "138"

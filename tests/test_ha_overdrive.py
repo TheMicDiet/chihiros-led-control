@@ -102,3 +102,44 @@ async def test_non_dynamic_schedule_and_curve_remain_percentages(ha: HomeAssista
             periods=[{"start": "08:00", "end": "17:00", "brightness": 101}],
         )
     assert ble.writes == before
+
+
+async def test_over_budget_schedule_and_curve_skip_storage_write(tmp_path: Path) -> None:
+    """Over-budget replacements fail before writing 'writing' to storage."""
+    ble = ScriptedResponder()
+    peripheral = (LIGHT, "DYWPRO60-test", ble)
+    async with _running_ha(tmp_path, peripheral) as ha:
+        entry = await _add_device(ha, LIGHT)
+        curve = {"0": [[480, 140], [540, 50]]}
+        await _call(ha, DOMAIN, "set_auto_curve", entry_id=entry.entry_id, curve=curve)
+        await ha.data[DOMAIN][entry.entry_id].light_schedule.async_flush()
+        path = tmp_path / ".storage" / f"chihiros_light_controls_{LIGHT.lower().replace(':', '_')}"
+        before_bytes = path.read_bytes()
+        before_mtime = path.stat().st_mtime_ns
+        before_writes = list(ble.writes)
+
+        with pytest.raises(HomeAssistantError, match="exceed power limit"):
+            await _call(
+                ha,
+                DOMAIN,
+                "set_schedule",
+                entry_id=entry.entry_id,
+                periods=[
+                    {
+                        "start": "08:00",
+                        "end": "17:00",
+                        "levels": {"red": 140, "green": 140, "blue": 140, "white": 140},
+                    }
+                ],
+            )
+        with pytest.raises(HomeAssistantError, match="exceed power limit"):
+            await _call(
+                ha,
+                DOMAIN,
+                "set_auto_curve",
+                entry_id=entry.entry_id,
+                curve={str(channel): [[480, 140]] for channel in range(4)},
+            )
+        assert ble.writes == before_writes
+        assert path.stat().st_mtime_ns == before_mtime
+        assert path.read_bytes() == before_bytes

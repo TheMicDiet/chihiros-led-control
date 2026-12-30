@@ -59,7 +59,7 @@ set_led_levels:
   fields:
     device_id:
       name: Device
-      required: true
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
       selector:
         device:
           filter:

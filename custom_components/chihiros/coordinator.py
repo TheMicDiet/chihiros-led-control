@@ -141,14 +141,15 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
         self.async_record_mode(None)
 
     @callback
-    def async_record_mode(self, mode: str | None) -> None:
+    def async_record_mode(self, mode: str | None, *, notify: bool = True) -> None:
         """Record a completed mode change or uncertainty under the command lock."""
         if self.commanded_mode == mode:
             return
         self.commanded_mode = mode
         if self._mode_state is not None:
             self._mode_state.async_mark_dirty()
-        self.async_update_listeners()
+        if notify:
+            self.async_update_listeners()
 
     def _mode_to_save(self) -> str:
         return self.commanded_mode or "unknown"

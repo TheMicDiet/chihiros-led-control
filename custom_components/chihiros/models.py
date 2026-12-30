@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from .heater_schedule import HeaterScheduleStore
     from .led_controls import LightScheduleStore
     from .lib.chihiros_led_control.models import LedSpec
+    from .light import ChihirosRGBLightEntity
     from .number import FanTemperaturePair
     from .standalone_fan import FanScheduleStore
 
@@ -112,6 +113,7 @@ class LedChihirosData(ChihirosData):
     device: LedChihirosClient
     light_schedule: LightScheduleStore
     fan_temperature_pair: FanTemperaturePair | None = None
+    rgb_light: ChihirosRGBLightEntity | None = None
 
     def valid_manual_levels(self, levels: Any) -> bool:
         """Only complete, in-range blends within this lamp's budget can be restored."""

@@ -52,6 +52,7 @@ from .coordinator import (
     ATTR_LAST_NOTIFICATION,
     ATTR_SCHEDULE_POINTS,
     MODE_AUTO,
+    MODE_MANUAL,
     ChihirosDataUpdateCoordinator,
 )
 from .dosing import DosingDailyTotals, is_legacy_dosing_pump
@@ -373,6 +374,7 @@ class ChihirosLedPowerSensor(ChihirosCoordinatorEntity, SensorEntity):
     def __init__(self, data: LedChihirosData) -> None:
         """Initialize the estimated power sensor."""
         super().__init__(data, "estimated_power")
+        self._data = data
         self._device = data.device
         self._store = data.light_schedule
         self._scheduled: PowerEstimate | None = None
@@ -413,7 +415,16 @@ class ChihirosLedPowerSensor(ChihirosCoordinatorEntity, SensorEntity):
     def _estimate(self) -> PowerEstimate | None:
         if self.coordinator.commanded_mode == MODE_AUTO:
             return self._scheduled
-        return self._device.power_estimate
+        if self.coordinator.commanded_mode != MODE_MANUAL:
+            return None
+        if (estimate := self._device.power_estimate) is not None:
+            return estimate
+        if self._store.temporary.active or not self._data.valid_manual_levels(self._store.manual_levels):
+            return None
+        profile = self._device.power_profile
+        assert profile is not None
+        levels = {ch: self._store.manual_levels[name] for name, ch in self._device.colors.items()}
+        return profile.estimate_power(levels, fan_present=self._device.fan_present)
 
     @property
     def native_value(self) -> int | None:

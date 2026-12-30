@@ -287,6 +287,27 @@ export function curveDraftDirty(view: View, layout: LightLayout): boolean {
   return !sameLightCurve(view.lightCurveDraft, saved);
 }
 
+function overBudgetMinute(
+  view: View,
+  layout: LightLayout,
+  series: readonly { name: string; displayPoints: Points }[],
+): number | undefined {
+  if (!layout.power_profile || !series.some(({ displayPoints }) => displayPoints.length > 0)) return undefined;
+  const peaks: Record<string, number> = {};
+  for (const { name, displayPoints } of series) {
+    peaks[name] = displayPoints.reduce((max, [, level]) => Math.max(max, level), 0);
+  }
+  if (!draftPower(view, layout, peaks)?.over) return undefined;
+  for (let m = 0; m < DAY; m++) {
+    const levels: Record<string, number> = {};
+    for (const { name, displayPoints } of series) {
+      levels[name] = dailyLevel(displayPoints, m);
+    }
+    if (draftPower(view, layout, levels)?.over) return m;
+  }
+  return undefined;
+}
+
 export function lightCurveEditor(view: View, layout: LightLayout) {
   const { t } = view;
   const p = layout.parts;
@@ -322,6 +343,7 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
   const power = layout.power_profile && view.curveTimeDraft === undefined
     ? draftPower(view, layout, Object.fromEntries(series.map(({ name, level }) => [name, level])))
     : undefined;
+  const overMinute = hasPowerBudget && !invalidTime ? overBudgetMinute(view, layout, series) : undefined;
   const missing = series.filter(({ has, canAdd }) => !has && canAdd);
   const stage = (curve: LightCurve) => view.setLightCurveDraft(sameLightCurve(curve, saved) ? undefined : curve);
   const remove = () => stage(Object.fromEntries(Object.entries(draft)
@@ -351,6 +373,7 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
     ${step === 30 ? html`<p class="hint">${t.curveTimeRounded}</p>` : nothing}
     ${step === 30 && times.length > 14 ? html`<p class="warn" role="alert">${t.curvePointLimit(times.length)}</p>` : nothing}
     ${powerPreview(view, power, `${t.estimatedPower} · ${clock(minute)}`)}
+    ${!power?.over && overMinute !== undefined ? html`<p class="field-error" role="alert">${t.overPowerBudget} (${clock(overMinute)})</p>` : nothing}
     <div class="curve-sliders">
       ${series.map(({ id, name, level, at, has, canAdd }, channelIndex) => {
         const { trackMax, ceiling, overdrive, style } = powerSliderState(layout, keys, currentLevels, channelIndex, level);
@@ -409,7 +432,7 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
       <div class="actions">
         ${dirty ? html`<button type="button" ?disabled=${saving}
           @click=${() => view.setLightCurveDraft(undefined)}>${t.discardDraft}</button>` : nothing}
-        <button type="button" class="primary" ?disabled=${saving || invalidTime || !totalPoints || !!power?.over || !view.available(apply)}
+        <button type="button" class="primary" ?disabled=${saving || invalidTime || !totalPoints || !!power?.over || overMinute !== undefined || !view.available(apply)}
           @click=${() => {
             if (playing) view.showLightCurveDemo(false);
             view.run(apply, 'chihiros.set_auto_curve', { curve: draft }, {

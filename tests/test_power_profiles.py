@@ -57,6 +57,14 @@ def test_slider_inverse_rounds_half_levels_up() -> None:
 
 
 @pytest.mark.unit
+def test_nonlinear_curve_capped_at_100_has_no_high_segment() -> None:
+    """A non-linear channel capped at 100 avoids dividing by zero in minimum_watts."""
+    curve = ChannelPowerCurve(1, 1, 1, 100, 100, 100)
+    assert len(curve.minimum_watts) == 101
+    assert curve.max_level_for_budget(150.0) == 100
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize(
     ("blend", "watts"),
     [

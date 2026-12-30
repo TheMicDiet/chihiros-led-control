@@ -48,15 +48,13 @@ class ChannelPowerCurve:
         p1 = self.power_at(1)
         p100 = self.v100 * self.i100
         low = (p100 - p1) / 99
+        low_steps = (0.0, p1, *(p1 + (level - 1.5) * low for level in range(2, min(self.max_level, 100) + 1)))
+        if self.max_level <= 100:
+            return low_steps
         high = (self.v_max * self.i_max - p100) / (self.max_level - 100)
         # Invert the app's two linear segments at their half steps. Exact
         # ties advance to the next level (Dart round), except the hard p1 gate.
-        return (
-            0.0,
-            p1,
-            *(p1 + (level - 1.5) * low for level in range(2, 101)),
-            *(p100 + (level - 100.5) * high for level in range(101, self.max_level + 1)),
-        )
+        return (*low_steps, *(p100 + (level - 100.5) * high for level in range(101, self.max_level + 1)))
 
     def max_level_for_budget(self, budget: float) -> int:
         """Return the highest selectable slider level with the other channels fixed."""
