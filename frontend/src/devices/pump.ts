@@ -5,6 +5,7 @@ import { repeat } from 'lit/directives/repeat.js';
 import type { DosingPoint, PumpLayout, SavedSchedule } from '../ha';
 import {
   icon,
+  isAdmin,
   minutes,
   num,
   type PumpMode,
@@ -434,7 +435,7 @@ function settings(view: View, ch: Channel, layout: PumpLayout, schedule: boolean
     ?? layout.channels[0]?.entities.schedule;
   const doseDelayOn = !!view.state(doseDelayTarget)?.attributes.dose_delay;
   const doseDelayPending = view.actionState('dose_delay') === 'pending';
-  const isAdmin = view.hass?.user?.is_admin === true;
+  const admin = isAdmin(view);
   return html`${view.settingsHead(heading)}
     ${summary}
     ${editable && draft && isDraftDirty(draft) ? html`<p class="hint">${t.draftPending}</p>` : nothing}
@@ -461,8 +462,8 @@ function settings(view: View, ch: Channel, layout: PumpLayout, schedule: boolean
     </section>
     <section class="settings-section">
       ${doseDelayTarget ? html`<div class="switchrow">
-        <div class="grow"><strong>${t.doseDelay}</strong><span>${isAdmin ? t.doseDelayHint : t.doseDelayAdminOnly}</span></div>
-        ${view.switchButton(t.doseDelay, doseDelayOn, !isAdmin || doseDelayPending || !view.available(doseDelayTarget),
+        <div class="grow"><strong>${t.doseDelay}</strong><span>${admin ? t.doseDelayHint : t.doseDelayAdminOnly}</span></div>
+        ${view.switchButton(t.doseDelay, doseDelayOn, !admin || doseDelayPending || !view.available(doseDelayTarget),
           () => view.run(doseDelayTarget, 'chihiros.set_dose_delay', { enabled: !doseDelayOn },
             { success: doseDelayOn ? t.doseDelayDisabled : t.doseDelayEnabled, feedbackKey: 'dose_delay' }))}
       </div>

@@ -155,6 +155,8 @@
     "doseConflict": "Two doses fall at {at}. Change a time or dose count.",
     "doseDelay": "Dose delay",
     "doseDelayAdminOnly": "Only Home Assistant administrators can change dose delay.",
+    "co2MasterAdminOnly": "Only Home Assistant administrators can change the linked master light.",
+    "stirMasterAdminOnly": "Only Home Assistant administrators can change the linked master pump.",
     "doseDelayDisabled": "Dose delay disabled.",
     "doseDelayEnabled": "Dose delay enabled.",
     "doseDelayHint": "Applies to the whole pump immediately (spacing between channels).",

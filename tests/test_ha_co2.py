@@ -1204,3 +1204,52 @@ async def test_set_co2_master_requires_admin_while_sync_allows_non_admin(
         blocking=True,
         context=user_ctx,
     )
+
+
+async def test_co2_options_unlink_failure_and_master_removal_keep_link(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Failed unlink and removed master light keep the CO2 link so synced scenes stay cancellable."""
+    co2_ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYNA2-test", ScriptedResponder())
+    proxy.advertise(CO2, "DYNCO2-test", co2_ble)
+    light_entry = await _add_device(ha, LIGHT)
+    co2_entry = await _add_device(ha, CO2)
+    light_data = ha.data[DOMAIN][light_entry.entry_id]
+    light_data.light_schedule.saved_kind = "scene"
+    light_data.light_schedule.managed_periods = [{"start": "09:00", "end": "17:00", "brightness": 50}]
+
+    master = _entity(ha, co2_entry, "select", "co2_master_light")
+    delay = _entity(ha, co2_entry, "number", "co2_delay_minutes")
+    await _call(ha, DOMAIN, "set_co2_master", entry_id=co2_entry.entry_id, master_address=LIGHT, delay_minutes=30)
+    failed_once = False
+
+    def fail_first_cancel(_frame: bytes) -> list[bytes]:
+        nonlocal failed_once
+        if not failed_once:
+            failed_once = True
+            raise BleakError("cancel failed")
+        return []
+
+    co2_ble.expect(0xA5, 0x26, [9, 30, 17, 30, 0x7F, 0xFF], respond=fail_first_cancel)
+    options = await ha.config_entries.options.async_init(co2_entry.entry_id)
+    assert options["step_id"] == "co2_linked"
+    failed = await ha.config_entries.options.async_configure(
+        options["flow_id"], {"master_address": "none", "delay_minutes": 0}
+    )
+    assert failed["type"] == FlowResultType.FORM
+    assert failed["errors"] == {"base": "schedule_error"}
+    assert ha.states.get(master).attributes["linked_master"] == LIGHT
+    assert float(ha.states.get(delay).state) == 30
+
+    await _call(ha, DOMAIN, "set_co2_master", entry_id=co2_entry.entry_id, master_address=LIGHT, delay_minutes=15)
+    assert await ha.config_entries.async_remove(light_entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.get(master).attributes["linked_master"] == LIGHT
+    assert float(ha.states.get(delay).state) == 15
+
+    co2_ble.writes.clear()
+    await _call(ha, DOMAIN, "set_co2_master", entry_id=co2_entry.entry_id)
+    assert _co2_frames(co2_ble, 0x26) == [(0xA5, 0x26, [9, 15, 17, 15, 0x7F, 0xFF])]
+    assert ha.states.get(master).attributes["linked_master"] is None
+    assert float(ha.states.get(delay).state) == 0

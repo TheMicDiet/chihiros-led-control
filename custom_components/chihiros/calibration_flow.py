@@ -29,7 +29,13 @@ from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.helpers.selector import NumberSelector, NumberSelectorMode
+from homeassistant.helpers.selector import (
+    NumberSelector,
+    NumberSelectorMode,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 
 from .const import DOMAIN
 from .dosing_services import DosePersistenceError
@@ -107,8 +113,17 @@ def async_start_calibration_issue(hass: HomeAssistant, chihiros_data: DosingChih
 
 def _pump_schema(pump_count: int) -> vol.Schema:
     """Return the pump-picker schema."""
-    options = {str(number): f"Pump {number}" for number in range(1, pump_count + 1)}
-    return vol.Schema({vol.Required(ATTR_PUMP): vol.In(options)})
+    return vol.Schema(
+        {
+            vol.Required(ATTR_PUMP): SelectSelector(
+                SelectSelectorConfig(
+                    options=[str(number) for number in range(1, pump_count + 1)],
+                    mode=SelectSelectorMode.DROPDOWN,
+                    translation_key="calibration_pump",
+                )
+            )
+        }
+    )
 
 
 class _CalibrationVolumeSelector(NumberSelector):
@@ -142,8 +157,12 @@ def _accuracy_schema() -> vol.Schema:
     """Return the was-this-accurate schema (app: Yes!Continue / No!Re-calibrate)."""
     return vol.Schema(
         {
-            vol.Required(ATTR_ACCURATE): vol.In(
-                {ACCURACY_YES: "Yes — the 4 ml test dose was accurate", ACCURACY_NO: "No — re-calibrate"}
+            vol.Required(ATTR_ACCURATE): SelectSelector(
+                SelectSelectorConfig(
+                    options=[ACCURACY_YES, ACCURACY_NO],
+                    mode=SelectSelectorMode.DROPDOWN,
+                    translation_key="calibration_accuracy",
+                )
             )
         }
     )
@@ -153,8 +172,12 @@ def _dose_unclear_schema() -> vol.Schema:
     """Return the retry-or-continue schema for an ambiguous dose frame."""
     return vol.Schema(
         {
-            vol.Required(ATTR_DOSE_CHOICE): vol.In(
-                {DOSE_RETRY: "Retry the dose", DOSE_CONTINUE: "Continue without dosing"}
+            vol.Required(ATTR_DOSE_CHOICE): SelectSelector(
+                SelectSelectorConfig(
+                    options=[DOSE_RETRY, DOSE_CONTINUE],
+                    mode=SelectSelectorMode.DROPDOWN,
+                    translation_key="calibration_dose_choice",
+                )
             )
         }
     )
@@ -236,14 +259,21 @@ class ChihirosCalibrationRepairFlow(RepairsFlow):
         if issue_id is not None:
             ir.async_delete_issue(self.hass, DOMAIN, issue_id)
 
+    def _require_loaded_pump(self, *, check_pump: bool = False) -> DosingChihirosData | None:
+        """Resolve the current loaded pump entry, dismissing the issue if gone or out of range."""
+        data = self.hass.data.get(DOMAIN, {}).get(self._entry_id) if self._entry_id else None
+        if not isinstance(data, DosingChihirosData) or (
+            check_pump and self._calibration_pump >= data.dosing_totals.pump_count
+        ):
+            self._async_dismiss_issue()
+            return None
+        self._calibration_data = data
+        return data
+
     async def async_step_calibrate_pump(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Pick the pump channel to calibrate."""
-        entry_id = self._entry_id
-        data = self.hass.data.get(DOMAIN, {}).get(entry_id) if entry_id else None
-        if not isinstance(data, DosingChihirosData):
-            self._async_dismiss_issue()
+        if (data := self._require_loaded_pump()) is None:
             return self.async_abort(reason="not_dosing_pump")
-        self._calibration_data = data
         if user_input is not None:
             self._calibration_pump = int(user_input[ATTR_PUMP]) - 1
             return await self.async_step_calibrate_run()
@@ -253,14 +283,16 @@ class ChihirosCalibrationRepairFlow(RepairsFlow):
 
     async def async_step_calibrate_run(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Run the fixed 5 s timed calibration dose (app wizard step 1)."""
+        if (data := self._require_loaded_pump(check_pump=True)) is None:
+            return self.async_abort(reason="not_dosing_pump")
         if user_input is not None:
             try:
-                await _async_send_calibration_run(self.hass, self._calibration_data, self._calibration_pump)
+                await _async_send_calibration_run(self.hass, data, self._calibration_pump)
             except Exception as ex:  # noqa: BLE001 — wizard steps must not crash on failure
                 _LOGGER.warning(
                     "Calibration run for pump %d on %r failed: %s",
                     self._calibration_pump + 1,
-                    self._calibration_data.device.name,
+                    data.device.name,
                     ex,
                 )
                 # The pump write failed ambiguously: the frame may already
@@ -277,18 +309,18 @@ class ChihirosCalibrationRepairFlow(RepairsFlow):
 
     async def async_step_calibrate_measure(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Enter the measured volume (app wizard step 2)."""
+        if (data := self._require_loaded_pump(check_pump=True)) is None:
+            return self.async_abort(reason="not_dosing_pump")
         errors: dict[str, str] = {}
         if user_input is not None:
             volume_ml = float(user_input[ATTR_VOLUME_ML])
             try:
-                await _async_submit_measured_volume(
-                    self.hass, self._calibration_data, self._calibration_pump, volume_ml
-                )
+                await _async_submit_measured_volume(self.hass, data, self._calibration_pump, volume_ml)
             except Exception as ex:  # noqa: BLE001 — wizard steps must re-show the form on failure
                 _LOGGER.warning(
                     "Recording the measured volume for pump %d on %r failed: %s",
                     self._calibration_pump + 1,
-                    self._calibration_data.device.name,
+                    data.device.name,
                     ex,
                 )
                 errors["base"] = "cannot_connect"
@@ -298,9 +330,11 @@ class ChihirosCalibrationRepairFlow(RepairsFlow):
 
     async def async_step_calibrate_test(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Dose a known 4 mL volume (app wizard step 3, "Dose 4ml" button)."""
+        if (data := self._require_loaded_pump(check_pump=True)) is None:
+            return self.async_abort(reason="not_dosing_pump")
         if user_input is not None:
             try:
-                await _async_run_test_dose(self.hass, self._calibration_data, self._calibration_pump)
+                await _async_run_test_dose(self.hass, data, self._calibration_pump)
             except DosePersistenceError as ex:
                 _LOGGER.warning("Test dose succeeded but its local accounting could not be saved: %s", ex)
                 return await self.async_step_calibrate_accuracy()
@@ -308,7 +342,7 @@ class ChihirosCalibrationRepairFlow(RepairsFlow):
                 _LOGGER.warning(
                     "Test dose for pump %d on %r failed: %s",
                     self._calibration_pump + 1,
-                    self._calibration_data.device.name,
+                    data.device.name,
                     ex,
                 )
                 # Same ambiguity as the timed run: the 4 ml frame may have

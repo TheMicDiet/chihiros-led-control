@@ -948,6 +948,60 @@ async def test_linked_manual_dose_and_calibration_stop_at_configured_stirrer_cou
     assert _payloads(stirrer, 22) == ["01 05 ff ff", "01 ff 02 32"]
 
 
+async def test_calibration_issue_cleared_on_unload_and_mid_flow_abort(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Unloading a pump clears its repair issue and aborts any open calibration flow without BLE writes."""
+    assert await async_setup_component(ha, "repairs", {})
+    ble = ScriptedResponder()
+    proxy.advertise(PUMP, "DYTDOS-test", ble)
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    manager = repairs_flow_manager(ha)
+    assert manager is not None
+
+    await _call(ha, "button", "press", entity_id=_entity(ha, entry, "button", "dosing_pump_calibrate"))
+    issue_id = f"chihiros_calibrate_{entry.entry_id}"
+    assert ir.async_get(ha).async_get_issue(DOMAIN, issue_id) is not None
+
+    result = await manager.async_init(DOMAIN, data={"issue_id": issue_id})
+    flow_id = result["flow_id"]
+    assert (await manager.async_configure(flow_id, {"pump": "1"}))["step_id"] == "calibrate_run"
+
+    assert await ha.config_entries.async_unload(entry.entry_id)
+    assert ir.async_get(ha).async_get_issue(DOMAIN, issue_id) is None
+
+    ble.writes.clear()
+    aborted = await manager.async_configure(flow_id, {})
+    assert aborted["type"] == "abort" and aborted["reason"] == "not_dosing_pump"
+    assert ble.writes == []
+
+
+async def test_calibration_aborts_if_reload_reduces_pump_count(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Reducing pump_count mid-calibration aborts before dosing an out-of-range channel."""
+    assert await async_setup_component(ha, "repairs", {})
+    ble = ScriptedResponder()
+    proxy.advertise(PUMP, "DYTDOS-test", ble)
+    entry = await _add_device(ha, PUMP, pump_count=4)
+    manager = repairs_flow_manager(ha)
+    assert manager is not None
+
+    await _call(ha, "button", "press", entity_id=_entity(ha, entry, "button", "dosing_pump_calibrate"))
+    issue_id = f"chihiros_calibrate_{entry.entry_id}"
+    result = await manager.async_init(DOMAIN, data={"issue_id": issue_id})
+    flow_id = result["flow_id"]
+    assert (await manager.async_configure(flow_id, {"pump": "4"}))["step_id"] == "calibrate_run"
+
+    ha.config_entries.async_update_entry(entry, options={"pump_count": 2})
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+
+    ble.writes.clear()
+    aborted = await manager.async_configure(flow_id, {})
+    assert aborted["type"] == "abort" and aborted["reason"] == "not_dosing_pump"
+    assert ir.async_get(ha).async_get_issue(DOMAIN, issue_id) is None
+    assert ble.writes == []
+
+
 async def test_pump_registry_cleanup_on_count_reduction_and_legacy_migration(
     ha: HomeAssistant, proxy: PeripheralProxy
 ) -> None:

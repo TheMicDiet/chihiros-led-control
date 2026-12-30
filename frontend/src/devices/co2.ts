@@ -1,7 +1,7 @@
 import { html, nothing, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
 import type { Co2Layout, Co2Period } from '../ha';
-import { icon, minutes, type View } from '../ui';
+import { icon, isAdmin, minutes, type View } from '../ui';
 import { clock, daySegments } from './shared';
 
 const MAX_PERIODS = 5;
@@ -371,8 +371,10 @@ export class Co2Editor {
     const delayError = Boolean(draft.address) && !validDelay;
     const pending = view.actionState('co2_master') === 'pending';
     const disabled = unavailable || pending;
+    const admin = isAdmin(view);
+    const adminDisabled = disabled || !admin;
     const dirty = draft.address !== savedAddress || (!!draft.address && draft.delay !== savedDelay);
-    const canSave = !disabled && dirty && !!draft.address && validDelay;
+    const canSave = !adminDisabled && dirty && !!draft.address && validDelay;
     const clearDraft = () => {
       this.masterDraft = undefined;
       this.update();
@@ -395,16 +397,16 @@ export class Co2Editor {
       view.runDevice('co2_master', 'chihiros.sync_co2_from_master', {}, { success: t.co2MasterSynced });
     };
     const unlink = () => {
-      if (disabled) return;
+      if (adminDisabled) return;
       view.runDevice('co2_master', 'chihiros.set_co2_master', { delay_minutes: 0 }, {
         success: t.co2MasterUnlinked,
         onSuccess: clearDraft,
       });
     };
     return html`<section class="settings-section">
-      <div><h3>${t.co2Linked}</h3><p class="hint">${t.co2LinkedHint}</p></div>
+      <div><h3>${t.co2Linked}</h3><p class="hint">${admin ? t.co2LinkedHint : t.co2MasterAdminOnly}</p></div>
       <label>${t.co2MasterLight}
-        <select aria-label=${t.co2MasterLight} .value=${live(draft.address)} ?disabled=${disabled}
+        <select aria-label=${t.co2MasterLight} .value=${live(draft.address)} ?disabled=${adminDisabled}
           @change=${(ev: Event) => patch({ address: (ev.currentTarget as HTMLSelectElement).value })}>
           ${savedAddress ? nothing : html`<option value="">${t.co2LinkedNone}</option>`}
           ${draft.address && !lights.some((light) => light.address === draft.address)
@@ -416,7 +418,7 @@ export class Co2Editor {
         <input type="number" min="-720" max="720" step="1" .value=${live(draft.delay)}
           aria-invalid=${delayError ? 'true' : 'false'}
           aria-describedby=${delayError ? 'co2-offset-hint co2-offset-error' : 'co2-offset-hint'}
-          ?disabled=${disabled || !draft.address}
+          ?disabled=${adminDisabled || !draft.address}
           @input=${(ev: Event) => patch({ delay: (ev.currentTarget as HTMLInputElement).value })}>
       </label>
       <p class="hint" id="co2-offset-hint">${t.co2LinkedDelayHint}</p>
@@ -427,7 +429,7 @@ export class Co2Editor {
           ? html`<button class="primary" ?disabled=${disabled} @click=${syncNow}>${t.co2MasterSyncNow}</button>`
           : html`<button class="primary" ?disabled=${!canSave} @click=${saveMaster}>${t.co2MasterSave}</button>`}
       </div>
-      ${savedAddress && !dirty ? html`<button class="text-action" ?disabled=${disabled} @click=${unlink}>${t.co2MasterUnlink}</button>` : nothing}
+      ${savedAddress && !dirty ? html`<button class="text-action" ?disabled=${adminDisabled} @click=${unlink}>${t.co2MasterUnlink}</button>` : nothing}
       ${view.feedback('co2_master')}
     </section>`;
   }

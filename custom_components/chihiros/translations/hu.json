@@ -248,7 +248,7 @@
                 },
                 "expected": {
                     "name": "Elvárt ütemezés",
-                    "description": "Opcionális pillanatkép a schedule, active és compensate mezőkkel. Ha bármelyik megváltozott, a mentés nem lehetséges."
+                    "description": "Opcionális pillanatkép schedule, active és compensate (null, ha ismeretlen) mezőkkel; elutasítja a mentést, ha bármelyik megváltozott."
                 },
                 "mode": {
                     "name": "Adagolási mód"
@@ -656,6 +656,28 @@
                     "pump_count": "Pumpacsatornák",
                     "stirrer_channel_count": "Keverőcsatornák"
                 }
+            }
+        }
+    },
+    "selector": {
+        "calibration_pump": {
+            "options": {
+                "1": "1. pumpa",
+                "2": "2. pumpa",
+                "3": "3. pumpa",
+                "4": "4. pumpa"
+            }
+        },
+        "calibration_accuracy": {
+            "options": {
+                "yes": "Igen — a 4 ml-es tesztadag pontos volt",
+                "no": "Nem — újrakalibrálás"
+            }
+        },
+        "calibration_dose_choice": {
+            "options": {
+                "retry": "Adagolás újrapróbálása",
+                "continue": "Folytatás adagolás nélkül"
             }
         }
     },

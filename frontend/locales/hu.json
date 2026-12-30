@@ -155,6 +155,8 @@
     "doseConflict": "Két adag esik erre az időpontra: {at}. Módosítsd az időpontot vagy az adagszámot.",
     "doseDelay": "Adagolási késleltetés",
     "doseDelayAdminOnly": "Csak a Home Assistant rendszergazdái módosíthatják az adagolási késleltetést.",
+    "co2MasterAdminOnly": "Csak a Home Assistant rendszergazdái módosíthatják a társított mester lámpát.",
+    "stirMasterAdminOnly": "Csak a Home Assistant rendszergazdái módosíthatják a társított fő pumpát.",
     "doseDelayDisabled": "Adagolási késleltetés kikapcsolva.",
     "doseDelayEnabled": "Adagolási késleltetés bekapcsolva.",
     "doseDelayHint": "Azonnal az egész pumpára vonatkozik (csatornák közötti szünet).",
