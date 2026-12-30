@@ -215,5 +215,5 @@
   "iot_class": "assumed_state",
   "issue_tracker": "https://github.com/TheMicDiet/chihiros-led-control/issues",
   "requirements": [],
-  "version": "2.1.3"
+  "version": "2.1.4"
 }
