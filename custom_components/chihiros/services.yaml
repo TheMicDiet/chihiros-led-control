@@ -55,11 +55,11 @@ dose_ml:
 
 set_led_levels:
   name: Set LED channel levels
-  description: Set an exact manual blend on a light with dynamic power limits.
+  description: Set an exact manual blend on a light with dynamic power limits. Select one light or device, or provide an entry ID or address in YAML.
   fields:
     device_id:
       name: Device
-      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      description: Chihiros light. Required unless another target is provided in YAML.
       selector:
         device:
           filter:

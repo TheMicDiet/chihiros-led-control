@@ -26,7 +26,7 @@ LED brightness uses **raw per-channel model units**, not percentages (e.g. `DYRG
 On power-limited models, check a blend offline with `chihirosctl power-status DYWPR120 68 120 100 100`.
 `exceeds_limit` reports whether the blend would be rejected. The app rounds slider limits, so `140 137 2 0` is allowed on `DYWPR120` even though it displays 140 W against a nominal 138 W.
 On VIVID III, `power-status` previews the 110 W display by default. Pass `--fan-present` to preview the 180 W display. This does not change the allowed levels or control the fan.
-A single-level manual CLI write turns omitted channels off on these models. In the library, partial writes reuse known manual levels and otherwise write zero for omitted channels. Use `set_auto_curve` instead of incremental `set_auto_point` so the entire blend can be checked.
+On these models, `set-brightness` requires a level for every channel, including explicit zeros for channels you want off. In Python, partial writes are allowed only while the driver knows the current manual blend on the same connection. Use `set_auto_curve` instead of incremental `set_auto_point` so the entire blend can be checked.
 
 ```bash
 chihirosctl turn-on "$device"
@@ -35,6 +35,7 @@ chihirosctl turn-off "$device"
 # Manual brightness: single (white), RGB, or WRGB
 chihirosctl set-brightness "$device" 100
 chihirosctl set-brightness "$device" 60 80 100
+chihirosctl set-brightness "$device" 68 120 100 100
 
 # Add schedules (single, RGB with weekdays/ramp, or true WRGB)
 chihirosctl add-setting "$device" 8:00 18:00 100

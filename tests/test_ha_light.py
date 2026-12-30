@@ -670,7 +670,7 @@ async def test_fake_light_schedule_and_overrides_follow_local_clock(ha: HomeAssi
         (19, 0),
         (20, 0),
     ]
-    await lamp.set_brightness({"red": 25})
+    await lamp.set_brightness({"red": 25, "green": 0, "blue": 0, "white": 0})
     sim.async_advance_minute(monday)
     assert sim.simulated_levels["red"] == 25
     await lamp.set_auto_curve([(0, 480, 20), (0, 600, 80)])
@@ -1204,6 +1204,56 @@ async def test_vivid3_estimated_power_survives_reconnect_query(ha: HomeAssistant
     await ha.async_block_till_done()
     assert ha.states.get(power).state == "102"
     assert ha.states.get(power).attributes["fan_present"] is False
+
+
+async def test_set_led_levels_target_and_control_permissions(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Raw writes require one explicit target and that light's control permission."""
+    import voluptuous as vol
+    from homeassistant.auth.const import GROUP_ID_READ_ONLY, GROUP_ID_USER
+    from homeassistant.core import Context
+    from homeassistant.exceptions import Unauthorized, UnknownUser
+
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYWPR120-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    light = _entity(ha, entry, "light", "rgbw")
+    device_id = er.async_get(ha).async_get(light).device_id
+    await ha.auth.async_create_user("owner")
+    reader = await ha.auth.async_create_user("observer", group_ids=[GROUP_ID_READ_ONLY])
+    controller = await ha.auth.async_create_user("aquarist", group_ids=[GROUP_ID_USER])
+    levels = [20, 0, 0, 0]
+    before = list(ble.writes)
+
+    for target in ({}, {"entity_id": light, "device_id": device_id}):
+        with pytest.raises(vol.Invalid):
+            await _call(ha, DOMAIN, "set_led_levels", **target, levels=levels)
+        assert ble.writes == before
+
+    for target in ({"entity_id": light}, {"device_id": device_id}):
+        for context, error in (
+            (Context(user_id=reader.id), Unauthorized),
+            (Context(user_id="missing-user"), UnknownUser),
+        ):
+            with pytest.raises(error):
+                await ha.services.async_call(
+                    DOMAIN, "set_led_levels", {**target, "levels": levels}, blocking=True, context=context
+                )
+            assert ble.writes == before
+
+    for target in (
+        {"entity_id": light},
+        {"device_id": device_id},
+        {"entry_id": entry.entry_id},
+        {"address": LIGHT},
+    ):
+        await ha.services.async_call(
+            DOMAIN,
+            "set_led_levels",
+            {**target, "levels": levels},
+            blocking=True,
+            context=Context(user_id=controller.id),
+        )
+    assert _payloads(ble, 7)
 
 
 async def test_set_led_levels_rejects_invalid_targets_and_booleans(ha: HomeAssistant, proxy: PeripheralProxy) -> None:

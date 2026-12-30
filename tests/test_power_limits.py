@@ -12,7 +12,7 @@ from chihiros_led_control.devices import ChihirosDevice
 from chihiros_led_control.devices.led import LedSchedule
 from chihiros_led_control.models import LedControllerMode
 from chihiros_led_control.power_profiles import POWER_PROFILES
-from chihiros_led_control.registry import detect_model
+from chihiros_led_control.registry import FALLBACK, detect_model
 from chihiros_led_control.testing import ScriptedBLEDevice, ScriptedTransport
 
 
@@ -46,11 +46,34 @@ async def test_explicit_calibrated_model_rejects_mismatched_names(name: str) -> 
 
 
 @pytest.mark.component
+async def test_calibrated_name_selects_only_supported_channels() -> None:
+    """Autodetect a calibrated RGB lamp; an explicit generic WRGB model cannot override it."""
+    ble = ScriptedTransport(realtime=False, name="DYNCRGP-test")
+    peripheral = ScriptedBLEDevice(ble.name, ble.address)
+    with pytest.raises(ValueError, match="calibrated profile"):
+        ChihirosDevice(peripheral, FALLBACK, transport=ble)
+    lamp = ChihirosDevice(peripheral, transport=ble)
+    with pytest.raises(ValueError, match="Color not supported: white"):
+        await lamp.set_brightness({"red": 10, "green": 20, "blue": 30, "white": 0})
+    assert not ble.writes
+
+    await lamp.set_brightness([10, 20, 30])
+    assert [frame[6:8] for frame in ble.writes if frame[5] == 7] == [
+        b"\x01\x00",
+        b"\x02\x00",
+        b"\x00\x0a",
+        b"\x01\x14",
+        b"\x02\x1e",
+    ]
+    await lamp.disconnect()
+
+
+@pytest.mark.component
 async def test_explicit_calibrated_model_accepts_other_calibrated_variant() -> None:
     """Models shared by several calibrated advertised codes use the actual variant."""
     ble = ScriptedTransport(realtime=False, name="DYWPRO30-test")
     lamp = ChihirosDevice(ScriptedBLEDevice(ble.name, ble.address), detect_model("DYWPR120-test"), transport=ble)
-    await lamp.set_brightness({"red": 140})
+    await lamp.set_brightness([140, 0, 0, 0])
     estimate = lamp.power_estimate
     assert (estimate.used_watts, estimate.display_watts) == (16, 17)
     await lamp.disconnect()
@@ -63,7 +86,7 @@ async def test_device_enforcement_and_overdrive() -> None:
     assert device.model.spec.max_level(0) == 140
 
     # Safe single-channel overdrive succeeds and tracks power_estimate.
-    await device.set_brightness({"red": 140})
+    await device.set_brightness([140, 0, 0, 0])
     assert device.power_estimate is not None
     assert device.power_estimate.used_watts == 16
 
@@ -88,7 +111,9 @@ async def test_rounded_slider_blend_and_scene_without_redistribution() -> None:
     lamp, ble = _device("DYWPR120-test")
     await lamp.set_brightness([140, 137, 0, 0])
     assert lamp.available_levels[2] == 2
+    ble.writes.clear()
     await lamp.set_brightness({"blue": 2})
+    assert [frame[6:8] for frame in ble.writes if frame[5] == 7] == [b"\x02\x02"]
     assert lamp.channel_levels == {"red": 140, "green": 137, "blue": 2, "white": 0}
     assert lamp.power_estimate.display_watts == 140
     start, end = datetime(2026, 1, 1, 8), datetime(2026, 1, 1, 16)
@@ -118,11 +143,38 @@ async def test_turn_on_stays_within_power_limit(name: str) -> None:
 
 
 @pytest.mark.component
+@pytest.mark.parametrize("baseline", ["cold", "auto", "reconnect", "cancelled"])
+async def test_partial_write_rejects_unknown_blend_without_frames(baseline: str) -> None:
+    """A partial edit cannot replace an unknown blend, even after losing its connection."""
+    lamp, ble = _device("DYWPR120-test")
+    if baseline != "cold":
+        await lamp.set_brightness([20, 30, 40, 50])
+        if baseline == "auto":
+            await lamp.enable_auto_mode()
+        elif baseline == "reconnect":
+            await lamp.disconnect()
+        else:
+            hold = ble.pause("write", mode=7)
+            pending = asyncio.create_task(lamp.set_brightness({"green": 0}))
+            await hold.wait()
+            pending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await pending
+    ble.writes.clear()
+
+    with pytest.raises(ValueError, match="provide all channel levels"):
+        await lamp.set_brightness({"red": 0})
+    assert not ble.writes
+    assert lamp.channel_levels == {}
+    await lamp.disconnect()
+
+
+@pytest.mark.component
 async def test_partial_writes_share_one_budget() -> None:
     """Queued partial updates must include the preceding write in their budget."""
     lamp, ble = _device("DYWPR120-test")
     hold = ble.pause("write", mode=7)
-    first = asyncio.create_task(lamp.set_brightness({"red": 140}))
+    first = asyncio.create_task(lamp.set_brightness([140, 0, 0, 0]))
     await hold.wait()
     second = asyncio.create_task(lamp.set_brightness({"green": 140}))
     hold.release.set()

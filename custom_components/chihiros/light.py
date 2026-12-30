@@ -7,6 +7,7 @@ import math
 from typing import Any, cast
 
 import voluptuous as vol
+from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_RGB_COLOR,
@@ -17,7 +18,7 @@ from homeassistant.components.light import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, Unauthorized, UnknownUser
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -52,12 +53,22 @@ def _level_int(value: Any) -> int:
     return value
 
 
-SET_LEVELS_SCHEMA = vol.Schema(
-    {
-        **DEVICE_SELECTOR_SCHEMA,
-        vol.Exclusive("entity_id", "device"): _single_entity_id,
-        vol.Required("levels"): vol.All(list, [_level_int]),
-    }
+def _require_level_target(data: dict[str, Any]) -> dict[str, Any]:
+    """Require an explicit target rather than selecting the only configured device."""
+    if not any(key in data for key in ("entity_id", "device_id", "entry_id", "address")):
+        raise vol.Invalid("Select a Chihiros light entity, device, entry, or address")
+    return data
+
+
+SET_LEVELS_SCHEMA = vol.All(
+    vol.Schema(
+        {
+            **DEVICE_SELECTOR_SCHEMA,
+            vol.Exclusive("entity_id", "device"): _single_entity_id,
+            vol.Required("levels"): vol.All(list, [_level_int]),
+        }
+    ),
+    _require_level_target,
 )
 
 
@@ -100,6 +111,12 @@ async def _async_set_levels_service(call: ServiceCall) -> None:
         if data.rgb_light is None:
             raise HomeAssistantError(f"Light entity for {data.device.name} is not loaded or is disabled")
         entity = data.rgb_light
+    if (user_id := call.context.user_id) is not None:
+        user = await call.hass.auth.async_get_user(user_id)
+        if user is None:
+            raise UnknownUser(context=call.context, permission=POLICY_CONTROL, user_id=user_id)
+        if not user.is_admin and not user.permissions.check_entity(entity.entity_id, POLICY_CONTROL):
+            raise Unauthorized(context=call.context, permission=POLICY_CONTROL, user_id=user_id)
     await entity.async_set_levels(call.data["levels"])
 
 

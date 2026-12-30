@@ -1471,7 +1471,7 @@ test('lamp schedule tabs separate modes and edit the curve locally', async ({ pa
   await expect(page.getByRole('status').filter({ hasText: 'Schedule saved.' }).last()).toBeVisible();
   await expect(lamp.getByText('Home Assistant last sent a custom curve. 1 point.')).toBeVisible();
   expect((await state(p.last_schedule_sent)).attributes.curve).toEqual({
-    0: [[540, 130]], 1: [[540, 0]], 2: [[540, 0]], 3: [[540, 0]],
+    0: [[540, 130]],
   });
   await time.fill('09:00');
   await time.blur();
@@ -1640,6 +1640,36 @@ test('manual and scene editors accept a vendor-reachable over-budget blend', asy
   for (const label of ['Red', 'Green', 'Blue', 'White']) await lightField(lamp, `${label} (%)`, 100);
   await expect(lamp.getByText(/Power limit exceeded/)).toHaveCount(0);
   await expect(lamp.getByRole('button', { name: 'Save and enable schedule' })).toBeEnabled();
+});
+
+test('lamp curve slider preserves sibling schedules and Add point fills missing channels', async ({ page }) => {
+  const { id, layout } = devices.fan;
+  const curve = {
+    0: [[480, 10], [600, 30]],
+    1: [[480, 20], [600, 80]],
+    2: [[540, 40]],
+  };
+  await service('chihiros', 'set_auto_curve', { device_id: id, curve });
+  const lamp = await card(page, 'Test fan');
+  await lamp.getByRole('button', { name: 'Edit schedule', exact: true }).click();
+  const time = lamp.getByRole('textbox', { name: 'Time', exact: true });
+  await time.fill('09:00');
+  await time.blur();
+  const red = lamp.getByRole('slider', { name: 'Red', exact: true });
+  await expect(red).toHaveValue('20');
+  await red.press('ArrowRight');
+  const save = lamp.getByRole('button', { name: 'Save and enable curve' });
+  await save.click();
+  const edited = { ...curve, 0: [[480, 10], [540, 21], [600, 30]] };
+  await expect.poll(async () => (await state(layout.parts.last_schedule_sent)).attributes.curve).toEqual(edited);
+
+  await lamp.getByRole('button', { name: 'Add point', exact: true }).click();
+  await save.click();
+  await expect.poll(async () => (await state(layout.parts.last_schedule_sent)).attributes.curve).toEqual({
+    ...edited,
+    1: [[480, 20], [540, 50], [600, 80]],
+    3: [[540, 0]],
+  });
 });
 
 test('daily lamp curve edits and removes the same point across midnight aliases', async ({ page }) => {

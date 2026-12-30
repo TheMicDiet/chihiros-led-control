@@ -165,11 +165,11 @@
         },
         "set_led_levels": {
             "name": "LED-Kanalwerte festlegen",
-            "description": "Legt die Kanäle einer Leuchte mit dynamischer Leistungsbegrenzung manuell fest.",
+            "description": "Legt die Kanäle einer Leuchte mit dynamischer Leistungsbegrenzung manuell fest. Eine Leuchte oder ein Gerät auswählen oder eine Eintrags-ID oder Adresse in YAML angeben.",
             "fields": {
                 "device_id": {
                     "name": "Gerät",
-                    "description": "Chihiros-Leuchte."
+                    "description": "Chihiros-Leuchte. Erforderlich, sofern kein anderes Ziel in YAML angegeben wird."
                 },
                 "levels": {
                     "name": "Kanalwerte",

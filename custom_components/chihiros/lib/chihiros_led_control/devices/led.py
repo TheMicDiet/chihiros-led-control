@@ -28,11 +28,13 @@ from ..protocol.notifications import (
     RuntimeNotification,
     ScheduleSnapshotNotification,
 )
-from ..registry import FALLBACK, detect_model
+from ..registry import detect_model
 from ..schedule_validation import normalize_schedule_weekdays
 from ..transport import ChihirosTransport, WriteBoundary, finish_shielded_cleanup
 from ..weekday_encoding import WeekdaySelect, encode_selected_weekdays
 from .base import STATUS_NOTIFICATION_WAIT, BaseChihirosDevice, DeviceClock
+
+_COMPLETE_BLEND_REQUIRED = "Unknown LED blend; provide all channel levels"
 
 
 @dataclass(frozen=True)
@@ -52,13 +54,24 @@ class ChihirosDevice(BaseChihirosDevice):
     def __init__(
         self,
         ble_device: BLEDevice,
-        model: DeviceModel = FALLBACK,
+        model: DeviceModel | None = None,
         advertisement_data: AdvertisementData | None = None,
         *,
         transport: ChihirosTransport | None = None,
         clock: DeviceClock | None = None,
     ) -> None:
-        """Create an LED device and initialize its optimistic optional state."""
+        """Create an LED device, detecting the model from its BLE name unless supplied."""
+        name = ble_device.name
+        detected = detect_model(name)
+        profile = get_power_profile(name)
+        if model is None:
+            model = detected
+        if not isinstance(model.spec, LedSpec):
+            raise ValueError(f"{model.name} is not an LED model")
+        if (profile is not None and model != detected) or (
+            profile is None and any(code in POWER_PROFILES for code in model.advertised_codes)
+        ):
+            raise ValueError(f"Device name does not match a calibrated profile for {model.name}: {name}")
         super().__init__(ble_device, model, advertisement_data, transport=transport, clock=clock)
         self._fan_auto = False
         self._fan_start_temp: int | None = None
@@ -73,11 +86,7 @@ class ChihirosDevice(BaseChihirosDevice):
         self._auto_mode = False
         self._owned_schedule: tuple[bytes, ...] | None = None
         self._schedule_lock = asyncio.Lock()
-        self._power_profile: LedPowerProfile | None = get_power_profile(self.name)
-        if any(code in POWER_PROFILES for code in model.advertised_codes) and (
-            self._power_profile is None or detect_model(self.name) != model
-        ):
-            raise ValueError(f"Device name does not match a calibrated profile for {model.name}: {self.name}")
+        self._power_profile = profile
         self._channel_levels: dict[int, int] = {}
 
     @property
@@ -364,17 +373,19 @@ class ChihirosDevice(BaseChihirosDevice):
         """Switch to manual mode and set brightness in raw model units.
 
         The vendor app sends ``switchToManual()`` before manual slider writes;
-        keeping both in one paced transaction avoids racing auto mode.
+        keeping both in one paced transaction avoids racing auto mode. On
+        power-limited models partial updates require a known manual blend
+        on the current BLE connection.
         """
         brightness_by_channel = self._normalize_brightness(brightness)
+        partial = self._power_profile is not None and len(brightness_by_channel) != len(self.model.color_channels)
         async with self._schedule_lock:
-            if self._power_profile is not None:
-                # Always transmit the complete validated blend, even on a reconnect/retry.
-                # With no known manual blend, explicitly turn omitted channels off.
-                if len(brightness_by_channel) != len(self.model.color_channels):
-                    base = self._channel_levels or dict.fromkeys(self.model.color_channels.values(), 0)
-                    brightness_by_channel = base | brightness_by_channel
-                self._validate_power_limit(brightness_by_channel)
+            blend = brightness_by_channel
+            if partial:
+                if not self._channel_levels:
+                    raise ValueError(_COMPLETE_BLEND_REQUIRED)
+                blend = self._channel_levels | brightness_by_channel
+            self._validate_power_limit(blend)
             commands_to_send = [commands.create_switch_to_manual_mode_command(self.get_next_msg_id())]
             for channel, level in self._ordered_levels(brightness_by_channel):
                 commands_to_send.append(
@@ -384,10 +395,12 @@ class ChihirosDevice(BaseChihirosDevice):
                 )
             with self._observe_mode_write() as mark_submitted:
                 await self._send_command(
-                    commands_to_send, 3, boundary=self._manual_write_boundary(mark_submitted, changing_levels=True)
+                    commands_to_send,
+                    1 if partial else 3,
+                    boundary=self._manual_write_boundary(mark_submitted, changing_levels=True, partial=partial),
                 )
             self._auto_mode = False
-            self._channel_levels.update(brightness_by_channel)
+            self._channel_levels.update(blend)
 
     def _ordered_levels(self, levels: dict[int, int]) -> Iterable[tuple[int, int]]:
         """Keep every intermediate blend safe even if the cached baseline goes stale."""
@@ -404,7 +417,7 @@ class ChihirosDevice(BaseChihirosDevice):
         ]
 
     def _manual_write_boundary(
-        self, before_write: Callable[[], None], *, changing_levels: bool = False
+        self, before_write: Callable[[], None], *, changing_levels: bool = False, partial: bool = False
     ) -> WriteBoundary | None:
         """Observe a manual-mode write; Lite reconnects must not replay the auto schedule first."""
         if changing_levels and self._power_profile is not None:
@@ -414,6 +427,10 @@ class ChihirosDevice(BaseChihirosDevice):
                 self._channel_levels.clear()
 
             async def reconnect() -> Sequence[bytes]:
+                if partial:
+                    # A different controller could have changed the omitted channels.
+                    self._channel_levels.clear()
+                    raise ValueError(_COMPLETE_BLEND_REQUIRED)
                 # A warm batch is ordered against the previous blend. On a new
                 # connection (including retries), establish a safe baseline first.
                 prelude = list(await self._connection_prelude_without_replay())

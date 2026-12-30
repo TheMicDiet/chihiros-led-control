@@ -137,11 +137,11 @@
         },
         "set_led_levels": {
             "name": "LED-csatornák szintjének beállítása",
-            "description": "A dinamikus teljesítménykorláttal rendelkező lámpa csatornáinak kézi beállítása.",
+            "description": "A dinamikus teljesítménykorláttal rendelkező lámpa csatornáinak kézi beállítása. Válasszon lámpát vagy eszközt, vagy adjon meg bejegyzésazonosítót vagy címet YAML-ben.",
             "fields": {
                 "device_id": {
                     "name": "Eszköz",
-                    "description": "Chihiros lámpa."
+                    "description": "Chihiros lámpa. Kötelező, ha YAML-ben nincs más cél megadva."
                 },
                 "levels": {
                     "name": "Csatornaszintek",

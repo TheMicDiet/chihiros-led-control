@@ -401,13 +401,7 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
             if (input.valueAsNumber !== clamped) input.value = String(clamped);
             view.curvePreview.delete(id);
             const targetMinute = at ?? minute;
-            let nextCurve = addLevel(draft, id, targetMinute, clamped);
-            for (const item of series) {
-              if (item.id !== id && !item.has && item.canAdd) {
-                nextCurve = addLevel(nextCurve, item.id, targetMinute, item.level);
-              }
-            }
-            stage(nextCurve);
+            stage(addLevel(draft, id, targetMinute, clamped));
           }}>
         <output .value=${live(`${level}%`)}></output>
       </label>`;

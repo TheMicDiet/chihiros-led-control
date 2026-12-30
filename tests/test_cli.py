@@ -91,6 +91,24 @@ def test_list_devices_and_driver_value_errors_surface_cleanly() -> None:
         assert not peripheral.ble.is_connected
 
 
+def test_calibrated_led_cli_requires_all_channels() -> None:
+    """A one-shot CLI invocation cannot guess an omitted channel on a calibrated lamp."""
+    lamp = BluetoothPeripheral("DYWPR120-test")
+    result = RUNNER.invoke(app, ["set-brightness", ADDRESS, "140"], obj=lamp.access)
+    assert result.exit_code == 2
+    assert "provide all channel levels" in unstyle(result.output)
+    assert not lamp.ble.writes
+
+    result = RUNNER.invoke(app, ["set-brightness", ADDRESS, "140", "0", "0", "0"], obj=lamp.access)
+    assert result.exit_code == 0, result.output
+    assert [frame[6:8] for frame in lamp.ble.writes if frame[5] == 7] == [
+        b"\x01\x00",
+        b"\x02\x00",
+        b"\x03\x00",
+        b"\x00\x8c",
+    ]
+
+
 def test_cli_local_validation_rejects_invalid_inputs_before_bluetooth() -> None:
     """Invalid arguments fail locally before opening Bluetooth."""
     cases = (
