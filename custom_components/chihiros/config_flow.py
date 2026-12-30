@@ -13,10 +13,10 @@ from homeassistant.components.bluetooth import (
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlowWithReload
 from homeassistant.const import CONF_ADDRESS, CONF_NAME
 from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError
 
 from .co2_linking import (
-    async_cancel_synced_scenes,
-    async_sync_co2_from_light,
+    async_set_co2_master,
     co2_linked_card_state,
     find_light_data_by_address,
 )
@@ -281,7 +281,13 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
             return await self._async_stirrer_step(data, user_input)
         return self.async_abort(reason="no_options")
 
-    async def async_step_co2_linked(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+    async def async_step_co2_linked(
+        self,
+        user_input: dict[str, Any] | None = None,
+        *,
+        errors: dict[str, str] | None = None,
+        description_placeholders: dict[str, str] | None = None,
+    ) -> ConfigFlowResult:
         """Configure master-light linking and delay offset for DYNCO2 / DYNSCO2."""
         data = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id)
         if not isinstance(data, Co2ChihirosData):
@@ -305,30 +311,26 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
                     ),
                 }
             ),
+            errors=errors or {},
+            description_placeholders=description_placeholders,
         )
 
     async def _async_save_co2_linked(self, data: Co2ChihirosData, user_input: dict[str, Any]) -> ConfigFlowResult:
         master = str(user_input["master_address"])
         delay = int(user_input["delay_minutes"])
-        new_data = dict(self.config_entry.data)
-        if master == UNLINKED_MASTER:
-            new_data.pop(CONF_CO2_MASTER_ADDRESS, None)
-            new_data[CONF_CO2_DELAY_MINUTES] = 0
-            self.hass.config_entries.async_update_entry(self.config_entry, data=new_data)
-            try:
-                await async_cancel_synced_scenes(data)
-            except Exception:  # noqa: BLE001 — best-effort cancel on unlink
-                _LOGGER.debug("Failed to cancel synced CO2 scenes on unlink", exc_info=True)
-        else:
-            new_data[CONF_CO2_MASTER_ADDRESS] = master
-            new_data[CONF_CO2_DELAY_MINUTES] = delay
-            self.hass.config_entries.async_update_entry(self.config_entry, data=new_data)
-            if (light := find_light_data_by_address(self.hass, master)) is not None:
-                try:
-                    await async_sync_co2_from_light(self.config_entry, data, light, force=True)
-                except Exception:  # noqa: BLE001 — best-effort sync on link
-                    _LOGGER.debug("Failed to sync CO2 scenes from master light", exc_info=True)
-        data.coordinator.async_update_listeners()
+        try:
+            if master == UNLINKED_MASTER:
+                await async_set_co2_master(self.hass, self.config_entry, data, None, delay=0)
+            elif (light := find_light_data_by_address(self.hass, master)) is not None:
+                await async_set_co2_master(self.hass, self.config_entry, data, light, delay=delay, sync_now=True)
+            else:
+                new_data = {**self.config_entry.data, CONF_CO2_MASTER_ADDRESS: master, CONF_CO2_DELAY_MINUTES: delay}
+                self.hass.config_entries.async_update_entry(self.config_entry, data=new_data)
+                data.coordinator.async_update_listeners()
+        except HomeAssistantError as err:
+            return await self.async_step_co2_linked(
+                errors={"base": "schedule_error"}, description_placeholders={"error": str(err)}
+            )
         return self.async_create_entry(title="", data=self.config_entry.options)
 
     def _pump_count_step(self, data: DosingChihirosData, user_input: dict[str, Any] | None) -> ConfigFlowResult:

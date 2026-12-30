@@ -262,7 +262,7 @@
                 },
                 "expected": {
                     "name": "Erwarteter Zeitplan",
-                    "description": "Optionaler Schnappschuss mit schedule und active; lehnt das Speichern ab, wenn sich einer der Werte geändert hat."
+                    "description": "Optionaler Schnappschuss mit schedule, active und compensate (null, falls unbekannt); lehnt das Speichern ab, wenn sich einer der Werte geändert hat."
                 },
                 "mode": {
                     "name": "Dosiermodus"
@@ -637,6 +637,28 @@
                     "name": "Wochentags-Bitmaske",
                     "description": "Bitmaske 1–127 (Montag zuerst). Statt weekdays verwenden."
                 }
+            }
+        }
+    },
+    "selector": {
+        "calibration_pump": {
+            "options": {
+                "1": "Pumpe 1",
+                "2": "Pumpe 2",
+                "3": "Pumpe 3",
+                "4": "Pumpe 4"
+            }
+        },
+        "calibration_accuracy": {
+            "options": {
+                "yes": "Ja – die 4-ml-Testdosis war genau",
+                "no": "Nein – erneut kalibrieren"
+            }
+        },
+        "calibration_dose_choice": {
+            "options": {
+                "retry": "Dosis wiederholen",
+                "continue": "Ohne erneute Dosierung fortfahren"
             }
         }
     },

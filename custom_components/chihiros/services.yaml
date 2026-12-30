@@ -271,7 +271,7 @@ set_dosing_schedule:
           mode: box
     expected:
       name: Expected schedule
-      description: Optional snapshot with schedule and active fields; rejects the write if either has changed.
+      description: Optional snapshot with schedule, active, and compensate (null when unknown); rejects the write if any field has changed.
       selector:
         object:
     mode:

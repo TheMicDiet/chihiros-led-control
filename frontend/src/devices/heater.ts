@@ -211,8 +211,8 @@ function renderAutoDefaults(view: View, p: HeaterLayout['parts'], fahrenheit: bo
   const draft = view.heaterAutoDefaultsDraft;
   const savedTemperature = view.value(p.heater_temperature);
   const savedPower = view.value(p.heater_power);
-  const tempNeeded = view.state(p.heater_temperature)?.state === 'unknown';
-  const powerNeeded = view.state(p.heater_power)?.state === 'unknown';
+  const tempNeeded = savedTemperature === null;
+  const powerNeeded = savedPower === null;
   const tempProvided = draft?.temperature !== undefined;
   const powerProvided = draft?.power !== undefined;
   const temperature = draft?.temperature ?? savedTemperature ?? '';
