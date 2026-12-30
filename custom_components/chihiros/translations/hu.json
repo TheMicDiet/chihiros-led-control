@@ -340,7 +340,7 @@
         },
         "mirror_stirrer": {
             "name": "Beállítások tükrözése a keverőre",
-            "description": "Újra elküldi a társított fő pumpa mentett csatornabeállításait a mágneses keverőre, beleértve a késleltetést is.",
+            "description": "Újra elküldi a társított fő pumpa mentett csatornabeállításait a mágneses keverőre, beleértve a késleltetést is. Rendszergazdai jogosultság szükséges.",
             "fields": {
                 "device_id": {
                     "name": "Eszköz",

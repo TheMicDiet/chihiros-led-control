@@ -528,8 +528,8 @@ test('dose delay is editable only by a Home Assistant administrator', async ({ b
 
     const regularStirrer = await card(regularPage, 'Test stirrer');
     await regularStirrer.getByRole('button', { name: 'Settings · Test stirrer' }).click();
-    await expect(regularStirrer.getByText('Only Home Assistant administrators can change the linked master pump.')).toBeVisible();
-    await expect(regularStirrer.getByRole('button', { name: 'Sync now' })).toBeEnabled();
+    await expect(regularStirrer.getByText('Only Home Assistant administrators can change or resync the linked master pump.')).toBeVisible();
+    await expect(regularStirrer.getByRole('button', { name: 'Sync now' })).toBeDisabled();
     await expect(regularStirrer.getByRole('button', { name: 'Unlink pump' })).toBeDisabled();
     await regularStirrer.getByRole('button', { name: 'Back', exact: true }).click();
 
@@ -2776,4 +2776,23 @@ test('heater exposes manual power presets, auto defaults, and scheduled backligh
   await backlight.getByRole('button', { name: 'Off', exact: true }).click();
   await expect.poll(async () => (await state(p.heater_backlight)).state).toBe('off');
   expect((await state(p.heater_backlight)).attributes.backlight_schedule).toBeNull();
+});
+
+test('pump overview distinguishes uncertain schedule state from unavailable', async ({ page }) => {
+  const pump = await card(page, 'Test pump');
+  const schedule = devices.pump.layout.channels[0].entities.schedule;
+  const before = await state(schedule);
+  try {
+    await request(`/api/states/${schedule}`, {
+      state: 'unknown',
+      attributes: { ...before.attributes, schedule_type: null, active: null, compensate: null, programming_uncertain: true },
+    });
+    const channel = pump.locator('article').first();
+    await expect(channel.getByText('Status unknown', { exact: true })).toBeVisible();
+    await expect(channel.getByText('Unavailable', { exact: true })).toHaveCount(0);
+    await expect(channel.getByText('Schedule write was interrupted. Save a complete schedule before switching it on.')).toBeVisible();
+    await expect(channel.getByRole('switch')).toBeDisabled();
+  } finally {
+    await request(`/api/states/${schedule}`, { state: before.state, attributes: before.attributes });
+  }
 });

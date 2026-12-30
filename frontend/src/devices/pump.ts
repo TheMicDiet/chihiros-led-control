@@ -564,10 +564,13 @@ function channelView(view: View, ch: Channel, index: number, legacy: boolean): T
       : `${view.fmt(remaining, 2)} ${remUnit} / ${view.fmt(size, 2)} ${sizeUnit}`;
   }
   if (days !== null) level += ` · ${t.lasts(Math.round(days))}`;
-  const schedule = view.available(e.schedule) ? view.value(e.schedule) : null;
+  const scheduleAvailable = view.available(e.schedule);
+  const schedule = scheduleAvailable ? view.value(e.schedule) : null;
   const on = schedule === 'on';
   const attributes = view.state(e.schedule)?.attributes;
   const written = attributes?.schedule_type;
+  const uncertain = attributes?.programming_uncertain === true;
+  const unknown = scheduleAvailable && schedule === null;
   const saved = attributes?.schedule_editable !== false ? attributes?.saved_schedule : undefined;
   const frequency = saved?.frequency ?? 0;
   const result = saved && frequency > 0 && frequency <= 127 ? calculate(view, saved, legacy) : undefined;
@@ -579,7 +582,10 @@ function channelView(view: View, ch: Channel, index: number, legacy: boolean): T
   const color = view.colors?.[index] || CHANNEL_COLORS[attributes?.last_sent_color ?? -1] || 'var(--primary-color)';
   const liquid = view.value(e.liquid);
   const name = liquid || t.pump(ch.channel);
-  const status = on ? (next ? '' : t.scheduleOn) : schedule === 'off' ? t.off : t.unavailable;
+  const status = on ? (next ? '' : t.scheduleOn)
+    : schedule === 'off' ? t.off
+    : unknown ? t.pumpScheduleUnknown
+    : t.unavailable;
   const todayVal = num(view.value(e.dosed_today));
   const todayUnit = view.unit(e.dosed_today);
   const todayText = todayVal !== null && todayUnit
@@ -617,6 +623,7 @@ function channelView(view: View, ch: Channel, index: number, legacy: boolean): T
     ${view.feedback(e.schedule)}
     ${on && plan ? doseTimeline(view, frequency, plan) : nothing}
     ${schedule === 'off' && !written ? html`<p class="hint">${t.saveFirst}</p>` : nothing}
+    ${unknown && (uncertain || !written) ? html`<p class="hint">${uncertain ? t.pumpScheduleUncertain : t.saveFirst}</p>` : nothing}
     ${dirty ? html`<p class="warn">${written ? t.unsavedDraft : t.draftPending}</p>` : nothing}
     <div class="actions">${view.doseButton(e.dose, e.dose_volume, name, ch.channel)}
       ${attributes?.schedule_editable !== false || localDraft ? html`<button data-settings-trigger=${`schedule-${ch.channel}`}

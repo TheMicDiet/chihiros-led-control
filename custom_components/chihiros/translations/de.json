@@ -368,7 +368,7 @@
         },
         "mirror_stirrer": {
             "name": "Einstellungen auf Magnetrührer übertragen",
-            "description": "Überträgt die gespeicherten Kanaleinstellungen der verknüpften Hauptpumpe einschließlich der Dosierverzögerung erneut auf den Magnetrührer.",
+            "description": "Überträgt die gespeicherten Kanaleinstellungen der verknüpften Hauptpumpe einschließlich der Dosierverzögerung erneut auf den Magnetrührer. Erfordert Administratorrechte.",
             "fields": {
                 "device_id": {
                     "name": "Gerät",
