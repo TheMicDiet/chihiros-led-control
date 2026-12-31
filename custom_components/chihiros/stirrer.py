@@ -10,6 +10,7 @@ locally persisted model state.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from typing import Any, cast
@@ -107,8 +108,8 @@ def require_pre_run(seconds: int | None, channel: int) -> int:
     return seconds
 
 
-def _stir_stopped_signal(address: str, channel: int) -> str:
-    return f"{DOMAIN}_stir_stopped_{address.lower()}_{channel}"
+def _stir_uncertain_signal(address: str, channel: int) -> str:
+    return f"{DOMAIN}_stir_uncertain_{address.lower()}_{channel}"
 
 
 async def async_write_stirrer_settings(data: StirrerChihirosData, channel: int, seconds: int, speed: int) -> None:
@@ -120,9 +121,11 @@ async def async_write_stirrer_settings(data: StirrerChihirosData, channel: int, 
         state.running = False
     try:
         await data.device.set_pre_second(channel, seconds, speed, restart=restart)
-    except Exception as ex:
+    except (Exception, asyncio.CancelledError) as ex:
         if restart:
-            async_dispatcher_send(data.coordinator.hass, _stir_stopped_signal(data.device.address, channel))
+            async_dispatcher_send(data.coordinator.hass, _stir_uncertain_signal(data.device.address, channel))
+        if isinstance(ex, asyncio.CancelledError):
+            raise
         raise HomeAssistantError(f"Failed to set stirrer settings: {ex}") from ex
     if restart:
         state.running = True
@@ -247,17 +250,17 @@ class ChihirosStirSwitch(
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass,
-                _stir_stopped_signal(self._chihiros_data.device.address, self._channel),
-                self._async_mark_stopped,
+                _stir_uncertain_signal(self._chihiros_data.device.address, self._channel),
+                self._async_mark_uncertain,
             )
         )
         if last_state := await self.async_get_last_state():
             # A restored command is not evidence that the motor is still running.
-            self._attr_is_on = last_state.state == "on"
+            self._attr_is_on = last_state.state == "on" if last_state.state in ("on", "off") else None
 
     @callback
-    def _async_mark_stopped(self) -> None:
-        self._attr_is_on = False
+    def _async_mark_uncertain(self) -> None:
+        self._attr_is_on = None
         self.async_write_ha_state()
 
     @property

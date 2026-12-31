@@ -266,7 +266,14 @@ async def _async_sync_locked(
     new_scenes, manual_on = extract_light_scenes(light_data)
     old_scenes = [Co2LinkedScene.from_dict(raw) for raw in schedule.recoverable_scenes]
     unchanged = _scene_keys(old_scenes) == _scene_keys(new_scenes) and schedule.synced_delay_minutes == delay_minutes
-    if not force and manual_on is None and unchanged and not schedule.synced_pending and schedule.synced_rotated:
+    if (
+        not force
+        and manual_on is None
+        and unchanged
+        and not schedule.synced_manual_on
+        and not schedule.synced_pending
+        and schedule.synced_rotated
+    ):
         return False
     if manual_on is None:
         _validate_light_scenes(new_scenes, delay_minutes)

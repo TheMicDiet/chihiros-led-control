@@ -1251,6 +1251,27 @@ async def test_dynco2_constant_period_sends_manual_and_leaves_synced_scenes_empt
         assert ha.states.get(master).attributes["linked_master"] is None
 
 
+async def test_clearing_constant_light_after_scene_stops_synced_co2(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """An empty scene snapshot must not hide a synced manual ON."""
+    from custom_components.chihiros.co2_linking import async_sync_co2_from_light
+
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYNA2-test", ScriptedResponder())
+    proxy.advertise(CO2, "DYNCO2-test", ble)
+    light = await _add_device(ha, LIGHT)
+    co2 = await _add_device(ha, CO2)
+    await _call(ha, DOMAIN, "set_schedule", entry_id=light.entry_id, periods=[{"start": "09:00", "end": "17:00"}])
+    await _call(ha, DOMAIN, "set_co2_master", entry_id=co2.entry_id, master_address=LIGHT, delay_minutes=0)
+    assert _co2_frames(ble, 0x26) == [(0xA5, 0x26, [9, 0, 17, 0, 127, 100])]
+    light_data = ha.data[DOMAIN][light.entry_id]
+    light_data.light_schedule.managed_periods = [{"start": "09:00", "end": "09:00", "brightness": 50}]
+    await async_sync_co2_from_light(co2, ha.data[DOMAIN][co2.entry_id], light_data)
+    assert _co2_frames(ble, 0x27) == [(0x5A, 0x27, [100])]
+    ble.writes.clear()
+    await _call(ha, DOMAIN, "set_schedule", entry_id=light.entry_id, periods=[])
+    assert _co2_frames(ble, 0x27) == [(0x5A, 0x27, [0])]
+
+
 async def test_set_co2_master_requires_admin_while_sync_allows_non_admin(
     ha: HomeAssistant, proxy: PeripheralProxy
 ) -> None:

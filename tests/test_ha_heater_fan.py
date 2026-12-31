@@ -704,6 +704,31 @@ async def test_fan_unknown_thresholds_require_explicit_pair(ha: HomeAssistant, p
     assert not [frame for frame in ble.writes if frame[5] == 33]
 
 
+async def test_fan_upgrade_requires_confirmation_for_unmarked_pair(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """A complete v2.2.0 pair may have been migrated from display-only values."""
+    from custom_components.chihiros.standalone_fan import fan_schedule_store
+
+    await fan_schedule_store(ha, STANDALONE_FAN).async_save(
+        {"mode": "Auto", "periods": [], "temp_pair": {"low": 24, "high": 30}}
+    )
+    ble = ScriptedResponder()
+    proxy.advertise(STANDALONE_FAN, "DYFAN-test", ble)
+    entry = await _add_device(ha, STANDALONE_FAN)
+    fan = _entity(ha, entry, "fan", "fan")
+    low = _entity(ha, entry, "number", "fan_low_temp")
+    assert float(ha.states.get(low).state) == 24
+    with pytest.raises(ServiceValidationError, match="set_fan_thresholds"):
+        await _call(ha, "fan", "set_preset_mode", entity_id=fan, preset_mode="Auto")
+    with pytest.raises(ServiceValidationError, match="set_fan_thresholds"):
+        await _call(ha, "number", "set_value", entity_id=low, value=25)
+    assert not [frame for frame in ble.writes if frame[5] == 33]
+    await _call(ha, DOMAIN, "set_fan_thresholds", entry_id=entry.entry_id, stop_c=23, start_c=31)
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    await _call(ha, "number", "set_value", entity_id=low, value=25)
+    assert [frame[6:8] for frame in ble.writes if frame[5] == 33] == [bytes((23, 31)), bytes((25, 31))]
+
+
 async def test_fan_partial_stored_thresholds_remain_partial(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
     """Restored partial pairs stay unknown on the missing side and never cause a write."""
     from custom_components.chihiros.standalone_fan import fan_schedule_store

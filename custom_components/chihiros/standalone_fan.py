@@ -180,7 +180,7 @@ class FanScheduleStore:
             if self.periods:
                 self.mode = FAN_PRESET_TIMED
 
-    def _load_temp_pair(self, pair: Any, *, confirmed: Any = True) -> None:
+    def _load_temp_pair(self, pair: Any, *, confirmed: Any) -> None:
         if not isinstance(pair, dict):
             return
         low, high = pair.get("low"), pair.get("high")
@@ -191,8 +191,10 @@ class FanScheduleStore:
                 return
             self.temp_pair = {"low": low, "high": high}
             self.has_temp_pair = low is not None or high is not None
-            self.temp_pair_legacy = confirmed is False
-            self.temp_pair_confirmed = not self.temp_pair_legacy and low is not None and high is not None
+            # Older stores did not distinguish migrated pairs from successful writes.
+            complete = low is not None and high is not None
+            self.temp_pair_confirmed = complete and confirmed is True
+            self.temp_pair_legacy = confirmed is not True if complete else confirmed is False
 
     @staticmethod
     def _legacy_thresholds(hass: HomeAssistant, address: str) -> dict[str, int]:
@@ -238,7 +240,8 @@ class FanScheduleStore:
         }
         if self.has_temp_pair:
             record["temp_pair"] = self.temp_pair
-            record["temp_pair_confirmed"] = self.temp_pair_confirmed
+            if self.temp_pair_confirmed or self.temp_pair_legacy:
+                record["temp_pair_confirmed"] = self.temp_pair_confirmed
         await self._store.async_save(record)
 
 
