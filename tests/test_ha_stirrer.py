@@ -441,6 +441,46 @@ async def test_stirrer_options_count_serializes_pump_write(ha: HomeAssistant, pr
         await _assert_stirrer_count_serializes(ha, proxy, pump_addr, stirrer_addr, old_count, new_count)
 
 
+async def test_stirrer_reduction_requires_retired_slot_cleanup(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """A rejected replay must leave channel three reachable through reload and a retry."""
+    _pump(proxy)
+    stirrer = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", stirrer)
+    pump = await _add_device(ha, PUMP, pump_count=4)
+    entry = await _add_device(ha, STIRRER, stirrer_channel_count=4)
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP, mirror=False)
+    schedule = {
+        "address": PUMP,
+        "mode": "timer",
+        "points": [{"start": "08:30", "ml": 2.5}],
+        "daily_ml": 2.5,
+        "first_setting": True,
+        "active": True,
+        "compensate": False,
+    }
+    await _call(ha, DOMAIN, "set_dosing_schedule", channel=3, **schedule)
+    assert _payloads(stirrer, 21) == ["02 03 08 1e 00 19"]
+    await ha.data[DOMAIN][pump.entry_id].dosing_programming.async_record(0, {"programming_uncertain": True})
+    options = ha.config_entries.options
+    change = {"stirrer_channel_count": "2", "master_address": PUMP}
+    form = await options.async_init(entry.entry_id)
+    before = list(stirrer.writes)
+    result = await options.async_configure(form["flow_id"], change)
+    assert result["type"] == FlowResultType.FORM
+    assert result["errors"] == {"base": "schedule_error"}
+    assert stirrer.writes == before
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    await _call(ha, DOMAIN, "set_dosing_schedule", channel=3, **schedule)
+    assert _payloads(stirrer, 21) == ["02 03 08 1e 00 19"] * 2
+    await _call(ha, DOMAIN, "set_dosing_schedule", channel=1, **schedule)
+    form = await options.async_init(entry.entry_id)
+    result = await options.async_configure(form["flow_id"], change)
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert _payloads(stirrer, 5)[-2:] == ["1b ff ff", "1c ff ff"]
+    assert entry.options["stirrer_channel_count"] == 2
+
+
 async def test_stirrer_options_unlink_failure_is_retryable(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
     """A partial restore is rolled back to the master before offering a retry."""
     _pump(proxy)

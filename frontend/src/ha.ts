@@ -70,6 +70,7 @@ export interface EntityState {
     readonly schedule_editable?: boolean;
     readonly active?: boolean | null;
     readonly programming_uncertain?: boolean;
+    readonly interruption_count?: number;
     readonly compensate?: boolean | null;
     readonly dose_delay?: boolean | null;
     readonly volume_alert?: boolean;

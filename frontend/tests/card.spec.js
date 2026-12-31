@@ -1625,6 +1625,41 @@ test('lamp master previews quantized writes and dims through 100% without bright
   });
 });
 
+test('lamp meter normalizes HA power units without changing the watt budget', { tag: '@lighting' }, async ({ page }) => {
+  const lamp = await card(page, 'Test wrgb');
+  const id = devices.wrgb.layout.parts.estimated_power;
+  const before = await state(id);
+  const meter = lamp.locator('.power-meter');
+  try {
+    for (const [unit, value] of [['kW', '0.06'], ['mW', '60000'], ['W', '60']]) {
+      await request(`/api/states/${id}`, {
+        state: value, attributes: { ...before.attributes, unit_of_measurement: unit, max_show_power: 120 },
+      });
+      await expect(meter.locator('strong')).toHaveText('60 W');
+      await expect(meter.locator('.track i')).toHaveAttribute('style', /width:\s*50%/);
+    }
+  } finally {
+    await request(`/api/states/${id}`, { state: before.state, attributes: before.attributes });
+  }
+});
+
+test('saved curve uses transmitted half-hour slots but keeps requested times', { tag: '@lighting' }, async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-21T08:00:00Z'));
+  await page.reload();
+  const lamp = await card(page, 'Test x300');
+  const { id, layout } = devices.x300;
+  const curve = { 0: [[494, 80], [495, 20]] };
+  await service('chihiros', 'set_auto_curve', { device_id: id, curve });
+  await expect(lamp.locator('.daylight-key [data-channel="white"]')).toContainText('80%');
+  const series = lamp.locator('.daylight-series[data-channel="white"]');
+  const first = (await series.locator('polyline').getAttribute('points')).split(' ')[0];
+  await expect(series.locator('.daylight-now-dot')).toHaveAttribute('cx', first.split(',')[0]);
+  expect((await state(layout.parts.auto_mode)).attributes.saved_curve).toEqual(curve);
+  await page.clock.setFixedTime(new Date('2026-12-21T08:15:00Z'));
+  await page.reload();
+  await expect(lamp.locator('.daylight-key [data-channel="white"]')).toContainText('50%');
+});
+
 test('manual lamp overdrive uses raw levels and shows the remaining power budget', { tag: '@lighting' }, async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   const lamp = await card(page, 'Test wrgb');
@@ -2850,6 +2885,44 @@ test('heater exposes manual power presets, auto defaults, and scheduled backligh
   await backlight.getByRole('button', { name: 'Off', exact: true }).click();
   await expect.poll(async () => (await state(p.heater_backlight)).state).toBe('off');
   expect((await state(p.heater_backlight)).attributes.backlight_schedule).toBeNull();
+});
+
+test('first and repeated pump interruptions invalidate choices even with an empty snapshot', async ({ page }) => {
+  const pump = await card(page, 'Test pump');
+  const schedule = devices.pump.layout.channels[0].entities.schedule;
+  const before = await state(schedule);
+  const publish = (count) => request(`/api/states/${schedule}`, {
+    state: count ? 'unknown' : 'off',
+    attributes: {
+      ...before.attributes, saved_schedule: null, schedule_type: null, schedule_editable: true,
+      active: null, compensate: null, programming_uncertain: count > 0, interruption_count: count,
+    },
+  });
+  try {
+    await publish(0);
+    await openPumpSchedule(pump, 1);
+    const daily = pump.getByLabel('Daily dose (mL)', { exact: true });
+    const save = pump.getByRole('button', { name: 'Save schedule', exact: true });
+    const active = pump.getByRole('combobox', { name: 'Schedule activation' });
+    const compensate = pump.getByRole('combobox', { name: 'Interrupt compensation' });
+    await expect(active).toBeVisible();
+    await daily.fill('3');
+    for (const count of [1, 2]) {
+      await active.selectOption('false');
+      await expect(save).toBeDisabled();
+      await compensate.selectOption('true');
+      await expect(save).toBeEnabled();
+      await publish(count);
+      await expect(save).toBeDisabled();
+      await pump.getByRole('button', { name: 'Review draft for unknown state' }).click();
+      await expect(active).toHaveValue('');
+      await expect(compensate).toHaveValue('');
+      await expect(daily).toHaveValue('3');
+      await expect(save).toBeDisabled();
+    }
+  } finally {
+    await request(`/api/states/${schedule}`, { state: before.state, attributes: before.attributes });
+  }
 });
 
 test('interrupted snapshot preserves draft and requires explicit recovery choices', async ({ page }) => {

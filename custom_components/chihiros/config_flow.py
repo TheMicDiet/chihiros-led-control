@@ -375,21 +375,21 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
             if old_count is None:
                 old_count = len(data.stirrer_states)
             old_master = self.config_entry.data.get(CONF_MASTER_ADDRESS)
-            if master is None and old_master:
-                try:
+            try:
+                if master is not None:
+                    await self._async_mirror_new_master(
+                        master, data, channel_count=selected_channel_count, clear_count=old_count
+                    )
+                elif old_master:
                     await async_restore_standalone_stirrer(
                         data, max(old_count, selected_channel_count), self._find_master(str(old_master))
                     )
-                except Exception as err:  # noqa: BLE001 — device failures must leave the form retryable
-                    return self._async_stirrer_form(error=str(err))
+            except Exception as err:  # noqa: BLE001 — device failures must leave the form retryable
+                return self._async_stirrer_form(error=str(err))
             self._update_master_link(master)
             data.mirror_channel_count = selected_channel_count
             data.coordinator.async_update_listeners()
             set_stirrer_pre_run_entities_enabled(self.hass, data.device.address, selected_channel_count, enabled=True)
-            if master is not None:
-                await self._async_mirror_new_master(
-                    master, data, channel_count=selected_channel_count, clear_count=old_count
-                )
         return self.async_create_entry(title="", data={CONF_STIRRER_CHANNEL_COUNT: selected_channel_count})
 
     def _async_stirrer_form(self, *, error: str | None = None) -> ConfigFlowResult:
@@ -439,20 +439,25 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
         master_address: str,
         stirrer_data: StirrerChihirosData,
         *,
-        channel_count: int | None = None,
-        clear_count: int | None = None,
+        channel_count: int,
+        clear_count: int,
     ) -> None:
-        """Replay the pump's recorded programming onto the stirrer (best effort)."""
+        """Never hide retired channels before the stirrer has cleared their timers."""
+        shrinking = channel_count < clear_count
         master_data = self._find_master(master_address)
         if master_data is None:
+            if shrinking:
+                raise HomeAssistantError(f"Cannot clear retired stirrer channels: pump {master_address} is not loaded")
             return
         try:
             await async_mirror_pump_to_stirrer(
                 master_data, stirrer_data, channel_count=channel_count, clear_count=clear_count, allow_empty=True
             )
-        except Exception as ex:  # noqa: BLE001 — linking must succeed even if replay does not
+        except Exception as ex:  # noqa: BLE001 — linking without a reduction remains best effort
+            if shrinking:
+                raise
             _LOGGER.warning(
-                "Linked %r to %r, but replaying the pump programming failed: %s",
+                "Linking %r to %r, but replaying the pump programming failed: %s",
                 stirrer_data.device.name,
                 master_data.device.name,
                 ex,

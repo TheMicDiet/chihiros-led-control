@@ -132,6 +132,7 @@ class ChihirosPumpScheduleSwitch(ChihirosContainerEntity, SwitchEntity):
             "saved_schedule": saved,
             "active": record.get("active"),
             "programming_uncertain": record.get("programming_uncertain", False),
+            "interruption_count": record.get("interruption_count", 0),
             "compensate": record.get("compensate"),
             "dose_delay": programming.device_settings.get("dose_delay") if programming else None,
             "volume_alert": programming.volume_alert(self._pump_idx) if programming else True,

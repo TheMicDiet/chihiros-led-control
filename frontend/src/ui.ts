@@ -87,7 +87,12 @@ export interface PumpWindowRow {
 export interface PumpScheduleDraft {
   readonly compensate?: boolean;
   readonly active?: boolean;
-  readonly expected: { readonly schedule: SavedSchedule | null; readonly active: boolean | null; readonly compensate: boolean | null };
+  readonly expected: {
+    readonly schedule: SavedSchedule | null;
+    readonly active: boolean | null;
+    readonly compensate: boolean | null;
+    readonly interruption_count: number;
+  };
   readonly type: PumpMode;
   readonly frequency: number;
   readonly doseTime: string;

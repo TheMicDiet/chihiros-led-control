@@ -145,6 +145,7 @@ SET_DOSING_SCHEDULE_SCHEMA = vol.Schema(
             ),
             vol.Required("active"): vol.Any(None, vol.Boolean()),
             vol.Required(ATTR_COMPENSATE): vol.Any(None, vol.Boolean()),
+            vol.Optional("interruption_count"): vol.All(int, vol.Range(min=0)),
         },
     }
 )
@@ -715,7 +716,10 @@ async def _observe_pump_programming(
             data.pending_writes.pop(channel, None)
             unknown: dict[str, Any] = {"active": None, "compensate": None}
             if replaces_schedule:
+                # A first or repeated failure can leave all three snapshot fields null.
+                record = data.dosing_programming.channel_record(channel)
                 unknown.update(
+                    interruption_count=record.get("interruption_count", 0) + 1,
                     programming_uncertain=True,
                     mode=None,
                     points=[],
@@ -804,6 +808,10 @@ async def _async_set_dosing_schedule(hass: HomeAssistant, call: ServiceCall) -> 
                 expected["schedule"] != saved_dosing_schedule(record, is_legacy_dosing_pump(data.device))
                 or expected["active"] != record.get("active")
                 or expected[ATTR_COMPENSATE] != record.get(ATTR_COMPENSATE)
+                or (
+                    "interruption_count" in expected
+                    and expected["interruption_count"] != record.get("interruption_count", 0)
+                )
             ):
                 raise HomeAssistantError(translation_domain=DOMAIN, translation_key="pump_schedule_stale")
         await _async_program_dosing_schedule(hass, data, channel, call.data)

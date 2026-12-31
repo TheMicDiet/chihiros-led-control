@@ -9,6 +9,16 @@ import { manualPreviewPower, renderManualLight } from './light-manual';
 import { powerMeter } from './light-power';
 import { lightEditor, sceneDraftDirty, storedLight } from './light-schedule';
 
+const WATTS_PER_UNIT: Readonly<Record<string, number>> = {
+  mW: 0.001, W: 1, kW: 1000, MW: 1e6, GW: 1e9, TW: 1e12, 'BTU/h': 0.29307107,
+};
+
+function sensorWatts(view: View, id: string | undefined): number | null {
+  const value = num(view.value(id));
+  const factor = WATTS_PER_UNIT[view.unit(id)];
+  return value === null || factor === undefined ? null : value * factor;
+}
+
 export function renderLight(view: View, layout: LightLayout, page: 'overview' | 'schedule' | 'settings'): TemplateResult {
   if (page === 'schedule') return scheduleEditor(view, layout);
   const t = view.t;
@@ -91,7 +101,7 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
   const previewPower = manual && !temporaryOn && layout.power_profile
     ? manualPreviewPower(view, layout, sliderLights)
     : undefined;
-  const watts = previewPower ? previewPower.watts : num(view.value(p.estimated_power));
+  const watts = previewPower ? previewPower.watts : sensorWatts(view, p.estimated_power);
   const budget = previewPower ? previewPower.budget : power?.attributes.max_show_power;
 
   return html`

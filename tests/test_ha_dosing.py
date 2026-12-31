@@ -170,8 +170,13 @@ async def test_partial_pump_write_forgets_activation_and_program(
     attrs = ha.states.get(switch).attributes
     assert (attrs["saved_schedule"], attrs["active"], attrs["compensate"]) == (None, None, None)
     assert ha.states.is_state(switch, "unknown")
+    assert attrs["interruption_count"] == 1
 
     before = list(ble.writes)
+    stale = {"schedule": None, "active": None, "compensate": None, "interruption_count": 0}
+    with pytest.raises(HomeAssistantError) as error:
+        await _call(ha, DOMAIN, "set_dosing_schedule", **request, active=False, compensate=True, expected=stale)
+    assert error.value.translation_key == "pump_schedule_stale"
     slot_only = {key: value for key, value in request.items() if key != "daily_ml"}
     with pytest.raises(ServiceValidationError, match="uncertain programming.*daily_ml"):
         await _call(ha, DOMAIN, "set_dosing_schedule", **slot_only, active=False, compensate=True)

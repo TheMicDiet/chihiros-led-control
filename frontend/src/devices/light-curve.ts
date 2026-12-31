@@ -209,15 +209,12 @@ export function curveStopCount(saved?: LightCurve | null, fallback?: number | nu
   return fallback ?? null;
 }
 
-export function curveCurrentLevels(layout: LightLayout, saved: LightCurve, minute: number): Record<string, number> {
-  const channels = layout.curve_channels ?? {};
-  const result: Record<string, number> = {};
-  for (const [name, id] of Object.entries(channels)) {
-    const points = [...(saved[id] ?? [])].sort(([a], [b]) => a - b);
-    if (!points.length) continue;
-    result[name] = layout.power_profile ? dailyLevel(points, minute) : levelAt(points, minute);
-  }
-  return result;
+function transmittedPoints(points: Points, step: number): Points {
+  if (step === 1) return [...points].sort(([a], [b]) => a - b);
+  // Slot controllers round half up. Later writes replace earlier points in the same slot.
+  const slots = new Map<number, number>();
+  for (const [minute, level] of points) slots.set(Math.round(minute / step) * step, level);
+  return [...slots].sort(([a], [b]) => a - b);
 }
 
 export function daylightGraph(view: View, layout: LightLayout, series: readonly { name: string; points: Points }[], label: string,
@@ -264,14 +261,17 @@ export function savedCurveGraph(view: View, layout: LightLayout) {
   if (!saved || !channels) return nothing;
   const rawSeries = Object.entries(channels)
     .sort((a, b) => a[1] - b[1])
-    .map(([name, id]) => ({ name, points: [...(saved[id] ?? [])].sort(([a], [b]) => a - b) }))
+    .map(([name, id]) => ({ name, points: transmittedPoints(saved[id] ?? [], layout.curve_time_step ?? 1) }))
     .filter(({ points }) => points.length > 0);
   if (!rawSeries.length) return nothing;
   const end = rawSeries.some(({ points }) => points.some(([time]) => time > DAY)) ? MAX_MINUTE : DAY;
   const series = layout.power_profile
     ? rawSeries.map(({ name, points }) => ({ name, points: dailyPoints(points, end) }))
     : rawSeries;
-  const nowLevels = curveCurrentLevels(layout, saved, view.minuteOfDay);
+  const nowLevels: Record<string, number> = {};
+  for (const { name, points } of rawSeries) {
+    nowLevels[name] = layout.power_profile ? dailyLevel(points, view.minuteOfDay) : levelAt(points, view.minuteOfDay);
+  }
   return daylightGraph(view, layout, series, view.t.lightCurve, nowLevels, nowLevels);
 }
 

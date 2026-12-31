@@ -80,9 +80,10 @@ function pointAt(time: string) {
   return { start_hour: Math.floor(value / 60), start_minute: value % 60 };
 }
 
-function draftFromSaved(saved: SavedSchedule | null | undefined, active: boolean | null, compensate: boolean | null): PumpScheduleDraft {
+function draftFromSaved(expected: PumpScheduleDraft['expected']): PumpScheduleDraft {
+  const saved = expected.schedule;
   const base: PumpScheduleDraft = {
-    expected: { schedule: saved ?? null, active, compensate },
+    expected,
     type: 'single',
     frequency: 127,
     doseTime: '09:00',
@@ -135,8 +136,7 @@ function sameSchedule(a: SavedSchedule | null | undefined, b: SavedSchedule | nu
 }
 
 function isDraftDirty(draft: PumpScheduleDraft): boolean {
-  const { schedule, active, compensate } = draft.expected;
-  const base = draftFromSaved(schedule, active, compensate);
+  const base = draftFromSaved(draft.expected);
   if (draft.active !== undefined || draft.compensate !== undefined || draft.type !== base.type || draft.frequency !== base.frequency) return true;
   if (draft.type === 'single') return draft.doseTime !== base.doseTime || parseNumber(draft.dailyMl) !== parseNumber(base.dailyMl);
   if (draft.type === 'auto') {
@@ -282,14 +282,15 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
   const compensateKnown = compensate !== null;
   const localDraft = view.pumpScheduleDrafts.get(ch.channel);
   const active = typeof attrs?.active === 'boolean' ? attrs.active : null;
-  const draft = localDraft ?? draftFromSaved(saved, active, compensate);
+  const snapshot = { schedule: saved ?? null, active, compensate, interruption_count: attrs?.interruption_count ?? 0 };
+  const draft = localDraft ?? draftFromSaved(snapshot);
   const selectedActive = active ?? draft.active;
   const dirty = Boolean(localDraft && isDraftDirty(localDraft));
   const available = view.available(e.schedule);
   const feedbackKey = `pump_schedule_${ch.channel}`;
   const pending = view.actionState(feedbackKey) === 'pending';
   const stale = available && !pending && (draft.expected.active !== active || !sameSchedule(draft.expected.schedule, saved)
-    || draft.expected.compensate !== compensate);
+    || draft.expected.compensate !== compensate || draft.expected.interruption_count !== snapshot.interruption_count);
   const disabled = pending || !available;
   const update = (patch: Partial<PumpScheduleDraft>) => view.setPumpScheduleDraft(ch.channel, { ...draft, ...patch });
   const dailyVal = parseNumber(draft.dailyMl);
@@ -409,7 +410,7 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
       <div class="actions">
         ${stale && attrs?.programming_uncertain === true ? html`<button type="button"
           @click=${() => update({
-            expected: { schedule: saved ?? null, active, compensate },
+            expected: snapshot,
             active: undefined,
             compensate: undefined,
           })}>${t.pumpRecoverDraft}</button>` : nothing}
