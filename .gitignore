@@ -19,6 +19,7 @@ htmlcov/
 /frontend/node_modules/
 /frontend/test-results/
 /frontend/playwright-report/
+/frontend/e2e-artifacts/
 
 # Local Home Assistant Docker state
 dev/homeassistant/config/*

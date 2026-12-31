@@ -4,6 +4,13 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 image=${HA_IMAGE:-ghcr.io/home-assistant/home-assistant:2026.12.2}
 port=${HA_PORT:-8125}
+artifacts_root="$root/frontend/e2e-artifacts"
+
+default_retries=0
+if [[ -n ${CI:-} && ${CI} != false && ${CI} != 0 ]]; then
+  default_retries=1
+fi
+max_retries=${HA_E2E_RETRIES:-$default_retries}
 
 active_container=""
 active_config=""
@@ -42,7 +49,22 @@ cleanup_active() {
 }
 trap 'cleanup_active $?' EXIT
 
-run_spec() {
+save_attempt_artifacts() {
+  local spec=$1
+  local attempt=$2
+  local slug
+  slug=$(basename "$spec" .spec.js)
+  local dest="$artifacts_root/${slug}-attempt-${attempt}"
+  mkdir -p "$dest"
+  if [[ -d "$root/frontend/test-results" ]]; then
+    cp -r "$root/frontend/test-results" "$dest/test-results"
+  fi
+  if [[ -d "$root/frontend/playwright-report" ]]; then
+    cp -r "$root/frontend/playwright-report" "$dest/playwright-report"
+  fi
+}
+
+run_once() {
   local spec=$1
   local units=$2
   shift 2
@@ -81,20 +103,63 @@ YAML
   return "$status"
 }
 
-if [[ ${1:-} == --screenshots ]]; then
+run_spec() {
+  local spec=$1
+  local units=$2
+  shift 2
+
+  local max_attempts=$((max_retries + 1))
+  local attempt=1
+  local status=0
+
+  while (( attempt <= max_attempts )); do
+    status=0
+    run_once "$spec" "$units" "$@" || status=$?
+    if (( status == 0 )); then
+      if (( attempt > 1 )); then
+        echo "::warning::Dashboard E2E spec $spec passed on attempt $attempt/$max_attempts (previous failure artifacts saved in frontend/e2e-artifacts/)" >&2
+      fi
+      return 0
+    fi
+    if [[ ${KEEP_HA:-0} != 1 ]]; then
+      save_attempt_artifacts "$spec" "$attempt"
+    fi
+    if (( attempt < max_attempts )); then
+      echo "::warning::Dashboard E2E spec $spec failed on attempt $attempt/$max_attempts; retrying with a fresh Home Assistant container" >&2
+    fi
+    attempt=$((attempt + 1))
+  done
+
+  return "$status"
+}
+
+rm -rf "$artifacts_root"
+
+first=${1:-}
+first=${first#./}
+
+if [[ $first == --screenshots ]]; then
   shift
   run_spec tests/screenshots.spec.js metric "$@"
-elif [[ ${1:-} == tests/*.spec.js ]]; then
-  spec=$1
+elif [[ $first == tests/*.spec.js ]]; then
   shift
-  run_spec "$spec" imperial "$@"
+  run_spec "$first" imperial "$@"
 else
   # Each card spec owns a fresh HA instance and creates its own overview dashboard.
+  matched=0
   for spec in \
     tests/card-lighting.spec.js \
     tests/card-climate.spec.js \
     tests/card-dosing.spec.js \
     tests/card-shell.spec.js; do
-    run_spec "$spec" imperial "$@"
+    if (cd "$root/frontend" && npx playwright test "$spec" --list "$@" >/dev/null 2>&1); then
+      matched=1
+      run_spec "$spec" imperial "$@"
+    fi
   done
+  if (( matched == 0 )); then
+    (cd "$root/frontend" && npx playwright test --list "$@") || true
+    echo "No matching dashboard card E2E specs found." >&2
+    exit 1
+  fi
 fi

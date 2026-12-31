@@ -142,13 +142,11 @@ jobs:
           SPEC: ${{ matrix.spec }}
         run: npm run test:e2e -- "$SPEC"
       - name: Upload Playwright artifacts and Home Assistant logs
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: card-e2e-${{ matrix.group }}
-          path: |
-            frontend/playwright-report/
-            frontend/test-results/
+          path: frontend/e2e-artifacts/
           if-no-files-found: ignore
           retention-days: 7
 
