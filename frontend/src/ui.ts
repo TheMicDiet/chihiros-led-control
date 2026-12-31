@@ -86,7 +86,13 @@ export interface PumpWindowRow {
 
 export interface PumpScheduleDraft {
   readonly compensate?: boolean;
-  readonly expected: { readonly schedule: SavedSchedule | null; readonly active: boolean; readonly compensate: boolean | null };
+  readonly active?: boolean;
+  readonly expected: {
+    readonly schedule: SavedSchedule | null;
+    readonly active: boolean | null;
+    readonly compensate: boolean | null;
+    readonly interruption_count: number;
+  };
   readonly type: PumpMode;
   readonly frequency: number;
   readonly doseTime: string;
@@ -119,8 +125,9 @@ export interface View {
   readonly curveTimeDraft?: string;
   readonly curveTab?: boolean;
   readonly curvePreview: Map<number, number>;
+  previewCurveLevel(id: number, level: number): void;
   readonly lightCurveDemo: boolean;
-  showLightCurveDemo(show: boolean): void;
+  showLightCurveDemo(show: boolean, end?: number): void;
   readonly lightKelvin?: number;
   selectLightKelvin(kelvin?: number): void;
   readonly stirScheduleChannel?: number;
@@ -157,6 +164,7 @@ export interface View {
   switchControl(label: string, id: EntityId, sub?: string, options?: ActionOptions): TemplateResult | typeof nothing;
   doseButton(id: EntityId, volumeId: EntityId, name: string, channel: number): TemplateResult;
   feedback(id: EntityId): TemplateResult | typeof nothing;
+  notify(message: string): void;
   options(id: EntityId, cls: "seg" | "chips", labels?: Readonly<Record<string, string>>): TemplateResult;
   selectOption(id: EntityId, option: string): void;
   fmt(value: unknown, digits?: number): string;
@@ -172,9 +180,9 @@ export interface View {
   stepNumber(id: EntityId, direction: number): void;
   previewNumber(id: EntityId, value: number): void;
   commitNumber(id: EntityId): void;
-  lightValues(id: string): readonly number[] | undefined;
+  lightValues(id: string, channels?: boolean): readonly number[] | undefined;
   previewLight(id: string, values: readonly number[], index: number, value: number): void;
-  previewLightLevels(id: string, values: number[]): void;
+  previewLightLevels(id: string, values: number[], raw?: boolean): void;
   commitLight(id: string): void;
   lampPower(lights: readonly string[], on: boolean): void;
   moreInfo(id: EntityId): void;

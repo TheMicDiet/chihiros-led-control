@@ -372,6 +372,7 @@ class DosingProgrammingTracker:
     address: str
     _store: Store[dict[str, Any]] = field(init=False)
     history: DoseHistory = field(default_factory=DoseHistory)
+    interrupted_channels: dict[int, dict[str, Any]] = field(init=False, default_factory=dict)
     _device: dict[str, Any] = field(init=False, default_factory=dict)
     _volume_alerts: dict[int, bool] = field(init=False, default_factory=dict)
     _channel_colors: dict[int, int] = field(init=False, default_factory=dict)
@@ -401,7 +402,7 @@ class DosingProgrammingTracker:
         dirty = self.history.load(stored)
         dirty = self._migrate_legacy_volume_alerts() or dirty
         if dirty:
-            await self._async_save()
+            await self.async_flush()
 
     def _migrate_legacy_volume_alerts(self) -> bool:
         """Move any UI-only volume_alert keys out of programmed channel records."""
@@ -423,7 +424,7 @@ class DosingProgrammingTracker:
     async def async_set_volume_alert(self, channel: int, enabled: bool) -> None:
         """Persist one pump channel's low-container alert preference separately from programming."""
         self._volume_alerts[channel] = enabled
-        await self._async_save()
+        await self.async_flush()
 
     def channel_color(self, channel: int) -> int | None:
         """Return the last color Home Assistant sent, not device readback."""
@@ -437,7 +438,7 @@ class DosingProgrammingTracker:
         """Remember a successful color write separately from mirrored programming."""
         self._channel_colors[channel] = color
         self._unacknowledged_channel_colors[channel] = color
-        await self._async_save()
+        await self.async_flush()
         self._unacknowledged_channel_colors.pop(channel, None)
 
     @property
@@ -463,24 +464,26 @@ class DosingProgrammingTracker:
     async def async_record(self, channel: int, setup: dict[str, Any]) -> None:
         """Merge and retain the accepted programming even if persistence fails."""
         self.history.update(channel, setup)
-        await self._async_save()
+        await self.async_flush()
 
     async def async_record_device(self, settings: dict[str, Any]) -> None:
         """Merge device-level settings into the record and persist them."""
         self._device = {**self._device, **settings}
-        await self._async_save()
+        await self.async_flush()
 
     async def async_clear_channel(self, channel: int) -> None:
         """Drop one channel's record (app's ``resetChannel``) and persist."""
         self.history.update(channel, None)
         self._channel_colors.pop(channel, None)
         self._unacknowledged_channel_colors.pop(channel, None)
-        await self._async_save()
+        await self.async_flush()
 
-    async def _async_save(self) -> None:
-        """Persist programming and local channel preferences."""
+    async def async_flush(self) -> None:
+        """Keep in-flight channels uncertain on disk, including during unrelated saves."""
         async with self._save_lock:
             snapshot = self.history.as_dict()
+            for channel, unknown in self.interrupted_channels.items():
+                snapshot["channels"][str(channel)] = {**self.channel_record(channel), **unknown}
             snapshot["device"] = self._device
             if self._volume_alerts:
                 snapshot["volume_alerts"] = {str(ch): enabled for ch, enabled in self._volume_alerts.items()}

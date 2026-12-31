@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from .lib.chihiros_led_control.models import DeviceModel, LedSpec
+from .lib.chihiros_led_control.power_profiles import get_power_profile
 
 # Tuples are in hardware channel order: red, green, blue, white.
 _UNIVERSAL = {
@@ -42,20 +43,6 @@ _COLOR_PRESETS = {
     **{
         code: _UNIVERSAL for code in ("DYU550", "DYU600", "DYU700", "DYU800", "DYU920", "DYU1000", "DYU1200", "DYU1500")
     },
-}
-
-
-# DeviceInfo.powerArg. Each channel has voltage at levels 1 and 100 and current
-# at level 100. The card never requests levels above 100 on these models.
-_POWER_PROFILES = {
-    "DYWPRO30": (2, 1.09, ((11.65, 19.03, 0.427), (18.59, 25.01, 0.495), (22.9, 26.65, 0.186), (21.2, 26.7, 0.204))),
-    "DYWPRO45": (3.4, 1, ((12.97, 19.25, 0.687), (18.91, 25.2, 0.744), (23.1, 27.55, 0.290), (22.44, 27.29, 0.317))),
-    "DYWPRO60": (5.05, 1, ((13.41, 19.57, 0.799), (18.73, 25.75, 1.033), (23.09, 27.83, 0.373), (22.91, 27.06, 0.382))),
-    "DYWPRO80": (6.01, 1, ((14.22, 19.74, 1.135), (19.05, 25.68, 1.354), (23.11, 27.19, 0.482), (23.1, 26.92, 0.510))),
-    "DYWPRO90": (5.01, 1, ((14.51, 20.2, 1.254), (19.03, 25.81, 1.468), (23.26, 27.66, 0.544), (23.28, 27.46, 0.610))),
-    "DYWPR120": (7.5, 1, ((14.45, 20.08, 1.626), (18.97, 25.44, 1.850), (23.1, 27.5, 0.711), (23.31, 27.23, 0.742))),
-    "DYSL60": (3.94, 1, ((14.89, 20.38, 0.690), (19.88, 26.72, 0.871), (23.88, 28.14, 0.310))),
-    "DYNCRGP": (1.564, 1, ((13.09, 18.16, 0.290), (18.88, 23.01, 0.308), (22.85, 26.12, 0.118))),
 }
 
 
@@ -178,12 +165,18 @@ def lamp_card_options(name: str, model: DeviceModel, channels: Mapping[str, int]
     if code is None:
         return {}
     ordered = sorted(channels, key=channels.__getitem__)
+    power_limited = get_power_profile(name) is not None
+
+    def _native_max(channel_id: int) -> int:
+        maximum = model.spec.max_level(channel_id)
+        return min(maximum, 100) if power_limited else maximum
+
     options: dict[str, object] = {}
     if presets := _COLOR_PRESETS.get(code):
         mixes = {}
         for key, values in presets.items():
             fractions = [
-                value / model.spec.max_level(channels[channel]) for channel, value in zip(ordered, values, strict=True)
+                _value / _native_max(channels[channel]) for channel, _value in zip(ordered, values, strict=True)
             ]
             peak = max(fractions)
             mixes[key] = {
@@ -191,7 +184,7 @@ def lamp_card_options(name: str, model: DeviceModel, channels: Mapping[str, int]
             }
         options["color_presets"] = mixes
     if dict(channels) == {"red": 0, "green": 1, "blue": 2} and all(
-        model.spec.max_level(index) == 100 for index in channels.values()
+        _native_max(index) == 100 for index in channels.values()
     ):
         options["cct_anchors"] = [
             {
@@ -200,11 +193,4 @@ def lamp_card_options(name: str, model: DeviceModel, channels: Mapping[str, int]
             }
             for index, rgb in enumerate(_CCT_RGB)
         ]
-    if profile := _POWER_PROFILES.get(code):
-        overhead, multiplier, calibration = profile
-        options["power_profile"] = {
-            "overhead": overhead,
-            "multiplier": multiplier,
-            "channels": dict(zip(ordered, calibration, strict=True)),
-        }
     return options

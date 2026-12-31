@@ -119,8 +119,13 @@ def validate_linked_scene(
             shifted_end.minute,
         )
     )
-    if (shifted_start.hour, shifted_start.minute) == (end_hour, end_minute):
+    wire_end = datetime.time(end_hour, end_minute)
+    if shifted_start == wire_end:
         raise ValueError("Linked CO2 scene start and end times must differ")
+    # The direct CLI accepts explicit overnight scenes. A light's same-day
+    # period must not silently become one as a side effect of its offset.
+    if shifted_start > wire_end and (start < end or (end.hour, end.minute) == (0, 0)):
+        raise ValueError("Offset would create an overnight CO2 scene")
     return shifted_start, end_hour, end_minute
 
 
@@ -134,7 +139,17 @@ def create_linked_scene_command(
     offset_minutes: int = 0,
 ) -> bytearray:
     """Encode a New/Smart CO2 linked-master scene frame (``A5/26``)."""
-    shifted_start, end_hour, end_minute = validate_linked_scene(start, end, weekdays, offset_minutes=offset_minutes)
+    if cancel:
+        if not 1 <= weekdays <= 0x7F:
+            raise ValueError("Weekdays mask must be between 1 and 127")
+        shifted_start, shifted_end = shift_window_minutes(start, end, offset_minutes)
+        end_hour, end_minute = shifted_end.hour, shifted_end.minute
+        if (end_hour, end_minute) == (0, 0):
+            end_hour, end_minute = 23, 59
+    else:
+        shifted_start, end_hour, end_minute = validate_linked_scene(start, end, weekdays, offset_minutes=offset_minutes)
+    days = ((start.hour * 60 + start.minute + offset_minutes) // 1440) % 7
+    weekdays = ((weekdays >> days) | (weekdays << (7 - days))) & 0x7F
     state = CO2_LINKED_STATE_CANCEL if cancel else CO2_LINKED_STATE_ON
     parameters = [shifted_start.hour, shifted_start.minute, end_hour, end_minute, weekdays, state]
     return create_command_encoding(CO2_OVERRIDE_COMMAND_ID, CO2_LINKED_SCENE_COMMAND, msg_id, parameters)

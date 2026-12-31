@@ -7,18 +7,21 @@ import math
 from typing import Any
 
 import voluptuous as vol
+from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import HomeAssistantError, Unauthorized, UnknownUser
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN
+from .entity import chihiros_unique_id
 from .lib.chihiros_led_control.weekday_encoding import (
     WeekdaySelect,
     encode_selected_weekdays,
 )
-from .models import ChihirosData
+from .models import ChihirosData, LedChihirosData
 
 ATTR_ADDRESS = "address"
 ATTR_ENTRY_ID = "entry_id"
@@ -115,6 +118,27 @@ def resolve_service_device(hass: HomeAssistant, data: dict[str, Any]) -> Chihiro
     if not entries:
         raise HomeAssistantError("No Chihiros devices are configured")
     raise HomeAssistantError("Multiple Chihiros devices are configured; provide a device, entry_id, or address")
+
+
+async def async_require_light_control(call: ServiceCall, data: LedChihirosData) -> None:
+    """Require control of the unified light or every channel affected by a lamp-wide write."""
+    if (user_id := call.context.user_id) is None:
+        return
+    user = await call.hass.auth.async_get_user(user_id)
+    if user is None:
+        raise UnknownUser(context=call.context, permission=POLICY_CONTROL, user_id=user_id)
+    if user.is_admin:
+        return
+    if data.rgb_light is not None:
+        entity_ids = [data.rgb_light.entity_id]
+    else:
+        registry = er.async_get(call.hass)
+        entity_ids = [
+            registry.async_get_entity_id("light", DOMAIN, chihiros_unique_id(data.coordinator.address, color))
+            for color in data.device.colors
+        ]
+    if not entity_ids or any(not eid or not user.permissions.check_entity(eid, POLICY_CONTROL) for eid in entity_ids):
+        raise Unauthorized(context=call.context, permission=POLICY_CONTROL, user_id=user_id)
 
 
 def _parse_start_time_parts(value: str) -> tuple[int, int, int]:

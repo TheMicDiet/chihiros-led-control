@@ -91,6 +91,24 @@ def test_list_devices_and_driver_value_errors_surface_cleanly() -> None:
         assert not peripheral.ble.is_connected
 
 
+def test_calibrated_led_cli_requires_all_channels() -> None:
+    """A one-shot CLI invocation cannot guess an omitted channel on a calibrated lamp."""
+    lamp = BluetoothPeripheral("DYWPR120-test")
+    result = RUNNER.invoke(app, ["set-brightness", ADDRESS, "140"], obj=lamp.access)
+    assert result.exit_code == 2
+    assert "provide all channel levels" in unstyle(result.output)
+    assert not lamp.ble.writes
+
+    result = RUNNER.invoke(app, ["set-brightness", ADDRESS, "140", "0", "0", "0"], obj=lamp.access)
+    assert result.exit_code == 0, result.output
+    assert [frame[6:8] for frame in lamp.ble.writes if frame[5] == 7] == [
+        b"\x01\x00",
+        b"\x02\x00",
+        b"\x03\x00",
+        b"\x00\x8c",
+    ]
+
+
 def test_cli_local_validation_rejects_invalid_inputs_before_bluetooth() -> None:
     """Invalid arguments fail locally before opening Bluetooth."""
     cases = (
@@ -101,7 +119,7 @@ def test_cli_local_validation_rejects_invalid_inputs_before_bluetooth() -> None:
         (["dosing", "program", ADDRESS, "1", "--weekdays", "monday"], "requires --daily-ml"),
         (["dosing", "program", ADDRESS, "1", "--first-setting"], "requires --daily-ml"),
         (["dosing", "schedule", ADDRESS, "1", "25:00:1"], "expected HH:MM:ML"),
-        (["stirrer", "schedule", ADDRESS, "1", "08:00:0"], "between 1 and 999 seconds"),
+        (["stirrer", "schedule", ADDRESS, "1", "08:00:0", "--pre-seconds", "0"], "between 1 and 999 seconds"),
         (["heater", "manual-set", ADDRESS, "27", "201"], "divisible by 10 watts"),
         (["co2", "schedule", ADDRESS, "25:00", "17:15"], "Invalid time"),
         (["co2", "schedule", ADDRESS, "08:45", "17:60", "--disable"], "Invalid time"),
@@ -118,13 +136,17 @@ def test_cli_local_validation_rejects_invalid_inputs_before_bluetooth() -> None:
         ["speed", ADDRESS, "1", "12"],
         ["speed", ADDRESS, "5", "12", "--pre-seconds", "3"],
         ["speed", ADDRESS, "6", "12", "--pre-seconds", "3", "--restart"],
-        ["schedule", ADDRESS, "5", "08:00:10"],
+        ["schedule", ADDRESS, "5", "08:00:10", "--pre-seconds", "0"],
+        ["schedule", ADDRESS, "1", "08:00:10"],
+        ["schedule", ADDRESS, "1", "08:00:950", "--pre-seconds", "100"],
+        ["schedule", ADDRESS, "1", "08:00:10", "08:03:10", "--pre-seconds", "1"],
     ):
         peripheral = BluetoothPeripheral("DYMIXR-test")
         result = RUNNER.invoke(app, ["stirrer", *args], obj=peripheral.access)
         assert result.exit_code == 2 and peripheral.ble.connections == 0 and not peripheral.ble.writes
 
     for args in (
+        ["program", ADDRESS, "1", "--daily-ml", "6553.5", "--no-compensate"],
         ["active", ADDRESS, "1", "--disable"],
         ["active", ADDRESS, "1", "--compensate"],
         ["active", ADDRESS, "5", "--disable", "--no-compensate"],
@@ -141,6 +163,17 @@ def test_cli_local_validation_rejects_invalid_inputs_before_bluetooth() -> None:
             app, ["co2", "linked-scene", ADDRESS, "09:00", "17:00", "--offset", offset], obj=peripheral.access
         )
         assert result.exit_code == 2 and peripheral.ble.connections == 0 and peripheral.ble.writes == []
+
+
+def test_cli_stirrer_schedule_validates_but_does_not_write_pre_run() -> None:
+    """A combined 999 seconds is valid and must not overwrite speed or pre-run."""
+    peripheral = BluetoothPeripheral("DYMIXR-test")
+    result = RUNNER.invoke(
+        app, ["stirrer", "schedule", ADDRESS, "1", "08:00:950", "--pre-seconds", "49"], obj=peripheral.access
+    )
+    assert result.exit_code == 0, result.output
+    assert [frame[6:-1] for frame in peripheral.ble.writes if frame[5] == 21] == [bytes([0, 3, 8, 0, 22, 68])]
+    assert all(frame[5] != 42 for frame in peripheral.ble.writes)
 
 
 def test_cli_wrong_family_and_ansi_sanitization() -> None:

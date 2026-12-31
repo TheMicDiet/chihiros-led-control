@@ -100,6 +100,7 @@ async def async_trigger_dose_ml(
 ) -> None:
     """Trigger a manual dose, then update local totals and broadcast to slaves."""
     manual_dose_frame = await chihiros_data.device.dose_ml(pump_idx, volume_ml, extra=extra)
+    volume_ml = ((manual_dose_frame[-3] << 8) | manual_dose_frame[-2]) / 10
     storage_error: WriteError | None = None
     try:
         await chihiros_data.dosing_totals.async_add_dose(pump_idx, volume_ml)
@@ -119,7 +120,7 @@ async def async_trigger_dose_ml(
 
     try:
         await async_broadcast_frame_to_linked_stirrers(
-            hass, chihiros_data.device.address, manual_dose_frame, "manual dose"
+            hass, chihiros_data, manual_dose_frame, "manual dose", channel=pump_idx
         )
     except Exception as ex:  # noqa: BLE001 — the physical dose already succeeded
         _LOGGER.warning(

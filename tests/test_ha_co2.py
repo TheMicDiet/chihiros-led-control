@@ -1104,6 +1104,86 @@ async def test_dynco2_master_linking_eager_sync_delay_reset_and_unlink(
     assert ha.states.get(master).attributes["linked_master"] is None
 
 
+async def test_dynco2_ambiguous_write_is_cancelled_after_reload(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """An accepted write with a failed response remains cancellable after a reload."""
+    co2_ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYNA2-test", ScriptedResponder())
+    proxy.advertise(CO2, "DYNCO2-test", co2_ble)
+    light_entry = await _add_device(ha, LIGHT)
+    co2_entry = await _add_device(ha, CO2)
+    await _call(ha, DOMAIN, "set_co2_master", entry_id=co2_entry.entry_id, master_address=LIGHT)
+    light_data = ha.data[DOMAIN][light_entry.entry_id]
+    light_data.light_schedule.saved_kind = "scene"
+    light_data.light_schedule.managed_periods = [{"start": "09:00", "end": "17:00", "brightness": 50}]
+
+    failed = False
+
+    def fail_write(_frame: bytes) -> list[bytes]:
+        nonlocal failed
+        if not failed:
+            failed = True
+            raise BleakError("response lost")
+        return []
+
+    co2_ble.expect(0xA5, 0x26, [9, 0, 17, 0, 0x7F, 0x64], respond=fail_write)
+    with pytest.raises(HomeAssistantError):
+        await _call(ha, DOMAIN, "sync_co2_from_master", entry_id=co2_entry.entry_id)
+    assert await ha.config_entries.async_reload(co2_entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.data[DOMAIN][co2_entry.entry_id].co2_schedule.synced_scenes == []
+    co2_ble.writes.clear()
+    await _call(ha, DOMAIN, "sync_co2_from_master", entry_id=co2_entry.entry_id)
+    assert _co2_frames(co2_ble, 0x26) == [
+        (0xA5, 0x26, [9, 0, 17, 0, 0x7F, 0xFF]),
+        (0xA5, 0x26, [9, 0, 17, 0, 0x7F, 0x64]),
+    ]
+
+
+async def test_dynco2_stale_sync_and_overnight_leave_existing_scene_untouched(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Queued stale light work and invalid replacements cannot clobber controller scenes."""
+    from custom_components.chihiros.co2_linking import async_sync_co2_from_light
+
+    co2_ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYNA2-test", ScriptedResponder())
+    proxy.advertise(CO2, "DYNCO2-test", co2_ble)
+    light_entry = await _add_device(ha, LIGHT)
+    co2_entry = await _add_device(ha, CO2)
+    light = ha.data[DOMAIN][light_entry.entry_id]
+    data = ha.data[DOMAIN][co2_entry.entry_id]
+    light.light_schedule.saved_kind = "scene"
+    light.light_schedule.managed_periods = [{"start": "09:00", "end": "17:00", "brightness": 50}]
+    await _call(ha, DOMAIN, "set_co2_master", entry_id=co2_entry.entry_id, master_address=LIGHT)
+
+    light.light_schedule.managed_periods = [{"start": "23:00", "end": "01:00", "brightness": 50}]
+    co2_ble.writes.clear()
+    with pytest.raises(HomeAssistantError):
+        await _call(ha, DOMAIN, "sync_co2_from_master", entry_id=co2_entry.entry_id)
+    assert _co2_frames(co2_ble, 0x26) == []
+
+    async with data.co2_schedule.linking_lock:
+        task = asyncio.create_task(async_sync_co2_from_light(co2_entry, data, light))
+        await asyncio.sleep(0)
+        ha.config_entries.async_update_entry(co2_entry, data={**co2_entry.data, "co2_master_address": "other"})
+    assert await task is False
+    assert _co2_frames(co2_ble, 0x26) == []
+
+
+async def test_dynco2_legacy_scene_cancel_preserves_original_weekdays(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """A pre-upgrade snapshot cancels its original unrotated wire frame."""
+    co2_ble = ScriptedResponder()
+    proxy.advertise(CO2, "DYNCO2-test", co2_ble)
+    entry = await _add_device(ha, CO2)
+    schedule = ha.data[DOMAIN][entry.entry_id].co2_schedule
+    await schedule.async_set_synced_scenes([{"start": "23:00", "end": "23:30", "weekdays": 64}], delay_minutes=120)
+    co2_ble.writes.clear()
+    await _call(ha, DOMAIN, "set_co2_master", entry_id=entry.entry_id)
+    assert _co2_frames(co2_ble, 0x26) == [(0xA5, 0x26, [1, 0, 1, 30, 64, 0xFF])]
+
+
 async def test_dynco2_duplicate_light_names_unloaded_master_and_options_flow(
     ha: HomeAssistant, proxy: PeripheralProxy
 ) -> None:
@@ -1152,6 +1232,7 @@ async def test_dynco2_constant_period_sends_manual_and_leaves_synced_scenes_empt
     co2_data = ha.data[DOMAIN][co2_entry.entry_id]
 
     for brightness, expected_on, expected_byte in ((0, False, 0x00), (50, True, 0x64)):
+        await _call(ha, "select", "select_option", entity_id=master, option="DYNA2-test")
         co2_ble.writes.clear()
         light_data.light_schedule.saved_kind = "scene"
         light_data.light_schedule.managed_periods = [{"start": "09:00", "end": "09:00", "brightness": brightness}]

@@ -184,7 +184,7 @@ def _dose_unclear_schema() -> vol.Schema:
 
 
 async def _async_broadcast_calibration_frame(
-    hass: HomeAssistant, chihiros_data: DosingChihirosData, frame: bytes, action: str
+    hass: HomeAssistant, chihiros_data: DosingChihirosData, frame: bytes, action: str, *, channel: int
 ) -> None:
     """Broadcast one calibration frame to linked stirrers, best effort only.
 
@@ -195,7 +195,7 @@ async def _async_broadcast_calibration_frame(
     from .master_slave_services import async_broadcast_frame_to_linked_stirrers
 
     try:
-        await async_broadcast_frame_to_linked_stirrers(hass, chihiros_data.device.address, frame, action)
+        await async_broadcast_frame_to_linked_stirrers(hass, chihiros_data, frame, action, channel=channel)
     except HomeAssistantError as ex:
         _LOGGER.warning(
             "Calibration %s on %r succeeded, but broadcasting to linked stirrers failed: %s",
@@ -208,7 +208,7 @@ async def _async_broadcast_calibration_frame(
 async def _async_send_calibration_run(hass: HomeAssistant, chihiros_data: DosingChihirosData, pump_idx: int) -> None:
     """Start the fixed 5 s timed calibration run (app's ``calibration(time: 5)``)."""
     frame = await chihiros_data.device.calibrate_channel(pump_idx, seconds=CALIBRATION_RUN_SECONDS)
-    await _async_broadcast_calibration_frame(hass, chihiros_data, frame, "calibration test dose")
+    await _async_broadcast_calibration_frame(hass, chihiros_data, frame, "calibration test dose", channel=pump_idx)
 
 
 async def _async_submit_measured_volume(
@@ -216,7 +216,7 @@ async def _async_submit_measured_volume(
 ) -> None:
     """Record the measured volume on the device and in the local tracker (app step 2)."""
     frame = await chihiros_data.device.calibrate_channel(pump_idx, volume_ml=volume_ml)
-    await _async_broadcast_calibration_frame(hass, chihiros_data, frame, "calibration")
+    await _async_broadcast_calibration_frame(hass, chihiros_data, frame, "calibration", channel=pump_idx)
     await chihiros_data.dosing_calibration.async_record(pump_idx, seconds=CALIBRATION_RUN_SECONDS, volume_ml=volume_ml)
 
 

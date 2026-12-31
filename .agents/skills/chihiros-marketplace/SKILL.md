@@ -37,5 +37,4 @@ Only check what the scripts and CI do not cover:
 
 - Default to read-only when reviewing. Record the exact tag/commit (or branch/diff) and whether it is released; mark unqueried GitHub/CI checks as unverified rather than inferring them locally.
 - Report findings with `file:line`, trigger, impact, and class-wide fix. Separate source inspection, CI, simulated BLE, and real hardware evidence—never claim hardware validation from simulation.
-- Follow the [Open Home Foundation AI policy](https://contributors.home-assistant.io/start/ai-policy/): report facts and CI links locally; do not open external catalog PRs, tag maintainers, or draft/post replies to them.
 - Never rename the `chihiros` domain during a review or hand-edit `custom_components/chihiros/www/chihiros-card.js`.

@@ -11,6 +11,7 @@ from .notifications import DosingDailyNotification, DosingModesNotification, Dos
 
 DOSE_VOLUME_BUCKET_TENTHS_ML = 256
 DOSE_VOLUME_MAX_ML = 6553.5
+DAILY_DOSE_MAX_ML = 6553.4
 MANUAL_DOSE_VOLUME_MIN_ML = 0.2
 MANUAL_DOSE_VOLUME_MAX_ML = 999.9
 DOSING_SCHEDULE_MAX_PAYLOAD = 50
@@ -63,7 +64,7 @@ def encode_dose_volume_ml(ml: float) -> tuple[int, int]:
     ``[(vol ~/ 100) >> 8, (vol ~/ 100) & 0xFF]`` (truncating division), so
     sub-0.1 mL remainders are floored: 105.55 mL encodes as ``(4, 31)``.
     Unlike :func:`split_dose_volume_ml` the full two-byte range is usable
-    (0 to 6553.5 mL) so daily-dose and stirrer workloads encode faithfully.
+    (0 to 6553.5 mL) for schedule points and stirrer workloads.
     """
     if ml < 0 or ml > DOSE_VOLUME_MAX_ML:
         raise ValueError(f"Volume must be between 0 and {DOSE_VOLUME_MAX_ML} mL")
@@ -97,6 +98,8 @@ def create_dosing_set_command(
     _validate_dosing_channel(channel)
     if not 0 <= frequency <= 255:
         raise ValueError("Frequency must be between 0 and 255")
+    if dose_per_day_ml is not None and not 0 <= dose_per_day_ml <= DAILY_DOSE_MAX_ML:
+        raise ValueError(f"Daily dose must be between 0 and {DAILY_DOSE_MAX_ML} mL")
     volume = [255, 255] if dose_per_day_ml is None else list(encode_dose_volume_ml(dose_per_day_ml))
     parameters = [channel, frequency, 1, 0 if is_first_setting else 1, *volume]
     return create_command_encoding(165, 27, msg_id, parameters)
@@ -401,6 +404,7 @@ def _parse_channel_values(data: bytes | bytearray) -> tuple[int, ...]:
 
 
 __all__ = [
+    "DAILY_DOSE_MAX_ML",
     "DOSE_VOLUME_BUCKET_TENTHS_ML",
     "DOSE_VOLUME_MAX_ML",
     "MANUAL_DOSE_VOLUME_MIN_ML",

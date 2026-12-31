@@ -23,13 +23,13 @@ async function configurePump(device) {
     await service('text', 'set_value', { entity_id: e.liquid, value: liquid });
     await service('number', 'set_value', { entity_id: e.container_size, value: 500 });
     await service('number', 'set_value', { entity_id: e.container_remaining, value: remaining });
-    await service('chihiros', 'set_dosing_schedule', { device_id: device.id, channel: i + 1, compensate: false, ...schedule });
+    await service('chihiros', 'set_dosing_schedule', { device_id: device.id, channel: i + 1, compensate: false, active: true, ...schedule });
   }
 }
 
 async function configureLamp(device) {
   const schedule = { device_id: device.id, periods: [
-    { start: '09:00', end: '18:00', brightness: { red: 75, green: 40, blue: 62, white: 30 }, ramp_up_minutes: 45, weekdays },
+    { start: '09:00', end: '18:00', brightness: { red: 120, green: 80, blue: 65, white: 40 }, ramp_up_minutes: 45, weekdays },
     { start: '10:00', end: '19:30', brightness: { red: 80, green: 45, blue: 70, white: 35 }, ramp_up_minutes: 60, weekdays: weekend },
   ] };
   await service('chihiros', 'set_schedule', schedule);
@@ -80,7 +80,7 @@ async function configureCo2(card) {
   await card.getByLabel('New period 2 · End').fill('20:00');
   await card.getByRole('switch', { name: /New period 2/ }).click();
   await card.getByRole('button', { name: 'Save schedule' }).click();
-  await expect(card.getByText('Schedule saved.')).toBeVisible();
+  await expect(card.page().getByRole('status').filter({ hasText: 'Schedule saved.' }).last()).toBeVisible();
 }
 
 test('capture dashboard documentation', async ({ page }) => {
@@ -128,8 +128,9 @@ test('capture dashboard documentation', async ({ page }) => {
   await expect(card('co2').getByText('9 h daily', { exact: true })).toBeVisible();
   await expect(card('pump').getByText(/360 \/ 500 mL/)).toBeVisible();
   await expect(card('pump').getByText(/140 \/ 500 mL/)).toBeVisible();
-  await expect(card('light').getByText(/Red 75%/)).toBeVisible();
-  await expect(card('light').getByRole('img', { name: /Red 75%.*Blue 62%.*Now: 11:00/ })).toBeVisible();
+  await expect(card('light').getByText(/Red 120%/)).toBeVisible();
+  await expect(card('light').getByText(/^\d+ W$/)).toBeVisible();
+  await expect(card('light').getByRole('img', { name: /Red 120%.*Blue 65%.*Now: 11:00/ })).toBeVisible();
   await expect(card('pump').getByRole('img', { name: /08:00 · 1.6 mL, 14:00 · 1.6 mL, 20:00 · 1.6 mL/ })).toBeVisible();
   await expect(card('heater').getByText('Target', { exact: true })).toBeVisible();
   await expect(card('heater').getByText('Heating · Power: 30 W')).toBeVisible();
@@ -166,9 +167,14 @@ test('capture dashboard documentation', async ({ page }) => {
   await page.setViewportSize({ width, height: dashboardHeight });
   const options = { animations: 'disabled', scale: 'device' };
   await page.screenshot({ ...options, path: join(output, 'overview.png') });
-  for (const key of ['pump', 'light', 'heater', 'co2', 'stirrer', 'fan']) {
+  for (const key of ['pump', 'heater', 'co2', 'stirrer', 'fan']) {
     await card(key).screenshot({ ...options, path: join(output, `${key}.png`) });
   }
+  // Keep the schedule in the overview and show the same blend's wattage in manual mode.
+  await service('chihiros', 'set_led_levels', { device_id: devices.light.id, levels: [120, 80, 65, 40] });
+  await expect(card('light').getByRole('slider', { name: /Red brightness/ })).toHaveValue('120');
+  await expect(card('light').getByText(/^\d+ W$/)).toBeVisible();
+  await card('light').screenshot({ ...options, path: join(output, 'light.png') });
   const editPump = card('pump').getByRole('button', { name: 'Edit schedule · Pump 1' });
   await editPump.click();
   const editor = allCards.filter({ has: page.getByRole('heading', { name: 'Macronutrients · Pump 1', exact: true }) });
@@ -180,6 +186,36 @@ test('capture dashboard documentation', async ({ page }) => {
   await expect.poll(async () => (await editor.boundingBox()).y).toBeGreaterThanOrEqual(56);
   await page.mouse.move(0, 0);
   await editor.screenshot({ ...options, path: join(output, 'pump-settings.png') });
+
+  const lamp = card('light');
+  const edit = lamp.getByRole('button', { name: 'Edit schedule', exact: true });
+  await configureLamp(devices.light);
+  await edit.click();
+  await expect(lamp.getByText('Estimated peak power')).toHaveCount(2);
+  await lamp.locator('summary').filter({ hasText: /^Period 2/ }).click();
+  await expect(lamp.getByText('41 W', { exact: true })).toBeVisible();
+  const lampHeight = await lamp.evaluate((el) => Math.ceil(el.getBoundingClientRect().height));
+  await page.setViewportSize({ width, height: lampHeight + 128 });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect.poll(async () => (await lamp.boundingBox()).y).toBeGreaterThanOrEqual(56);
+  await page.mouse.move(0, 0);
+  await lamp.screenshot({ ...options, path: join(output, 'light-periods.png') });
+
+  const times = [420, 480, 600, 720, 900, 1050, 1140];
+  const blends = [
+    [0, 0, 0, 0], [25, 10, 20, 5], [95, 55, 60, 30], [120, 80, 65, 40],
+    [105, 65, 70, 30], [55, 25, 40, 15], [0, 0, 0, 0],
+  ];
+  const curve = Object.fromEntries([0, 1, 2, 3].map((ch) => [ch, times.map((minute, i) => [minute, blends[i][ch]])]));
+  await service('chihiros', 'set_auto_curve', { device_id: devices.light.id, curve });
+  await page.reload();
+  await edit.click();
+  const time = lamp.getByRole('textbox', { name: 'Time', exact: true });
+  await time.fill('12:00');
+  await time.blur();
+  await expect(lamp.getByText('60 W', { exact: true })).toBeVisible();
+  await page.mouse.move(0, 0);
+  await lamp.screenshot({ ...options, path: join(output, 'light-curve.png') });
 
   // The delivered daily amount remains visible alongside the save action.
   await page.setViewportSize({ width: 360, height: 800 });

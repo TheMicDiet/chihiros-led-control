@@ -15,7 +15,7 @@ import {
   type View,
 } from '../ui';
 import './pump-calibration';
-import { calculate, doseTimeline, nextDose, preview } from './pump-plan';
+import { calculate, doseTimeline, nextDose, preview, type Plan } from './pump-plan';
 import { clock, formatDays, weekdayGrid, withUnit } from './shared';
 
 // My Chihiros 2.8.59 _ColorSelectWidget.getColors; the zero-based index is sent unchanged.
@@ -31,6 +31,16 @@ type Point = SavedSchedule['points'][number];
 
 function modeName(view: View, type: string): string {
   return view.t.doseModes[type as keyof typeof view.t.doseModes] ?? type;
+}
+
+function overviewScheduleSummary(view: View, saved: SavedSchedule, plan?: Plan): string {
+  const { t } = view;
+  const parts = [modeName(view, saved.type)];
+  const days = formatDays(view, saved.frequency);
+  if (days) parts.push(days);
+  if (plan) parts.push(`${plan.estimated ? '≈ ' : ''}${t.perDay(view.fmt(plan.total, 2))}`);
+  else if (saved.daily_ml !== null) parts.push(t.perDay(view.fmt(saved.daily_ml)));
+  return parts.join(' · ');
 }
 
 function savedPlan(view: View, saved: SavedSchedule, legacy: boolean, editable: boolean): string {
@@ -70,9 +80,10 @@ function pointAt(time: string) {
   return { start_hour: Math.floor(value / 60), start_minute: value % 60 };
 }
 
-function draftFromSaved(saved: SavedSchedule | null | undefined, active: boolean, compensate: boolean | null): PumpScheduleDraft {
+function draftFromSaved(expected: PumpScheduleDraft['expected']): PumpScheduleDraft {
+  const saved = expected.schedule;
   const base: PumpScheduleDraft = {
-    expected: { schedule: saved ?? null, active, compensate },
+    expected,
     type: 'single',
     frequency: 127,
     doseTime: '09:00',
@@ -125,9 +136,8 @@ function sameSchedule(a: SavedSchedule | null | undefined, b: SavedSchedule | nu
 }
 
 function isDraftDirty(draft: PumpScheduleDraft): boolean {
-  const { schedule, active, compensate } = draft.expected;
-  const base = draftFromSaved(schedule, active, compensate);
-  if (draft.compensate !== undefined || draft.type !== base.type || draft.frequency !== base.frequency) return true;
+  const base = draftFromSaved(draft.expected);
+  if (draft.active !== undefined || draft.compensate !== undefined || draft.type !== base.type || draft.frequency !== base.frequency) return true;
   if (draft.type === 'single') return draft.doseTime !== base.doseTime || parseNumber(draft.dailyMl) !== parseNumber(base.dailyMl);
   if (draft.type === 'auto') {
     return parseNumber(draft.hourlyMinute) !== parseNumber(base.hourlyMinute) || parseNumber(draft.dailyMl) !== parseNumber(base.dailyMl);
@@ -150,7 +160,7 @@ function evaluateDraft(draft: PumpScheduleDraft) {
   let incomplete = false;
 
   if (draft.type !== 'timer') {
-    if (dailyMl === null || dailyMl < 0 || dailyMl > MAX_DOSE_ML) validFields = false;
+    if (dailyMl === null || dailyMl < 0 || dailyMl > MAX_DOSE_ML || !isTenth(dailyMl)) validFields = false;
   }
 
   if (draft.type === 'single') {
@@ -163,8 +173,9 @@ function evaluateDraft(draft: PumpScheduleDraft) {
     const minute = parseNumber(draft.hourlyMinute);
     if (minute === null || !Number.isInteger(minute) || minute < 0 || minute > 59 || dailyMl === null) validFields = false;
     else {
-      points.push({ start_hour: 0, start_minute: minute });
-      payloadPoints.push({ start: `00:${String(minute).padStart(2, '0')}`, ml: Number((dailyMl / 24).toFixed(2)) });
+      const ml = Math.floor(Math.round(dailyMl * 10) / 24) / 10;
+      points.push({ start_hour: 0, start_minute: minute, volume_ml: ml });
+      payloadPoints.push({ start: `00:${String(minute).padStart(2, '0')}`, ml });
     }
   } else if (draft.type === 'timer') {
     let sumTenths = 0;
@@ -271,18 +282,20 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
   const compensate = typeof attrs?.compensate === 'boolean' ? attrs.compensate : null;
   const compensateKnown = compensate !== null;
   const localDraft = view.pumpScheduleDrafts.get(ch.channel);
-  const isOn = view.value(e.schedule) === 'on';
-  const draft = localDraft ?? draftFromSaved(saved, isOn, compensate);
+  const active = typeof attrs?.active === 'boolean' ? attrs.active : null;
+  const snapshot = { schedule: saved ?? null, active, compensate, interruption_count: attrs?.interruption_count ?? 0 };
+  const draft = localDraft ?? draftFromSaved(snapshot);
+  const selectedActive = active ?? draft.active;
   const dirty = Boolean(localDraft && isDraftDirty(localDraft));
   const available = view.available(e.schedule);
   const feedbackKey = `pump_schedule_${ch.channel}`;
   const pending = view.actionState(feedbackKey) === 'pending';
-  const stale = available && !pending && (draft.expected.active !== isOn || !sameSchedule(draft.expected.schedule, saved)
-    || draft.expected.compensate !== compensate);
+  const stale = available && !pending && (draft.expected.active !== active || !sameSchedule(draft.expected.schedule, saved)
+    || draft.expected.compensate !== compensate || draft.expected.interruption_count !== snapshot.interruption_count);
   const disabled = pending || !available;
   const update = (patch: Partial<PumpScheduleDraft>) => view.setPumpScheduleDraft(ch.channel, { ...draft, ...patch });
   const dailyVal = parseNumber(draft.dailyMl);
-  const dailyBad = dailyVal === null || dailyVal < 0 || dailyVal > MAX_DOSE_ML;
+  const dailyBad = dailyVal === null || dailyVal < 0 || dailyVal > MAX_DOSE_ML || !isTenth(dailyVal);
   const minuteVal = parseNumber(draft.hourlyMinute);
   const minuteBad = minuteVal === null || !Number.isInteger(minuteVal) || minuteVal < 0 || minuteVal > 59;
   const dailyField = () => html`<label>${t.dailyDose}<input type="number" min="0.1" max=${MAX_DOSE_ML} step="0.1"
@@ -312,8 +325,10 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
   }
 
   const { schedule, payloadPoints, dailyMl, validFields, incomplete } = evaluateDraft(draft);
+  const channelIndex = layout.channels.indexOf(ch);
+  const color = view.colors?.[channelIndex] || CHANNEL_COLORS[attrs?.last_sent_color ?? -1] || 'var(--primary-color)';
   const plan = validFields ? calculate(view, schedule, layout.legacy_pump) : null;
-  const canSave = !disabled && !stale && (compensateKnown || draft.compensate !== undefined)
+  const canSave = !disabled && !stale && selectedActive !== undefined && (compensateKnown || draft.compensate !== undefined)
     && validFields && plan !== null && typeof plan !== 'string' && payloadPoints.length > 0 && dailyMl !== null;
   const total = plan && typeof plan !== 'string' ? view.fmt(plan.total, 2) : '';
   const estimate = plan && typeof plan !== 'string' && plan.estimated ? '≈ ' : '';
@@ -323,25 +338,38 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
     ? `${delivered} · ${plan.doses.length} × ${view.fmt(plan.doses[0].ml, 3)} mL` : delivered;
   const save = () => {
     if (!canSave || dailyMl === null) return;
+    // Keep even an unchanged resend available if an interrupted write clears the snapshot.
+    view.setPumpScheduleDraft(ch.channel, draft);
     view.run(e.schedule, 'chihiros.set_dosing_schedule', {
       channel: ch.channel,
       mode: draft.type,
       points: payloadPoints,
       daily_ml: dailyMl,
       frequency: draft.frequency,
-      active: isOn,
+      active: selectedActive!,
       ...(draft.compensate === undefined ? {} : { compensate: draft.compensate }),
       expected: draft.expected,
     }, {
       schedule: true,
       feedbackKey,
-      confirm: isOn ? `${view.value(e.liquid) || t.pump(ch.channel)} · ${estimate}${t.total(total)}\n\n${t.catchUpConfirm}` : undefined,
-      success: isOn ? t.scheduleSaved : t.savedPaused,
+      confirm: selectedActive ? `${view.value(e.liquid) || t.pump(ch.channel)} · ${estimate}${t.total(total)}\n\n${t.catchUpConfirm}` : undefined,
+      success: selectedActive ? t.scheduleSaved : t.savedPaused,
       onSuccess: () => view.setPumpScheduleDraft(ch.channel, undefined),
     });
   };
   return html`<div><p class="hint">${t.scheduleHint}</p>
-      ${isOn ? nothing : html`<p class="hint">${t.staysPaused}</p>`}</div>
+      ${selectedActive === false ? html`<p class="hint">${t.staysPaused}</p>` : nothing}</div>
+    ${active === null ? html`<div><label>${t.activationChoice}
+      <select aria-label=${t.activationChoice} ?data-placeholder=${draft.active === undefined} ?disabled=${disabled}
+        @change=${(event: Event) => {
+          const value = (event.currentTarget as HTMLSelectElement).value;
+          update({ active: value === '' ? undefined : value === 'true' });
+        }}>
+        <option value="" .selected=${live(draft.active === undefined)}>${t.activationChoose}</option>
+        <option value="true" .selected=${live(draft.active === true)}>${t.activationEnabled}</option>
+        <option value="false" .selected=${live(draft.active === false)}>${t.activationPaused}</option>
+      </select>
+    </label></div>` : nothing}
     <div>
       <label>${t.type}
         <select ?disabled=${disabled} aria-describedby="dose-mode-help"
@@ -356,35 +384,43 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
       ${weekdayGrid(view, draft.frequency, (frequency) => update({ frequency }))}
     </fieldset>
     <div class=${draft.type === 'single' || draft.type === 'auto' ? 'grid2' : 'stack'}>${fields}</div>
-    ${compensateKnown ? nothing : html`<fieldset>
-      <legend>${t.interruptCompensation}</legend>
-      <label>${t.interruptCompensation}<select aria-label=${t.interruptCompensation} ?disabled=${disabled}
-        @change=${(event: Event) => {
-          const value = (event.currentTarget as HTMLSelectElement).value;
-          update({ compensate: value === '' ? undefined : value === 'true' });
-        }}>
-        <option value="" .selected=${live(draft.compensate === undefined)}>${t.compensationChoose}</option>
-        <option value="true" .selected=${live(draft.compensate === true)}>${t.compensationEnabled}</option>
-        <option value="false" .selected=${live(draft.compensate === false)}>${t.compensationDisabled}</option>
-      </select></label>
-      <p class="hint">${t.interruptCompensationHint}</p>
-    </fieldset>`}
+    ${compensateKnown ? nothing : html`<div>
+      <label>${t.interruptCompensation}
+        <select aria-label=${t.interruptCompensation} aria-describedby="pump-compensation-help"
+          ?data-placeholder=${draft.compensate === undefined} ?disabled=${disabled}
+          @change=${(event: Event) => {
+            const value = (event.currentTarget as HTMLSelectElement).value;
+            update({ compensate: value === '' ? undefined : value === 'true' });
+          }}>
+          <option value="" .selected=${live(draft.compensate === undefined)}>${t.compensationChoose}</option>
+          <option value="true" .selected=${live(draft.compensate === true)}>${t.compensationEnabled}</option>
+          <option value="false" .selected=${live(draft.compensate === false)}>${t.compensationDisabled}</option>
+        </select>
+      </label>
+      <p id="pump-compensation-help" class="hint">${t.interruptCompensationHint}</p>
+    </div>`}
     ${!validFields ? html`<p class="field-error" role="alert">${t.fixFields}</p>`
       : typeof plan === 'string' ? html`<p class=${incomplete ? 'hint' : 'field-error'} role="status">${plan}</p>`
-      : plan ? preview(view, schedule, plan) : nothing}
+      : plan ? preview(view, schedule, plan, color) : nothing}
+    ${plan && typeof plan !== 'string' && plan.estimated ? html`<p class="hint">${t.estimate}</p>` : nothing}
+    ${plan && typeof plan !== 'string' && plan.rounded ? html`<p class="warn">${t.roundedDose(view.fmt(schedule.daily_ml))}</p>` : nothing}
     <footer class="draft-actions">
       ${summary ? html`<strong role="status">${summary}</strong>` : nothing}
-      ${plan && typeof plan !== 'string' && plan.estimated ? html`<p class="hint">${t.estimate}</p>` : nothing}
-      ${plan && typeof plan !== 'string' && plan.rounded ? html`<p class="warn">${t.roundedDose(view.fmt(schedule.daily_ml))}</p>` : nothing}
-      ${stale ? html`<p class="warn" role="alert">${t.pumpScheduleStale}</p>`
+      ${stale ? html`<p class="alert" role="alert">${t.pumpScheduleStale}</p>`
         : dirty ? html`<p class="hint" role="status">${t.draftPending}</p>` : nothing}
       <div class="actions">
+        ${stale && attrs?.programming_uncertain === true ? html`<button type="button"
+          @click=${() => update({
+            expected: snapshot,
+            active: undefined,
+            compensate: undefined,
+          })}>${t.pumpRecoverDraft}</button>` : nothing}
         <button type="button" ?disabled=${(!dirty && !stale) || pending}
           @click=${() => view.setPumpScheduleDraft(ch.channel, undefined)}>${t.discardDraft}</button>
         <button type="button" class="primary" ?disabled=${!canSave} @click=${save}>
           ${pending ? t.saving : saved && !dirty ? t.co2Resend : t.saveSchedule}</button>
       </div>
-      ${stale ? nothing : view.feedback(feedbackKey)}
+      ${view.feedback(feedbackKey)}
     </footer>`;
 }
 
@@ -404,6 +440,7 @@ function settings(view: View, ch: Channel, layout: PumpLayout, schedule: boolean
     ${editable || draft ? editor(view, ch, layout) : external}`;
 
   const size = num(view.value(e.container_size));
+  const compensateKnown = saved?.compensate === true || saved?.compensate === false;
   const doseDelayTarget = layout.channels.find((channel) => view.available(channel.entities.schedule))?.entities.schedule
     ?? layout.channels[0]?.entities.schedule;
   const doseDelayOn = !!view.state(doseDelayTarget)?.attributes.dose_delay;
@@ -433,15 +470,31 @@ function settings(view: View, ch: Channel, layout: PumpLayout, schedule: boolean
       </div>
       ${view.feedback(`volume_alert_${ch.channel}`)}
     </section>
-    ${doseDelayTarget ? html`<section class="settings-section">
-      <div class="switchrow">
+    <section class="settings-section">
+      ${doseDelayTarget ? html`<div class="switchrow">
         <div class="grow"><strong>${t.doseDelay}</strong><span>${admin ? t.doseDelayHint : t.doseDelayAdminOnly}</span></div>
         ${view.switchButton(t.doseDelay, doseDelayOn, !admin || doseDelayPending || !view.available(doseDelayTarget),
           () => view.run(doseDelayTarget, 'chihiros.set_dose_delay', { enabled: !doseDelayOn },
             { success: doseDelayOn ? t.doseDelayDisabled : t.doseDelayEnabled, feedbackKey: 'dose_delay' }))}
       </div>
-      ${view.feedback('dose_delay')}
-    </section>` : nothing}
+      ${view.feedback('dose_delay')}` : nothing}
+      <div class="switchrow">
+        <div class="grow">
+          <strong>${t.interruptCompensation}</strong>
+          <span>${t.interruptCompensationHint}${compensateKnown ? '' : ` ${t.interruptCompensationUnknown}`}</span>
+        </div>
+        ${view.switchButton(`${t.pump(ch.channel)} · ${t.interruptCompensation}`, saved?.compensate === true,
+          !compensateKnown || typeof saved?.active !== 'boolean' || !view.available(e.schedule) || view.actionState(`compensate_${ch.channel}`) === 'pending',
+          () => {
+            const confirmLegacy = layout.legacy_pump && saved?.active === true;
+            view.run(e.schedule, 'chihiros.set_channel_active', {
+              channel: ch.channel, compensate: !saved?.compensate,
+              ...(confirmLegacy ? { confirm_legacy_reprogram: true } : {}),
+            }, { feedbackKey: `compensate_${ch.channel}`, confirm: confirmLegacy ? t.legacyReprogramConfirm : undefined });
+          })}
+      </div>
+      ${view.feedback(`compensate_${ch.channel}`)}
+    </section>
     <section class="settings-section">
       <h3>${t.manualDosing}</h3>
       <p class="hint">${t.manualHint}</p>
@@ -454,7 +507,6 @@ function maintenance(view: View, ch: Channel, layout: PumpLayout) {
   const { t } = view;
   const e = ch.entities;
   const saved = view.state(e.schedule)?.attributes;
-  const compensateKnown = saved?.compensate === true || saved?.compensate === false;
   const rawCalibration = view.value(e.last_calibration);
   const lastCalibration = rawCalibration ? view.formatDateTime(rawCalibration) : null;
   return html`
@@ -467,15 +519,6 @@ function maintenance(view: View, ch: Channel, layout: PumpLayout) {
         <chihiros-pump-calibration .hass=${view.hass} .labels=${t} .issue=${layout.calibration_issue}
           .button=${layout.parts.dosing_pump_calibrate} .channel=${ch.channel}
           .available=${view.available(layout.parts.dosing_pump_calibrate)}></chihiros-pump-calibration>`) : nothing}
-      <div class="switchrow">
-        <div class="grow"><strong>${t.interruptCompensation}</strong><span>${compensateKnown ? t.interruptCompensationHint : t.interruptCompensationUnknown}</span></div>
-        ${view.switchButton(`${t.pump(ch.channel)} · ${t.interruptCompensation}`, saved?.compensate === true,
-          !compensateKnown || !view.available(e.schedule) || view.actionState(`compensate_${ch.channel}`) === 'pending',
-          () => view.run(e.schedule, 'chihiros.set_channel_active', {
-            channel: ch.channel, compensate: !saved?.compensate,
-          }, { feedbackKey: `compensate_${ch.channel}` }))}
-      </div>
-      ${view.feedback(`compensate_${ch.channel}`)}
       ${!layout.legacy_pump ? html`
         <div class="settings-section">
           <strong>${t.channelColor}</strong>
@@ -531,22 +574,28 @@ function channelView(view: View, ch: Channel, index: number, legacy: boolean): T
       : `${view.fmt(remaining, 2)} ${remUnit} / ${view.fmt(size, 2)} ${sizeUnit}`;
   }
   if (days !== null) level += ` · ${t.lasts(Math.round(days))}`;
-  const schedule = view.available(e.schedule) ? view.value(e.schedule) : null;
+  const scheduleAvailable = view.available(e.schedule);
+  const schedule = scheduleAvailable ? view.value(e.schedule) : null;
   const on = schedule === 'on';
   const attributes = view.state(e.schedule)?.attributes;
   const written = attributes?.schedule_type;
-  const saved = on && attributes?.schedule_editable !== false ? attributes?.saved_schedule : undefined;
+  const uncertain = attributes?.programming_uncertain === true;
+  const unknown = scheduleAvailable && schedule === null;
+  const saved = attributes?.schedule_editable !== false ? attributes?.saved_schedule : undefined;
   const frequency = saved?.frequency ?? 0;
   const result = saved && frequency > 0 && frequency <= 127 ? calculate(view, saved, legacy) : undefined;
   const plan = typeof result === 'string' ? undefined : result;
-  const next = plan && nextDose(view, frequency, plan);
+  const next = on && plan && nextDose(view, frequency, plan);
   const low = alertEnabled && share !== null && share < LOW;
   const localDraft = view.pumpScheduleDrafts.get(ch.channel);
   const dirty = Boolean(localDraft && isDraftDirty(localDraft));
   const color = view.colors?.[index] || CHANNEL_COLORS[attributes?.last_sent_color ?? -1] || 'var(--primary-color)';
   const liquid = view.value(e.liquid);
   const name = liquid || t.pump(ch.channel);
-  const status = on ? (next ? '' : t.scheduleOn) : schedule === 'off' ? t.off : t.unavailable;
+  const status = on ? (next ? '' : t.scheduleOn)
+    : schedule === 'off' ? t.off
+    : unknown ? t.pumpScheduleUnknown
+    : t.unavailable;
   const todayVal = num(view.value(e.dosed_today));
   const todayUnit = view.unit(e.dosed_today);
   const todayText = todayVal !== null && todayUnit
@@ -571,6 +620,7 @@ function channelView(view: View, ch: Channel, index: number, legacy: boolean): T
           <span>${level}</span>
           ${low ? html`<span class="warn">${t.lowVolume}</span>` : nothing}
           ${next ? html`<span class="next-event">${next}</span>` : nothing}
+          ${saved ? html`<span class="pump-schedule-summary">${overviewScheduleSummary(view, saved, plan)}</span>` : nothing}
           ${status || todayText ? html`<span class="dose-status">
             ${status ? html`<span>${status}</span>` : nothing}
             ${todayText ? html`<span>${todayText}</span>` : nothing}
@@ -581,8 +631,9 @@ function channelView(view: View, ch: Channel, index: number, legacy: boolean): T
         schedule === null || (!written && !on) || view.actionState(e.schedule) === 'pending',
         () => view.toggle(e.schedule, on ? { confirm: t.deactivateClearConfirm } : undefined))}</div>
     ${view.feedback(e.schedule)}
-    ${plan ? doseTimeline(view, frequency, plan) : nothing}
+    ${on && plan ? doseTimeline(view, frequency, plan) : nothing}
     ${schedule === 'off' && !written ? html`<p class="hint">${t.saveFirst}</p>` : nothing}
+    ${unknown && (uncertain || !written) ? html`<p class="hint">${uncertain ? t.pumpScheduleUncertain : t.saveFirst}</p>` : nothing}
     ${dirty ? html`<p class="warn">${written ? t.unsavedDraft : t.draftPending}</p>` : nothing}
     <div class="actions">${view.doseButton(e.dose, e.dose_volume, name, ch.channel)}
       ${attributes?.schedule_editable !== false || localDraft ? html`<button data-settings-trigger=${`schedule-${ch.channel}`}

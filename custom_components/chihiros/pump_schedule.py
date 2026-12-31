@@ -33,7 +33,12 @@ def _editable_single(points: list[dict[str, Any]], daily_ml: float) -> bool:
 
 
 def _editable_auto(points: list[dict[str, Any]], daily_ml: float) -> bool:
-    return len(points) == 1 and round(daily_ml * 10) >= 2 * 24 and points[0].get("start_hour") == 0
+    return (
+        len(points) == 1
+        and round(daily_ml * 10) >= 2 * 24
+        and points[0].get("start_hour") == 0
+        and points[0].get("volume_ml") == (round(daily_ml * 1000) // 100 // 24) / 10
+    )
 
 
 def _is_number(value: object) -> bool:
@@ -114,7 +119,7 @@ class ChihirosPumpScheduleSwitch(ChihirosContainerEntity, SwitchEntity):
 
     @property
     def is_on(self) -> bool | None:
-        """Show off until a schedule has been enabled through HA."""
+        """Show the last known activation, or unknown after a failed programming write."""
         return self._record().get("active", False)
 
     @property
@@ -130,6 +135,9 @@ class ChihirosPumpScheduleSwitch(ChihirosContainerEntity, SwitchEntity):
             "schedule_type": mode,
             "schedule_editable": _is_schedule_editable(record, frequency) if mode else True,
             "saved_schedule": saved,
+            "active": record.get("active"),
+            "programming_uncertain": record.get("programming_uncertain", False),
+            "interruption_count": record.get("interruption_count", 0),
             "compensate": record.get("compensate"),
             "dose_delay": programming.device_settings.get("dose_delay") if programming else None,
             "volume_alert": programming.volume_alert(self._pump_idx) if programming else True,

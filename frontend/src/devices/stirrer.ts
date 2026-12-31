@@ -264,7 +264,7 @@ function masterSection(view: View, layout: StirrerLayout, linked: boolean, maste
     <p class="hint">${master ? html`${t.master(masterName ?? master)} · ` : nothing}${t.stirScheduleFromPump}</p>
     ${admin ? nothing : html`<p class="hint">${t.stirMasterAdminOnly}</p>`}
       <div class="actions">
-        <button ?disabled=${disabled} @click=${() => view.runDevice(feedback, 'chihiros.mirror_stirrer', {}, {
+        <button ?disabled=${adminDisabled} @click=${() => view.runDevice(feedback, 'chihiros.mirror_stirrer', {}, {
           success: t.stirMirrorDone,
         })}>${t.stirMirrorFromPump}</button>
         <button ?disabled=${adminDisabled} @click=${() => view.runDevice(feedback, 'chihiros.set_stirrer_master', {}, {

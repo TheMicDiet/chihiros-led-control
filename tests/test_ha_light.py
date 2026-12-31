@@ -48,7 +48,7 @@ async def test_light_curve_manual_override_and_unload(ha: HomeAssistant, proxy: 
     assert _payloads(ble, 6) == ["00 08 00 32"]
     assert ha.states.is_state(auto, "on")
     await _call(ha, "light", "turn_on", entity_id=light, rgbw_color=[255, 0, 0, 128])
-    assert _payloads(ble, 7) == ["00 64", "01 00", "02 00", "03 33"]
+    assert {frame[6]: frame[7] for frame in ble.writes if frame[5] == 7} == {0: 100, 1: 0, 2: 0, 3: 51}
     assert (ha.states.get(light).state, ha.states.get(auto).state) == ("on", "off")
     assert "assumed_state" not in ha.states.get(light).attributes
     await _call(ha, "light", "turn_off", entity_id=light)
@@ -315,7 +315,7 @@ async def test_temporary_light_manual_restore_and_override(ha: HomeAssistant, pr
         await _call(ha, "switch", "turn_on", entity_id=temporary)
     assert not _payloads(ble, 7)
     await _call(ha, "light", "turn_on", entity_id=light, rgbw_color=[255, 0, 0, 128])
-    original = _payloads(ble, 7)
+    original = ha.states.get(light).attributes["raw_levels"]
     await _call(ha, "switch", "turn_off", entity_id=_entity(ha, entry, "switch", "auto_mode"))
     assert ha.states.get(temporary).attributes["can_start"] is True
     before = dt_util.utcnow()
@@ -330,7 +330,8 @@ async def test_temporary_light_manual_restore_and_override(ha: HomeAssistant, pr
     await _call(ha, "switch", "turn_on", entity_id=temporary)
     assert ha.states.get(temporary).attributes["brightness"] == 65
     await _call(ha, "switch", "turn_off", entity_id=temporary)
-    assert _payloads(ble, 7)[-4:] == original
+    assert ha.states.get(light).attributes["raw_levels"] == original
+    assert _payloads(ble, 7)[-1] == "00 64"  # Reduce green, blue and white before raising red.
     await _call(ha, "switch", "turn_on", entity_id=temporary)
     await _call(ha, "light", "turn_off", entity_id=light)
     assert ha.states.is_state(temporary, "off")
@@ -609,12 +610,12 @@ async def _assert_acclim_midnight_catchup(
         dt_util.set_default_time_zone(original_zone)
 
 
+@pytest.mark.parametrize(("address", "baseline"), [(LIGHT, 2), ("AA:BB:CC:00:00:22", 80)])
 async def test_acclimatization_catches_up_when_write_crosses_midnight(
-    ha: HomeAssistant, proxy: PeripheralProxy
+    ha: HomeAssistant, proxy: PeripheralProxy, address: str, baseline: int
 ) -> None:
     """A date change during a write applies the current step without waiting another day."""
-    for address, baseline in ((LIGHT, 2), ("AA:BB:CC:00:00:22", 80)):
-        await _assert_acclim_midnight_catchup(ha, proxy, address, baseline)
+    await _assert_acclim_midnight_catchup(ha, proxy, address, baseline)
 
 
 async def test_acclimatization_catches_up_after_restart(tmp_path: Path) -> None:
@@ -669,7 +670,7 @@ async def test_fake_light_schedule_and_overrides_follow_local_clock(ha: HomeAssi
         (19, 0),
         (20, 0),
     ]
-    await lamp.set_brightness({"red": 25})
+    await lamp.set_brightness({"red": 25, "green": 0, "blue": 0, "white": 0})
     sim.async_advance_minute(monday)
     assert sim.simulated_levels["red"] == 25
     await lamp.set_auto_curve([(0, 480, 20), (0, 600, 80)])
@@ -859,3 +860,484 @@ async def test_nova_eight_channel_entities_and_temporary_light(ha: HomeAssistant
     ble.writes.clear()
     await _call(ha, DOMAIN, "set_auto_curve", entry_id=entry.entry_id, curve={"7": [[480, 80]]})
     assert _payloads(ble, 6) == ["07 08 00 50"]
+
+
+async def test_estimated_power_sensor_updates_on_write(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Power-limited LEDs expose an estimated_power sensor updated by light writes."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYWPR120-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    light = _entity(ha, entry, "light", "rgbw")
+    power = _entity(ha, entry, "sensor", "estimated_power")
+    assert ha.states.is_state(power, "unknown")
+    assert "raw_levels" not in ha.states.get(light).attributes
+
+    await _call(ha, "light", "turn_on", entity_id=light, rgbw_color=[255, 0, 0, 0], brightness=255)
+    # Native HA 0..255 maps to 0..100 on power-limited models -> raw 100 -> 45 W displayed.
+    state = ha.states.get(power)
+    assert state.state == "45"
+    assert state.attributes["max_power"] == 127
+    assert state.attributes["max_show_power"] == 138
+    assert ha.states.get(light).attributes["raw_levels"] == {"red": 100, "green": 0, "blue": 0, "white": 0}
+    assert "available_levels" in state.attributes
+
+    await _call(ha, "light", "turn_off", entity_id=light)
+    assert ha.states.get(power).state == "0"
+
+    await _call(ha, DOMAIN, "set_auto_curve", entry_id=entry.entry_id, curve={"0": [[480, 100]]})
+    assert ha.states.is_state(power, "45")
+    assert ha.states.get(power).attributes["source"] == "curve"
+    assert "available_levels" not in ha.states.get(power).attributes
+    assert "raw_levels" not in ha.states.get(light).attributes
+    await _call(ha, DOMAIN, "set_schedule", entry_id=entry.entry_id, periods=[])
+    assert ha.states.is_state(power, "unknown")
+
+
+async def test_scheduled_power_and_acclimation(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Use the accepted step, not the baseline, and resolve the lamp's local weekday and fades."""
+    proxy.advertise(LIGHT, "DYWPR120-test", ScriptedResponder())
+    entry = await _add_device(ha, LIGHT)
+    power = _entity(ha, entry, "sensor", "estimated_power")
+    data = ha.data[DOMAIN][entry.entry_id]
+    periods = [
+        {
+            "start": "08:00",
+            "end": "20:00",
+            "weekdays": ["monday"],
+            "ramp_up_minutes": 60,
+            "levels": {"red": 120, "blue": 80},
+        },
+        {"start": "10:00", "end": "00:00", "weekdays": ["tuesday"], "brightness": 80},
+    ]
+    await _call(ha, DOMAIN, "set_schedule", entry_id=entry.entry_id, periods=periods)
+    assert ha.states.get(power).attributes["source"] == "scene"
+    write = data.light_schedule.last_sent
+    monday = datetime(2026, 1, 5, 8)
+    for offset, red, blue in ((30, 60, 40), (60, 120, 80), (690, 60, 40)):
+        assert write.levels_at(monday + timedelta(minutes=offset), data.device.colors) == {0: red, 2: blue}
+    assert write.levels_at(monday.replace(hour=20), data.device.colors) == {}
+    assert write.levels_at(monday.replace(day=6, hour=12), data.device.colors) == {3: 80}
+    assert write.levels_at(monday.replace(day=6, hour=23, minute=59), data.device.colors) == {}
+    assert write.levels_at(monday.replace(day=7, hour=12), data.device.colors) == {}
+    await _call(ha, "switch", "turn_on", entity_id=_entity(ha, entry, "switch", "light_acclimatization"))
+    step = data.light_schedule.last_sent
+    assert step.levels_at(monday.replace(hour=12), data.device.colors) == {0: 60, 2: 40}
+    await _call(ha, "switch", "turn_on", entity_id=_entity(ha, entry, "switch", "light_temporary_light"))
+    assert ha.states.get(power).attributes["source"] == "manual"
+    await _call(ha, "switch", "turn_off", entity_id=_entity(ha, entry, "switch", "light_temporary_light"))
+    assert ha.states.get(power).attributes["source"] == "scene"
+
+    await _call(ha, DOMAIN, "set_auto_curve", entry_id=entry.entry_id, curve={"0": [[1380, 120], [1500, 0]]})
+    curve = data.light_schedule.last_sent
+    assert curve.levels_at(monday.replace(hour=0), data.device.colors) == {0: 60}
+    assert curve.levels_at(monday.replace(hour=1), data.device.colors) == {0: 0}
+    assert curve.levels_at(monday.replace(hour=12), data.device.colors) == {0: 60}
+
+
+async def test_card_raw_blend_and_rejection(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Card writes preserve overdrive and reject invalid blends before changing the lamp."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYWPR120-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    light = _entity(ha, entry, "light", "rgbw")
+    device_id = er.async_get(ha).async_get(light).device_id
+    await _call(ha, DOMAIN, "set_led_levels", device_id=device_id, levels=[20, 0, 0, 0])
+    dim = ha.states.get(light)
+    assert dim.attributes["raw_levels"] == {"red": 20, "green": 0, "blue": 0, "white": 0}
+    assert dim.attributes["brightness"] == 51
+    assert dim.attributes["rgbw_color"] == (255, 0, 0, 0)
+    await _call(ha, DOMAIN, "set_led_levels", device_id=device_id, levels=[68, 120, 100, 100])
+    expected = {"red": 68, "green": 120, "blue": 100, "white": 100}
+    overdrive = ha.states.get(light)
+    assert overdrive.attributes["raw_levels"] == expected
+    assert overdrive.attributes["brightness"] == 255
+    assert overdrive.attributes["rgbw_color"] == (144, 255, 212, 212)
+    assert ha.states.is_state(_entity(ha, entry, "sensor", "estimated_power"), "138")
+    ble.writes.clear()
+    with pytest.raises(HomeAssistantError, match="exceed power limit"):
+        await _call(ha, DOMAIN, "set_led_levels", device_id=device_id, levels=[140] * 4)
+    assert not ble.writes
+    await _call(ha, "light", "turn_off", entity_id=light)
+    await _call(ha, "light", "turn_on", entity_id=light)
+    assert ha.states.get(light).attributes["raw_levels"] == expected
+
+
+async def test_raw_manual_blend_survives_reload_and_restart(tmp_path: Path) -> None:
+    """Restoration uses the confirmed raw blend, never a reconstructed HA color."""
+    ble = ScriptedResponder()
+    peripheral = (LIGHT, "DYWPRO60-test", ble)
+    expected = {"red": 140, "green": 0, "blue": 0, "white": 0}
+    async with _running_ha(tmp_path, peripheral) as ha:
+        entry = await _add_device(ha, LIGHT)
+        light = _entity(ha, entry, "light", "rgbw")
+        power = _entity(ha, entry, "sensor", "estimated_power")
+        await _call(ha, DOMAIN, "set_led_levels", entity_id=light, levels=[140, 0, 0, 0])
+        expected_watts = ha.states.get(power).state
+        assert expected_watts != "unknown"
+        ble.writes.clear()
+        assert await ha.config_entries.async_reload(entry.entry_id)
+        await ha.async_block_till_done(wait_background_tasks=True)
+        assert not _payloads(ble, 7)
+        assert ha.states.get(light).attributes["raw_levels"] == expected
+        reloaded_power = ha.states.get(power)
+        assert reloaded_power.state == expected_watts
+        assert "available_levels" in reloaded_power.attributes
+        await _call(ha, "light", "turn_on", entity_id=light)
+        assert ha.states.get(light).attributes["raw_levels"] == expected
+        assert "00 8c" in _payloads(ble, 7)
+        await _call(ha, "light", "turn_off", entity_id=light)
+
+    ble.writes.clear()
+    async with _running_ha(tmp_path, peripheral) as ha:
+        await ha.async_block_till_done(wait_background_tasks=True)
+        assert not _payloads(ble, 7)
+        assert ha.states.get(power).state == "0"
+        await _call(ha, "light", "turn_on", entity_id=light)
+        assert ha.states.get(light).attributes["raw_levels"] == expected
+        assert "00 8c" in _payloads(ble, 7)
+
+
+async def test_native_color_precision_survives_toggle(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Native colors are not quantized by a raw-level round trip."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYWPRO60-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    light = _entity(ha, entry, "light", "rgbw")
+    await _call(ha, "light", "turn_on", entity_id=light, rgbw_color=[173, 64, 13, 0], brightness=123)
+    await _call(ha, "light", "turn_off", entity_id=light)
+    await _call(ha, "light", "turn_on", entity_id=light)
+    state = ha.states.get(light)
+    assert state.attributes["rgbw_color"] == (173, 64, 13, 0)
+    assert state.attributes["brightness"] == 123
+
+
+async def test_temporary_rejects_unsafe_displaced_blend(tmp_path: Path) -> None:
+    """An unsafe saved manual blend cannot become a temporary restore target."""
+    ble = ScriptedResponder()
+    peripheral = (LIGHT, "DYWPRO60-test", ble)
+    async with _running_ha(tmp_path, peripheral) as ha:
+        entry = await _add_device(ha, LIGHT)
+        light = _entity(ha, entry, "light", "rgbw")
+        temporary = _entity(ha, entry, "switch", "light_temporary_light")
+        await _call(ha, DOMAIN, "set_led_levels", entity_id=light, levels=[140, 0, 0, 0])
+    path = tmp_path / ".storage" / f"chihiros_light_controls_{LIGHT.lower().replace(':', '_')}"
+    snapshot = json.loads(path.read_text())
+    snapshot["data"]["manual_levels"] = dict.fromkeys(("red", "green", "blue", "white"), 140)
+    path.write_text(json.dumps(snapshot))
+    ble.writes.clear()
+    async with _running_ha(tmp_path, peripheral) as ha:
+        await ha.async_block_till_done(wait_background_tasks=True)
+        ble.writes.clear()
+        with pytest.raises(HomeAssistantError, match="Cannot apply temporary light"):
+            await _call(ha, "switch", "turn_on", entity_id=temporary)
+        assert not _payloads(ble, 7)
+        assert ha.states.is_state(temporary, "off")
+
+
+async def test_unsafe_persisted_temporary_target_is_reported(tmp_path: Path) -> None:
+    """Invalid stored restore targets do not send writes or silently disappear."""
+    ble = ScriptedResponder()
+    peripheral = (LIGHT, "DYWPRO60-test", ble)
+    async with _running_ha(tmp_path, peripheral) as ha:
+        entry = await _add_device(ha, LIGHT)
+        light = _entity(ha, entry, "light", "rgbw")
+        temporary = _entity(ha, entry, "switch", "light_temporary_light")
+        await _call(ha, DOMAIN, "set_led_levels", entity_id=light, levels=[140, 0, 0, 0])
+        await _call(ha, "switch", "turn_on", entity_id=temporary)
+    path = tmp_path / ".storage" / f"chihiros_light_controls_{LIGHT.lower().replace(':', '_')}"
+    snapshot = json.loads(path.read_text())
+    snapshot["data"]["temporary"]["target"]["levels"] = dict.fromkeys(("red", "green", "blue", "white"), 140)
+    path.write_text(json.dumps(snapshot))
+    ble.writes.clear()
+    async with _running_ha(tmp_path, peripheral) as ha:
+        await ha.async_block_till_done(wait_background_tasks=True)
+        ble.writes.clear()
+        with pytest.raises(HomeAssistantError, match="Invalid temporary light restore target"):
+            await _call(ha, "switch", "turn_off", entity_id=temporary)
+        assert not _payloads(ble, 7)
+        assert ha.states.is_state(temporary, "on")
+        assert ha.states.get(temporary).attributes["error"]
+
+
+async def test_native_full_white_stays_within_power_limit(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """The vendor accepts the calibrated full-white blend without scaling."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYWPRO60-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    light = _entity(ha, entry, "light", "rgbw")
+    power = _entity(ha, entry, "sensor", "estimated_power")
+
+    await _call(ha, "light", "turn_on", entity_id=light, rgbw_color=[255, 255, 255, 255], brightness=255)
+    assert ha.states.get(light).attributes["raw_levels"] == {"red": 100, "green": 100, "blue": 100, "white": 100}
+    assert int(ha.states.get(power).state) == 74
+
+
+async def test_vivid3_fan_presence_updates_power_and_preserves_restore(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Presence, not fan speed, changes display scaling without changing restore targets."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYVVD3-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    data = ha.data[DOMAIN][entry.entry_id]
+    light = _entity(ha, entry, "light", "rgbw")
+    power = _entity(ha, entry, "sensor", "estimated_power")
+    temporary = _entity(ha, entry, "switch", "light_temporary_light")
+    brightness = _entity(ha, entry, "number", "light_temporary_brightness")
+
+    attrs = ha.states.get(power).attributes
+    assert ha.states.is_state(power, "unknown")
+    assert (attrs["max_power"], attrs["display_basis"], attrs["max_show_power"], attrs["fan_present"]) == (
+        152,
+        92,
+        110,
+        None,
+    )
+    await _call(ha, DOMAIN, "set_led_levels", entity_id=light, levels=[130, 100, 100, 0])
+    original = ha.states.get(light).attributes["raw_levels"]
+    await _call(ha, "number", "set_value", entity_id=brightness, value=10)
+    await _call(ha, "switch", "turn_on", entity_id=temporary)
+
+    frame = bytearray.fromhex("5b 1b 10 00 01 0b 00 00 19 00 01 00 00 00 00 00 00 22")
+    ble.expect(90, 4, [1], respond=lambda _: [bytes(frame)])
+    await data.device.query_status()
+    await ha.async_block_till_done()
+    attrs = ha.states.get(power).attributes
+    assert (attrs["display_basis"], attrs["max_show_power"], attrs["fan_present"]) == (152, 180, True)
+    present_watts = ha.states.get(power).state
+    frame[7] = 100
+    frame[10] = 0
+    await data.device.query_status()
+    await ha.async_block_till_done()
+    attrs = ha.states.get(power).attributes
+    assert (attrs["display_basis"], attrs["max_show_power"], attrs["fan_present"]) == (92, 110, False)
+    assert ha.states.get(power).state != present_watts
+    await _call(ha, "switch", "turn_off", entity_id=temporary)
+    assert ha.states.get(light).attributes["raw_levels"] == original
+
+
+async def test_card_presets_and_cct_use_native_ha_scale() -> None:
+    """Power-limited maxima must not distort VIVID III presets or hide RGB CCT anchors."""
+    from custom_components.chihiros.led_card_profiles import lamp_card_options
+    from custom_components.chihiros.lib.chihiros_led_control.registry import detect_model
+
+    vivid = detect_model("DYVVD3-test")
+    vivid_opts = lamp_card_options("DYVVD3-test", vivid, vivid.color_channels)
+    assert vivid_opts["color_presets"]["flesh"] == {"red": 74, "green": 100, "blue": 92, "white": 90}
+
+    for code in ("DYSL60", "DYNCRGP", "DYNXSP"):
+        model = detect_model(f"{code}-test")
+        assert "cct_anchors" in lamp_card_options(f"{code}-test", model, model.color_channels), code
+
+    vivid2 = detect_model("DYRGBV-test")
+    assert "cct_anchors" not in lamp_card_options("DYRGBV-test", vivid2, vivid2.color_channels)
+
+
+async def test_turn_on_after_temporary_light_off_syncs_native_color(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Bare turn_on restores temporary raw levels and keeps native HA color/brightness aligned."""
+    proxy.advertise(LIGHT, "DYWPRO60-test", ScriptedResponder())
+    entry = await _add_device(ha, LIGHT)
+    light = _entity(ha, entry, "light", "rgbw")
+    temporary = _entity(ha, entry, "switch", "light_temporary_light")
+    brightness = _entity(ha, entry, "number", "light_temporary_brightness")
+
+    await _call(ha, "light", "turn_on", entity_id=light, rgbw_color=[255, 0, 0, 0], brightness=255)
+    await _call(ha, "number", "set_value", entity_id=brightness, value=40)
+    await _call(ha, "switch", "turn_on", entity_id=temporary)
+    await _call(ha, "light", "turn_off", entity_id=light)
+    await _call(ha, "light", "turn_on", entity_id=light)
+
+    state = ha.states.get(light)
+    assert state.attributes["raw_levels"] == {"red": 40, "green": 40, "blue": 40, "white": 40}
+    assert state.attributes["rgbw_color"] == (255, 255, 255, 255)
+    assert state.attributes["brightness"] == 102
+
+
+async def test_device_entities_exposes_power_profile_limits_and_minimum_watts(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Card layout carries static budget limits and gates minimum_watts on linear curves."""
+    from custom_components.chihiros import frontend
+
+    registry = er.async_get(ha)
+    proxy.advertise(LIGHT, "DYWPRO60-test", ScriptedResponder())
+    pro_entry = await _add_device(ha, LIGHT)
+    pro_device_id = registry.async_get(_entity(ha, pro_entry, "light", "rgbw")).device_id
+    pro_profile = frontend.device_entities(ha, pro_device_id)["power_profile"]
+    assert pro_profile["max_power"] == 68
+    assert pro_profile["max_show_power"] == 72
+    assert "minimum_watts" in pro_profile
+
+    vivid_addr = "AA:BB:CC:00:00:99"
+    proxy.advertise(vivid_addr, "DYVVD3-test", ScriptedResponder())
+    vivid_entry = await _add_device(ha, vivid_addr)
+    vivid_device_id = registry.async_get(_entity(ha, vivid_entry, "light", "rgbw")).device_id
+    vivid_profile = frontend.device_entities(ha, vivid_device_id)["power_profile"]
+    assert vivid_profile["max_power"] == 152
+    assert vivid_profile["max_show_power"] == 110
+    assert "minimum_watts" not in vivid_profile
+
+
+async def test_vivid3_estimated_power_survives_reconnect_query(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Reconnecting for status must not drop Manual-mode estimated power to unknown."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYVVD3-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    data = ha.data[DOMAIN][entry.entry_id]
+    light = _entity(ha, entry, "light", "rgbw")
+    power = _entity(ha, entry, "sensor", "estimated_power")
+
+    await _call(ha, DOMAIN, "set_led_levels", entity_id=light, levels=[130, 100, 100, 0])
+    assert ha.states.get(power).state == "102"
+    await data.device.disconnect()
+
+    frame = bytearray.fromhex("5b 1b 10 00 01 0b 00 00 19 00 01 00 00 00 00 00 00 22")
+    ble.expect(90, 4, [1], respond=lambda _: [bytes(frame)])
+    await data.device.query_status()
+    await ha.async_block_till_done()
+    assert ha.states.get(power).state == "166"
+    assert ha.states.get(power).attributes["fan_present"] is True
+
+    await data.device.disconnect()
+    frame[10] = 0
+    await data.device.query_status()
+    await ha.async_block_till_done()
+    assert ha.states.get(power).state == "102"
+    assert ha.states.get(power).attributes["fan_present"] is False
+
+
+async def test_set_led_levels_target_and_control_permissions(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Raw writes require one explicit target and that light's control permission."""
+    import voluptuous as vol
+    from homeassistant.auth.const import GROUP_ID_READ_ONLY, GROUP_ID_USER
+    from homeassistant.core import Context
+    from homeassistant.exceptions import Unauthorized, UnknownUser
+
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYWPR120-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    light = _entity(ha, entry, "light", "rgbw")
+    device_id = er.async_get(ha).async_get(light).device_id
+    await ha.auth.async_create_user("owner")
+    reader = await ha.auth.async_create_user("observer", group_ids=[GROUP_ID_READ_ONLY])
+    controller = await ha.auth.async_create_user("aquarist", group_ids=[GROUP_ID_USER])
+    levels = [20, 0, 0, 0]
+    before = list(ble.writes)
+
+    for target in ({}, {"entity_id": light, "device_id": device_id}):
+        with pytest.raises(vol.Invalid):
+            await _call(ha, DOMAIN, "set_led_levels", **target, levels=levels)
+        assert ble.writes == before
+
+    for target in ({"entity_id": light}, {"device_id": device_id}):
+        for context, error in (
+            (Context(user_id=reader.id), Unauthorized),
+            (Context(user_id="missing-user"), UnknownUser),
+        ):
+            with pytest.raises(error):
+                await ha.services.async_call(
+                    DOMAIN, "set_led_levels", {**target, "levels": levels}, blocking=True, context=context
+                )
+            assert ble.writes == before
+
+    for target in (
+        {"entity_id": light},
+        {"device_id": device_id},
+        {"entry_id": entry.entry_id},
+        {"address": LIGHT},
+    ):
+        await ha.services.async_call(
+            DOMAIN,
+            "set_led_levels",
+            {**target, "levels": levels},
+            blocking=True,
+            context=Context(user_id=controller.id),
+        )
+    assert _payloads(ble, 7)
+
+
+@pytest.mark.parametrize(("model", "level"), [("DYWPR120", 140), ("DYNA2", 80)])
+async def test_schedule_control_permissions(ha: HomeAssistant, proxy: PeripheralProxy, model: str, level: int) -> None:
+    """Reject unauthorized replacements and clears before sending any BLE traffic."""
+    from homeassistant.auth.const import GROUP_ID_READ_ONLY, GROUP_ID_USER
+    from homeassistant.core import Context
+    from homeassistant.exceptions import Unauthorized, UnknownUser
+
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, f"{model}-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    await ha.auth.async_create_user("owner")
+    reader = await ha.auth.async_create_user("observer", group_ids=[GROUP_ID_READ_ONLY])
+    controller = await ha.auth.async_create_user("aquarist", group_ids=[GROUP_ID_USER])
+    period = {"start": "08:00", "end": "17:00", "brightness": level}
+    for service, payload in (
+        ("set_schedule", {"entry_id": entry.entry_id, "periods": [period]}),
+        ("set_schedule", {"address": LIGHT, "periods": []}),
+        ("set_auto_curve", {"curve": {"0": [[480, level]]}}),
+        ("reset_auto_curve", {"entry_id": entry.entry_id}),
+    ):
+        before = list(ble.writes)
+        for user_id, error in ((reader.id, Unauthorized), ("missing-user", UnknownUser)):
+            with pytest.raises(error):
+                await ha.services.async_call(DOMAIN, service, payload, blocking=True, context=Context(user_id=user_id))
+            assert ble.writes == before
+        await ha.services.async_call(DOMAIN, service, payload, blocking=True, context=Context(user_id=controller.id))
+        assert ble.writes != before
+
+
+async def test_set_led_levels_rejects_invalid_targets_and_booleans(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """set_led_levels rejects non-lights, disabled lights, and boolean levels instead of no-oping."""
+    import voluptuous as vol
+    from ha_harness import PUMP
+
+    pump_ble = ScriptedResponder()
+    proxy.advertise(PUMP, "DYDOSE-test", pump_ble)
+    pump_entry = await _add_device(ha, PUMP, pump_count=2)
+    registry = er.async_get(ha)
+    pump_entity = _entity(ha, pump_entry, "switch", "dosing_pump_1_schedule")
+    pump_device_id = registry.async_get(pump_entity).device_id
+
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYWPR120-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    light = _entity(ha, entry, "light", "rgbw")
+    device_id = registry.async_get(light).device_id
+
+    with pytest.raises(HomeAssistantError, match="not a light"):
+        await _call(ha, DOMAIN, "set_led_levels", device_id=pump_device_id, levels=[10, 0, 0, 0])
+    with pytest.raises(vol.MultipleInvalid):
+        await _call(ha, DOMAIN, "set_led_levels", device_id=device_id, levels=[True, 0, 0, 0])
+
+    registry.async_update_entity(light, disabled_by=er.RegistryEntryDisabler.USER)
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    with pytest.raises(HomeAssistantError, match="disabled"):
+        await _call(ha, DOMAIN, "set_led_levels", device_id=device_id, levels=[10, 0, 0, 0])
+    assert not _payloads(ble, 7)
+
+
+async def test_auto_to_manual_emits_coherent_light_state(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Switching from auto to manual publishes MODE_MANUAL and raw_levels in the same state event."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYWPR120-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    light = _entity(ha, entry, "light", "rgbw")
+    power = _entity(ha, entry, "sensor", "estimated_power")
+
+    await _call(ha, DOMAIN, "set_auto_curve", entry_id=entry.entry_id, curve={"0": [[480, 100]]})
+    events = []
+    unsub = ha.bus.async_listen("state_changed", events.append)
+    try:
+        await _call(ha, DOMAIN, "set_led_levels", entity_id=light, levels=[68, 120, 100, 100])
+        await ha.async_block_till_done()
+    finally:
+        unsub()
+
+    light_on_events = [
+        event.data["new_state"]
+        for event in events
+        if event.data.get("entity_id") == light and event.data["new_state"].state == "on"
+    ]
+    assert light_on_events
+    assert light_on_events[0].attributes["raw_levels"] == {"red": 68, "green": 120, "blue": 100, "white": 100}
+    assert ha.states.get(power).state == "138"

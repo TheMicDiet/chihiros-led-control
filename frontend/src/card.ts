@@ -5,6 +5,9 @@ import { Co2Editor } from "./devices/co2";
 import { renderFan } from "./devices/fan";
 import { renderHeater } from "./devices/heater";
 import { renderLight } from "./devices/light";
+import { nativePreviewLevels } from "./devices/light-manual";
+import { curveDraftDirty } from "./devices/light-curve";
+import { sceneDraftDirty } from "./devices/light-schedule";
 import { renderPump } from "./devices/pump";
 import { renderStirrer } from "./devices/stirrer";
 import { clock, timelineHours } from "./devices/shared";
@@ -126,7 +129,6 @@ class ChihirosCard extends LitElement implements View {
   private tracked: readonly string[] = [];
   private settings = false;
   private expanded = false;
-  private servicePending = false;
   private settingsTrigger = "device";
   private pumpChannel: number | null = null;
   private timeFormat?: Intl.DateTimeFormat;
@@ -145,7 +147,7 @@ class ChihirosCard extends LitElement implements View {
   private readonly rejectedWrites = new Set<string>();
   private readonly numberEdits = new Map<string, Edit<number>>();
   private co2?: Co2Editor;
-  private readonly lightEdits = new Map<string, Edit<number[]> & { components?: number[] }>();
+  private readonly lightEdits = new Map<string, Edit<number[]> & { components?: number[]; channels?: number[] }>();
   lightSceneDraft?: readonly LightPeriod[];
   lightCurveDraft?: LightCurve;
   lightDayNotice = "";
@@ -154,6 +156,8 @@ class ChihirosCard extends LitElement implements View {
   curveTab?: boolean;
   readonly curvePreview = new Map<number, number>();
   lightCurveDemo = false;
+  private curveDemoTimer?: number;
+  private curveMinuteBeforeDemo?: number;
   lightKelvin?: number;
   stirScheduleChannel?: number;
   stirScheduleDraft?: StirScheduleDraft;
@@ -178,6 +182,7 @@ class ChihirosCard extends LitElement implements View {
     super.disconnectedCallback();
     window.clearTimeout(this.clock);
     this.clock = undefined;
+    this.stopCurveDemo(false);
     this.flushStep();
     this.fieldFocus = undefined;
     this.resolveConfirm(false);
@@ -192,8 +197,15 @@ class ChihirosCard extends LitElement implements View {
     this.registryReady = false;
   }
 
+  notify(message: string): void {
+    this.dispatchEvent(new CustomEvent("hass-notification", {
+      bubbles: true,
+      composed: true,
+      detail: { id: this.config?.device ? `chihiros-${this.config.device}` : "chihiros", message },
+    }));
+  }
+
   private clearTransientTimers(): void {
-    this.servicePending = false;
     for (const edit of this.selectEdits.values()) window.clearTimeout(edit.ackTimer);
     this.selectEdits.clear();
     for (const timer of this.actionTimers) window.clearTimeout(timer);
@@ -218,7 +230,7 @@ class ChihirosCard extends LitElement implements View {
       this.curveTimeDraft = undefined;
       this.curveTab = undefined;
       this.curvePreview.clear();
-      this.lightCurveDemo = false;
+      this.stopCurveDemo(false);
       this.lightKelvin = undefined;
       this.stirScheduleChannel = undefined;
       this.stirScheduleDraft = undefined;
@@ -276,6 +288,12 @@ class ChihirosCard extends LitElement implements View {
     if (languageChanged) this.strings = messages(language);
     for (const [id, edit] of this.selectEdits) {
       if (edit.ackTimer !== undefined && home.states[id]?.state === edit.value) this.finishSelect(id, edit);
+    }
+    if (this.deviceLayout?.kind === "light" && this.deviceLayout.power_profile) {
+      // A schedule or mode change can invalidate the blend during a drag.
+      for (const [id, edit] of this.lightEdits) {
+        if (!edit.submitted && !home.states[id]?.attributes.raw_levels) this.lightEdits.delete(id);
+      }
     }
     const device = this.config?.device;
     const firmware = this.deviceLayout?.parts.firmware_version;
@@ -477,7 +495,6 @@ class ChihirosCard extends LitElement implements View {
       data-kind=${this.deviceLayout?.kind ?? nothing} ?data-dark=${this.home?.themes?.darkMode}>
       ${this.home?.connected === false ? html`<p class="warn">${this.t.disconnected}</p>` : nothing}
       ${this.body()}
-      <span class="receipt" role="status">${this.servicePending && this.home?.connected !== false ? this.t.updating : nothing}</span>
     </ha-card>${this.renderConfirm()}`;
   }
 
@@ -506,7 +523,10 @@ class ChihirosCard extends LitElement implements View {
   private renderConfirm(): TemplateResult | typeof nothing {
     const state = this.confirmState;
     if (!state) return nothing;
-    return html`<dialog class="confirm-dialog" aria-label=${state.confirmLabel ?? this.t.confirm}
+    return html`<dialog class="confirm-dialog"
+      data-kind=${this.deviceLayout?.kind ?? nothing}
+      ?data-dark=${this.home?.themes?.darkMode}
+      aria-label=${state.confirmLabel ?? this.t.confirm}
       aria-describedby="confirmation-message"
       @cancel=${(ev: Event) => { ev.preventDefault(); this.resolveConfirm(false); }}
       @click=${(ev: MouseEvent) => { if (ev.target === ev.currentTarget) this.resolveConfirm(false); }}>
@@ -581,7 +601,11 @@ class ChihirosCard extends LitElement implements View {
     this.settingsTrigger = trigger;
     this.pumpChannel = channel ?? null;
     if (trigger === "schedule" && this.deviceLayout?.kind === "light") {
-      this.curveTab = this.state(this.deviceLayout.parts.auto_mode)?.attributes.saved_kind === "curve";
+      const curveDirty = curveDraftDirty(this, this.deviceLayout);
+      const periodsDirty = sceneDraftDirty(this, this.deviceLayout);
+      this.curveTab = curveDirty !== periodsDirty
+        ? curveDirty
+        : this.state(this.deviceLayout.parts.auto_mode)?.attributes.saved_kind === "curve";
     }
     if (this.deviceLayout?.kind === "stirrer" || this.deviceLayout?.kind === "co2") this.loadLayout(true);
     this.requestUpdate();
@@ -591,7 +615,7 @@ class ChihirosCard extends LitElement implements View {
   }
 
   private back(): void {
-    this.lightCurveDemo = false;
+    this.stopCurveDemo(true);
     const trigger = this.settingsTrigger;
     this.settings = false;
     this.pumpChannel = null;
@@ -788,8 +812,8 @@ class ChihirosCard extends LitElement implements View {
   feedback(id: EntityId): TemplateResult | typeof nothing {
     const status = id && this.actions.get(id);
     if (id && this.errors.has(id)) return html`<p class="field-error" role="alert">${this.errors.get(id)}</p>`;
-    if (!status || !status.message) return nothing;
-    return html`<p class=${status.failed ? "warn" : "note"} role=${status.failed ? "alert" : "status"}>${status.message}</p>`;
+    if (!status || !status.failed || !status.message) return nothing;
+    return html`<p class="alert" role="alert">${status.message}</p>`;
   }
 
   private async sendAction(id: string, service: string, data: ServiceData, options: ActionOptions,
@@ -809,21 +833,14 @@ class ChihirosCard extends LitElement implements View {
     status.pending = false;
     status.failed = !ok;
     if (ok) {
-      status.message = success?.() ?? options.success;
+      const message = success?.() ?? options.success;
+      this.actions.delete(statusKey);
       options.onSuccess?.();
+      if (message) this.notify(message);
+    } else if (!status.message) {
+      this.actions.delete(statusKey);
     }
-    if (!status.message) this.actions.delete(statusKey);
     this.requestUpdate();
-    if (ok && status.message && this.isConnected) {
-      const timer = window.setTimeout(() => {
-        this.actionTimers.delete(timer);
-        if (this.actions.get(statusKey) === status) {
-          this.actions.delete(statusKey);
-          this.requestUpdate();
-        }
-      }, 6000);
-      this.actionTimers.add(timer);
-    }
   }
 
   run(id: EntityId, service: string, data: ServiceData = {}, options: ActionOptions = {}): void {
@@ -932,8 +949,30 @@ class ChihirosCard extends LitElement implements View {
     this.run(id, `${id.split(".", 1)[0]}.${on ? "turn_off" : "turn_on"}`, {}, on ? { ...options, depends: [] } : options);
   }
 
+  private stopCurveDemo(restore = false): void {
+    window.clearInterval(this.curveDemoTimer);
+    this.curveDemoTimer = undefined;
+    const saved = this.curveMinuteBeforeDemo;
+    this.curveMinuteBeforeDemo = undefined;
+    if (!this.lightCurveDemo) return;
+    this.lightCurveDemo = false;
+    if (restore && saved !== undefined) {
+      this.curveMinute = saved;
+      this.curvePreview.clear();
+      this.curveTimeDraft = undefined;
+    }
+  }
+
+  previewCurveLevel(id: number, level: number): void {
+    this.stopCurveDemo(false);
+    this.curvePreview.set(id, level);
+    this.requestUpdate();
+  }
+
   chooseCurveMinute(minute: number): void {
-    const changed = minute !== this.curveMinute || this.curveTimeDraft !== undefined;
+    const wasDemo = this.lightCurveDemo;
+    this.stopCurveDemo(false);
+    const changed = wasDemo || minute !== this.curveMinute || this.curveTimeDraft !== undefined;
     if (!changed) return;
     this.curveMinute = minute;
     this.curvePreview.clear();
@@ -942,19 +981,45 @@ class ChihirosCard extends LitElement implements View {
   }
 
   setCurveTimeDraft(draft?: string): void {
-    if (draft === this.curveTimeDraft) return;
+    const wasDemo = this.lightCurveDemo;
+    this.stopCurveDemo(false);
+    if (!wasDemo && draft === this.curveTimeDraft) return;
     this.curveTimeDraft = draft;
     this.requestUpdate();
   }
 
   chooseCurveTab(curve: boolean): void {
     this.curveTab = curve;
-    this.lightCurveDemo = false;
+    this.stopCurveDemo(true);
     this.requestUpdate();
   }
 
-  showLightCurveDemo(show: boolean): void {
-    this.lightCurveDemo = show;
+  showLightCurveDemo(show: boolean, end = 1440): void {
+    if (!show) {
+      this.stopCurveDemo(true);
+      this.requestUpdate();
+      return;
+    }
+    this.stopCurveDemo(false);
+    const span = end > 1440 ? 2880 : 1440;
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const interval = reduced ? 500 : 100;
+    const delta = reduced ? span / 24 : Math.max(1, Math.round(span / 120));
+    this.curveMinuteBeforeDemo = this.curveMinute;
+    this.curveMinute = 0;
+    this.curvePreview.clear();
+    this.curveTimeDraft = undefined;
+    this.lightCurveDemo = true;
+    this.curveDemoTimer = window.setInterval(() => {
+      if (!this.isConnected || !this.lightCurveDemo) {
+        this.stopCurveDemo(false);
+        return;
+      }
+      this.curveMinute = (this.curveMinute + delta) % span;
+      this.curvePreview.clear();
+      this.curveTimeDraft = undefined;
+      this.requestUpdate();
+    }, interval);
     this.requestUpdate();
   }
 
@@ -983,6 +1048,7 @@ class ChihirosCard extends LitElement implements View {
 
   setHeaterScheduleDraft(periods?: readonly HeaterPeriodDraft[]): void {
     this.heaterScheduleDraft = periods;
+    if (this.actions.get("heater_schedule")?.failed) this.actions.delete("heater_schedule");
     this.requestUpdate();
   }
 
@@ -1016,11 +1082,18 @@ class ChihirosCard extends LitElement implements View {
   setLightSceneDraft(periods?: readonly LightPeriod[], dayNotice = ""): void {
     this.lightDayNotice = dayNotice;
     this.lightSceneDraft = periods;
+    if (this.actions.get("light_schedule")?.failed) this.actions.delete("light_schedule");
     this.requestUpdate();
   }
 
   setLightCurveDraft(curve?: LightCurve): void {
+    this.stopCurveDemo(false);
     this.lightCurveDraft = curve;
+    if (this.actions.get("light_curve")?.failed) this.actions.delete("light_curve");
+    if (curve === undefined) {
+      this.curvePreview.clear();
+      this.curveTimeDraft = undefined;
+    }
     this.requestUpdate();
   }
 
@@ -1077,17 +1150,19 @@ class ChihirosCard extends LitElement implements View {
     }
   }
 
-  lightValues(id: string): readonly number[] | undefined {
-    return this.lightEdits.get(id)?.value;
+  lightValues(id: string, channels = false): readonly number[] | undefined {
+    const edit = this.lightEdits.get(id);
+    return channels ? edit?.channels ?? edit?.value : edit?.value;
   }
 
   previewLight(id: string, values: readonly number[], index: number, value: number): void {
     let edit = this.lightEdits.get(id);
-    if (!edit || edit.submitted) {
+    if (!edit || edit.submitted || edit.channels) {
       const attributes = this.state(id)?.attributes;
       const source = attributes?.rgbw_color ?? attributes?.rgb_color;
       const brightness = attributes?.brightness ?? 255;
-      const components = edit?.components?.slice() ?? source?.map((v) => Math.round(v * brightness / 255));
+      const raw = this.deviceLayout?.kind === "light" && this.deviceLayout.channel_maxima;
+      const components = raw ? undefined : edit?.components?.slice() ?? source?.map((v) => Math.round(v * brightness / 255));
       edit = { value: [...values], components };
       this.lightEdits.set(id, edit);
     }
@@ -1096,9 +1171,12 @@ class ChihirosCard extends LitElement implements View {
     this.requestUpdate();
   }
 
-  previewLightLevels(id: string, values: number[]): void {
-    const components = values.length > 1 ? values.map((p) => Math.round(p * 255 / 100)) : undefined;
-    this.lightEdits.set(id, { value: values, components });
+  previewLightLevels(id: string, values: number[], raw = false): void {
+    const components = !raw && values.length > 1 ? values.map((p) => Math.round(p * 255 / 100)) : undefined;
+    const layout = this.deviceLayout;
+    const channels = components && layout?.kind === "light" && layout.power_profile
+      ? nativePreviewLevels(this, layout, components) : undefined;
+    this.lightEdits.set(id, { value: raw ? values.map(Math.round) : values, components, channels });
     this.requestUpdate();
   }
 
@@ -1109,6 +1187,10 @@ class ChihirosCard extends LitElement implements View {
     const maximum = Math.max(...values);
     if (maximum === 0) {
       this.submitEdit(this.lightEdits, id, edit, "light", "turn_off", {});
+      return;
+    }
+    if (!edit.components && this.deviceLayout?.kind === "light" && this.deviceLayout.channel_maxima) {
+      this.submitEdit(this.lightEdits, id, edit, "chihiros", "set_led_levels", { levels: edit.value });
       return;
     }
     const colorMode = values.length === 4 ? "rgbw_color" : values.length === 3 ? "rgb_color" : null;
@@ -1143,8 +1225,6 @@ class ChihirosCard extends LitElement implements View {
         if (status) status.message = this.t.fixFields;
         return false;
       }
-      this.servicePending = true;
-      this.requestUpdate();
       try {
         await home.callService(domain, service, domain === "chihiros" ? { device_id: device, ...data } : { entity_id: id, ...data });
         if (device !== this.config?.device) return false;
@@ -1173,7 +1253,6 @@ class ChihirosCard extends LitElement implements View {
         return false;
       } finally {
         if (device === this.config?.device) {
-          this.servicePending = false;
           this.requestUpdate();
         }
       }

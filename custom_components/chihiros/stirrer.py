@@ -108,10 +108,16 @@ def require_pre_run(seconds: int | None, channel: int) -> int:
 async def async_write_stirrer_settings(data: StirrerChihirosData, channel: int, seconds: int, speed: int) -> None:
     """Send and persist the pair while the caller holds the channel state lock."""
     state = data.stirrer_states[channel]
+    restart = state.running and state.speed != speed
+    if restart:
+        # A partial or cancelled stop/settings/start batch leaves the motor unknown.
+        state.running = False
     try:
-        await data.device.set_pre_second(channel, seconds, speed, restart=state.running and state.speed != speed)
+        await data.device.set_pre_second(channel, seconds, speed, restart=restart)
     except Exception as ex:
         raise HomeAssistantError(f"Failed to set stirrer settings: {ex}") from ex
+    if restart:
+        state.running = True
     state.pre_seconds, state.speed = seconds, speed
     try:
         pair = {"pre_seconds": seconds, "speed": speed}
@@ -251,6 +257,8 @@ class ChihirosStirSwitch(
         """Serialize start/stop with configuration and commit after success."""
         async with self._state.lock:
             client = stirrer_client(self._device)
+            # A failed or cancelled command may already have reached the device.
+            self._state.running = False
             try:
                 await client.stir(self._channel, on)
             except Exception as ex:

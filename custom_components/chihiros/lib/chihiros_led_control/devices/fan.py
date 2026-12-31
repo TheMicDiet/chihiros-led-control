@@ -90,13 +90,15 @@ class ChihirosFan(BaseChihirosDevice):
                 commands.create_fan_reset_schedule_command(self.get_next_msg_id()),
                 *(commands.create_fan_schedule_command(self.get_next_msg_id(), period) for period in validated_periods),
             ]
-            await self._send_command(frames)
+            with self._observe_mode_write() as mark_submitted:
+                await self._send_command(frames, boundary=self._mode_write_boundary(mark_submitted))
 
     async def clear_schedule(self) -> None:
         """Clear all timed fan speed schedules."""
         async with self._lock:
             cmd = commands.create_fan_reset_schedule_command(self.get_next_msg_id())
-            await self._send_command(cmd)
+            with self._observe_mode_write() as mark_submitted:
+                await self._send_command(cmd, boundary=self._mode_write_boundary(mark_submitted))
 
 
 __all__ = ["ChihirosFan"]

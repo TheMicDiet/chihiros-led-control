@@ -2,10 +2,22 @@ import { html, nothing, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
 import type { LightLayout } from '../ha';
 import type { View } from '../ui';
+import { num } from '../ui';
 import { renderThresholds } from './fan';
-import { lightCurveEditor } from './light-curve';
-import { renderManualLight } from './light-manual';
+import { curveDraftDirty, lightCurveEditor } from './light-curve';
+import { manualPreviewPower, renderManualLight } from './light-manual';
+import { powerMeter } from './light-power';
 import { lightEditor, sceneDraftDirty, storedLight } from './light-schedule';
+
+const WATTS_PER_UNIT: Readonly<Record<string, number>> = {
+  mW: 0.001, W: 1, kW: 1000, MW: 1e6, GW: 1e9, TW: 1e12, 'BTU/h': 0.29307107,
+};
+
+function sensorWatts(view: View, id: string | undefined): number | null {
+  const value = num(view.value(id));
+  const factor = WATTS_PER_UNIT[view.unit(id)];
+  return value === null || factor === undefined ? null : value * factor;
+}
 
 export function renderLight(view: View, layout: LightLayout, page: 'overview' | 'schedule' | 'settings'): TemplateResult {
   if (page === 'schedule') return scheduleEditor(view, layout);
@@ -20,8 +32,8 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
   const manual = !p.auto_mode || autoState === 'off';
   const hasCurve = Boolean(p.auto_mode && layout.curve_channels && Object.keys(layout.curve_channels).length > 0);
   const canEditSchedule = hasCurve || (layout.scene_supported && !!p.auto_mode);
-  const periodsDirty = sceneDraftDirty(view);
-  const curveDirty = view.lightCurveDraft !== undefined;
+  const periodsDirty = sceneDraftDirty(view, layout);
+  const curveDirty = curveDraftDirty(view, layout);
   const dualSchedule = hasCurve && !!layout.scene_supported;
   const noticeText = periodsDirty && !curveDirty && dualSchedule
     ? t.lightDraftChangedIn(t.lightPeriods)
@@ -46,7 +58,7 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
     ${acclimOn && acclim?.attributes.percent != null ? html`<p class="note">
       ${t.acclimProgress(view.fmt(acclim.attributes.percent, 0))}
       ${temporaryOn ? t.acclimPaused : nothing}</p>` : nothing}
-    ${acclim?.attributes.error ? html`<p class="warn" role="alert">${t.acclimError}</p>
+    ${acclim?.attributes.error ? html`<p class="alert" role="alert">${t.acclimError}</p>
       ${view.command(t.retryAcclim, p.light_acclimatization, 'switch.turn_on', {}, {
         disabled: !acclim.attributes.can_start,
       })}` : nothing}`;
@@ -85,12 +97,19 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
   });
   const sliderLights = combinedLight ? [combinedLight] : lights;
   const subtitle = temporaryOn ? t.temporaryActive : acclimOn ? t.acclimatization : '';
+  const power = view.state(p.estimated_power);
+  const previewPower = manual && !temporaryOn && layout.power_profile
+    ? manualPreviewPower(view, layout, sliderLights)
+    : undefined;
+  const watts = previewPower ? previewPower.watts : sensorWatts(view, p.estimated_power);
+  const budget = previewPower ? previewPower.budget : power?.attributes.max_show_power;
 
   return html`
     ${view.head(subtitle, anyAvailable,
       powerKnown && manual && !temporaryOn
         ? view.switchButton(t.lamp, anyOn, !anyAvailable, () => view.lampPower(lights, anyOn)) : undefined)}
     ${mode}
+    ${power ? powerMeter(view, t.estimatedPower, watts, budget) : nothing}
     ${!temporaryOn && autoState === 'on'
       ? html`<section aria-label=${t.lightSaved}>${storedLight(view, layout)}</section>` : nothing}
     ${temporaryOn || autoState === 'on' ? nothing : manual
@@ -112,8 +131,8 @@ function scheduleEditor(view: View, layout: LightLayout): TemplateResult {
   const savedKind = view.state(layout.parts.auto_mode)?.attributes.saved_kind;
   const showCurve = hasCurve && (!hasPeriods || (view.curveTab ?? savedKind === 'curve'));
   const both = hasCurve && hasPeriods;
-  const periodsDirty = sceneDraftDirty(view);
-  const curveDirty = view.lightCurveDraft !== undefined;
+  const periodsDirty = sceneDraftDirty(view, layout);
+  const curveDirty = curveDraftDirty(view, layout);
   return html`
     ${view.settingsHead(view.heading, t.editLightSchedule)}
     ${both ? html`<div class="mode-picker"><div class="chips" role="tablist" aria-label=${t.lightScheduleType}
@@ -137,11 +156,12 @@ function scheduleEditor(view: View, layout: LightLayout): TemplateResult {
           @click=${() => view.chooseCurveTab(curve)}>${curve ? t.customLightCurve : t.lightPeriods}${tabDirty ? html`<span class="tab-dot" aria-hidden="true"></span>` : nothing}</button>`;
       })}
     </div></div>` : nothing}
-    <section class="settings-section">
-      <h3>${t.lightSaved}</h3>
-      ${storedLight(view, layout, true)}
-    </section>
-    <p class="hint">${t.scheduleHint}</p>
+    ${savedKind === 'scene' && view.state(layout.parts.auto_mode)?.attributes.saved_periods?.length
+      ? html`<section class="settings-section">
+          <h3>${t.lightSaved}</h3>
+          ${storedLight(view, layout, true)}
+        </section>`
+      : storedLight(view, layout, true)}
     ${both ? html`
       <div id="periods-panel" role="tabpanel" aria-labelledby="periods-tab" ?hidden=${showCurve}>
         ${showCurve ? nothing : lightEditor(view, layout)}
@@ -161,7 +181,7 @@ function temporaryControl(view: View, layout: LightLayout) {
   if (session?.state !== 'on') {
     if (!attrs?.can_start) {
       const feedback = view.feedback(id);
-      return feedback === nothing && attrs?.error ? html`<p class="warn" role="alert">${t.temporaryError}</p>` : feedback;
+      return feedback === nothing && attrs?.error ? html`<p class="alert" role="alert">${t.temporaryError}</p>` : feedback;
     }
     const level = view.fmt(view.value(p.light_temporary_brightness), 0);
     const minutes = view.fmt(view.value(p.light_temporary_minutes), 0);
@@ -171,7 +191,7 @@ function temporaryControl(view: View, layout: LightLayout) {
   }
   const remaining = attrs?.deadline ? Math.max(0, Math.ceil((Date.parse(attrs.deadline) - Date.now()) / 60_000)) : 0;
   return html`<div>
-    ${attrs?.error ? html`<p class="warn" role="alert">${t.temporaryError}</p>`
+    ${attrs?.error ? html`<p class="alert" role="alert">${t.temporaryError}</p>`
       : html`<strong>${t.temporaryDeadline(remaining)}${attrs?.brightness != null ? ` · ${attrs.brightness}%` : ''}</strong>`}
     <p class="hint">${attrs?.restore_target?.mode === 'auto' ? t.restoreAuto : t.restoreManual}</p>
   </div>${view.command(attrs?.error ? t.retryTemporary : t.stopTemporary, id, 'switch.turn_off')}`;

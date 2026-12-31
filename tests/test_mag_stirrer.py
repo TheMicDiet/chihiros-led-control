@@ -58,6 +58,24 @@ async def test_scripted_stirrer_pre_second_and_manual_stir() -> None:
 
 
 @pytest.mark.component
+@pytest.mark.parametrize("mode,params", [(20, [255, 255, 0]), (42, None), (20, [255, 255, 1])])
+async def test_interrupted_restart_batch_is_not_replayed(mode: int, params: list[int] | None) -> None:
+    """A failed write after acceptance never replays any part of a restart batch."""
+    transport = ScriptedTransport(realtime=False, name="DYMIXR-test")
+
+    def fail_after_acceptance(_frame: bytes) -> tuple[bytes, ...]:
+        raise BleakError("failure after acceptance")
+
+    transport.expect(165, mode, params, respond=fail_after_acceptance)
+    device = _make_stirrer(transport)
+    with pytest.raises(BleakError, match="failure after acceptance"):
+        await device.set_pre_second(0, 3, 10, restart=True)
+    await device.disconnect()
+    modes = [frame[5] for frame in transport.writes if frame[5] in (20, 42)]
+    assert modes == {(20, 0): [20], (42, 0): [20, 42], (20, 1): [20, 42, 20]}[(mode, params[-1] if params else 0)]
+
+
+@pytest.mark.component
 async def test_stirrer_rejects_channels_above_four() -> None:
     """Every stirrer operation rejects channels 5–8 without BLE traffic."""
     transport = ScriptedTransport(realtime=False, name="DYMIXR-test")

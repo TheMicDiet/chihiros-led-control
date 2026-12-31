@@ -86,7 +86,18 @@ jobs:
           if-no-files-found: ignore
 
   check-card:
-    name: Dashboard card bundle
+    name: Dashboard card bundle (${{ matrix.group }})
+    # Each group owns a fresh HA instance. Keep tests sharing device state serial.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: lighting
+            filter: --grep=@lighting
+          - group: climate
+            filter: --grep=@climate
+          - group: general
+            filter: --grep-invert=@lighting|@climate
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -106,9 +117,11 @@ jobs:
       - name: Type-check and verify the bundled card
         run: npm run check
       - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps --only-shell chromium
       - name: Exercise card against isolated Home Assistant
-        run: npm run test:e2e
+        env:
+          TEST_FILTER: ${{ matrix.filter }}
+        run: npm run test:e2e -- "$TEST_FILTER"
 
   validate-hacs:
     name: HACS and Hassfest validation

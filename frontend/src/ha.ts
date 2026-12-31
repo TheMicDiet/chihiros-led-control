@@ -54,6 +54,7 @@ export interface EntityState {
       readonly points: readonly { readonly start: string; readonly seconds: number }[];
     } | null;
     readonly saved_fan_schedule?: readonly FanPeriod[];
+    readonly fan_schedule_uncertain?: boolean;
     readonly fan_thresholds?: { readonly low: number | null; readonly high: number | null };
     readonly confirmed_thresholds?: readonly [number, number];
     readonly saved_heater_schedule?: readonly { start: string; end: string; temperature_c: number }[] | null;
@@ -68,6 +69,9 @@ export interface EntityState {
     readonly start_percent?: number | null;
     readonly duration_days?: number | null;
     readonly schedule_editable?: boolean;
+    readonly active?: boolean | null;
+    readonly programming_uncertain?: boolean;
+    readonly interruption_count?: number;
     readonly compensate?: boolean | null;
     readonly dose_delay?: boolean | null;
     readonly volume_alert?: boolean;
@@ -87,6 +91,11 @@ export interface EntityState {
     readonly color?: string;
     readonly rgb_color?: readonly number[];
     readonly rgbw_color?: readonly number[];
+    readonly raw_levels?: LightLevels;
+    readonly available_levels?: LightLevels;
+    readonly max_power?: number;
+    readonly display_basis?: number;
+    readonly max_show_power?: number;
     readonly brightness?: number;
     readonly friendly_name?: string;
     readonly unit_of_measurement?: string;
@@ -112,7 +121,7 @@ export interface DosingPoint {
   readonly count?: number;
 }
 
-export type ServiceData = Record<string, boolean | string | number | readonly number[] | readonly LightPeriod[] | readonly Co2Period[] | readonly DosingPoint[] | readonly { readonly start: string; readonly seconds: number }[] | readonly FanPeriod[] | readonly { readonly start: string; readonly end: string; readonly temperature_c: number }[] | LightCurve | { readonly schedule: SavedSchedule | null; readonly active: boolean }>;
+export type ServiceData = Record<string, boolean | string | number | readonly number[] | readonly LightPeriod[] | readonly Co2Period[] | readonly DosingPoint[] | readonly { readonly start: string; readonly seconds: number }[] | readonly FanPeriod[] | readonly { readonly start: string; readonly end: string; readonly temperature_c: number }[] | LightCurve | { readonly schedule: SavedSchedule | null; readonly active: boolean | null; readonly compensate: boolean | null }>;
 
 export interface HomeAssistant {
   readonly themes?: { readonly darkMode: boolean };
@@ -185,6 +194,17 @@ export type StirrerLayout = Layout<"stirrer"> & {
   readonly available_pumps?: readonly { readonly address: string; readonly name: string }[];
 };
 export type LightLayout = Layout<"light"> & {
+  readonly channel_maxima?: LightLevels | null;
+  readonly power_profile?: {
+    readonly max_power: number;
+    readonly display_basis: number;
+    readonly max_show_power: number;
+    readonly power_loss: number;
+    readonly factor: number;
+    readonly raw_budget: number;
+    readonly watts: Readonly<Record<string, readonly number[]>>;
+    readonly minimum_watts?: Readonly<Record<string, readonly number[]>>;
+  } | null;
   readonly scene_channel?: string;
   readonly scene_channels: readonly string[];
   readonly curve_channels?: Readonly<Record<string, number>>;
@@ -194,11 +214,6 @@ export type LightLayout = Layout<"light"> & {
   readonly min_fan_speed?: number;
   readonly color_presets?: Readonly<Record<string, LightLevels>>;
   readonly cct_anchors?: readonly { readonly kelvin: number; readonly levels: LightLevels }[];
-  readonly power_profile?: {
-    readonly overhead: number;
-    readonly multiplier: number;
-    readonly channels: Readonly<Record<string, readonly [voltsAt1: number, voltsAt100: number, ampsAt100: number]>>;
-  };
 };
 export type HeaterLayout = Layout<"heater">;
 export type Co2Layout = Layout<"co2"> & LinkedCo2State & {

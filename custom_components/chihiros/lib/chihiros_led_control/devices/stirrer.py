@@ -67,7 +67,8 @@ class ChihirosMagStirrer(BaseChihirosDevice):
         )
         if restart:
             commands_to_send.append(dosing.create_general_temp_run_command(self.get_next_msg_id(), {channel: True}))
-        await self._send_command(commands_to_send, 3)
+        # Replaying a partially accepted restart batch could start the motor again.
+        await self._send_command(commands_to_send, 1 if restart else 3)
 
     async def stir(self, channel: int, on: bool, *, seconds: int | None = None) -> None:
         """Manually start/stop one stir channel (app's ``tempRun``).

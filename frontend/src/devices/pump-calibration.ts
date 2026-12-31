@@ -95,19 +95,19 @@ class PumpCalibration extends LitElement {
   private renderStep() {
     const flow = this.flow;
     const labels = this.labels.pumpCalibration;
-    if (this.failed) return html`<p class="warn" role="alert">${flow ? labels.interrupted : labels.startFailed}</p>`;
+    if (this.failed) return html`<p class="alert" role="alert">${flow ? labels.interrupted : labels.startFailed}</p>`;
     if (!flow) return nothing;
     if (flow.type === 'abort') return flow.reason === 'calibration_complete'
       ? html`<p class="note" role="status">${labels.complete}</p>`
-      : html`<p class="warn" role="alert">${labels.startFailed}</p>`;
+      : html`<p class="alert" role="alert">${labels.startFailed}</p>`;
     switch (flow.step_id) {
       case 'calibrate_pump':
-        return this.pending ? nothing : html`<p class="warn" role="alert">${labels.startFailed}</p>`;
+        return this.pending ? nothing : html`<p class="alert" role="alert">${labels.startFailed}</p>`;
       case 'calibrate_run':
         return html`<p class="hint">${labels.prepare}</p><div class="actions">${this.action(labels.run, {}, true)}</div>`;
       case 'calibrate_measure':
         return html`<p class="hint">${labels.measureHelp}</p>
-          ${flow.errors?.base ? html`<p class="warn" role="alert">${labels.measureFailed}</p>` : nothing}
+          ${flow.errors?.base ? html`<p class="alert" role="alert">${labels.measureFailed}</p>` : nothing}
           <form class="stack" @submit=${(event: SubmitEvent) => {
             event.preventDefault();
             const volume = Number(new FormData(event.currentTarget as HTMLFormElement).get('volume_ml'));

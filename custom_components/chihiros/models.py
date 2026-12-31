@@ -24,8 +24,15 @@ if TYPE_CHECKING:
     from .container import DosingContainerTracker
     from .heater_schedule import HeaterScheduleStore
     from .led_controls import LightScheduleStore
+    from .lib.chihiros_led_control.models import LedSpec
+    from .light import ChihirosRGBLightEntity
     from .number import FanTemperaturePair
     from .standalone_fan import FanScheduleStore
+
+
+def ha_led_level(spec: LedSpec, channel: int, percent: int, *, power_limited: bool) -> int:
+    """Convert HA percentages to raw levels without exposing dynamic overdrive."""
+    return percent if power_limited else spec.percent_to_level(channel, percent)
 
 
 @dataclass
@@ -108,6 +115,20 @@ class LedChihirosData(ChihirosData):
     device: LedChihirosClient
     light_schedule: LightScheduleStore
     fan_temperature_pair: FanTemperaturePair | None = None
+    rgb_light: ChihirosRGBLightEntity | None = None
+
+    def valid_manual_levels(self, levels: Any) -> bool:
+        """Only complete, in-range blends within this lamp's budget can be restored."""
+        colors = self.device.model.color_channels
+        if not isinstance(levels, dict) or not colors or levels.keys() != colors.keys():
+            return False
+        spec = self.device.model.spec
+        if not all(
+            type(levels[name]) is int and 0 <= levels[name] <= spec.max_level(ch) for name, ch in colors.items()
+        ):
+            return False
+        profile = self.device.power_profile
+        return profile is None or not profile.exceeds_limit({ch: levels[name] for name, ch in colors.items()})
 
 
 @dataclass

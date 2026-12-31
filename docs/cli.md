@@ -23,6 +23,11 @@ Commands below are independent examples. [Lights](#lights) · [Dosing pumps](#do
 
 LED brightness uses **raw per-channel model units**, not percentages (e.g. `DYRGBV` max is `115 130 200`; generic profiles use `0..100`).
 
+On power-limited models, check a blend offline with `chihirosctl power-status DYWPR120 68 120 100 100`.
+`exceeds_limit` reports whether the blend would be rejected. The app rounds slider limits, so `140 137 2 0` is allowed on `DYWPR120` even though it displays 140 W against a nominal 138 W.
+On VIVID III, `power-status` previews the 110 W display by default. Pass `--fan-present` to preview the 180 W display. This does not change the allowed levels or control the fan.
+On these models, `set-brightness` requires a level for every channel, including explicit zeros for channels you want off. In Python, partial writes are allowed only while the driver knows the current manual blend on the same connection. Use `set_auto_curve` instead of incremental `set_auto_point` so the entire blend can be checked.
+
 ```bash
 chihirosctl turn-on "$device"
 chihirosctl turn-off "$device"
@@ -30,6 +35,7 @@ chihirosctl turn-off "$device"
 # Manual brightness: single (white), RGB, or WRGB
 chihirosctl set-brightness "$device" 100
 chihirosctl set-brightness "$device" 60 80 100
+chihirosctl set-brightness "$device" 68 120 100 100
 
 # Add schedules (single, RGB with weekdays/ramp, or true WRGB)
 chihirosctl add-setting "$device" 8:00 18:00 100
@@ -67,7 +73,7 @@ chihirosctl dosing today "$device"
 
 ## Magnetic stirrers
 
-Dosing and stirrer commands support channels 1–4. `speed` requires `--pre-seconds` because both settings are sent together.
+Dosing and stirrer commands support channels 1–4. `speed` writes speed and `--pre-seconds` together. `schedule` now requires `--pre-seconds` too: supply the channel's existing pre-run (0 if disabled). This checks duration and overlap without changing that setting.
 
 **Breaking change:** `stirrer schedule` now describes points as `HH:MM:SECONDS`, not `HH:MM:MINUTES`. Existing commands send the same duration to the device: `08:00:5` runs for five seconds. For five minutes, use `08:00:300`. Check scripts against the 999-second limit including pre-run.
 
@@ -75,7 +81,7 @@ Dosing and stirrer commands support channels 1–4. `speed` requires `--pre-seco
 chihirosctl stirrer on "$device" 1 --seconds 300
 chihirosctl stirrer off "$device" 1
 chihirosctl stirrer speed "$device" 1 20 --pre-seconds 30
-chihirosctl stirrer schedule "$device" 1 08:00:10 20:30:5 --weekdays monday
+chihirosctl stirrer schedule "$device" 1 08:00:10 20:30:5 --weekdays monday --pre-seconds 30
 ```
 
 ## Heaters

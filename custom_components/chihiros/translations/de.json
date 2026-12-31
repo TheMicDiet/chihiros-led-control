@@ -163,6 +163,20 @@
                 }
             }
         },
+        "set_led_levels": {
+            "name": "LED-Kanalwerte festlegen",
+            "description": "Legt die Kanäle einer Leuchte mit dynamischer Leistungsbegrenzung manuell fest. Eine Leuchte oder ein Gerät auswählen oder eine Eintrags-ID oder Adresse in YAML angeben.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Leuchte. Erforderlich, sofern kein anderes Ziel in YAML angegeben wird."
+                },
+                "levels": {
+                    "name": "Kanalwerte",
+                    "description": "Rohwerte für Rot, Grün, Blau und (falls vorhanden) Weiß in dieser Reihenfolge. Kombinationen über der Leistungsgrenze werden abgelehnt."
+                }
+            }
+        },
         "set_schedule": {
             "name": "Beleuchtungsplan ersetzen",
             "description": "Ersetzt den gespeicherten Beleuchtungsplan (pro Wochentag ein Zeitraum). Eine leere Liste löscht den Zeitplan.",
@@ -173,7 +187,7 @@
                 },
                 "periods": {
                     "name": "Zeiträume",
-                    "description": "Gib Helligkeit und Kanalwerte in Prozent (0–100) im YAML-Modus ein. Eine leere Liste löscht den Zeitplan."
+                    "description": "Dynamische Leistungsmodelle verwenden App-Werte bis zum jeweiligen Kanalmaximum; andere Modelle verwenden Prozent (0–100). Im YAML-Modus eingeben. Eine leere Liste löscht den Zeitplan."
                 }
             }
         },
@@ -197,7 +211,7 @@
                 },
                 "curve": {
                     "name": "Lichtkurve",
-                    "description": "Liste je Kanal-ID: [[Minuten seit Mitternacht, Prozentwert], …]. Minuten: 0–1439, bei tagesübergreifenden Kurven bis 2880. Helligkeit: 0–100 %."
+                    "description": "Liste je Kanal-ID: [[Minuten seit Mitternacht, Wert], …]. Minuten: 0–1439, bei tagesübergreifenden Kurven bis 2880. Dynamische Leistungsmodelle verwenden App-Werte bis zum jeweiligen Kanalmaximum; andere Modelle Prozent (0–100)."
                 }
             }
         },
@@ -276,11 +290,12 @@
                     "description": "Erfordert eine Tagesdosis. Mit Tagesdosis bedeutet eine leere Auswahl täglich. Ohne Tagesdosis das Feld weglassen, um die Wiederholung beizubehalten."
                 },
                 "active": {
-                    "name": "Kanal aktivieren"
+                    "name": "Kanal aktivieren",
+                    "description": "Erforderlich, wenn der Zustand unbekannt ist. Ansonsten bleibt er beim Weglassen unverändert."
                 },
                 "compensate": {
                     "name": "Unterbrechungen ausgleichen",
-                    "description": "Ausgefallene Dosierungen nachholen. Erforderlich, wenn die Einstellung unbekannt ist."
+                    "description": "Holt nach einem Stromausfall verpasste Dosen desselben Tages nach (CR2032-Batterie erforderlich). Deaktiviere die Funktion, wenn das Nachholen zu einer Überdosierung führen könnte. Erforderlich, wenn die Einstellung unbekannt ist."
                 },
                 "daily_ml": {
                     "name": "Tagesdosis",
@@ -313,11 +328,15 @@
                 },
                 "compensate": {
                     "name": "Unterbrechungen ausgleichen",
-                    "description": "Ausgefallene Dosierungen nachholen. Beim ersten Mal beide Schalter angeben."
+                    "description": "Holt nach einem Stromausfall verpasste Dosen desselben Tages nach, sobald der Strom zurückkehrt (CR2032-Batterie erforderlich). Beim ersten Mal beide Schalter angeben."
                 },
                 "first_setting": {
                     "name": "Erste Einstellung",
                     "description": "Überschreibt das First-Setting-Flag beim Aktivieren eines älteren DYDOSE-Kanals mit täglichen Einstellungen."
+                },
+                "confirm_legacy_reprogram": {
+                    "name": "Neuprogrammierung bestätigen",
+                    "description": "Bei älteren Pumpen kann das Ändern des Unterbrechungsausgleichs die restlichen geplanten Dosen bis Mitternacht aussetzen."
                 }
             }
         },
@@ -349,7 +368,7 @@
         },
         "mirror_stirrer": {
             "name": "Einstellungen auf Magnetrührer übertragen",
-            "description": "Überträgt die gespeicherten Kanaleinstellungen der verknüpften Hauptpumpe einschließlich der Dosierverzögerung erneut auf den Magnetrührer.",
+            "description": "Überträgt die gespeicherten Kanaleinstellungen der verknüpften Hauptpumpe einschließlich der Dosierverzögerung erneut auf den Magnetrührer. Erfordert Administratorrechte.",
             "fields": {
                 "device_id": {
                     "name": "Gerät",
@@ -810,6 +829,9 @@
             },
             "co2_temporary_override": {
                 "name": "Temporäre CO2-Übersteuerung"
+            },
+            "estimated_power": {
+                "name": "Geschätzte Leistung"
             },
             "fan_speed": {
                 "name": "Lüfterdrehzahl"

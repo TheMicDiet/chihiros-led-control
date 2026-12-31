@@ -135,6 +135,20 @@
                 }
             }
         },
+        "set_led_levels": {
+            "name": "LED-csatornák szintjének beállítása",
+            "description": "A dinamikus teljesítménykorláttal rendelkező lámpa csatornáinak kézi beállítása. Válasszon lámpát vagy eszközt, vagy adjon meg bejegyzésazonosítót vagy címet YAML-ben.",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros lámpa. Kötelező, ha YAML-ben nincs más cél megadva."
+                },
+                "levels": {
+                    "name": "Csatornaszintek",
+                    "description": "Nyers értékek piros, zöld, kék és (ha van) fehér sorrendben. A teljesítménykorlátot meghaladó kombinációkat a rendszer elutasítja."
+                }
+            }
+        },
         "set_schedule": {
             "name": "Világítási ütemezés cseréje",
             "description": "Lecseréli a mentett világítási ütemezést (hétköznaponként legfeljebb egy időszak). Üres lista törli az ütemezést.",
@@ -145,7 +159,7 @@
                 },
                 "periods": {
                     "name": "Időszakok",
-                    "description": "Add meg a fényerőt és a csatornaértékeket százalékban (0–100) YAML módban. Üres lista törli az ütemezést."
+                    "description": "A dinamikus teljesítményű modellek az alkalmazás csatornánkénti maximumig terjedő értékeit, a többiek százalékot (0–100) használnak. YAML módban add meg. Üres lista törli az ütemezést."
                 }
             }
         },
@@ -169,7 +183,7 @@
                 },
                 "curve": {
                     "name": "Fénygörbe",
-                    "description": "Csatornaazonosítónkénti lista: [[éjfél óta eltelt perc, százalék], …]. Perc: 0–1439 (éjszakán átnyúló görbéknél 2880-ig). Fényerő: 0–100%."
+                    "description": "Csatornaazonosítónkénti lista: [[éjfél óta eltelt perc, érték], …]. Perc: 0–1439 (éjszakán átnyúló görbéknél 2880-ig). A dinamikus teljesítményű modellek az alkalmazás csatornánkénti maximumig terjedő értékeit, a többiek százalékot (0–100) használnak."
                 }
             }
         },
@@ -248,11 +262,12 @@
                     "description": "Napi adag szükséges. Napi adaggal az üres lista minden napot jelent. Napi adag nélkül hagyd el a meglévő ismétlés megtartásához."
                 },
                 "active": {
-                    "name": "Csatorna engedélyezése"
+                    "name": "Csatorna engedélyezése",
+                    "description": "Ismeretlen állapot esetén kötelező. Egyébként kihagyva változatlan marad."
                 },
                 "compensate": {
                     "name": "Kimaradások pótlása",
-                    "description": "A kimaradt adagok pótlása. Kötelező, ha a beállítás ismeretlen."
+                    "description": "Áramkimaradás után pótolja az aznapi kimaradt adagokat (CR2032 elem szükséges). Kapcsold ki, ha a pótlás túladagolást okozhat. Kötelező, ha a beállítás ismeretlen."
                 },
                 "daily_ml": {
                     "name": "Napi adag",
@@ -285,11 +300,15 @@
                 },
                 "compensate": {
                     "name": "Kimaradások pótlása",
-                    "description": "A kimaradt adagok utólagos pótlása. Először mindkét kapcsoló értékét add meg."
+                    "description": "Áramkimaradás után pótolja az aznapi kimaradt adagokat, amint visszatér az áram (CR2032 elem szükséges). Először mindkét kapcsoló értékét add meg."
                 },
                 "first_setting": {
                     "name": "Első beállítás",
                     "description": "Felülbírálja a first_setting jelzőt régebbi DYDOSE csatorna aktiválásakor."
+                },
+                "confirm_legacy_reprogram": {
+                    "name": "Újraprogramozás megerősítése",
+                    "description": "Régebbi pumpáknál a kimaradások pótlásának módosítása éjfélig szüneteltetheti a hátralévő ütemezett adagokat."
                 }
             }
         },
@@ -321,7 +340,7 @@
         },
         "mirror_stirrer": {
             "name": "Beállítások tükrözése a keverőre",
-            "description": "Újra elküldi a társított fő pumpa mentett csatornabeállításait a mágneses keverőre, beleértve a késleltetést is.",
+            "description": "Újra elküldi a társított fő pumpa mentett csatornabeállításait a mágneses keverőre, beleértve a késleltetést is. Rendszergazdai jogosultság szükséges.",
             "fields": {
                 "device_id": {
                     "name": "Eszköz",
@@ -810,6 +829,9 @@
             },
             "co2_temporary_override": {
                 "name": "CO2 ideiglenes felülbírálás"
+            },
+            "estimated_power": {
+                "name": "Becsült teljesítmény"
             },
             "fan_speed": {
                 "name": "Ventilátor fordulatszám"

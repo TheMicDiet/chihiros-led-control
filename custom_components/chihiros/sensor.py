@@ -30,6 +30,8 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_time_change
+from homeassistant.util import dt as dt_util
 
 from .co2 import ChihirosCo2OverrideSensor
 from .const import DOMAIN
@@ -49,12 +51,15 @@ from .coordinator import (
     ATTR_HEATER_WORK_TIME_HOURS,
     ATTR_LAST_NOTIFICATION,
     ATTR_SCHEDULE_POINTS,
+    MODE_AUTO,
+    MODE_MANUAL,
     ChihirosDataUpdateCoordinator,
 )
 from .dosing import DosingDailyTotals, is_legacy_dosing_pump
 from .entity import ChihirosCoordinatorEntity, chihiros_unique_id
 from .heater import ChihirosHeaterAlarmSensor
 from .lib.chihiros_led_control.models import LedFeature
+from .lib.chihiros_led_control.power import PowerEstimate
 from .lib.chihiros_led_control.protocol.dosing import DYDOSE_REPORTED_MODES
 from .models import (
     ChihirosData,
@@ -335,6 +340,8 @@ def _accessory_sensors(chihiros_data: ChihirosData) -> list[SensorEntity]:
     entities: list[SensorEntity] = []
     if isinstance(chihiros_data, LedChihirosData):
         entities.append(ChihirosLastScheduleWriteSensor(chihiros_data))
+        if chihiros_data.device.power_profile is not None:
+            entities.append(ChihirosLedPowerSensor(chihiros_data))
     if has_led_feature(chihiros_data.device, LedFeature.FAN):
         entities.extend(
             ChihirosNotificationSensor(chihiros_data, description, entity_category=None)
@@ -352,6 +359,104 @@ def _accessory_sensors(chihiros_data: ChihirosData) -> list[SensorEntity]:
         )
         entities.append(ChihirosHeaterAlarmSensor(chihiros_data))
     return entities
+
+
+class ChihirosLedPowerSensor(ChihirosCoordinatorEntity, SensorEntity):
+    """Estimated wattage sensor for dynamic-power LED models."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "estimated_power"
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 0
+
+    def __init__(self, data: LedChihirosData) -> None:
+        """Initialize the estimated power sensor."""
+        super().__init__(data, "estimated_power")
+        self._data = data
+        self._device = data.device
+        self._store = data.light_schedule
+        self._scheduled: PowerEstimate | None = None
+
+    async def async_added_to_hass(self) -> None:
+        """Follow program edits and lamp-local minute boundaries without polling BLE."""
+        await super().async_added_to_hass()
+        self.async_on_remove(async_dispatcher_connect(self.hass, self._store._signal, self._handle_coordinator_update))
+        self.async_on_remove(async_track_time_change(self.hass, self._tick, second=0))
+        self._update_schedule(dt_util.now())
+
+    @callback
+    def _tick(self, now: datetime) -> None:
+        if self.coordinator.commanded_mode == MODE_AUTO:
+            previous = self._scheduled
+            self._update_schedule(now)
+            if previous != self._scheduled:
+                self.async_write_ha_state()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        self._update_schedule(dt_util.now())
+        super()._handle_coordinator_update()
+
+    def _update_schedule(self, now: datetime) -> None:
+        self._scheduled = None
+        if self.coordinator.commanded_mode != MODE_AUTO or self._store.saved_kind not in ("scene", "curve"):
+            return
+        if (write := self._store.last_sent) is None:
+            return
+        levels = write.levels_at(now, self._device.colors)
+        if levels is not None:
+            profile = self._device.power_profile
+            assert profile is not None
+            self._scheduled = profile.estimate_power(levels, fan_present=self._device.fan_present)
+
+    @property
+    def _estimate(self) -> PowerEstimate | None:
+        if self.coordinator.commanded_mode == MODE_AUTO:
+            return self._scheduled
+        if self.coordinator.commanded_mode != MODE_MANUAL:
+            return None
+        if (estimate := self._device.power_estimate) is not None:
+            return estimate
+        if self._store.temporary.active or not self._data.valid_manual_levels(self._store.manual_levels):
+            return None
+        profile = self._device.power_profile
+        assert profile is not None
+        levels = {ch: self._store.manual_levels[name] for name, ch in self._device.colors.items()}
+        return profile.estimate_power(levels, fan_present=self._device.fan_present)
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the displayed wattage matching the vendor app."""
+        estimate = self._estimate
+        return None if estimate is None else estimate.display_watts
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return raw, PSU-adjusted, and dynamic per-channel budget details."""
+        profile = self._device.power_profile
+        assert profile is not None
+        basis, display = profile.active_limits(fan_present=self._device.fan_present)
+        limits = {"max_power": profile.max_power, "display_basis": basis, "max_show_power": display}
+        if profile.lower_power is not None:
+            limits["fan_present"] = self._device.fan_present
+        estimate = self._estimate
+        if estimate is None:
+            return limits
+        attributes = {
+            **limits,
+            "source": self._store.saved_kind if self._scheduled is not None else "manual",
+            "used_watts": estimate.used_watts,
+            "raw_watts": round(estimate.raw_watts, 2),
+            "max_led_power": round(estimate.max_led_power, 2),
+            "remaining_raw_watts": round(estimate.remaining_raw_watts, 2),
+        }
+        if self._scheduled is None:
+            attributes["available_levels"] = {
+                name: estimate.available_levels[ch] for name, ch in self._device.colors.items()
+            }
+        return attributes
 
 
 async def _async_request_initial_status(coordinator: ChihirosDataUpdateCoordinator) -> None:

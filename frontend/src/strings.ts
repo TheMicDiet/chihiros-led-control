@@ -143,6 +143,7 @@ export function buildMessages(card?: unknown, ha?: unknown) {
     pumpScheduleStale: resolvedHa.exceptions.pump_schedule_stale.message,
     lampAuto: entity.switch.auto_mode.name,
     temperatureProtection: entity.switch.temperature_protection.name,
+    estimatedPower: entity.sensor.estimated_power.name,
     indicatorLed: entity.switch.indicator_led.name,
     fanEco: entity.switch.fan_eco_mode.name,
     fanAlertTemp: entity.number.fan_alert_temperature.name,

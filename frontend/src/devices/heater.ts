@@ -169,7 +169,7 @@ function renderSchedulePage(view: View, p: HeaterLayout['parts']): TemplateResul
     ${!draft.length ? html`<div class="actions">
       <button ?disabled=${!available || pending} @click=${clear}>${t.clearHeater}</button>
     </div>` : nothing}
-    ${pending ? html`<p class="note" role="status">${t.updating}</p>` : view.feedback('heater_schedule')}`;
+    ${view.feedback('heater_schedule')}`;
 }
 
 function renderManualPower(view: View, p: HeaterLayout['parts']): TemplateResult | typeof nothing {

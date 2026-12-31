@@ -2,6 +2,7 @@ import { html, nothing, svg } from 'lit';
 import { live } from 'lit/directives/live.js';
 import type { LightCurve, LightLayout } from '../ha';
 import type { View } from '../ui';
+import { draftPower, powerPreview, powerSliderState } from './light-power';
 import { channelName } from './light-schedule';
 import { clock } from './shared';
 
@@ -11,31 +12,71 @@ const MAX_POINTS = 1440;
 const LEFT = 40, RIGHT = 330, TOP = 12, BOTTOM = 152, WIDTH = 350, HEIGHT = 184;
 type Points = LightCurve[string];
 
+// Power-limited lamps repeat the curve daily, including the last-to-first fade.
+function dailyLevel(points: Points, minute: number): number {
+  if (!points.length) return 0;
+  const time = minute % DAY;
+  let start = -Infinity, end = Infinity, low = 0, high = 0;
+  let exact: number | undefined;
+  for (const [at, level] of points) {
+    const current = at % DAY;
+    if (current === time) exact = level;
+    const before = current < time ? current : current - DAY;
+    const after = before + DAY;
+    if (before >= start) { start = before; low = level; }
+    if (after <= end) { end = after; high = level; }
+  }
+  if (exact !== undefined) return exact;
+  // Match the device's nearest rounding, with half levels rounded up.
+  return Math.round((low * (end - time) + high * (time - start)) / (end - start));
+}
+
 // Interpolate the draft for the editor only, not the data sent to the lamp.
-function levelAt(points: Points, minute: number): number {
-  const next = points.findIndex(([time]) => time >= minute);
-  if (next < 0) return 0;
+export function levelAt(points: Points, minute: number): number {
+  const next = points.findIndex(([time]) => time > minute);
+  if (next < 0) return points.length && points[points.length - 1][0] === minute ? points[points.length - 1][1] : 0;
   const [end, target] = points[next];
-  if (end === minute) return target;
+  if (next > 0 && points[next - 1][0] === minute) return points[next - 1][1];
   if (next === 0) return 0;
   const [start, level] = points[next - 1];
   return Math.round(level + (target - level) * (minute - start) / (end - start));
 }
 
-function curveScale(end: number, bottom = BOTTOM) {
+// Render the same repeating interpolation used for levels while retaining
+// original timestamps separately for editable markers.
+function dailyPoints(points: Points, end: number): [number, number][] {
+  if (!points.length) return [];
+  const unique = new Map<number, number>();
+  for (const [time, level] of points) {
+    const daily = time % DAY;
+    unique.set(daily, level);
+  }
+  const stops = [...unique].sort(([a], [b]) => a - b);
+  const midnight = dailyLevel(points, 0);
+  const result: [number, number][] = [[0, midnight]];
+  for (let day = 0; day < end; day += DAY) {
+    for (const [time, level] of stops) {
+      if (time > 0 && day + time < end) result.push([day + time, level]);
+    }
+    result.push([Math.min(day + DAY, end), dailyLevel(points, Math.min(day + DAY, end))]);
+  }
+  return result;
+}
+
+function curveScale(end: number, maximum: number, bottom = BOTTOM) {
   const x = (time: number) => LEFT + (RIGHT - LEFT) * time / end;
-  const y = (level: number) => bottom - (bottom - TOP) * level / 100;
+  const y = (level: number) => bottom - (bottom - TOP) * level / maximum;
   const ticks = Array.from({ length: 5 }, (_, i) => end * i / 4);
   return { x, y, ticks };
 }
 
-function renderCurveGrid(end: number, minute: number) {
-  const { x, y, ticks } = curveScale(end);
+function renderCurveGrid(end: number, minute: number, maximum: number) {
+  const { x, y, ticks } = curveScale(end, maximum);
   return {
     x,
     y,
     grid: svg`<g class="curve-grid">
-      ${[0, 25, 50, 75, 100].map((level) => svg`<line x1=${LEFT} x2=${RIGHT} y1=${y(level)} y2=${y(level)} />
+      ${Array.from({ length: 5 }, (_, i) => maximum * i / 4).map((level) => svg`<line x1=${LEFT} x2=${RIGHT} y1=${y(level)} y2=${y(level)} />
         <text x="34" y=${y(level)} text-anchor="end" dominant-baseline="central">${level}%</text>`)}
       ${ticks.map((time) => svg`<line x1=${x(time)} x2=${x(time)} y1=${TOP} y2=${BOTTOM} />
         <text x=${x(time)} y=${BOTTOM + 21} text-anchor="middle">${clock(time)}</text>`)}
@@ -44,11 +85,31 @@ function renderCurveGrid(end: number, minute: number) {
   };
 }
 
-function graph(view: View, series: readonly { name: string; points: Points }[], minute: number, step: number,
-  times: readonly number[], previous?: number, nextPoint?: number) {
+function curveMaximum(layout: LightLayout, series: readonly { name: string; points: Points }[]): number {
+  let maximum = 100;
+  for (const { name, points } of series) {
+    maximum = Math.max(maximum, layout.channel_maxima?.[name] ?? 100);
+    for (const [, level] of points) maximum = Math.max(maximum, level);
+  }
+  return Math.ceil(maximum / 100) * 100;
+}
+
+type GraphSeries = {
+  name: string;
+  points: Points;
+  displayPoints: Points;
+  level: number;
+  liveMinute: number;
+  has: boolean;
+  previewing: boolean;
+};
+
+function graph(view: View, layout: LightLayout, series: readonly GraphSeries[], minute: number, step: number,
+  times: readonly number[], playing: boolean, showPending: boolean, previous?: number, nextPoint?: number) {
   const last = times[times.length - 1];
   const end = minute > DAY || last > DAY ? MAX_MINUTE : DAY;
-  const { x, y, grid } = renderCurveGrid(end, minute);
+  const maxSeries = series.map(({ name, displayPoints }) => ({ name, points: displayPoints }));
+  const { x, y, grid } = renderCurveGrid(end, minute, curveMaximum(layout, maxSeries));
   const readPointer = (ev: PointerEvent) => {
     const plot = ev.currentTarget as SVGSVGElement;
     if (ev.type === 'pointerdown') {
@@ -82,13 +143,21 @@ function graph(view: View, series: readonly { name: string; points: Points }[], 
     view.chooseCurveMinute(next);
   };
   return html`<svg class="curve-chart" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="slider" tabindex="0"
+    ?data-previewing=${playing}
     aria-label=${view.t.curveGraph} aria-describedby="curve-keyboard-help"
     aria-valuemin="0" aria-valuemax=${end} aria-valuenow=${minute} aria-valuetext=${clock(minute)}
     @pointerdown=${readPointer} @pointermove=${readPointer} @pointerup=${readPointer} @keydown=${onKeyDown}>
     ${grid}
-    ${series.map(({ name, points }) => svg`<g class="curve-series" data-channel=${name}>
-      <polyline points=${points.map(([time, level]) => `${x(time)},${y(level)}`).join(' ')} />
-      ${points.map(([time, level]) => svg`<circle data-minute=${time} cx=${x(time)} cy=${y(level)} r=${time === minute ? 5 : 3} />`)}
+    ${series.map(({ name, points, displayPoints, level, liveMinute, has, previewing }) => svg`<g class="curve-series" data-channel=${name}>
+      <polyline points=${(layout.power_profile ? dailyPoints(displayPoints, end) : displayPoints).map(([time, value]) => `${x(time)},${y(value)}`).join(' ')} />
+      ${points
+        .filter(([time]) => !previewing || time !== liveMinute)
+        .map(([time, value]) => svg`<circle data-minute=${time} cx=${x(time)} cy=${y(value)} r=${time === minute ? 5 : 3} />`)}
+      ${previewing
+        ? svg`<circle class="curve-live" cx=${x(liveMinute)} cy=${y(level)} r="4.5" />`
+        : (playing || (showPending && !has)) && points.length
+          ? svg`<circle class="curve-live" cx=${x(minute)} cy=${y(level)} r="3.5" />`
+          : nothing}
     </g>`)}
   </svg>`;
 }
@@ -102,6 +171,7 @@ function clockField(view: View, minute: number) {
     <input required inputmode="text" type="text"
       aria-invalid=${invalid} aria-describedby=${invalid ? errorId : nothing}
       .value=${live(view.curveTimeDraft ?? clock(minute))}
+      @focus=${() => { if (view.lightCurveDemo) view.chooseCurveMinute(minute); }}
       @input=${(ev: Event) => {
         const value = (ev.currentTarget as HTMLInputElement).value;
         if (CURVE_TIME_PATTERN.test(value)) {
@@ -128,12 +198,32 @@ function addLevel(curve: LightCurve, id: number, minute: number, level: number):
   return { ...curve, [id]: [...points.filter(([time]) => time !== minute), [minute, level]].sort(([a], [b]) => a - b) };
 }
 
-export function daylightGraph(view: View, series: readonly { name: string; points: Points }[], label: string,
-  levels?: Readonly<Record<string, number>>) {
+export function curveStopCount(saved?: LightCurve | null, fallback?: number | null): number | null {
+  if (saved) {
+    const times = new Set<number>();
+    for (const points of Object.values(saved)) {
+      for (const [time] of points) times.add(time);
+    }
+    if (times.size > 0) return times.size;
+  }
+  return fallback ?? null;
+}
+
+function transmittedPoints(points: Points, step: number): Points {
+  if (step === 1) return [...points].sort(([a], [b]) => a - b);
+  // Slot controllers round half up. Later writes replace earlier points in the same slot.
+  const slots = new Map<number, number>();
+  for (const [minute, level] of points) slots.set(Math.round(minute / step) * step, level);
+  return [...slots].sort(([a], [b]) => a - b);
+}
+
+export function daylightGraph(view: View, layout: LightLayout, series: readonly { name: string; points: Points }[], label: string,
+  levels?: Readonly<Record<string, number>>, nowLevels?: Readonly<Record<string, number>>) {
   if (!series.length) return nothing;
   const end = series.some(({ points }) => points.some(([time]) => time > DAY)) ? MAX_MINUTE : DAY;
   const bottom = 112;
-  const { x, y, ticks } = curveScale(end, bottom);
+  const maximum = curveMaximum(layout, series);
+  const { x, y, ticks } = curveScale(end, maximum, bottom);
   const now = view.minuteOfDay;
   // Alternate colors along identical paths so no channel hides another.
   const paths = series.map(({ name, points }) => ({
@@ -143,7 +233,7 @@ export function daylightGraph(view: View, series: readonly { name: string; point
     <svg class="daylight-chart" viewBox="0 0 ${WIDTH} ${bottom + 32}" role="img"
       aria-label=${`${label} · ${view.t.now}: ${clock(now)}`}>
       <g class="daylight-grid">
-        ${[0, 50, 100].map((level) => svg`<line x1=${LEFT} x2=${RIGHT} y1=${y(level)} y2=${y(level)} />
+        ${[0, maximum / 2, maximum].map((level) => svg`<line x1=${LEFT} x2=${RIGHT} y1=${y(level)} y2=${y(level)} />
           <text x="34" y=${y(level)} text-anchor="end" dominant-baseline="central">${level}%</text>`)}
         ${ticks.map((time) => svg`<text x=${x(time)} y=${bottom + 21} text-anchor="middle">${clock(time)}</text>`)}
       </g>
@@ -152,14 +242,16 @@ export function daylightGraph(view: View, series: readonly { name: string; point
         const { name, points, path } = series;
         const matching = paths.filter((other) => other.path === path);
         const shared = matching.length > 1;
+        const nowLevel = nowLevels?.[name];
         return svg`<g class="daylight-series" data-channel=${name}>
           <polyline points=${path} stroke-dasharray=${shared ? `6 ${6 * (matching.length - 1)}` : nothing}
             stroke-dashoffset=${shared ? -6 * matching.indexOf(series) : nothing} />
           ${points.length === 1 ? svg`<circle cx=${x(points[0][0])} cy=${y(points[0][1])} r="3" />` : nothing}
+          ${nowLevel !== undefined ? svg`<circle class="daylight-now-dot" cx=${x(now)} cy=${y(nowLevel)} r="3.5" />` : nothing}
         </g>`;
       })}
     </svg>
-    <div class="daylight-key">${series.map(({ name }) => html`<span data-channel=${name}><i aria-hidden="true"></i>${channelName(view, name)}${levels ? ` ${view.fmt(levels[name])}%` : nothing}</span>`)}</div>
+    <div class="daylight-key">${series.map(({ name }) => html`<span data-channel=${name}><i aria-hidden="true"></i>${channelName(view, name)}${levels && levels[name] !== undefined ? ` ${view.fmt(levels[name])}%` : nothing}</span>`)}</div>
   </div>`;
 }
 
@@ -167,30 +259,69 @@ export function savedCurveGraph(view: View, layout: LightLayout) {
   const saved = view.state(layout.parts.auto_mode)?.attributes.saved_curve;
   const channels = layout.curve_channels;
   if (!saved || !channels) return nothing;
-  const series = Object.entries(channels)
+  const rawSeries = Object.entries(channels)
     .sort((a, b) => a[1] - b[1])
-    .map(([name, id]) => ({ name, points: [...(saved[id] ?? [])].sort(([a], [b]) => a - b) }))
+    .map(([name, id]) => ({ name, points: transmittedPoints(saved[id] ?? [], layout.curve_time_step ?? 1) }))
     .filter(({ points }) => points.length > 0);
-  if (!series.length) return nothing;
-  return daylightGraph(view, series, view.t.lightCurve);
+  if (!rawSeries.length) return nothing;
+  const end = rawSeries.some(({ points }) => points.some(([time]) => time > DAY)) ? MAX_MINUTE : DAY;
+  const series = layout.power_profile
+    ? rawSeries.map(({ name, points }) => ({ name, points: dailyPoints(points, end) }))
+    : rawSeries;
+  const nowLevels: Record<string, number> = {};
+  for (const { name, points } of rawSeries) {
+    nowLevels[name] = layout.power_profile ? dailyLevel(points, view.minuteOfDay) : levelAt(points, view.minuteOfDay);
+  }
+  return daylightGraph(view, layout, series, view.t.lightCurve, nowLevels, nowLevels);
 }
 
-function previewChart(view: View, series: readonly { name: string; points: Points }[]) {
-  const end = series.some(({ points }) => points.some(([time]) => time > DAY)) ? MAX_MINUTE : DAY;
-  const { x, y, grid } = renderCurveGrid(end, 0);
-  return html`<svg id="light-curve-preview" class="curve-chart" viewBox="0 0 ${WIDTH} ${HEIGHT}"
-    role="img" aria-label=${view.t.lightPreview}>
-    ${grid}
-    ${series.map(({ name, points }) => svg`<g class="curve-series" data-channel=${name}>
-      <polyline points=${points.map(([time, level]) => `${x(time)},${y(level)}`).join(' ')} />
-      ${points.map(([time, level]) => svg`<circle cx=${x(time)} cy=${y(level)} r="3" />`)}
-    </g>`)}
-    ${window.matchMedia('(prefers-reduced-motion: reduce)').matches ? nothing : svg`
-      <line x1=${x(0)} x2=${x(0)} y1=${TOP} y2=${BOTTOM} stroke="currentColor">
-        <animateTransform attributeName="transform" type="translate" from="0 0" to=${`${x(end) - x(0)} 0`}
-          dur="12s" repeatCount="indefinite" />
-      </line>`}
-  </svg>`;
+function normalizeCurve(curve?: LightCurve | null): [string, [number, number][]][] {
+  if (!curve) return [];
+  return Object.entries(curve)
+    .filter(([, points]) => points.length > 0)
+    .map(([id, points]): [string, [number, number][]] => [
+      String(id),
+      [...points].map(([time, level]): [number, number] => [time, level]).sort(([a], [b]) => a - b),
+    ])
+    .sort(([a], [b]) => a.localeCompare(b));
+}
+
+export function sameLightCurve(a?: LightCurve | null, b?: LightCurve | null): boolean {
+  const left = normalizeCurve(a);
+  const right = normalizeCurve(b);
+  if (left.length !== right.length) return false;
+  return left.every(([id, points], i) => {
+    const [otherId, otherPoints] = right[i];
+    if (id !== otherId || points.length !== otherPoints.length) return false;
+    return points.every(([time, level], j) => time === otherPoints[j][0] && level === otherPoints[j][1]);
+  });
+}
+
+export function curveDraftDirty(view: View, layout: LightLayout): boolean {
+  if (view.lightCurveDraft === undefined) return false;
+  const saved = view.state(layout.parts.auto_mode)?.attributes.saved_curve;
+  return !sameLightCurve(view.lightCurveDraft, saved);
+}
+
+function overBudgetMinute(
+  view: View,
+  layout: LightLayout,
+  series: readonly { name: string; displayPoints: Points }[],
+): number | undefined {
+  if (!layout.power_profile || !series.some(({ displayPoints }) => displayPoints.length > 0)) return undefined;
+  const peaks: Record<string, number> = {};
+  for (const { name, displayPoints } of series) {
+    peaks[name] = displayPoints.reduce((max, [, level]) => Math.max(max, level), 0);
+  }
+  if (!draftPower(view, layout, peaks)?.over) return undefined;
+  for (let m = 0; m < DAY; m++) {
+    const levels: Record<string, number> = {};
+    for (const { name, displayPoints } of series) {
+      levels[name] = dailyLevel(displayPoints, m);
+    }
+    if (draftPower(view, layout, levels)?.over) return m;
+  }
+  return undefined;
 }
 
 export function lightCurveEditor(view: View, layout: LightLayout) {
@@ -202,29 +333,56 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
   if (!apply || !channels) return html`<p class="hint">${t.unavailable}</p>`;
   const saved = attrs?.saved_curve;
   const draft = view.lightCurveDraft ?? saved ?? {};
-  const dirty = view.lightCurveDraft !== undefined;
+  const dirty = curveDraftDirty(view, layout);
   const saving = view.actionState('light_curve') === 'pending' || view.actionState('light_curve_reset') === 'pending';
   const step = layout.curve_time_step ?? 1;
   const minute = view.curveMinute;
   const invalidTime = view.curveTimeDraft !== undefined;
+  // Daily curves identify 01:30 and 25:30 as the same point. Keep the saved
+  // timestamp when editing through its other day, including 00:00 and 48:00.
+  const selected = (time: number) => layout.power_profile ? time % DAY === minute % DAY : time === minute;
+  const selectedAt = (points: Points) => points.find(([time]) => time === minute)?.[0]
+    ?? points.find(([time]) => selected(time))?.[0];
   const series = Object.entries(channels).sort((a, b) => a[1] - b[1]).map(([name, id]) => {
     const points = [...(draft[id] ?? [])].sort(([a], [b]) => a - b);
-    const has = points.some(([time]) => time === minute);
-    return { id, name, points, has, canAdd: points.length < MAX_POINTS, level: view.curvePreview.get(id) ?? levelAt(points, minute) };
+    const at = selectedAt(points);
+    const has = at !== undefined;
+    const liveMinute = view.lightCurveDemo ? minute : at ?? minute;
+    const previewing = !invalidTime && view.curvePreview.has(id);
+    const level = view.curvePreview.get(id) ?? (!view.lightCurveDemo && at !== undefined
+      ? points.find(([time]) => time === at)![1]
+      : layout.power_profile ? dailyLevel(points, minute) : levelAt(points, minute));
+    const displayPoints = previewing
+      ? [...points.filter(([time]) => time !== liveMinute), [liveMinute, level] as [number, number]].sort(([a], [b]) => a - b)
+      : points;
+    return { id, name, points, displayPoints, at, liveMinute, has, canAdd: points.length < MAX_POINTS, level, previewing };
   });
+  const hasPowerBudget = Boolean(layout.power_profile);
+  const keys = series.map((item) => item.name);
+  const currentLevels = series.map((item) => item.level);
+  const power = layout.power_profile && view.curveTimeDraft === undefined
+    ? draftPower(view, layout, Object.fromEntries(series.map(({ name, level }) => [name, level])))
+    : undefined;
+  const overMinute = hasPowerBudget && !invalidTime ? overBudgetMinute(view, layout, series) : undefined;
   const missing = series.filter(({ has, canAdd }) => !has && canAdd);
-  const stage = (curve: LightCurve) => view.setLightCurveDraft(curve);
+  const stage = (curve: LightCurve) => view.setLightCurveDraft(sameLightCurve(curve, saved) ? undefined : curve);
   const remove = () => stage(Object.fromEntries(Object.entries(draft)
-    .map(([id, points]) => [id, points.filter(([time]) => time !== minute)] as const).filter(([, points]) => points.length)));
+    .map(([id, points]) => {
+      const at = selectedAt(points);
+      return [id, points.filter(([time]) => time !== at)] as const;
+    }).filter(([, points]) => points.length)));
   const times = [...new Set(series.flatMap(({ points }) => points.map(([time]) => time)))].sort((a, b) => a - b);
   const index = times.findIndex((time) => time >= minute);
   const previous = times[(index < 0 ? times.length : index) - 1];
   const next = index < 0 ? undefined : times[times[index] === minute ? index + 1 : index];
   const totalPoints = series.reduce((sum, item) => sum + item.points.length, 0);
+  const playing = view.lightCurveDemo && totalPoints > 0;
+  const last = times[times.length - 1];
+  const curveEnd = last !== undefined && last > DAY ? MAX_MINUTE : DAY;
   const confirm = attrs?.saved_kind !== 'curve' || view.state(p.light_temporary_light)?.state === 'on'
     || view.state(p.light_acclimatization)?.state === 'on';
   return html`<section class="stack">
-    ${graph(view, series, minute, step, times, previous, next)}
+    ${graph(view, layout, series, minute, step, times, playing, !invalidTime, previous, next)}
     <p class="hint" id="curve-keyboard-help">${t.curveKeyboardHelp}</p>
     <div class="curve-selection">
       ${clockField(view, minute)}
@@ -233,66 +391,87 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
         <button ?disabled=${next === undefined} @click=${() => next !== undefined && view.chooseCurveMinute(next)}>${t.curveNext}</button>
       </div>` : nothing}
     </div>
-    <p class="hint">${t.curveDraftHelp}</p>
+    <p class="hint" role=${playing ? 'status' : nothing}>${playing ? t.lightPreviewHelp : t.curveDraftHelp}</p>
     ${view.curveTimeDraft !== undefined ? html`<p class="field-error" id="curve-time-error" role="alert">${t.curveTimeHelp}</p>` : nothing}
     ${step === 30 ? html`<p class="hint">${t.curveTimeRounded}</p>` : nothing}
     ${step === 30 && times.length > 14 ? html`<p class="warn" role="alert">${t.curvePointLimit(times.length)}</p>` : nothing}
+    ${powerPreview(view, power, `${t.estimatedPower} · ${clock(minute)}`)}
+    ${!power?.over && overMinute !== undefined ? html`<p class="field-error" role="alert">${t.overPowerBudget} (${clock(overMinute)})</p>` : nothing}
     <div class="curve-sliders">
-      ${series.map(({ id, name, level, has, canAdd }) => html`<label class="curve-slider" data-channel=${name}>
+      ${series.map(({ id, name, level, at, has, canAdd }, channelIndex) => {
+        const { trackMax, ceiling, overdrive, style } = powerSliderState(layout, keys, currentLevels, channelIndex, level);
+        return html`<label class="curve-slider" data-channel=${name}>
         <span>${channelName(view, name)}</span>
-        <input type="range" min="0" max="100" step="1" style=${live(`--level:${level}%`)} .value=${live(String(level))}
+        <input type="range" min="0" max=${trackMax} step="1"
+          class=${hasPowerBudget ? 'power-slider' : nothing}
+          data-available=${hasPowerBudget ? ceiling : nothing}
+          ?data-overdrive=${overdrive}
+          style=${live(style)} .value=${live(String(level))}
           aria-label=${channelName(view, name)} ?disabled=${saving || invalidTime || (!has && !canAdd)}
+          @pointerdown=${() => { if (playing) view.chooseCurveMinute(minute); }}
+          @keydown=${() => { if (playing) view.chooseCurveMinute(minute); }}
           @input=${(ev: Event) => {
             if (view.curveTimeDraft !== undefined) return;
             const input = ev.currentTarget as HTMLInputElement;
-            view.curvePreview.set(id, input.valueAsNumber);
-            input.style.setProperty('--level', `${input.value}%`);
-            const output = input.nextElementSibling as HTMLOutputElement;
-            output.value = `${input.value}%`;
+            const clamped = Math.min(input.valueAsNumber, ceiling);
+            if (input.valueAsNumber !== clamped) input.value = String(clamped);
+            view.previewCurveLevel(id, clamped);
           }}
           @change=${(ev: Event) => {
             if (view.curveTimeDraft !== undefined) return;
-            const level = (ev.currentTarget as HTMLInputElement).valueAsNumber;
+            const input = ev.currentTarget as HTMLInputElement;
+            const clamped = Math.min(input.valueAsNumber, ceiling);
+            if (input.valueAsNumber !== clamped) input.value = String(clamped);
             view.curvePreview.delete(id);
-            stage(addLevel(draft, id, minute, level));
+            const targetMinute = at ?? minute;
+            stage(addLevel(draft, id, targetMinute, clamped));
           }}>
         <output .value=${live(`${level}%`)}></output>
-      </label>`)}
+      </label>`;
+      })}
     </div>
     <div class="actions">
-      <button ?disabled=${saving || invalidTime || !missing.length} @click=${() => {
+      <button ?disabled=${saving || invalidTime || playing || !missing.length} @click=${() => {
         if (view.curveTimeDraft === undefined) stage(missing.reduce((curve, { id, level }) => addLevel(curve, id, minute, level), draft));
       }}>${t.addCurvePoint}</button>
-      <button ?disabled=${saving || invalidTime || !series.some(({ has }) => has)} @click=${() => {
+      <button ?disabled=${saving || invalidTime || playing || !series.some(({ has }) => has)} @click=${() => {
         if (view.curveTimeDraft === undefined) remove();
       }}>${t.removeCurvePoint}</button>
     </div>
     ${totalPoints ? html`<div class="actions">
-      <button type="button" aria-expanded=${view.lightCurveDemo}
-        aria-controls=${view.lightCurveDemo ? "light-curve-preview" : nothing}
-        @click=${() => view.showLightCurveDemo(!view.lightCurveDemo)}>
-        ${view.lightCurveDemo ? t.lightStopPreview : t.lightPreview}
+      <button type="button" class=${playing ? 'opt sel' : nothing} aria-pressed=${playing}
+        ?disabled=${saving}
+        @click=${() => view.showLightCurveDemo(!playing, curveEnd)}>
+        ${playing ? t.lightStopPreview : t.lightPreview}
       </button>
     </div>` : nothing}
-    ${totalPoints && view.lightCurveDemo ? html`<p class="hint">${t.lightPreviewHelp}</p>${previewChart(view, series)}` : nothing}
-    ${view.command(t.lightResetAuto, apply, 'chihiros.reset_auto_curve', {}, {
-      disabled: saving || view.state(p.light_temporary_light)?.state === 'on',
-      confirm: t.lightResetAutoConfirm, destructive: true, schedule: true, feedbackKey: 'light_curve_reset',
-    })}
-    ${dirty ? html`<p class="warn">${t.lightDraftChanged}</p>` : nothing}
-    <div class="actions draft-actions light-draft-actions">
-    ${dirty ? html`<div class="actions"><button ?disabled=${saving} @click=${() => {
-      const msg = saved ? t.discardCurveDraft : t.discardUnsavedCurveDraft;
-      void view.confirm(msg, t.discardDraft, true).then((ok) => {
-        if (ok) view.setLightCurveDraft(undefined);
-      });
-    }}>${t.discardDraft}</button></div>` : nothing}
-    ${view.command(t.applyCurve, apply, 'chihiros.set_auto_curve', { curve: draft }, {
-      disabled: saving || invalidTime || !totalPoints, primary: true,
-      confirm: confirm ? t.replaceConfirm : undefined, success: t.scheduleSaved, schedule: true,
-      feedbackKey: 'light_curve',
-      onSuccess: () => view.setLightCurveDraft(undefined),
-    })}
-    </div>
+    <footer class="draft-actions">
+      ${attrs?.saved_kind === 'curve' ? view.command(t.lightResetAuto, apply, 'chihiros.reset_auto_curve', {}, {
+        disabled: saving || view.state(p.light_temporary_light)?.state === 'on',
+        confirm: t.lightResetAutoConfirm, destructive: true, schedule: true, feedbackKey: 'light_curve_reset',
+        onSuccess: () => {
+          view.showLightCurveDemo(false);
+          view.setCurveTimeDraft(undefined);
+          view.setLightCurveDraft(undefined);
+        },
+      }) : nothing}
+      ${view.feedback('light_curve_reset')}
+      <div class="actions">
+        ${dirty ? html`<button type="button" ?disabled=${saving}
+          @click=${() => view.setLightCurveDraft(undefined)}>${t.discardDraft}</button>` : nothing}
+        <button type="button" class="primary" ?disabled=${saving || invalidTime || !totalPoints || !!power?.over || overMinute !== undefined || !view.available(apply)}
+          @click=${() => {
+            if (playing) view.showLightCurveDemo(false);
+            view.run(apply, 'chihiros.set_auto_curve', { curve: draft }, {
+              confirm: confirm ? t.replaceConfirm : undefined,
+              success: t.scheduleSaved,
+              schedule: true,
+              feedbackKey: 'light_curve',
+              onSuccess: () => view.setLightCurveDraft(undefined),
+            });
+          }}>${view.actionState('light_curve') === 'pending' ? t.updating : t.applyCurve}</button>
+      </div>
+      ${view.feedback('light_curve')}
+    </footer>
   </section>`;
 }
