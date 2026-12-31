@@ -86,6 +86,7 @@ class _StoredCo2Schedule(_StoredCo2ScheduleRequired, total=False):
     synced_pending: bool
     synced_rotated: bool
     manual_on: bool
+    synced_manual_on: bool
 
 
 def _read_saved_schedule(
@@ -153,6 +154,7 @@ class Co2Schedule:
         self.synced_pending = False
         self.synced_rotated = False
         self._manual_on: bool | None = None
+        self.synced_manual_on = False
         self.linking_lock = asyncio.Lock()
         self._unsubscribes = [client.add_schedule_interruption_callback(self._async_interrupted)]
 
@@ -212,25 +214,33 @@ class Co2Schedule:
 
     async def async_set_override_state(self, minutes: int, *, on: bool, seconds: int = 0) -> None:
         """Persist an accepted temporary override, schedule auto-expiry, and notify listeners."""
-        deadline = datetime.datetime.now(datetime.UTC) + datetime.timedelta(minutes=minutes, seconds=seconds)
         async with self._lock:
-            self._check_open()
-            self._override_until = deadline
-            self._override_on = on
-            try:
-                await self._async_save_state(self._stored_state(self._rows, self._pending_clear))
-            finally:
-                self._schedule_override_expiry()
-                self._coordinator.async_update_listeners()
+            await self.async_set_override_state_locked(minutes, on=on, seconds=seconds)
+
+    async def async_set_override_state_locked(self, minutes: int, *, on: bool, seconds: int = 0) -> None:
+        """Persist an accepted temporary override while holding ``self._lock``."""
+        deadline = datetime.datetime.now(datetime.UTC) + datetime.timedelta(minutes=minutes, seconds=seconds)
+        self._check_open()
+        self._override_until = deadline
+        self._override_on = on
+        try:
+            await self._async_save_state(self._stored_state(self._rows, self._pending_clear))
+        finally:
+            self._schedule_override_expiry()
+            self._coordinator.async_update_listeners()
 
     async def async_clear_override_state(self) -> None:
         """Clear and persist cancellation of the temporary override and notify listeners."""
         async with self._lock:
-            self._check_open()
-            self._override_until = None
-            self._override_on = None
-            self._cancel_override_timer()
-            await self._async_save_state(self._stored_state(self._rows, self._pending_clear))
+            await self.async_clear_override_state_locked()
+
+    async def async_clear_override_state_locked(self) -> None:
+        """Clear and persist cancellation while holding ``self._lock``."""
+        self._check_open()
+        self._override_until = None
+        self._override_on = None
+        self._cancel_override_timer()
+        await self._async_save_state(self._stored_state(self._rows, self._pending_clear))
         self._coordinator.async_update_listeners()
 
     @property
@@ -238,11 +248,12 @@ class Co2Schedule:
         """Return the last commanded manual CO2 state, if known."""
         return self._manual_on
 
-    async def async_set_manual_state(self, on: bool) -> None:
+    async def async_set_manual_state(self, on: bool, *, from_sync: bool = False) -> None:
         """Persist the latest commanded manual state and notify listeners."""
         async with self._lock:
             self._check_open()
             self._manual_on = on
+            self.synced_manual_on = from_sync and on
             await self._async_save_state(self._stored_state(self._rows, self._pending_clear))
         self._coordinator.async_update_listeners()
 
@@ -283,6 +294,7 @@ class Co2Schedule:
         raw_delay = saved.get("synced_delay_minutes")
         if isinstance(raw_delay, int) and not isinstance(raw_delay, bool):
             self._synced_delay_minutes = raw_delay
+        self.synced_manual_on = saved.get("synced_manual_on") is True
 
     @property
     def rows(self) -> Mapping[int, Co2ScheduleRow]:
@@ -607,6 +619,8 @@ class Co2Schedule:
             state["synced_rotated"] = self.synced_rotated
         if self._manual_on is not None:
             state["manual_on"] = self._manual_on
+        if self.synced_manual_on:
+            state["synced_manual_on"] = True
 
     async def _async_save_state(
         self, state: _StoredCo2Schedule, *, after_save: Callable[[], None] | None = None
@@ -814,12 +828,13 @@ class ChihirosCo2ManualSwitch(ChihirosCoordinatorEntity, SwitchEntity, RestoreEn
             self._attr_is_on = last_state.state == "on"
 
     async def _async_set_manual(self, *, on: bool) -> None:
-        try:
-            await self._device.set_linked_manual(on=on)
-        except (ValueError, *_CO2_WRITE_ERRORS) as ex:
-            raise HomeAssistantError(f"Could not set manual CO2 state for {self._device.name}: {ex}") from ex
-        self._attr_is_on = on
-        await self._schedule.async_set_manual_state(on)
+        async with self._schedule.linking_lock:
+            try:
+                await self._device.set_linked_manual(on=on)
+            except (ValueError, *_CO2_WRITE_ERRORS) as ex:
+                raise HomeAssistantError(f"Could not set manual CO2 state for {self._device.name}: {ex}") from ex
+            self._attr_is_on = on
+            await self._schedule.async_set_manual_state(on)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Send manual ON (0x5A/0x27 [0x64])."""

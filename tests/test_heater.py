@@ -643,3 +643,29 @@ async def test_heater_validates_settings_and_scenes_before_connecting() -> None:
             ]
         )
     assert transport.connections == 0 and transport.writes == []
+
+
+@pytest.mark.component
+async def test_heater_replace_scenes_resets_before_retrying_scenes() -> None:
+    """A retry after a failed scene write must reset again so scenes are never duplicated."""
+    transport = ScriptedTransport(name="DYHET-test", realtime=False)
+    failed_once = False
+
+    def fail_second_scene(_frame: bytes) -> list[bytes]:
+        nonlocal failed_once
+        if not failed_once:
+            failed_once = True
+            raise BleakError("scene write dropped")
+        return []
+
+    transport.expect(0xA5, 25, respond=fail_second_scene)
+    device = _make_heater(transport)
+    device.restore_setting_temperature(25.0)
+    device.restore_power(200)
+    try:
+        await device.replace_scenes([HeaterScene(datetime.time(8, 0), datetime.time(20, 0), 26.0)])
+        modes = [mode for mode, _payload in _sent_frames(transport) if mode in (5, 43, 25)]
+        assert modes.count(5) == 4  # two full reset+auto attempts
+        assert modes[-4:] == [5, 5, 43, 25]
+    finally:
+        await device.disconnect()

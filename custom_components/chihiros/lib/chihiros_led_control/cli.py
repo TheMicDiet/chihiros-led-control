@@ -171,8 +171,8 @@ def _parse_free_point(value: str) -> DosingWorkPoint:
         count = int(count_text)
     except (ValueError, typer.BadParameter) as ex:
         raise typer.BadParameter(f"Invalid free-mode point {value!r}, expected HH:MM-HH:MM:COUNT") from ex
-    if not 0 <= count <= 255:
-        raise typer.BadParameter(f"Dose count must be between 0 and 255, got {count}")
+    if not 1 <= count <= 255:
+        raise typer.BadParameter(f"Dose count must be between 1 and 255, got {count}")
     return DosingWorkPoint(start_hour, start_minute, duration_minutes=end_minutes - start_minutes, number=count)
 
 

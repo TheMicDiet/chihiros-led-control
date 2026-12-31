@@ -11,6 +11,7 @@ locally persisted model state.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import Any, cast
 
 from homeassistant.components.number import NumberEntity, NumberMode
@@ -18,11 +19,12 @@ from homeassistant.components.switch import SwitchEntity
 from homeassistant.components.text import TextEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfTime
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.entity import EntityCategory
-from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.util.file import WriteError
 
 from .const import CONF_MASTER_ADDRESS, DOMAIN
@@ -105,6 +107,10 @@ def require_pre_run(seconds: int | None, channel: int) -> int:
     return seconds
 
 
+def _stir_stopped_signal(address: str, channel: int) -> str:
+    return f"{DOMAIN}_stir_stopped_{address.lower()}_{channel}"
+
+
 async def async_write_stirrer_settings(data: StirrerChihirosData, channel: int, seconds: int, speed: int) -> None:
     """Send and persist the pair while the caller holds the channel state lock."""
     state = data.stirrer_states[channel]
@@ -115,6 +121,8 @@ async def async_write_stirrer_settings(data: StirrerChihirosData, channel: int, 
     try:
         await data.device.set_pre_second(channel, seconds, speed, restart=restart)
     except Exception as ex:
+        if restart:
+            async_dispatcher_send(data.coordinator.hass, _stir_stopped_signal(data.device.address, channel))
         raise HomeAssistantError(f"Failed to set stirrer settings: {ex}") from ex
     if restart:
         state.running = True
@@ -236,9 +244,21 @@ class ChihirosStirSwitch(
     async def async_added_to_hass(self) -> None:
         """Restore the last known optimistic state without re-sending it."""
         await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                _stir_stopped_signal(self._chihiros_data.device.address, self._channel),
+                self._async_mark_stopped,
+            )
+        )
         if last_state := await self.async_get_last_state():
             # A restored command is not evidence that the motor is still running.
             self._attr_is_on = last_state.state == "on"
+
+    @callback
+    def _async_mark_stopped(self) -> None:
+        self._attr_is_on = False
+        self.async_write_ha_state()
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -379,6 +399,17 @@ class ChihirosStirPreRunNumber(ChihirosStirNumberBase):
         return value, self._state.speed
 
 
+@dataclass
+class _StirChannelNameStoredData(ExtraStoredData):
+    """Persist custom stirrer channel label across offline restarts."""
+
+    name: str
+
+    def as_dict(self) -> dict[str, Any]:
+        """Serialize label."""
+        return {"name": self.name}
+
+
 class ChihirosStirChannelNameText(ChihirosCoordinatorEntity, TextEntity, RestoreEntity):
     """Local custom label for one magnetic-stirrer channel (app's ``changeChannelLabel``)."""
 
@@ -392,9 +423,19 @@ class ChihirosStirChannelNameText(ChihirosCoordinatorEntity, TextEntity, Restore
         self._state = _channel_states(chihiros_data)[channel]
         self._attr_translation_placeholders = {"channel": str(channel + 1)}
 
+    @property
+    def extra_restore_state_data(self) -> _StirChannelNameStoredData:
+        """Persist label even when the stirrer is unavailable."""
+        return _StirChannelNameStoredData(self._state.name)
+
     async def async_added_to_hass(self) -> None:
         """Restore the last saved channel label."""
         await super().async_added_to_hass()
+        if (extra := await self.async_get_last_extra_data()) is not None:
+            saved = extra.as_dict().get("name")
+            if isinstance(saved, str):
+                self._state.name = saved.strip()[:40]
+                return
         if last_state := await self.async_get_last_state():
             if last_state.state not in ("unknown", "unavailable"):
                 self._state.name = last_state.state.strip()[:40]

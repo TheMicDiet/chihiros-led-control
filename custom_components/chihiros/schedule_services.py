@@ -152,10 +152,14 @@ async def async_apply_schedule(data: LedChihirosData, periods: list[dict[str, An
     """Validate and replace the schedule from an action or card save; ``[]`` clears it."""
     if not periods:
         spec = data.device.model.spec
+        firmware = data.device.firmware_version
+        supports_scenes = (
+            isinstance(spec, LedSpec)
+            and spec.scene_min_firmware is not None
+            and (firmware is None or firmware >= spec.scene_min_firmware)
+        )
         controller_mode = data.light_schedule.auto_controller or (
-            LedControllerMode.SCENE
-            if isinstance(spec, LedSpec) and spec.scene_min_firmware is not None
-            else LedControllerMode.CUSTOM_CURVE
+            LedControllerMode.SCENE if supports_scenes else LedControllerMode.CUSTOM_CURVE
         )
         async with _explicit_schedule(data, saved_kind="cleared"):
             try:

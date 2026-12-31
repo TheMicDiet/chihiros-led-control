@@ -803,7 +803,13 @@ async def _assert_fan_legacy_threshold_restore(
         assert ha.states.get(low).state == "20.0"
         assert not [frame for frame in ble.writes if frame[5] == 33]
     else:
-        await _call(ha, "fan", "set_preset_mode", entity_id=fan, preset_mode="Auto")
+        assert ha.states.get(low).state == "20.0"
+        with pytest.raises(ServiceValidationError, match="set_fan_thresholds"):
+            await _call(ha, "fan", "set_preset_mode", entity_id=fan, preset_mode="Auto")
+        with pytest.raises(ServiceValidationError, match="set_fan_thresholds"):
+            await _call(ha, "number", "set_value", entity_id=low, value=21)
+        assert not [frame for frame in ble.writes if frame[5] == 33]
+        await _call(ha, DOMAIN, "set_fan_thresholds", entry_id=entry.entry_id, stop_c=20, start_c=restored_high)
         assert ble.writes[-1][5:8] == bytes((33, 20, restored_high))
 
 

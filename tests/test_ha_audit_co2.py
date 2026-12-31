@@ -102,3 +102,46 @@ async def test_unload_waits_for_linked_scene_persistence(ha: HomeAssistant, prox
     await ha.async_block_till_done()
     select = _entity(ha, co2, "select", "co2_master_light")
     assert ha.states.get(select).attributes["synced_scenes"] == [{"start": "09:00", "end": "17:00", "weekdays": 127}]
+
+
+async def test_co2_delay_validation_master_switch_cancel_and_manual_unlink(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Invalid delay does not persist, switching master without sync cancels old scenes, and unlink clears manual ON."""
+    second_light = "AA:BB:CC:00:00:99"
+    co2_ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYNA2-first", ScriptedResponder())
+    proxy.advertise(second_light, "DYNA2-second", ScriptedResponder())
+    proxy.advertise(CO2, "DYNCO2-test", co2_ble)
+    light_a = await _add_device(ha, LIGHT)
+    await _add_device(ha, second_light)
+    co2 = await _add_device(ha, CO2)
+    light_a_data = ha.data[DOMAIN][light_a.entry_id]
+    light_a_data.light_schedule.saved_kind = "scene"
+    light_a_data.light_schedule.managed_periods = [{"start": "08:00", "end": "22:00", "brightness": 50}]
+
+    await _call(ha, DOMAIN, "set_co2_master", entry_id=co2.entry_id, master_address=LIGHT, delay_minutes=0)
+    delay = _entity(ha, co2, "number", "co2_delay_minutes")
+    with pytest.raises(HomeAssistantError):
+        await _call(ha, "number", "set_value", entity_id=delay, value=180)
+    assert co2.data.get("co2_delay_minutes") == 0
+
+    co2_ble.writes.clear()
+    await _call(
+        ha,
+        DOMAIN,
+        "set_co2_master",
+        entry_id=co2.entry_id,
+        master_address=second_light,
+        delay_minutes=0,
+        sync_now=False,
+    )
+    assert [(f[0], f[5], list(f[6:-1])) for f in co2_ble.writes if f[5] == 0x26] == [
+        (0xA5, 0x26, [8, 0, 22, 0, 0x7F, 0xFF])
+    ]
+
+    light_a_data.light_schedule.managed_periods = [{"start": "09:00", "end": "09:00", "brightness": 50}]
+    await _call(ha, DOMAIN, "set_co2_master", entry_id=co2.entry_id, master_address=LIGHT, delay_minutes=0)
+    co2_ble.writes.clear()
+    await _call(ha, DOMAIN, "set_co2_master", entry_id=co2.entry_id)
+    assert [(f[0], f[5], list(f[6:-1])) for f in co2_ble.writes if f[5] == 0x27] == [(0x5A, 0x27, [0x00])]

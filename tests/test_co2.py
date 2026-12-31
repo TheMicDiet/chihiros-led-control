@@ -462,6 +462,8 @@ async def test_co2_linked_commands_and_classic_schedule_guards() -> None:
                 (0xA5, 0x26, [9, 15, 17, 15, 0x7F, 0x64]),
                 (0xA5, 0x26, [9, 0, 23, 59, 0x3F, 0xFF]),
             ]
+            # Linked scene writes must prepend a clock sync frame (0x5A/0x09).
+            assert any(f[0] == 0x5A and f[5] == 0x09 for f in ble.writes)
         finally:
             await ctrl.disconnect()
 

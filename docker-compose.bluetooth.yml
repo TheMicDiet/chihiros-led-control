@@ -2,11 +2,13 @@
 
 services:
   homeassistant:
-    image: ghcr.io/home-assistant/home-assistant:stable
+    image: ghcr.io/home-assistant/home-assistant:2026.12.2
     container_name: chihiros-ha-test
     restart: unless-stopped
     network_mode: host
-    privileged: true
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
     environment:
       TZ: ${TZ:-Europe/Berlin}
     volumes:

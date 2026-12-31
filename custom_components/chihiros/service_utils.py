@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import math
+from collections.abc import Sequence
 from typing import Any
 
 import voluptuous as vol
@@ -120,8 +121,8 @@ def resolve_service_device(hass: HomeAssistant, data: dict[str, Any]) -> Chihiro
     raise HomeAssistantError("Multiple Chihiros devices are configured; provide a device, entry_id, or address")
 
 
-async def async_require_light_control(call: ServiceCall, data: LedChihirosData) -> None:
-    """Require control of the unified light or every channel affected by a lamp-wide write."""
+async def async_require_entities_control(call: ServiceCall, entity_ids: Sequence[str | None]) -> None:
+    """Require POLICY_CONTROL on every affected entity for non-admin user contexts."""
     if (user_id := call.context.user_id) is None:
         return
     user = await call.hass.auth.async_get_user(user_id)
@@ -129,16 +130,32 @@ async def async_require_light_control(call: ServiceCall, data: LedChihirosData) 
         raise UnknownUser(context=call.context, permission=POLICY_CONTROL, user_id=user_id)
     if user.is_admin:
         return
-    if data.rgb_light is not None:
-        entity_ids = [data.rgb_light.entity_id]
-    else:
-        registry = er.async_get(call.hass)
-        entity_ids = [
-            registry.async_get_entity_id("light", DOMAIN, chihiros_unique_id(data.coordinator.address, color))
-            for color in data.device.colors
-        ]
     if not entity_ids or any(not eid or not user.permissions.check_entity(eid, POLICY_CONTROL) for eid in entity_ids):
         raise Unauthorized(context=call.context, permission=POLICY_CONTROL, user_id=user_id)
+
+
+async def async_require_device_control(
+    call: ServiceCall, data: ChihirosData, entities: Sequence[tuple[str, str]]
+) -> None:
+    """Require POLICY_CONTROL on the named ``(platform, unique_id_suffix)`` entities of ``data``."""
+    if call.context.user_id is None:
+        return
+    registry = er.async_get(call.hass)
+    entity_ids = [
+        registry.async_get_entity_id(platform, DOMAIN, chihiros_unique_id(data.coordinator.address, suffix))
+        for platform, suffix in entities
+    ]
+    await async_require_entities_control(call, entity_ids)
+
+
+async def async_require_light_control(call: ServiceCall, data: LedChihirosData) -> None:
+    """Require control of the unified light or every channel affected by a lamp-wide write."""
+    if call.context.user_id is None:
+        return
+    if data.rgb_light is not None:
+        await async_require_entities_control(call, [data.rgb_light.entity_id])
+        return
+    await async_require_device_control(call, data, [("light", color) for color in data.device.colors])
 
 
 def _parse_start_time_parts(value: str) -> tuple[int, int, int]:

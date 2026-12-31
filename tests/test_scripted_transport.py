@@ -606,6 +606,10 @@ async def test_legacy_pump_clock_subtypes_and_validation_guards(legacy_pump) -> 
         await pump.set_channel_active(0, active=True, compensate=False)
     with pytest.raises(ValueError, match="5-second"):
         await pump.calibrate_channel(0, seconds=10)
+    with pytest.raises(ValueError, match="not both"):
+        await pump.calibrate_channel(0, seconds=5, volume_ml=4.0)
+    with pytest.raises(ValueError, match="reprogramming its schedule"):
+        await pump.program_channel(0, active=True, compensate=False, dose_per_day_ml=1.5, is_first_setting=False)
     with pytest.raises(ValueError, match="at most 24"):
         await pump.set_schedule(
             0, DosingMode.TIMER, [DosingWorkPoint(8, i, volume_ml=1) for i in range(25)], compensate=False

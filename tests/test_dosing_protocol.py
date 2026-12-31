@@ -106,6 +106,14 @@ def test_dosing_schedule_modes_batching_and_validation() -> None:
         commands.create_dosing_schedule_command(MSG_ID, 0, DosingMode.SINGLE, [DosingWorkPoint(24, 0, 1.0)])
     with pytest.raises(ValueError, match="duration"):
         commands.create_dosing_schedule_command(MSG_ID, 0, DosingMode.FREE, [DosingWorkPoint(0, 0, duration_minutes=0)])
+    with pytest.raises(ValueError, match="1 and 1440"):
+        commands.create_dosing_schedule_command(
+            MSG_ID, 0, DosingMode.FREE, [DosingWorkPoint(8, 0, duration_minutes=1441)]
+        )
+    with pytest.raises(ValueError, match="1 and 255"):
+        commands.create_dosing_schedule_command(
+            MSG_ID, 0, DosingMode.FREE, [DosingWorkPoint(8, 0, duration_minutes=120, number=0)]
+        )
 
 
 def test_dosing_reset_calibrate_delay_active_and_color_commands() -> None:

@@ -770,7 +770,20 @@ class ChihirosDevice(BaseChihirosDevice):
         elif self._should_replay_owned_schedule():
             # Replaying our own schedule never invalidates it, even on a failed write.
             frames = [time_cmd, *self._schedule_setup(), *self._replay_schedule()]
-            await self._send_command(frames, 3, boundary=self._schedule_boundary(1, mark_submitted))
+            started = False
+
+            def before_reset() -> None:
+                nonlocal started
+                started = True
+                mark_submitted()
+
+            try:
+                await self._send_command(frames, 3, boundary=self._schedule_boundary(1, before_reset))
+            except (Exception, asyncio.CancelledError) as ex:
+                if not started:
+                    raise
+                await self._finish_schedule_cleanup(ex)
+                raise
         else:
             mode_cmd = switch(self.get_next_msg_id())
             boundary = (
@@ -779,6 +792,7 @@ class ChihirosDevice(BaseChihirosDevice):
                 else self._mode_write_boundary(mark_submitted, index=1)
             )
             await self._send_command([time_cmd, mode_cmd], 3, boundary=boundary)
+            self._channel_levels.clear()
 
     def _should_replay_owned_schedule(self) -> bool:
         """Return whether Lite initialization can replay an authoritative schedule."""

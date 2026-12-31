@@ -31,7 +31,11 @@ from .coordinator import (
     MODES,
 )
 from .entity import ChihirosCoordinatorEntity
-from .heater_schedule import HEATER_SETTINGS_UNKNOWN_MESSAGE
+from .heater_schedule import (
+    HEATER_SETTINGS_UNKNOWN_MESSAGE,
+    SCENE_MAX_TEMPERATURE_C,
+    SCENE_MIN_TEMPERATURE_C,
+)
 from .lib.chihiros_led_control.devices.heater import HeaterSettingsUnknownError
 from .lib.chihiros_led_control.protocol.heater import (
     HEATER_MAX_POWER_WATTS,
@@ -179,6 +183,8 @@ class ChihirosHeaterNumber(ChihirosHeaterEntity, RestoreNumber):
 class ChihirosHeaterTemperatureNumber(ChihirosHeaterNumber):
     """Shared target temperature; writing it selects manual mode."""
 
+    _attr_native_min_value = SCENE_MIN_TEMPERATURE_C
+    _attr_native_max_value = SCENE_MAX_TEMPERATURE_C
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
     _attr_device_class = NumberDeviceClass.TEMPERATURE
 
@@ -196,8 +202,9 @@ class ChihirosHeaterTemperatureNumber(ChihirosHeaterNumber):
         return self._client.setting_temperature_celsius
 
     def _restore_client_value(self, value: float) -> None:
-        """Restore the shared target temperature for future paired writes."""
-        self._client.restore_setting_temperature(value)
+        """Restore the shared target temperature only when no live value exists."""
+        if self._client.setting_temperature_celsius is None:
+            self._client.restore_setting_temperature(value)
 
     async def _async_write_value(self, value: float) -> None:
         """Set the target temperature (the client switches to manual mode)."""
@@ -228,8 +235,8 @@ class ChihirosHeaterPowerNumber(ChihirosHeaterNumber):
         return float(power) if power is not None else None
 
     def _restore_client_value(self, value: float) -> None:
-        """Restore shared power only if no authoritative readback has arrived."""
-        if self._client.last_heater_power_notification is None:
+        """Restore shared power only if no live value or readback exists."""
+        if self._client.power_watts is None and self._client.last_heater_power_notification is None:
             self._client.restore_power(int(value))
 
     async def _async_write_value(self, value: float) -> None:
@@ -387,6 +394,8 @@ class ChihirosHeaterBacklightSwitch(ChihirosHeaterOptimisticSwitch):
     async def _async_write(self, enabled: bool) -> None:
         """Turn the display backlight on or off and clear any active schedule."""
         await self._client.set_backlight(enabled)
+        self._tracked_state = enabled
+        self.async_write_ha_state()
         if self._schedule.backlight_schedule is not None:
             self._schedule.backlight_schedule = None
             self._schedule.async_save()

@@ -382,6 +382,8 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
                     await async_restore_standalone_stirrer(
                         data, selected_channel_count, self._find_master(str(old_master))
                     )
+                elif selected_channel_count < old_count:
+                    await self._async_clear_retired_stirrer_channels(data, selected_channel_count, old_count)
             except Exception as err:  # noqa: BLE001 — device failures must leave the form retryable
                 return self._async_stirrer_form(error=str(err))
             self._update_master_link(master)
@@ -460,6 +462,15 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
                 master_data.device.name,
                 ex,
             )
+
+    async def _async_clear_retired_stirrer_channels(
+        self, stirrer_data: StirrerChihirosData, new_count: int, old_count: int
+    ) -> None:
+        """Stop and reset standalone stirrer channels before removing their controls."""
+        for channel in range(new_count, old_count):
+            await stirrer_data.device.stir(channel, False)
+            await stirrer_data.device.reset_channel(channel)
+            await stirrer_data.dosing_programming.async_clear_channel(channel)
 
     def _find_master(self, master_address: str) -> DosingChihirosData | None:
         """Return the loaded device data for a master address, if any."""

@@ -295,6 +295,8 @@ class ChihirosDosingPump(BaseChihirosDevice):
         self, channel: int, *, active: bool, compensate: bool | None, mode: commands.DosingMode | None
     ) -> list[bytearray]:
         if self.uses_dydose_8_protocol and active and mode is None:
+            if compensate is not None:
+                raise ValueError("DYDOSE cannot update interrupt compensation without reprogramming its schedule")
             return []  # A daily-settings-only write must not clear the existing slots.
         if compensate is None:
             raise ValueError("Specify interrupt compensation explicitly when programming channel activation")
@@ -398,6 +400,8 @@ class ChihirosDosingPump(BaseChihirosDevice):
         self._validate_channel(channel)
         if seconds is None and volume_ml is None:
             raise ValueError("Calibration needs either seconds or volume_ml")
+        if seconds is not None and volume_ml is not None:
+            raise ValueError("Specify either seconds or volume_ml, not both")
         if self.uses_dydose_8_protocol and seconds not in (None, 5):
             raise ValueError("DYDOSE calibration only supports a fixed 5-second run")
         cmd = commands.create_dosing_calibrate_command(self.get_next_msg_id(), channel, seconds, volume_ml)

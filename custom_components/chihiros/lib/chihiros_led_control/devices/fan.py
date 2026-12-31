@@ -83,8 +83,7 @@ class ChihirosFan(BaseChihirosDevice):
     async def set_schedule(self, periods: Sequence[commands.FanSchedulePeriod]) -> None:
         """Validate and replace timed fan speed schedules in a single locked batch."""
         validated_periods = tuple(periods)
-        for period in validated_periods:
-            commands.validate_fan_schedule_period(period)
+        commands.validate_fan_schedule_periods(validated_periods)
         async with self._lock:
             frames = [
                 commands.create_fan_reset_schedule_command(self.get_next_msg_id()),

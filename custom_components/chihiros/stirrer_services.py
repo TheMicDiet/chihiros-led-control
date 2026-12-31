@@ -26,6 +26,7 @@ from .service_utils import (
     ATTR_WEEKDAYS,
     DEVICE_SELECTOR_SCHEMA,
     WEEKDAY_VALUES,
+    async_require_device_control,
     frequency_from_service_data,
     parse_start_minutes,
     pump_channel,
@@ -130,6 +131,7 @@ async def _async_set_stirrer_settings(hass: HomeAssistant, call: ServiceCall) ->
         raise HomeAssistantError(f"{data.device.name} is not a magnetic stirrer")
     channel = int(call.data[ATTR_CHANNEL]) - 1
     _validate_channel(data, channel)
+    await async_require_device_control(call, data, [("switch", f"stir_channel_{channel + 1}")])
     seconds, speed = call.data["pre_seconds"], call.data["speed"]
     async with data.dosing_programming.channel_lock(-1):
         async with data.dosing_programming.channel_lock(channel):
@@ -157,6 +159,7 @@ async def _async_set_stir_schedule(hass: HomeAssistant, call: ServiceCall) -> No
         raise HomeAssistantError("Standalone stirrer schedules require first_setting: true")
     channel = int(call.data[ATTR_CHANNEL]) - 1
     _validate_channel(data, channel)
+    await async_require_device_control(call, data, [("switch", f"stir_channel_{channel + 1}")])
     frequency = frequency_from_service_data(call.data)
     active = bool(call.data[ATTR_ACTIVE])
     async with data.dosing_programming.channel_lock(-1):
@@ -194,6 +197,7 @@ async def _async_reset_stir_channel(hass: HomeAssistant, call: ServiceCall) -> N
         raise HomeAssistantError(f"{data.device.name} is not a magnetic stirrer")
     channel = int(call.data[ATTR_CHANNEL]) - 1
     _validate_channel(data, channel)
+    await async_require_device_control(call, data, [("switch", f"stir_channel_{channel + 1}")])
     async with data.dosing_programming.channel_lock(-1):
         _require_standalone_stirrer(hass, data)
         async with data.dosing_programming.channel_lock(channel):

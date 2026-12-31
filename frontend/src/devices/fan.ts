@@ -70,8 +70,8 @@ function renderScheduleSection(
       weekdays: p.weekdays || 127,
     }))
     : [{ start: '09:00', end: '21:00', speed: '60', temperature: defaultTemp, weekdays: 127 }]);
-  const allValid = draft.length > 0 && draft.every((p) => validPeriod(p, fahrenheit));
   const conflicts = sceneConflicts(draft);
+  const allValid = draft.length > 0 && draft.every((p) => validPeriod(p, fahrenheit)) && !conflicts.some(Boolean);
   const savedText = saved.length
     ? saved.map((p) => {
       const displayTemp = toDisplayTemp(p.temperature_c ?? DEFAULT_FAN_TEMP_C, fahrenheit);
@@ -83,6 +83,7 @@ function renderScheduleSection(
     stage(draft.map((p, i) => (i === index ? { ...p, ...patch } : p)));
   };
   const save = () => {
+    if (!allValid) return;
     view.run(id, 'chihiros.set_fan_schedule', {
       expected,
       periods: draft.map((p) => ({

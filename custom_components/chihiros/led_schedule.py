@@ -16,6 +16,7 @@ from .const import DOMAIN
 from .coordinator import MODE_AUTO, MODE_MANUAL
 from .entity import ChihirosCoordinatorEntity, chihiros_unique_id
 from .fake import simulated_led_levels
+from .lib.chihiros_led_control.models import LedControllerMode, LedSpec
 from .models import LedChihirosData
 
 
@@ -108,7 +109,16 @@ class ChihirosAutoManualSwitch(ChihirosCoordinatorEntity, SwitchEntity):
             async with self.coordinator.async_mode_command(mode):
                 redundant = self._is_redundant_mode(mode)
                 if mode == MODE_AUTO:
-                    controller = self._data.light_schedule.auto_controller or self._device.controller_mode
+                    spec = self._device.model.spec
+                    firmware = self._device.firmware_version
+                    default_mode = (
+                        LedControllerMode.CUSTOM_CURVE
+                        if not isinstance(spec, LedSpec)
+                        or spec.scene_min_firmware is None
+                        or (firmware is not None and firmware < spec.scene_min_firmware)
+                        else self._device.controller_mode
+                    )
+                    controller = self._data.light_schedule.auto_controller or default_mode
                     await self._device.enable_auto_mode(dt_util.now(), controller_mode=controller)
                     self._data.light_schedule.auto_controller = controller
                 else:

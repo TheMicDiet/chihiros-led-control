@@ -310,6 +310,9 @@ class BleTransport:
     async def _establish_connection(self) -> None:
         """Establish and configure one BLE session."""
         self._logger.debug("%s: Connecting; RSSI: %s", self.name, self.rssi)
+        self._client = None
+        self._read_char = None
+        self._write_char = None
         self._expected_disconnect = False
         self._unexpected_disconnect.clear()
         client = await self._establish_ble_client()
@@ -468,7 +471,7 @@ class BleTransport:
         if client is None or not client.is_connected:
             return
         generation = self._disconnect_timer_generation
-        loop = self._loop or asyncio.get_running_loop()
+        loop = asyncio.get_running_loop()
         self._loop = loop
         self._disconnect_timer = loop.call_later(
             self._idle_disconnect_delay,

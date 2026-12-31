@@ -222,23 +222,28 @@ def _async_remove_entry_data(hass: HomeAssistant, entry_id: str) -> None:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload a config entry."""
+    """Unload a config entry, unwinding every resource even on cancellation."""
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         chihiros_data: ChihirosData = hass.data[DOMAIN].pop(entry.entry_id)
         if isinstance(chihiros_data, LedChihirosData):
             async_notify_light_entries_changed(hass)
-        if isinstance(chihiros_data, Co2ChihirosData):
-            await chihiros_data.co2_schedule.async_close()
-        await chihiros_data.coordinator.async_close()
-        try:
-            await _async_close_family_data(chihiros_data)
-        except WriteError:
-            _LOGGER.exception("Could not save device state while unloading %s", entry.title)
-        finally:
-            ir.async_delete_issue(hass, DOMAIN, calibration_issue_id(entry.entry_id))
-            _async_update_services(hass)
-            await chihiros_data.device.disconnect()
+        async with AsyncExitStack() as stack:
+            stack.push_async_callback(chihiros_data.device.disconnect)
+            stack.callback(_async_update_services, hass)
+            stack.callback(ir.async_delete_issue, hass, DOMAIN, calibration_issue_id(entry.entry_id))
+            stack.push_async_callback(_async_close_family_data_safe, entry.title, chihiros_data)
+            stack.push_async_callback(chihiros_data.coordinator.async_close)
+            if isinstance(chihiros_data, Co2ChihirosData):
+                stack.push_async_callback(chihiros_data.co2_schedule.async_close)
     return unload_ok
+
+
+async def _async_close_family_data_safe(title: str, chihiros_data: ChihirosData) -> None:
+    """Stop family trackers and log storage write errors without aborting teardown."""
+    try:
+        await _async_close_family_data(chihiros_data)
+    except WriteError:
+        _LOGGER.exception("Could not save device state while unloading %s", title)
 
 
 async def _async_close_family_data(chihiros_data: ChihirosData) -> None:

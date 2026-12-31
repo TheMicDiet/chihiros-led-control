@@ -114,7 +114,7 @@ def test_cli_local_validation_rejects_invalid_inputs_before_bluetooth() -> None:
     cases = (
         (
             ["dosing", "schedule", ADDRESS, "1", "08:00-09:00:256", "--mode", "free"],
-            "Dose count must be between 0 and 255",
+            "Dose count must be between 1 and 255",
         ),
         (["dosing", "program", ADDRESS, "1", "--weekdays", "monday"], "requires --daily-ml"),
         (["dosing", "program", ADDRESS, "1", "--first-setting"], "requires --daily-ml"),

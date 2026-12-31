@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import dataclass
 from typing import Any, cast
 
 from homeassistant.components.fan import FanEntity, FanEntityFeature
@@ -11,7 +12,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
 from .const import DOMAIN
 from .coordinator import ATTR_FAN_RPM
@@ -40,6 +41,23 @@ async def async_setup_entry(
         return
     device = cast(LedChihirosClient, chihiros_data.device)
     async_add_entities([ChihirosFanEntity(chihiros_data, device)])
+
+
+@dataclass
+class _FanExtraStoredData(ExtraStoredData):
+    """Persist VIVID III fan state across offline restarts."""
+
+    percentage: int
+    last_manual_percentage: int
+    preset_mode: str
+
+    def as_dict(self) -> dict[str, Any]:
+        """Serialize fan restore state."""
+        return {
+            "percentage": self.percentage,
+            "last_manual_percentage": self.last_manual_percentage,
+            "preset_mode": self.preset_mode,
+        }
 
 
 class ChihirosFanEntity(
@@ -75,8 +93,32 @@ class ChihirosFanEntity(
         """Handle entity about to be added to hass event."""
         await super().async_added_to_hass()
         if self._command_revision == 0:
-            if last_state := await self.async_get_last_state():
+            if (extra := await self.async_get_last_extra_data()) is not None:
+                self._restore_extra(extra.as_dict())
+            elif last_state := await self.async_get_last_state():
                 self._restore_attributes(last_state)
+
+    @property
+    def extra_restore_state_data(self) -> _FanExtraStoredData:
+        """Persist fan speed and preset even while the lamp is unavailable."""
+        return _FanExtraStoredData(
+            self._attr_percentage or 0,
+            self._last_manual_percentage,
+            self._attr_preset_mode or "Manual",
+        )
+
+    def _restore_extra(self, data: dict[str, Any]) -> None:
+        percentage = data.get("percentage")
+        if type(percentage) is int and 0 <= percentage <= 100:
+            self._attr_percentage = percentage
+        last_manual = data.get("last_manual_percentage")
+        if type(last_manual) is int and 0 <= last_manual <= 100:
+            self._last_manual_percentage = last_manual
+        else:
+            self._last_manual_percentage = self._attr_percentage or 0
+        preset = data.get("preset_mode")
+        if preset in self._attr_preset_modes:
+            self._attr_preset_mode = preset
 
     def _restore_attributes(self, last_state: State) -> None:
         """Restore both visible fan state and the remembered manual speed."""

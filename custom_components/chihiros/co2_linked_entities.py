@@ -14,8 +14,8 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import EntityCategory
 
 from .co2_linking import (
+    _async_sync_co2_from_light_locked,
     async_set_co2_master,
-    async_sync_co2_from_light,
     async_sync_co2_from_master,
     co2_linked_card_state,
     find_light_data_by_address,
@@ -142,19 +142,19 @@ class ChihirosCo2DelayNumber(_Co2LinkedConfigEntity, NumberEntity):
         return float(self._current_entry().data.get(CONF_CO2_DELAY_MINUTES, 0) or 0)
 
     async def async_set_native_value(self, value: float) -> None:
-        """Persist the offset and re-sync immediately when linked."""
-        entry = self._current_entry()
+        """Validate/sync the offset before persisting it under the linking lock."""
         delay = int(round(value))
-        new_data = {**entry.data, CONF_CO2_DELAY_MINUTES: delay}
-        self.hass.config_entries.async_update_entry(entry, data=new_data)
-        master_addr = str(new_data.get(CONF_CO2_MASTER_ADDRESS, ""))
-        try:
-            if master_addr and (light := find_light_data_by_address(self.hass, master_addr)) is not None:
-                await async_sync_co2_from_light(self._current_entry(), self._data, light, force=True)
-        except _CO2_LINKED_ERRORS as ex:
-            raise HomeAssistantError(f"Updated delay, but syncing CO2 scenes failed: {ex}") from ex
-        finally:
-            self.coordinator.async_update_listeners()
+        async with self._data.co2_schedule.linking_lock:
+            entry = self._current_entry()
+            master_addr = str(entry.data.get(CONF_CO2_MASTER_ADDRESS, ""))
+            try:
+                if master_addr and (light := find_light_data_by_address(self.hass, master_addr)) is not None:
+                    await _async_sync_co2_from_light_locked(entry, self._data, light, force=True, delay_override=delay)
+                self.hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_CO2_DELAY_MINUTES: delay})
+            except _CO2_LINKED_ERRORS as ex:
+                raise HomeAssistantError(f"Could not update delay and sync CO2 scenes: {ex}") from ex
+            finally:
+                self.coordinator.async_update_listeners()
 
 
 class ChihirosCo2SyncButton(_Co2LinkedConfigEntity, ButtonEntity):

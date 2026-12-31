@@ -13,6 +13,7 @@ from typing import Any
 
 import voluptuous as vol
 from aiohttp import hdrs, web
+from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.components import frontend, websocket_api
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant, callback
@@ -263,6 +264,37 @@ def device_entities(hass: HomeAssistant, device_id: str) -> dict[str, Any] | Non
     return result
 
 
+def _filter_card_response(result: dict[str, Any], user: Any) -> dict[str, Any] | None:
+    """Restrict entity IDs and admin-only metadata to what ``user`` is allowed to read."""
+    if user is None or user.is_admin:
+        return result
+    can_read = lambda eid: bool(eid and user.permissions.check_entity(eid, POLICY_READ))  # noqa: E731
+    parts = {key: eid for key, eid in result["parts"].items() if can_read(eid)}
+    if not parts:
+        return None
+    filtered: dict[str, Any] = {
+        **result,
+        "parts": parts,
+        "lights": [eid for eid in result["lights"] if can_read(eid)],
+    }
+    for secret_key in ("calibration_issue", "available_pumps", "available_lights", "master", "linked_master"):
+        filtered.pop(secret_key, None)
+    if "linked_master_name" in filtered:
+        filtered["linked_master_name"] = None
+    if "co2_master_light" not in parts:
+        filtered.pop("synced_scenes", None)
+        filtered.pop("linked_delay_minutes", None)
+    if "channels" in filtered:
+        filtered["channels"] = [
+            {
+                "channel": ch["channel"],
+                "entities": {part: eid if can_read(eid) else None for part, eid in ch["entities"].items()},
+            }
+            for ch in filtered["channels"]
+        ]
+    return filtered
+
+
 @websocket_api.websocket_command({vol.Required("type"): WS_DEVICE_ENTITIES, vol.Required("device_id"): str})
 @callback
 def ws_device_entities(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
@@ -271,4 +303,8 @@ def ws_device_entities(hass: HomeAssistant, connection: websocket_api.ActiveConn
     if result is None:
         connection.send_error(msg["id"], "not_found", "No Chihiros device with this ID")
         return
-    connection.send_result(msg["id"], result)
+    filtered = _filter_card_response(result, connection.user)
+    if filtered is None:
+        connection.send_error(msg["id"], "unauthorized", "You do not have permission to view this device")
+        return
+    connection.send_result(msg["id"], filtered)

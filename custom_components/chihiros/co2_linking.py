@@ -179,9 +179,12 @@ async def async_set_co2_master(
                 new_data.pop(CONF_CO2_MASTER_ADDRESS, None)
                 new_data[CONF_CO2_DELAY_MINUTES] = 0
             else:
+                old_master = str(entry.data.get(CONF_CO2_MASTER_ADDRESS) or "")
                 new_data = {**entry.data, CONF_CO2_MASTER_ADDRESS: master.device.address, CONF_CO2_DELAY_MINUTES: delay}
                 if sync_now:
                     await _async_sync_locked(data, master, delay, force=True)
+                elif old_master and old_master.upper() != master.device.address.upper():
+                    await _async_cancel_synced_scenes_locked(data)
             hass.config_entries.async_update_entry(entry, data=new_data)
         except _LINK_ERRORS as ex:
             raise HomeAssistantError(f"Could not change CO2 master: {ex}") from ex
@@ -212,7 +215,7 @@ def _scene_keys(scenes: Sequence[Co2LinkedScene]) -> set[str]:
     return {scene.key for scene in scenes}
 
 
-async def _async_cancel_synced_scenes_locked(co2_data: Co2ChihirosData) -> None:
+async def _async_cancel_synced_scenes_locked(co2_data: Co2ChihirosData, *, clear_manual: bool = True) -> None:
     schedule = co2_data.co2_schedule
     delay = schedule.synced_delay_minutes
     remaining = [Co2LinkedScene.from_dict(raw) for raw in schedule.recoverable_scenes]
@@ -236,6 +239,9 @@ async def _async_cancel_synced_scenes_locked(co2_data: Co2ChihirosData) -> None:
             pending=bool(remaining),
             rotated=rotated,
         )
+    if clear_manual and schedule.synced_manual_on:
+        await co2_data.device.set_linked_manual(on=False)
+        await schedule.async_set_manual_state(False, from_sync=False)
 
 
 async def async_cancel_synced_scenes(co2_data: Co2ChihirosData) -> None:
@@ -264,10 +270,10 @@ async def _async_sync_locked(
         return False
     if manual_on is None:
         _validate_light_scenes(new_scenes, delay_minutes)
-    await _async_cancel_synced_scenes_locked(co2_data)
+    await _async_cancel_synced_scenes_locked(co2_data, clear_manual=manual_on is None)
     if manual_on is not None:
         await co2_data.device.set_linked_manual(on=manual_on)
-        await schedule.async_set_manual_state(manual_on)
+        await schedule.async_set_manual_state(manual_on, from_sync=True)
     else:
         written: list[Co2LinkedScene] = []
         for scene in new_scenes:
@@ -290,18 +296,34 @@ async def async_sync_co2_from_light(
     light_data: LedChihirosData,
     *,
     force: bool = False,
+    delay_override: int | None = None,
 ) -> bool:
     """Mirror a master light's saved schedule onto a linked New/Smart CO2 controller."""
     async with co2_data.co2_schedule.linking_lock:
-        hass = co2_data.coordinator.hass
-        _check_loaded(hass, co2_entry, co2_data)
-        if (
-            str(co2_entry.data.get(CONF_CO2_MASTER_ADDRESS, "")).upper() != light_data.device.address.upper()
-            or find_light_data_by_address(hass, light_data.device.address) is not light_data
-        ):
-            return False
-        delay_minutes = int(co2_entry.data.get(CONF_CO2_DELAY_MINUTES, 0) or 0)
-        return await _async_sync_locked(co2_data, light_data, delay_minutes, force=force)
+        return await _async_sync_co2_from_light_locked(
+            co2_entry, co2_data, light_data, force=force, delay_override=delay_override
+        )
+
+
+async def _async_sync_co2_from_light_locked(
+    co2_entry: ConfigEntry,
+    co2_data: Co2ChihirosData,
+    light_data: LedChihirosData,
+    *,
+    force: bool = False,
+    delay_override: int | None = None,
+) -> bool:
+    hass = co2_data.coordinator.hass
+    _check_loaded(hass, co2_entry, co2_data)
+    if (
+        str(co2_entry.data.get(CONF_CO2_MASTER_ADDRESS, "")).upper() != light_data.device.address.upper()
+        or find_light_data_by_address(hass, light_data.device.address) is not light_data
+    ):
+        return False
+    delay_minutes = (
+        int(co2_entry.data.get(CONF_CO2_DELAY_MINUTES, 0) or 0) if delay_override is None else delay_override
+    )
+    return await _async_sync_locked(co2_data, light_data, delay_minutes, force=force)
 
 
 async def async_propagate_light_to_linked_co2(hass: HomeAssistant, light_data: LedChihirosData) -> None:

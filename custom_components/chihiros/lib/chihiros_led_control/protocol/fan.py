@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import datetime
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 
 from .frame import create_command_encoding
 from .led import create_add_auto_setting_command, create_reset_scene_settings_command
@@ -117,6 +119,31 @@ def validate_fan_schedule_period(period: FanSchedulePeriod) -> None:
         raise ValueError("Fan schedule ramp_up_minutes must be between 0 and 255")
 
 
+def _weekly_fan_intervals(period: FanSchedulePeriod) -> Iterator[tuple[int, int]]:
+    day_minutes = 24 * 60
+    week_minutes = 7 * day_minutes
+    start = period.start.hour * 60 + period.start.minute
+    end = (period.end.hour * 60 + period.end.minute) or (day_minutes - 1)
+    duration = (end - start) % day_minutes
+    for day in range(7):
+        if period.weekdays & (0x40 >> day):
+            begin = day * day_minutes + start
+            finish = begin + duration
+            yield begin, min(finish, week_minutes)
+            if finish > week_minutes:
+                yield 0, finish - week_minutes
+
+
+def validate_fan_schedule_periods(periods: Sequence[FanSchedulePeriod]) -> None:
+    """Validate every period and reject overlapping intervals, including overnight rollover."""
+    for period in periods:
+        validate_fan_schedule_period(period)
+    intervals = sorted(interval for period in periods for interval in _weekly_fan_intervals(period))
+    for (_, end), (start, _) in pairwise(intervals):
+        if start < end:
+            raise ValueError("Fan schedule periods overlap")
+
+
 def create_fan_schedule_command(msg_id: tuple[int, int], period: FanSchedulePeriod) -> bytearray:
     """Encode one timed fan schedule period using ``0xA5, 25``."""
     validate_fan_schedule_period(period)
@@ -172,5 +199,6 @@ __all__ = [
     "validate_fan_calibration",
     "validate_fan_manual_speed",
     "validate_fan_schedule_period",
+    "validate_fan_schedule_periods",
     "validate_fan_temperature_range",
 ]

@@ -168,3 +168,78 @@ async def test_partial_write_preserves_failed_mirror_schedule(ha, proxy) -> None
     failing = False
     await _call(ha, DOMAIN, "set_channel_active", address=PUMP, channel=1, enable=True)
     assert _payloads(stirrer, 21)[-1] == "00 03 08 1e 00 19"
+
+
+@pytest.mark.integration
+async def test_standalone_stirrer_shrink_clears_retired_channels(ha, proxy) -> None:
+    """Shrinking an unlinked 4-channel stirrer to 2 stops and resets channels 3 and 4 first."""
+    stirrer = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", stirrer)
+    entry = await _add_device(ha, STIRRER, stirrer_channel_count=4)
+    stirrer.writes.clear()
+
+    flow = await ha.config_entries.options.async_init(entry.entry_id)
+    result = await ha.config_entries.options.async_configure(flow["flow_id"], {"stirrer_channel_count": "2"})
+    assert result["type"] == "create_entry"
+    await ha.async_block_till_done()
+    # Channel 3 (index 2 -> reset byte 27 = 0x1b) and channel 4 (index 3 -> reset byte 28 = 0x1c).
+    assert "1b ff ff" in _payloads(stirrer, 5)
+    assert "1c ff ff" in _payloads(stirrer, 5)
+
+
+@pytest.mark.integration
+async def test_hardware_services_and_ws_device_entities_enforce_permissions(ha, proxy) -> None:
+    """Restricted users are denied hardware services and WS metadata; non-admins lose admin-only fields."""
+    from ha_harness import CO2, FAN, HEATER, STANDALONE_FAN
+    from homeassistant.auth.const import GROUP_ID_READ_ONLY, GROUP_ID_USER
+    from homeassistant.core import Context
+    from homeassistant.exceptions import Unauthorized
+    from homeassistant.helpers import entity_registry as er
+
+    from custom_components.chihiros import frontend
+
+    responders = {
+        FAN: ("DYVVD3-test", ScriptedResponder(), {}),
+        HEATER: ("DYHET-test", ScriptedResponder(), {}),
+        STANDALONE_FAN: ("DYFAN-test", ScriptedResponder(), {}),
+        CO2: ("DYAPRCO2-test", ScriptedResponder(), {}),
+        STIRRER: ("DYMIXR-test", ScriptedResponder(), {"stirrer_channel_count": 2}),
+        PUMP: ("DYTDOS-test", ScriptedResponder(), {"pump_count": 2}),
+    }
+    entries = {}
+    for address, (name, responder, opts) in responders.items():
+        proxy.advertise(address, name, responder)
+        entries[address] = await _add_device(ha, address, **opts)
+        responder.writes.clear()
+
+    await ha.auth.async_create_user("owner")
+    restricted = await ha.auth.async_create_user("viewer", group_ids=[GROUP_ID_READ_ONLY])
+    regular = await ha.auth.async_create_user("aquarist", group_ids=[GROUP_ID_USER])
+    restricted_ctx = Context(user_id=restricted.id)
+
+    for service, payload in (
+        ("set_vivid_fan_thresholds", {"entry_id": entries[FAN].entry_id, "start_c": 40, "stop_c": 35}),
+        ("set_heater_auto_defaults", {"entry_id": entries[HEATER].entry_id, "temperature_c": 25, "power_watts": 200}),
+        (
+            "set_heater_schedule",
+            {
+                "entry_id": entries[HEATER].entry_id,
+                "periods": [{"start": "08:00", "end": "20:00", "temperature_c": 25}],
+            },
+        ),
+        ("set_fan_thresholds", {"entry_id": entries[STANDALONE_FAN].entry_id, "stop_c": 24, "start_c": 28}),
+        ("co2_override", {"entry_id": entries[CO2].entry_id, "mode": "on", "minutes": 10}),
+        ("set_stirrer_settings", {"entry_id": entries[STIRRER].entry_id, "channel": 1, "pre_seconds": 5, "speed": 10}),
+    ):
+        with pytest.raises(Unauthorized):
+            await ha.services.async_call(DOMAIN, service, payload, blocking=True, context=restricted_ctx)
+    assert all(not responder.writes for _, responder, _ in responders.values())
+
+    pump_entity = er.async_get(ha).async_get(_entity(ha, entries[PUMP], "button", "dosing_pump_1_dose"))
+    stirrer_entity = er.async_get(ha).async_get(_entity(ha, entries[STIRRER], "switch", "stir_channel_1"))
+    pump_filtered = frontend._filter_card_response(frontend.device_entities(ha, pump_entity.device_id), regular)
+    stirrer_filtered = frontend._filter_card_response(frontend.device_entities(ha, stirrer_entity.device_id), regular)
+    assert pump_filtered is not None and "calibration_issue" not in pump_filtered
+    assert (
+        stirrer_filtered is not None and "available_pumps" not in stirrer_filtered and "master" not in stirrer_filtered
+    )

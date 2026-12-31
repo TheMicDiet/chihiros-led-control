@@ -153,7 +153,13 @@ class ChihirosCo2Controller(BaseChihirosDevice):
             frame = commands.create_linked_scene_command(
                 self.get_next_msg_id(), start, end, weekdays, cancel=cancel, offset_minutes=offset_minutes
             )
-            await self._send_command([bytes(frame)], 1, notification_wait=0)
+            boundary: WriteBoundary | None = None
+            if not cancel:
+                clock_id = self.get_next_msg_id()
+                boundary = WriteBoundary(
+                    0, lambda: None, self._connection_prelude, CO2_FRAME_DELAY, lambda: self._clock_frame(clock_id)
+                )
+            await self._send_command([bytes(frame)], 1, notification_wait=0, boundary=boundary)
 
     def _schedule_frames(self, windows: Sequence[commands.Co2Window], *, enabled: bool) -> Iterator[bytearray]:
         start_value, end_value = (

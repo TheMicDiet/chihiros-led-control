@@ -116,7 +116,7 @@ DOSE_POINT_SCHEMA = vol.Schema(
         vol.Required("start"): vol.Any(str, datetime.time),
         vol.Optional("ml"): vol.All(finite_float, vol.Range(min=0, max=DOSE_VOLUME_MAX_ML)),
         vol.Optional("end"): vol.Any(str, datetime.time),
-        vol.Optional("count"): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
+        vol.Optional("count"): vol.All(vol.Coerce(int), vol.Range(min=1, max=255)),
     }
 )
 
@@ -735,6 +735,11 @@ async def _observe_pump_programming(
             if submitted:
                 data.pending_writes.pop(channel, None)
                 tracker.history.update(channel, unknown)
+                del tracker.interrupted_channels[channel]
+                try:
+                    await tracker.async_flush()
+                except WriteError:
+                    _LOGGER.warning("Could not persist interrupted pump history for channel %d", channel + 1)
                 data.coordinator.async_update_listeners()
             else:
                 # Validation or the counter query failed before any mutation.

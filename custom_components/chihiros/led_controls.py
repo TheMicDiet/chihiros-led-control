@@ -210,6 +210,8 @@ class LightScheduleStore:
 
     async def async_close(self) -> None:
         """Finish persistence before the config entry can reload or remove the store."""
+        self.temporary.close()
+        self.acclimation.close()
         await self._state.async_close()
 
 

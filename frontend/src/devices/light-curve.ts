@@ -455,7 +455,6 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
           view.setLightCurveDraft(undefined);
         },
       }) : nothing}
-      ${view.feedback('light_curve_reset')}
       <div class="actions">
         ${dirty ? html`<button type="button" ?disabled=${saving}
           @click=${() => view.setLightCurveDraft(undefined)}>${t.discardDraft}</button>` : nothing}

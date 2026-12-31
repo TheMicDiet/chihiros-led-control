@@ -31,6 +31,7 @@ from .runtime import HeaterChihirosClient
 from .service_utils import (
     DEVICE_SELECTOR_SCHEMA,
     WEEKDAY_VALUES,
+    async_require_device_control,
     finite_float,
     parse_start_minutes,
     resolve_service_device,
@@ -262,7 +263,10 @@ class HeaterScheduleStore:
 
 
 async def _replace_heater_scenes(
-    client: HeaterChihirosClient, store: HeaterScheduleStore, scenes: tuple[HeaterScene, ...]
+    coordinator: ChihirosDataUpdateCoordinator,
+    client: HeaterChihirosClient,
+    store: HeaterScheduleStore,
+    scenes: tuple[HeaterScene, ...],
 ) -> None:
     previous = store.saved_scenes
     uncertain = False
@@ -284,6 +288,8 @@ async def _replace_heater_scenes(
                 store.async_save()
                 await store.async_flush()
             raise
+        # The device accepted auto mode; record it before the trailing disk flush.
+        coordinator.async_record_mode(MODE_AUTO)
         store.saved_scenes = scenes
         store.async_save()
         await store.async_flush()
@@ -304,7 +310,7 @@ async def async_write_heater_schedule(
         raise HomeAssistantError(str(ex)) from ex
     try:
         async with coordinator.async_mode_command(MODE_AUTO):
-            await _replace_heater_scenes(client, store, scenes)
+            await _replace_heater_scenes(coordinator, client, store, scenes)
     except HeaterSettingsUnknownError as ex:
         raise ServiceValidationError(HEATER_SETTINGS_UNKNOWN_MESSAGE) from ex
     except Exception as ex:
@@ -328,6 +334,7 @@ def _backlight_mask(data: dict[str, Any]) -> int:
 
 async def _handle_set_heater_schedule(call: ServiceCall) -> None:
     data = _resolve_heater(call.hass, call.data)
+    await async_require_device_control(call, data, [("select", "heater_mode")])
     try:
         scenes = tuple(
             HeaterScene(period["start"], period["end"], period["temperature_c"]) for period in call.data["periods"]
@@ -339,6 +346,7 @@ async def _handle_set_heater_schedule(call: ServiceCall) -> None:
 
 async def _handle_set_heater_auto_defaults(call: ServiceCall) -> None:
     data = _resolve_heater(call.hass, call.data)
+    await async_require_device_control(call, data, [("select", "heater_mode")])
     try:
         async with data.coordinator.async_device_command():
             await data.device.set_state(call.data.get("temperature_c"), call.data.get("power_watts"))
@@ -351,11 +359,12 @@ async def _handle_set_heater_auto_defaults(call: ServiceCall) -> None:
 
 async def _handle_set_heater_backlight_schedule(call: ServiceCall) -> None:
     data = _resolve_heater(call.hass, call.data)
+    await async_require_device_control(call, data, [("switch", "heater_backlight")])
     start: datetime.time = call.data["start"]
     end: datetime.time = call.data["end"]
     schedule = HeaterBacklightSchedule(start.hour, start.minute, end.hour, end.minute, _backlight_mask(call.data))
-    try:
-        async with data.coordinator.async_device_command():
+    async with data.coordinator.async_device_command():
+        try:
             await data.device.set_backlight_schedule(
                 schedule.start_hour,
                 schedule.start_minute,
@@ -363,18 +372,18 @@ async def _handle_set_heater_backlight_schedule(call: ServiceCall) -> None:
                 schedule.end_minute,
                 weekdays=schedule.weekdays,
             )
-    except Exception as ex:
-        raise HomeAssistantError(f"Could not set backlight schedule for {data.device.name}: {ex}") from ex
-    data.heater_schedule.backlight_schedule = schedule
-    data.heater_schedule.async_save()
-    try:
-        await data.heater_schedule.async_flush()
-    except WriteError as ex:
-        raise HomeAssistantError(
-            f"Backlight schedule was sent to {data.device.name}, but saving it failed: {ex}"
-        ) from ex
-    finally:
-        async_dispatcher_send(data.coordinator.hass, data.heater_schedule.signal)
+        except Exception as ex:
+            raise HomeAssistantError(f"Could not set backlight schedule for {data.device.name}: {ex}") from ex
+        data.heater_schedule.backlight_schedule = schedule
+        data.heater_schedule.async_save()
+        try:
+            await data.heater_schedule.async_flush()
+        except WriteError as ex:
+            raise HomeAssistantError(
+                f"Backlight schedule was sent to {data.device.name}, but saving it failed: {ex}"
+            ) from ex
+        finally:
+            async_dispatcher_send(data.coordinator.hass, data.heater_schedule.signal)
 
 
 _HEATER_SERVICES = (

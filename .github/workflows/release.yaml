@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.event.workflow_run.head_sha }}
+  group: release-main
   cancel-in-progress: false
 
 jobs:
@@ -63,6 +63,7 @@ jobs:
           echo "created=true" >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub release
+        if: steps.tag.outputs.created == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
