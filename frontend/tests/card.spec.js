@@ -2658,18 +2658,25 @@ test('DYNCO2 linked-light card manages linking, offset validation, live sync, an
 test('linked CO₂ counts down across midnight and skips unscheduled days', { tag: '@climate' }, async ({ page }) => {
   const co2 = await card(page, 'Test newCo2');
   await page.clock.setFixedTime(new Date('2026-12-22T00:15:00Z')); // Tuesday UTC
+  const monday = { brightness: { red: 70, green: 40, blue: 60, white: 30 }, weekdays: ['monday'] };
+  const link = { device_id: devices.newCo2.id, master_address: 'FA:CE:C0:00:00:02', delay_minutes: 60 };
   await service('chihiros', 'set_schedule', {
     device_id: devices.wrgb.id,
-    periods: [{ start: '21:00', end: '23:30', brightness: { red: 70, green: 40, blue: 60, white: 30 }, weekdays: ['monday'] }],
+    periods: [{ ...monday, start: '21:00', end: '23:30' }],
   });
-  await service('chihiros', 'set_co2_master', {
-    device_id: devices.newCo2.id, master_address: 'FA:CE:C0:00:00:02', delay_minutes: 60,
+  await expect(service('chihiros', 'set_co2_master', link)).rejects.toThrow(/overnight CO2 scene/);
+
+  // Shift the whole Monday period to Tuesday rather than straddling midnight.
+  await service('chihiros', 'set_schedule', {
+    device_id: devices.wrgb.id,
+    periods: [{ ...monday, start: '23:00', end: '23:30' }],
   });
+  await service('chihiros', 'set_co2_master', link);
   await expect(co2.getByText('Scheduled on until 00:30', { exact: true })).toBeVisible();
   await expect(co2.getByText('15 min left', { exact: true })).toBeVisible();
   await page.clock.setFixedTime(new Date('2026-12-26T21:30:00Z')); // Saturday UTC
   await page.reload();
-  await expect(co2.getByText('Next start: Monday at 22:00 · in 48 h 30 min', { exact: true })).toBeVisible();
+  await expect(co2.getByText('Next start: Tuesday at 00:00 · in 50 h 30 min', { exact: true })).toBeVisible();
 });
 
 test('stirrer Channel 1 draft seeds from saved schedule and uses Monday-MSB bitmask', async ({ page }) => {
