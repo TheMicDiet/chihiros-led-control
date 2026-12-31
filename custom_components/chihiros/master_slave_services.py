@@ -872,10 +872,16 @@ def _schedule_activation(
 ) -> tuple[bool, bool]:
     """Preserve both companion fields, including explicitly disabled settings."""
     active = request.get(ATTR_ACTIVE, record.get("active"))
+    if record.get("programming_uncertain") and request.get(ATTR_DAILY_ML) is None:
+        raise ServiceValidationError(
+            f"Pump channel {channel + 1} has uncertain programming; "
+            "use chihiros.set_dosing_schedule with daily_ml to save a complete schedule"
+        )
     if (
         is_legacy_dosing_pump(data.device)
         and request.get(ATTR_DAILY_ML) is None
-        and (record.get("programming_uncertain") or (active and not _has_monday_first_settings(record)))
+        and active
+        and not _has_monday_first_settings(record)
     ):
         raise _weekday_mask_required(channel)
     compensate = request.get(ATTR_COMPENSATE, record.get("compensate"))
@@ -910,7 +916,7 @@ async def _async_set_channel_active(hass: HomeAssistant, call: ServiceCall) -> N
         compensate = call.data.get(ATTR_COMPENSATE, record.get("compensate"))
         if active is None or compensate is None or (ATTR_ENABLE not in call.data and ATTR_COMPENSATE not in call.data):
             raise ServiceValidationError("Set both enable and compensate using chihiros.set_channel_active")
-        if ATTR_ENABLE not in call.data and compensate == record.get("compensate"):
+        if ATTR_ENABLE not in call.data and flag is None and compensate == record.get("compensate"):
             await _retry_dosing_write(hass, data, channel)
             return
         if active and record.get("programming_uncertain"):
@@ -1068,18 +1074,12 @@ async def _recover_master_channels(
     owned_count = data.mirror_channel_count or len(data.stirrer_states)
     channels = master.dosing_programming.channels
     replay_count = min(owned_count, master.dosing_totals.pump_count)
-    try:
-        _validate_replay(
-            {channel: channels[channel] for channel in touched if channel in channels},
-            replay_count,
-            legacy_pump=legacy,
-        )
-    except HomeAssistantError as err:
-        return [str(err)]
     failures: list[str] = []
     for channel in touched:
         setup = channels.get(channel) if channel < replay_count else None
         try:
+            if setup is not None:
+                _validate_replay({channel: setup}, replay_count, legacy_pump=legacy)
             await _replay_master_channel(data.device, channel, setup, legacy_pump=legacy)
         except Exception as err:  # noqa: BLE001 — attempt recovery of every touched channel
             failures.append(f"channel {channel + 1}: {err}")

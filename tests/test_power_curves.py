@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from bleak.exc import BleakError
 
 from chihiros_led_control.devices import ChihirosDevice
 from chihiros_led_control.registry import detect_model
@@ -55,13 +56,44 @@ async def test_rounded_curve_across_midnight() -> None:
     # Odd-length fades never reach 137 green and 3 blue together.
     points = [(0, 1439, 140), (1, 1439, 137), (1, 2, 136), (2, 1439, 2), (2, 2, 3)]
     await device.set_auto_curve(points)
-    assert next(frame[6:-1] for frame in reversed(transport.writes) if frame[5] == 6) == bytes([2, 0, 2, 3])
+    assert bytes([2, 0, 2, 3]) in [frame[6:-1] for frame in transport.writes if frame[5] == 6]
     transport.writes.clear()
     # With a two-minute fade, midnight is exactly halfway: 136.5 and 2.5.
     with pytest.raises(ValueError, match="exceed power limit"):
         await device.set_auto_curve([(ch, 1 if minute == 2 else minute, level) for ch, minute, level in points])
     assert not transport.writes
     await device.disconnect()
+
+
+@pytest.mark.component
+@pytest.mark.parametrize("interrupt", [False, True])
+async def test_vivid_curve_partial_upload_stays_within_budget(interrupt: bool) -> None:
+    """Every transmitted prefix must be safe, even if a point fails and the batch restarts."""
+    device, transport = _device("DYVVD3-test")
+    points = [(0, 480, 130), (0, 720, 0), (1, 480, 130), (1, 720, 0), (2, 720, 145), (2, 480, 0)]
+    if interrupt:
+        transport.expect(90, 6, [2, 12, 0, 145], fail=True)
+        with pytest.raises(BleakError, match="scripted write failure"):
+            await device.set_auto_curve(points)
+    else:
+        await device.set_auto_curve(points)
+    await device.disconnect()
+
+    profile = device.power_profile
+    assert profile is not None
+    installed = []
+    attempts = 0
+    for frame in transport.writes:
+        if frame[5:7] == bytes([5, 5]):
+            installed.clear()
+        elif frame[5] == 6:
+            channel, hour, minute, level = frame[6:-1]
+            installed.append((channel, hour * 60 + minute, level))
+            profile.validate_curve(installed)
+            if level == 145:
+                attempts += 1
+    assert attempts == (3 if interrupt else 1)
+    assert sorted(installed) == ([] if interrupt else sorted(points))
 
 
 @pytest.mark.component

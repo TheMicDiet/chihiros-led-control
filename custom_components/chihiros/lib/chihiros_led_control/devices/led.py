@@ -702,7 +702,7 @@ class ChihirosDevice(BaseChihirosDevice):
                 raise ValueError(f"Auto curve channel {channel} supports at most 1440 points")
         async with self._schedule_lock:
             if self._power_profile is not None:
-                self._power_profile.validate_curve(points)
+                points = self._power_profile.validate_curve(points)
             commands_to_send = [
                 *self._schedule_setup(LedControllerMode.CUSTOM_CURVE),
                 *(

@@ -17,27 +17,50 @@ function dailyLevel(points: Points, minute: number): number {
   if (!points.length) return 0;
   const time = minute % DAY;
   let start = -Infinity, end = Infinity, low = 0, high = 0;
+  let exact: number | undefined;
   for (const [at, level] of points) {
     const current = at % DAY;
-    if (current === time) return level;
+    if (current === time) exact = level;
     const before = current < time ? current : current - DAY;
     const after = before + DAY;
-    if (before > start) { start = before; low = level; }
-    if (after < end) { end = after; high = level; }
+    if (before >= start) { start = before; low = level; }
+    if (after <= end) { end = after; high = level; }
   }
+  if (exact !== undefined) return exact;
   // Match the device's nearest rounding, with half levels rounded up.
   return Math.round((low * (end - time) + high * (time - start)) / (end - start));
 }
 
 // Interpolate the draft for the editor only, not the data sent to the lamp.
 export function levelAt(points: Points, minute: number): number {
-  const next = points.findIndex(([time]) => time >= minute);
-  if (next < 0) return 0;
+  const next = points.findIndex(([time]) => time > minute);
+  if (next < 0) return points.length && points[points.length - 1][0] === minute ? points[points.length - 1][1] : 0;
   const [end, target] = points[next];
-  if (end === minute) return target;
+  if (next > 0 && points[next - 1][0] === minute) return points[next - 1][1];
   if (next === 0) return 0;
   const [start, level] = points[next - 1];
   return Math.round(level + (target - level) * (minute - start) / (end - start));
+}
+
+// Render the same repeating interpolation used for levels while retaining
+// original timestamps separately for editable markers.
+function dailyPoints(points: Points, end: number): [number, number][] {
+  if (!points.length) return [];
+  const unique = new Map<number, number>();
+  for (const [time, level] of points) {
+    const daily = time % DAY;
+    unique.set(daily, level);
+  }
+  const stops = [...unique].sort(([a], [b]) => a - b);
+  const midnight = dailyLevel(points, 0);
+  const result: [number, number][] = [[0, midnight]];
+  for (let day = 0; day < end; day += DAY) {
+    for (const [time, level] of stops) {
+      if (time > 0 && day + time < end) result.push([day + time, level]);
+    }
+    result.push([Math.min(day + DAY, end), dailyLevel(points, Math.min(day + DAY, end))]);
+  }
+  return result;
 }
 
 function curveScale(end: number, maximum: number, bottom = BOTTOM) {
@@ -126,7 +149,7 @@ function graph(view: View, layout: LightLayout, series: readonly GraphSeries[], 
     @pointerdown=${readPointer} @pointermove=${readPointer} @pointerup=${readPointer} @keydown=${onKeyDown}>
     ${grid}
     ${series.map(({ name, points, displayPoints, level, liveMinute, has, previewing }) => svg`<g class="curve-series" data-channel=${name}>
-      <polyline points=${displayPoints.map(([time, value]) => `${x(time)},${y(value)}`).join(' ')} />
+      <polyline points=${(layout.power_profile ? dailyPoints(displayPoints, end) : displayPoints).map(([time, value]) => `${x(time)},${y(value)}`).join(' ')} />
       ${points
         .filter(([time]) => !previewing || time !== liveMinute)
         .map(([time, value]) => svg`<circle data-minute=${time} cx=${x(time)} cy=${y(value)} r=${time === minute ? 5 : 3} />`)}
@@ -244,16 +267,9 @@ export function savedCurveGraph(view: View, layout: LightLayout) {
     .map(([name, id]) => ({ name, points: [...(saved[id] ?? [])].sort(([a], [b]) => a - b) }))
     .filter(({ points }) => points.length > 0);
   if (!rawSeries.length) return nothing;
-  const wrapDaily = Boolean(layout.power_profile) && rawSeries.every(({ points }) => points.every(([time]) => time <= DAY));
-  const series = wrapDaily
-    ? rawSeries.map(({ name, points }) => {
-      const midnight = dailyLevel(points, 0);
-      const padded: [number, number][] = [];
-      if (points[0][0] > 0) padded.push([0, midnight]);
-      padded.push(...points.map(([time, level]): [number, number] => [time, level]));
-      if (points[points.length - 1][0] < DAY) padded.push([DAY, midnight]);
-      return { name, points: padded };
-    })
+  const end = rawSeries.some(({ points }) => points.some(([time]) => time > DAY)) ? MAX_MINUTE : DAY;
+  const series = layout.power_profile
+    ? rawSeries.map(({ name, points }) => ({ name, points: dailyPoints(points, end) }))
     : rawSeries;
   const nowLevels = curveCurrentLevels(layout, saved, view.minuteOfDay);
   return daylightGraph(view, layout, series, view.t.lightCurve, nowLevels, nowLevels);
@@ -325,13 +341,17 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
   // Daily curves identify 01:30 and 25:30 as the same point. Keep the saved
   // timestamp when editing through its other day, including 00:00 and 48:00.
   const selected = (time: number) => layout.power_profile ? time % DAY === minute % DAY : time === minute;
+  const selectedAt = (points: Points) => points.find(([time]) => time === minute)?.[0]
+    ?? points.find(([time]) => selected(time))?.[0];
   const series = Object.entries(channels).sort((a, b) => a[1] - b[1]).map(([name, id]) => {
     const points = [...(draft[id] ?? [])].sort(([a], [b]) => a - b);
-    const at = points.find(([time]) => selected(time))?.[0];
+    const at = selectedAt(points);
     const has = at !== undefined;
-    const liveMinute = at ?? minute;
+    const liveMinute = view.lightCurveDemo ? minute : at ?? minute;
     const previewing = !invalidTime && view.curvePreview.has(id);
-    const level = view.curvePreview.get(id) ?? (layout.power_profile ? dailyLevel(points, minute) : levelAt(points, minute));
+    const level = view.curvePreview.get(id) ?? (!view.lightCurveDemo && at !== undefined
+      ? points.find(([time]) => time === at)![1]
+      : layout.power_profile ? dailyLevel(points, minute) : levelAt(points, minute));
     const displayPoints = previewing
       ? [...points.filter(([time]) => time !== liveMinute), [liveMinute, level] as [number, number]].sort(([a], [b]) => a - b)
       : points;
@@ -347,7 +367,10 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
   const missing = series.filter(({ has, canAdd }) => !has && canAdd);
   const stage = (curve: LightCurve) => view.setLightCurveDraft(sameLightCurve(curve, saved) ? undefined : curve);
   const remove = () => stage(Object.fromEntries(Object.entries(draft)
-    .map(([id, points]) => [id, points.filter(([time]) => !selected(time))] as const).filter(([, points]) => points.length)));
+    .map(([id, points]) => {
+      const at = selectedAt(points);
+      return [id, points.filter(([time]) => time !== at)] as const;
+    }).filter(([, points]) => points.length)));
   const times = [...new Set(series.flatMap(({ points }) => points.map(([time]) => time)))].sort((a, b) => a - b);
   const index = times.findIndex((time) => time >= minute);
   const previous = times[(index < 0 ? times.length : index) - 1];

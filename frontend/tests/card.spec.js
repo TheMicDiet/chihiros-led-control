@@ -1422,11 +1422,17 @@ test('light schedule separates weekday RGBW levels, active schedule and later dr
 });
 
 test('lamp schedule tabs separate modes and edit the curve locally', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-21T08:00:00Z'));
+  await page.reload();
   await page.setViewportSize({ width: 320, height: 840 });
   const lamp = await card(page, 'Test fan');
   const p = devices.fan.layout.parts;
   const scene = { device_id: devices.fan.id, periods: [{ start: '08:00', end: '17:00', brightness: 70 }] };
   await service('chihiros', 'set_schedule', scene);
+  const sceneSeries = lamp.locator('.daylight-series').first();
+  await expect(sceneSeries.locator('.daylight-now-dot')).toBeVisible();
+  const scenePoints = (await sceneSeries.locator('polyline').getAttribute('points')).trim().split(/\s+/);
+  await expect(sceneSeries.locator('.daylight-now-dot')).toHaveAttribute('cy', scenePoints[2].split(',')[1]);
   const last = await state(p.last_schedule_sent);
   const mode = lamp.getByRole('group', { name: 'Mode', exact: true });
   await expect(mode.getByRole('button')).toHaveText(['Manual', 'Schedule']);
@@ -1511,7 +1517,7 @@ test('lamp schedule tabs separate modes and edit the curve locally', async ({ pa
   const redLive = redSeries.locator('.curve-live');
   await expect(redLive).toBeVisible();
   await expect(redLive).toHaveAttribute('r', '4.5');
-  await expect.poll(async () => (await redSeries.locator('polyline').getAttribute('points'))?.trim().split(/\s+/).length).toBe(2);
+  await expect.poll(async () => (await redSeries.locator('polyline').getAttribute('points'))?.trim().split(/\s+/).length).toBeGreaterThan(1);
   expect((await state(p.last_schedule_sent)).state).toBe(last.state);
   await add.click();
   await expect(chart.getByText('48:00', { exact: true })).toBeVisible();
@@ -1591,6 +1597,24 @@ test('manual lamp edits restore integer channels after a config entry reload', a
   await expect(red).toHaveValue('140');
   await green.press('ArrowLeft');
   await expect.poll(async () => (await state(id)).attributes.raw_levels).toEqual({ ...blend, green: 25 });
+});
+
+test('lamp master preview matches the quantized native write', async ({ page }) => {
+  const { id, layout } = devices.wrgb;
+  await service('chihiros', 'set_led_levels', { device_id: id, levels: [50, 0, 0, 0] });
+  const lamp = await card(page, 'Test wrgb');
+  const master = lamp.getByRole('slider', { name: 'Master brightness' });
+  await expect(master).toHaveValue('50');
+  await master.evaluate((el) => {
+    el.value = '52';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await expect(lamp.getByRole('slider', { name: /Red brightness/ })).toHaveValue('53');
+  await expect(lamp.getByText('14 W', { exact: true })).toBeVisible();
+  expect((await state(layout.parts.rgbw)).attributes.raw_levels.red).toBe(50);
+  await master.dispatchEvent('change');
+  await expect.poll(async () => (await state(layout.parts.rgbw)).attributes.raw_levels.red).toBe(53);
+  await expect.poll(async () => Number((await state(layout.parts.estimated_power)).state)).toBe(14);
 });
 
 test('lamp master dimming through 100% never brightens a channel', async ({ page }) => {
@@ -1743,6 +1767,66 @@ test('lamp curve slider preserves sibling schedules and Add point fills missing 
     1: [[480, 20], [540, 50], [600, 80]],
     3: [[540, 0]],
   });
+});
+
+test('daily curve plots repeat beyond midnight and preserve original points', async ({ page }) => {
+  const { id, layout } = devices.wrgb;
+  const curve = { 0: [[720, 20], [1530, 80]] };
+  await service('chihiros', 'set_auto_curve', { device_id: id, curve });
+  const lamp = await card(page, 'Test wrgb');
+  const saved = lamp.locator('.daylight-series[data-channel="red"] polyline');
+  const assertDailyPath = async (path) => {
+    const points = (await path.getAttribute('points')).trim().split(/\s+/).map((point) => point.split(',').map(Number));
+    const times = [0, 90, 720, 1440, 1530, 2160, 2880];
+    expect(points).toHaveLength(times.length);
+    points.forEach(([x], i) => expect(x).toBeCloseTo(40 + 290 * times[i] / 2880));
+    expect(points[1][1]).toBe(points[4][1]);
+    expect(points[2][1]).toBe(points[5][1]);
+    expect(points[0][1]).toBe(points[3][1]);
+    expect(points[3][1]).toBe(points[6][1]);
+  };
+  await expect(saved).toBeVisible();
+  await assertDailyPath(saved);
+  await lamp.getByRole('button', { name: 'Edit schedule', exact: true }).click();
+  const chart = lamp.getByRole('slider', { name: 'Draft curve: time and brightness' });
+  await assertDailyPath(chart.locator('.curve-series[data-channel="red"] polyline'));
+  await lamp.getByRole('button', { name: 'Preview curve', exact: true }).click();
+  await expect(chart).toHaveAttribute('data-previewing', '');
+  await assertDailyPath(chart.locator('.curve-series[data-channel="red"] polyline'));
+  await lamp.getByRole('button', { name: 'Stop preview', exact: true }).click();
+  const time = lamp.getByRole('textbox', { name: 'Time', exact: true });
+  await time.fill('25:30');
+  const red = lamp.getByRole('slider', { name: 'Red', exact: true });
+  await expect(red).toHaveValue('80');
+  await red.press('ArrowLeft');
+  await lamp.getByRole('button', { name: 'Save and enable curve' }).click();
+  await expect.poll(async () => (await state(layout.parts.last_schedule_sent)).attributes.curve)
+    .toEqual({ 0: [[720, 20], [1530, 79]] });
+});
+
+test('legacy duplicate daily curve points can be edited and removed individually', async ({ page }) => {
+  const { id, layout } = devices.wrgb;
+  await service('chihiros', 'set_auto_curve', { device_id: id, curve: { 0: [[90, 30]] } });
+  const current = await state(layout.parts.auto_mode);
+  await request(`/api/states/${layout.parts.auto_mode}`, {
+    state: current.state,
+    attributes: { ...current.attributes, saved_curve: { 0: [[90, 30], [1530, 60]] } },
+  });
+  const lamp = await card(page, 'Test wrgb');
+  await lamp.getByRole('button', { name: 'Edit schedule', exact: true }).click();
+  const time = lamp.getByRole('textbox', { name: 'Time', exact: true });
+  const red = lamp.getByRole('slider', { name: 'Red', exact: true });
+  await time.fill('25:30');
+  await expect(red).toHaveValue('60');
+  await red.press('ArrowLeft');
+  await time.fill('01:30');
+  await expect(red).toHaveValue('30');
+  await lamp.getByRole('button', { name: 'Remove point', exact: true }).click();
+  await time.fill('25:30');
+  await expect(red).toHaveValue('59');
+  await lamp.getByRole('button', { name: 'Save and enable curve' }).click();
+  await expect.poll(async () => (await state(layout.parts.last_schedule_sent)).attributes.curve)
+    .toEqual({ 0: [[1530, 59]] });
 });
 
 test('daily lamp curve edits and removes the same point across midnight aliases', async ({ page }) => {
@@ -2776,6 +2860,43 @@ test('heater exposes manual power presets, auto defaults, and scheduled backligh
   await backlight.getByRole('button', { name: 'Off', exact: true }).click();
   await expect.poll(async () => (await state(p.heater_backlight)).state).toBe('off');
   expect((await state(p.heater_backlight)).attributes.backlight_schedule).toBeNull();
+});
+
+test('interrupted snapshot preserves draft and requires explicit recovery choices', async ({ page }) => {
+  const pump = await card(page, 'Test pump');
+  const schedule = devices.pump.layout.channels[0].entities.schedule;
+  const program = (daily_ml) => service('chihiros', 'set_dosing_schedule', {
+    device_id: devices.pump.id, channel: 1, mode: 'single', daily_ml, points: [{ start: '08:00', ml: daily_ml }],
+    frequency: 127, active: false, compensate: false,
+  });
+  await program(2);
+  await openPumpSchedule(pump, 1);
+  const daily = pump.getByLabel('Daily dose (mL)', { exact: true });
+  await expect(daily).toHaveValue('2');
+  await daily.fill('3');
+  const before = await state(schedule);
+  const save = pump.getByRole('button', { name: 'Save schedule', exact: true });
+  // Deliver an old snapshot to provoke a real rejected save, followed by an interrupted-write update.
+  await program(4);
+  await expect(save).toBeDisabled();
+  await request(`/api/states/${schedule}`, { state: before.state, attributes: before.attributes });
+  await save.click();
+  await expect(pump.getByRole('alert').last()).toBeVisible();
+  await request(`/api/states/${schedule}`, { state: 'unknown', attributes: {
+    ...before.attributes, saved_schedule: null, schedule_type: null, active: null, compensate: null, programming_uncertain: true,
+  } });
+  await expect(daily).toHaveValue('3');
+  await expect(pump.getByRole('alert')).toHaveCount(2);
+  await expect(save).toBeDisabled();
+  await pump.getByRole('button', { name: 'Review draft for unknown state' }).click();
+  await expect(save).toBeDisabled();
+  await pump.getByRole('combobox', { name: 'Schedule activation' }).selectOption('false');
+  await expect(save).toBeDisabled();
+  await pump.getByRole('combobox', { name: 'Interrupt compensation' }).selectOption('false');
+  await expect(save).toBeEnabled();
+  await program(5);
+  await expect(save).toBeDisabled();
+  await expect(daily).toHaveValue('3');
 });
 
 test('pump overview distinguishes uncertain schedule state from unavailable', async ({ page }) => {

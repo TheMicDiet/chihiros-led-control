@@ -278,6 +278,7 @@
     "interruptCompensationUnknown": "Not set yet — choose it when saving a schedule or set the channel state explicitly first.",
     "pumpScheduleUnknown": "Status unknown",
     "pumpScheduleUncertain": "Schedule write was interrupted. Save a complete schedule before switching it on.",
+    "pumpRecoverDraft": "Review draft for unknown state",
     "legacyReprogramConfirm": "Changing compensation reprograms this active pump and may pause remaining scheduled doses until the next day. Continue?",
     "activationChoice": "Schedule activation",
     "activationChoose": "Choose enabled or paused",

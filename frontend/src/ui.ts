@@ -175,7 +175,7 @@ export interface View {
   stepNumber(id: EntityId, direction: number): void;
   previewNumber(id: EntityId, value: number): void;
   commitNumber(id: EntityId): void;
-  lightValues(id: string): readonly number[] | undefined;
+  lightValues(id: string, channels?: boolean): readonly number[] | undefined;
   previewLight(id: string, values: readonly number[], index: number, value: number): void;
   previewLightLevels(id: string, values: number[], raw?: boolean): void;
   commitLight(id: string): void;

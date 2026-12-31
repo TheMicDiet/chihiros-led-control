@@ -5,6 +5,7 @@ import { Co2Editor } from "./devices/co2";
 import { renderFan } from "./devices/fan";
 import { renderHeater } from "./devices/heater";
 import { renderLight } from "./devices/light";
+import { nativePreviewLevels } from "./devices/light-manual";
 import { curveDraftDirty } from "./devices/light-curve";
 import { sceneDraftDirty } from "./devices/light-schedule";
 import { renderPump } from "./devices/pump";
@@ -146,7 +147,7 @@ class ChihirosCard extends LitElement implements View {
   private readonly rejectedWrites = new Set<string>();
   private readonly numberEdits = new Map<string, Edit<number>>();
   private co2?: Co2Editor;
-  private readonly lightEdits = new Map<string, Edit<number[]> & { components?: number[] }>();
+  private readonly lightEdits = new Map<string, Edit<number[]> & { components?: number[]; channels?: number[] }>();
   lightSceneDraft?: readonly LightPeriod[];
   lightCurveDraft?: LightCurve;
   lightDayNotice = "";
@@ -1143,13 +1144,14 @@ class ChihirosCard extends LitElement implements View {
     }
   }
 
-  lightValues(id: string): readonly number[] | undefined {
-    return this.lightEdits.get(id)?.value;
+  lightValues(id: string, channels = false): readonly number[] | undefined {
+    const edit = this.lightEdits.get(id);
+    return channels ? edit?.channels ?? edit?.value : edit?.value;
   }
 
   previewLight(id: string, values: readonly number[], index: number, value: number): void {
     let edit = this.lightEdits.get(id);
-    if (!edit || edit.submitted) {
+    if (!edit || edit.submitted || edit.channels) {
       const attributes = this.state(id)?.attributes;
       const source = attributes?.rgbw_color ?? attributes?.rgb_color;
       const brightness = attributes?.brightness ?? 255;
@@ -1166,7 +1168,10 @@ class ChihirosCard extends LitElement implements View {
 
   previewLightLevels(id: string, values: number[], raw = false): void {
     const components = !raw && values.length > 1 ? values.map((p) => Math.round(p * 255 / 100)) : undefined;
-    this.lightEdits.set(id, { value: raw ? values.map(Math.round) : values, components });
+    const layout = this.deviceLayout;
+    const channels = components && layout?.kind === "light" && layout.power_profile
+      ? nativePreviewLevels(this, layout, components) : undefined;
+    this.lightEdits.set(id, { value: raw ? values.map(Math.round) : values, components, channels });
     this.requestUpdate();
   }
 

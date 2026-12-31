@@ -32,7 +32,28 @@ function manualLight(view: View, id: string): ManualLight {
     : state?.state === 'on' && brightness != null && components?.length === keys.length
       ? components.map((component) => component * brightness * 100 / 65025) : raw;
   const pending = view.lightValues(id);
-  return { id, keys, levels, raw, shown: pending ?? levels, channels: pending ?? raw ?? levels, pending };
+  return { id, keys, levels, raw, shown: pending ?? levels, channels: view.lightValues(id, true) ?? raw ?? levels, pending };
+}
+
+// Mirror commitLight's 8-bit color normalization and HA's ceil conversion.
+// Keep the master's requested position separate from the resulting raw levels.
+export function nativePreviewLevels(view: View, layout: LightLayout, components: number[]): number[] {
+  const brightness = Math.max(...components);
+  if (!brightness) return components;
+  const levels = components.map((value) =>
+    Math.ceil(Math.round(value * 255 / brightness) * brightness * 100 / 65025));
+  const keys = components.length === 4 ? RGBW : RGB;
+  const over = (values: number[]) => draftPower(view, layout, Object.fromEntries(keys.map((key, i) => [key, values[i]])))?.over;
+  if (!over(levels)) return levels;
+  // Native turn_on proportionally fits the entire blend before sending it.
+  const scaled = (factor: number) => levels.map((value) => Math.floor(value * factor));
+  let low = 0, high = 1;
+  for (let i = 0; i < 24; i++) {
+    const mid = (low + high) / 2;
+    if (over(scaled(mid))) high = mid;
+    else low = mid;
+  }
+  return scaled(low);
 }
 
 export function manualPreviewPower(

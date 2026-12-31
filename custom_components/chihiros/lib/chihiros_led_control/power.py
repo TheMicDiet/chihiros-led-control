@@ -148,8 +148,8 @@ class LedPowerProfile:
         """Return app slider ceilings without redistributing the other channels."""
         return self._assess(levels, sliders=True)[2]
 
-    def validate_curve(self, points: Sequence[tuple[int, int, int]]) -> None:
-        """Reject ambiguous points and unsafe daily interpolated raw channel levels.
+    def validate_curve(self, points: Sequence[tuple[int, int, int]]) -> Sequence[tuple[int, int, int]]:
+        """Validate daily interpolation and return a safe point transmission order.
 
         Times and levels use the same daily interpolation as the power sensor.
         Individual channel, time and level limits are validated by the driver.
@@ -165,12 +165,17 @@ class LedPowerProfile:
         # Most curves fit even if every channel peaks at once.
         peaks = {channel: max(values.values()) for channel, values in by_channel.items()}
         if not self.exceeds_limit(peaks):
-            return
+            return points
 
         curves = {channel: sorted(channel_points.items()) for channel, channel_points in by_channel.items()}
         for minute in range(1440):
             levels = {channel: curve_level(curve, minute) for channel, curve in curves.items()}
             self.validate_levels(levels)
+
+        # Custom mode is live during upload. Inserting a point no lower than
+        # either neighbor can only raise the interpolated curve, including
+        # across midnight. Every prefix is therefore bounded by the final curve.
+        return sorted(points, key=lambda point: point[2])
 
     def validate_levels(self, levels: Mapping[int, int]) -> None:
         """Reject blends outside the model's app-compatible power envelope."""

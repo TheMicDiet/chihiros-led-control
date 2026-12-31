@@ -348,6 +348,42 @@ async def test_stirrer_unlink_failure_keeps_link_for_retry(ha: HomeAssistant, pr
     assert "master_address" not in entry.data
 
 
+async def test_stirrer_unlink_recovers_valid_channel_despite_uncertain_master_record(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """An uncertain touched channel must not prevent recovery of a valid one."""
+    _pump(proxy)
+    stirrer = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", stirrer)
+    pump_entry = await _add_device(ha, PUMP, pump_count=2)
+    entry = await _add_device(ha, STIRRER, stirrer_channel_count=2)
+    await _call(ha, DOMAIN, "set_stirrer_settings", address=STIRRER, channel=1, pre_seconds=0, speed=20)
+    await _call(ha, DOMAIN, "set_stir_schedule", address=STIRRER, channel=1, points=[{"start": "07:00", "seconds": 5}])
+    await _call(
+        ha,
+        DOMAIN,
+        "set_dosing_schedule",
+        address=PUMP,
+        channel=1,
+        active=True,
+        compensate=False,
+        mode="timer",
+        points=[{"start": "08:30", "ml": 2.5}],
+        daily_ml=2.5,
+    )
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP)
+    await ha.data[DOMAIN][pump_entry.entry_id].dosing_programming.async_record(1, {"programming_uncertain": True})
+
+    def fail(_frame: bytes) -> list[bytes]:
+        raise BleakError("restore failed")
+
+    stirrer.expect(165, 32, [1], respond=fail)
+    with pytest.raises(HomeAssistantError, match="uncertain programming"):
+        await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER)
+    assert entry.data["master_address"] == PUMP
+    assert _payloads(stirrer, 21)[-2:] == ["00 03 07 00 00 1e", "00 03 08 1e 00 19"]
+
+
 async def _assert_stirrer_count_serializes(
     ha: HomeAssistant, proxy: PeripheralProxy, pump_addr: str, stirrer_addr: str, old_count: int, new_count: int
 ) -> None:

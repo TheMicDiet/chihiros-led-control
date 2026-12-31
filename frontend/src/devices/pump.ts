@@ -336,6 +336,8 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
     ? `${delivered} · ${plan.doses.length} × ${view.fmt(plan.doses[0].ml, 3)} mL` : delivered;
   const save = () => {
     if (!canSave || dailyMl === null) return;
+    // Keep even an unchanged resend available if an interrupted write clears the snapshot.
+    view.setPumpScheduleDraft(ch.channel, draft);
     view.run(e.schedule, 'chihiros.set_dosing_schedule', {
       channel: ch.channel,
       mode: draft.type,
@@ -405,12 +407,18 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
       ${stale ? html`<p class="alert" role="alert">${t.pumpScheduleStale}</p>`
         : dirty ? html`<p class="hint" role="status">${t.draftPending}</p>` : nothing}
       <div class="actions">
+        ${stale && attrs?.programming_uncertain === true ? html`<button type="button"
+          @click=${() => update({
+            expected: { schedule: saved ?? null, active, compensate },
+            active: undefined,
+            compensate: undefined,
+          })}>${t.pumpRecoverDraft}</button>` : nothing}
         <button type="button" ?disabled=${(!dirty && !stale) || pending}
           @click=${() => view.setPumpScheduleDraft(ch.channel, undefined)}>${t.discardDraft}</button>
         <button type="button" class="primary" ?disabled=${!canSave} @click=${save}>
           ${pending ? t.saving : saved && !dirty ? t.co2Resend : t.saveSchedule}</button>
       </div>
-      ${stale ? nothing : view.feedback(feedbackKey)}
+      ${view.feedback(feedbackKey)}
     </footer>`;
 }
 

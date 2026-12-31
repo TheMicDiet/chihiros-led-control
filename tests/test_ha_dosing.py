@@ -172,6 +172,9 @@ async def test_partial_pump_write_forgets_activation_and_program(
     assert ha.states.is_state(switch, "unknown")
 
     before = list(ble.writes)
+    slot_only = {key: value for key, value in request.items() if key != "daily_ml"}
+    with pytest.raises(ServiceValidationError, match="uncertain programming.*daily_ml"):
+        await _call(ha, DOMAIN, "set_dosing_schedule", **slot_only, active=False, compensate=True)
     with pytest.raises(ServiceValidationError, match="compensate"):
         await _call(ha, DOMAIN, "set_dosing_schedule", **request, active=False)
     with pytest.raises(ServiceValidationError, match="before enabling"):
@@ -214,6 +217,25 @@ async def test_active_legacy_compensation_requires_reprogramming_confirmation(
     await _call(ha, DOMAIN, "set_channel_active", **target, confirm_legacy_reprogram=True)
     assert _payloads(ble, 32)[-1] == "00 00 01"
     assert _payloads(ble, 27)[-1] == "00 7f 01 01 00 14"
+
+    daily_count = len(_payloads(ble, 27))
+    await _call(ha, DOMAIN, "set_channel_active", **target, first_setting=True)
+    assert len(_payloads(ble, 27)) == daily_count + 1
+    assert _payloads(ble, 27)[-1] == "00 7f 01 00 00 14"
+
+
+async def test_unchanged_compensation_does_not_hide_invalid_first_setting(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """An explicit first_setting is validated even when compensation is unchanged."""
+    ble = ScriptedResponder()
+    proxy.advertise(PUMP, "DYTDOS-test", ble)
+    await _add_device(ha, PUMP, pump_count=2)
+    await _call(ha, DOMAIN, "set_channel_active", address=PUMP, channel=1, enable=True, compensate=False)
+    before = list(ble.writes)
+    with pytest.raises(HomeAssistantError, match="first_setting only applies"):
+        await _call(ha, DOMAIN, "set_channel_active", address=PUMP, channel=1, compensate=False, first_setting=True)
+    assert ble.writes == before
 
 
 async def test_pump_schedule_attributes_track_saved_schedule(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
