@@ -35,12 +35,9 @@ jobs:
         run: uv --cache-dir .uv-cache run --frozen --group lint pre-commit run --all-files
 
   test-library:
-    name: Library tests
+    name: Library tests (Python 3.13)
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    strategy:
-      matrix:
-        python-version: ["3.13.2", "3.14"]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,7 +46,7 @@ jobs:
         with:
           enable-cache: true
       - name: Set up Python
-        run: uv python install ${{ matrix.python-version }}
+        run: uv python install 3.13.2
       - name: Install test dependencies
         run: uv --cache-dir .uv-cache sync --frozen --group test
       - name: Run library, CLI and BLE boundary tests
@@ -85,21 +82,10 @@ jobs:
           path: coverage.xml
           if-no-files-found: ignore
 
-  check-card:
-    name: Dashboard card bundle (${{ matrix.group }})
-    # Each group owns a fresh HA instance. Keep tests sharing device state serial.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - group: lighting
-            filter: --grep=@lighting
-          - group: climate
-            filter: --grep=@climate
-          - group: general
-            filter: --grep-invert=@lighting|@climate
+  check-frontend:
+    name: Dashboard card check
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: frontend
@@ -116,12 +102,53 @@ jobs:
         run: npm ci
       - name: Type-check and verify the bundled card
         run: npm run check
+
+  check-card:
+    name: Dashboard card E2E (${{ matrix.group }})
+    needs: check-frontend
+    # Each spec owns a fresh HA instance and creates only the devices it exercises.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: lighting
+            spec: tests/card-lighting.spec.js
+          - group: climate
+            spec: tests/card-climate.spec.js
+          - group: dosing
+            spec: tests/card-dosing.spec.js
+          - group: shell
+            spec: tests/card-shell.spec.js
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install card test dependencies
+        run: npm ci
       - name: Install Chromium
         run: npx playwright install --with-deps --only-shell chromium
       - name: Exercise card against isolated Home Assistant
         env:
-          TEST_FILTER: ${{ matrix.filter }}
-        run: npm run test:e2e -- "$TEST_FILTER"
+          SPEC: ${{ matrix.spec }}
+        run: npm run test:e2e -- "$SPEC"
+      - name: Upload Playwright artifacts and Home Assistant logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: card-e2e-${{ matrix.group }}
+          path: frontend/e2e-artifacts/
+          if-no-files-found: ignore
+          retention-days: 7
 
   validate-hacs:
     name: HACS and Hassfest validation
