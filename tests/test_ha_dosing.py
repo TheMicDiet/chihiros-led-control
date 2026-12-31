@@ -230,6 +230,59 @@ async def test_partial_pump_write_forgets_activation_and_program(
     assert ha.states.is_state(switch, "off")
 
 
+@pytest.mark.parametrize("name", ["DYDOSE-test", "DYTDOS-test"])
+async def test_restart_during_pump_replacement_rejects_stale_activation(
+    ha: HomeAssistant, proxy: PeripheralProxy, name: str
+) -> None:
+    """Restart from the disk image between the daily frame and the first slot."""
+    pump = ScriptedResponder()
+    proxy.advertise(PUMP, name, pump)
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    switch = _entity(ha, entry, "switch", "dosing_pump_1_schedule")
+    request = {
+        "address": PUMP,
+        "channel": 1,
+        "mode": "single",
+        "active": True,
+        "compensate": False,
+        "first_setting": True,
+        "daily_ml": 2,
+        "points": [{"start": "08:00", "ml": 2}],
+    }
+    await _call(ha, DOMAIN, "set_dosing_schedule", **request)
+    request.update(daily_ml=3, points=[{"start": "09:00", "ml": 3}])
+    store = _pump_store(ha, "programming")
+    pause = proxy.pause_write(PUMP, 21)
+    write = asyncio.create_task(ha.services.async_call(DOMAIN, "set_dosing_schedule", request, blocking=True))
+    try:
+        await pause.wait(timeout=2)
+        assert _payloads(pump, 27)[-1] == "00 7f 01 00 00 1e"
+        # Another channel's save must not restore the old program on disk.
+        await ha.services.async_call(
+            DOMAIN, "set_volume_alert", {"address": PUMP, "channel": 2, "enabled": False}, blocking=True
+        )
+        interrupted = json.loads(Path(store.path).read_text())["data"]
+    finally:
+        pause.release.set()
+        await write
+    assert await ha.config_entries.async_unload(entry.entry_id)
+    await store.async_save(interrupted)
+    pump.writes.clear()
+    assert await ha.config_entries.async_setup(entry.entry_id)
+    await ha.async_block_till_done()
+    attrs = ha.states.get(switch).attributes
+    assert attrs["programming_uncertain"] and attrs["saved_schedule"] is None
+    assert attrs["active"] is None and attrs["compensate"] is None
+    with pytest.raises(ServiceValidationError, match="before enabling"):
+        await _call(ha, DOMAIN, "set_channel_active", address=PUMP, channel=1, enable=True, compensate=False)
+    assert not any(_payloads(pump, mode) for mode in (32, 27, 21))
+    await _call(ha, DOMAIN, "set_dosing_schedule", **request)
+    assert _payloads(pump, 21) == ["00 00 09 00 00 1e"]
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.get(switch).attributes["saved_schedule"]["daily_ml"] == 3
+
+
 async def test_active_legacy_compensation_requires_reprogramming_confirmation(
     ha: HomeAssistant, proxy: PeripheralProxy
 ) -> None:
@@ -591,9 +644,25 @@ async def test_pump_storage_failure_publishes_and_retries_only_storage(
             "compensate": False,
         },
     }
-    path = Path(ha.config.path(".storage", f"chihiros_dosing_programming_{PUMP.lower().replace(':', '_')}"))
-    path.unlink()
+    path = Path(_pump_store(ha, "programming").path)
+    pump_before, stirrer_before = list(pump.writes), list(stirrer.writes)
+    backup = path.rename(path.with_suffix(".backup"))
     path.mkdir()
+    try:
+        with pytest.raises(HomeAssistantError, match="local storage"):
+            await _call(ha, DOMAIN, "set_dosing_schedule", **request)
+        assert pump.writes == pump_before and stirrer.writes == stirrer_before
+        assert ha.states.get(schedule).attributes["compensate"] is False
+    finally:
+        path.rmdir()
+        backup.rename(path)
+
+    def block_commit(_frame: bytes) -> list[bytes]:
+        path.unlink()
+        path.mkdir()
+        return []
+
+    pump.expect(165, 21, [0], respond=block_commit)
     try:
         with pytest.raises(HomeAssistantError, match="local storage"):
             await _call(ha, DOMAIN, "set_dosing_schedule", **request)
@@ -606,8 +675,7 @@ async def test_pump_storage_failure_publishes_and_retries_only_storage(
     assert stirrer.writes == stirrer_before
     assert json.loads(path.read_text())["data"]["channels"]["0"]["compensate"] is True
 
-    path.unlink()
-    path.mkdir()
+    pump.expect(165, 5, [25], respond=block_commit)
     try:
         with pytest.raises(HomeAssistantError, match="local storage"):
             await _call(ha, DOMAIN, "reset_dosing_channel", address=PUMP, channel=1)

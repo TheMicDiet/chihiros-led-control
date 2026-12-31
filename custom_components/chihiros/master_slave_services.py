@@ -704,38 +704,45 @@ def _pump_schedule_frequency(data: dict[str, Any], daily_ml: float | None) -> in
 async def _observe_pump_programming(
     data: DosingChihirosData, channel: int, *, replaces_schedule: bool
 ) -> AsyncIterator[Callable[[], None]]:
-    """Forget settings only when a failed hardware mutation may have reached the pump."""
+    """Persist the recovery state before BLE, without changing the live accepted program."""
+    tracker = data.dosing_programming
+    unknown: dict[str, Any] = {"active": None, "compensate": None}
+    if replaces_schedule:
+        unknown.update(
+            interruption_count=tracker.channel_record(channel).get("interruption_count", 0) + 1,
+            programming_uncertain=True,
+            mode=None,
+            points=[],
+            dose_per_day_ml=None,
+            frequency=None,
+            monday_first_settings_written=False,
+        )
     submitted = False
 
     def on_submit() -> None:
         nonlocal submitted
         submitted = True
 
+    tracker.interrupted_channels[channel] = unknown
     try:
-        yield on_submit
-    except (Exception, asyncio.CancelledError):
-        if submitted:
-            data.pending_writes.pop(channel, None)
-            unknown: dict[str, Any] = {"active": None, "compensate": None}
-            if replaces_schedule:
-                # A first or repeated failure can leave all three snapshot fields null.
-                record = data.dosing_programming.channel_record(channel)
-                unknown.update(
-                    interruption_count=record.get("interruption_count", 0) + 1,
-                    programming_uncertain=True,
-                    mode=None,
-                    points=[],
-                    dose_per_day_ml=None,
-                    frequency=None,
-                    monday_first_settings_written=False,
-                )
-            try:
-                await data.dosing_programming.async_record(channel, unknown)
-            except WriteError:
-                _LOGGER.exception("Could not save unknown programming for pump channel %s", channel + 1)
-            finally:
+        try:
+            await tracker.async_flush()
+        except WriteError as ex:
+            raise HomeAssistantError(f"Cannot prepare pump programming in local storage: {ex}") from ex
+        try:
+            yield on_submit
+        except (Exception, asyncio.CancelledError):
+            if submitted:
+                data.pending_writes.pop(channel, None)
+                tracker.history.update(channel, unknown)
                 data.coordinator.async_update_listeners()
-        raise
+            else:
+                # Validation or the counter query failed before any mutation.
+                del tracker.interrupted_channels[channel]
+                await tracker.async_flush()
+            raise
+    finally:
+        tracker.interrupted_channels.pop(channel, None)
 
 
 async def _resume_legacy_channel(
@@ -1128,9 +1135,10 @@ def _standalone_programs(
 async def async_restore_standalone_stirrer(
     data: StirrerChihirosData, channel_count: int, master: DosingChihirosData | None
 ) -> None:
-    """Restore standalone programs, recovering master ownership on a partial failure."""
+    """Restore retained timers and clear retired channels before hiding their controls."""
     programs = _standalone_programs(data, channel_count)
-    for channel in range(channel_count):
+    old_count = data.mirror_channel_count or len(data.stirrer_states)
+    for channel in range(max(old_count, channel_count)):
         try:
             await _restore_stirrer_channel(data.device, channel, programs.get(channel))
         except Exception as err:

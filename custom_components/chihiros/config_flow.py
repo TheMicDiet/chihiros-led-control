@@ -380,7 +380,7 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
                     )
                 elif old_master:
                     await async_restore_standalone_stirrer(
-                        data, max(old_count, selected_channel_count), self._find_master(str(old_master))
+                        data, selected_channel_count, self._find_master(str(old_master))
                     )
             except Exception as err:  # noqa: BLE001 — device failures must leave the form retryable
                 return self._async_stirrer_form(error=str(err))

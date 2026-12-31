@@ -314,14 +314,24 @@ async def test_stirrer_options_unlink_restores_old_channel_count(ha: HomeAssista
         points=[{"start": "07:00", "seconds": 5}],
         active=False,
     )
-    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP, mirror=False)
+    for channel in (2, 3):
+        await _call(ha, DOMAIN, "set_stirrer_settings", address=STIRRER, channel=channel, pre_seconds=0, speed=20)
+        await _call(
+            ha, DOMAIN, "set_stir_schedule", address=STIRRER, channel=channel, points=[{"start": "07:00", "seconds": 5}]
+        )
+    await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER, master_address=PUMP)
+    stirrer.writes.clear()
     options = ha.config_entries.options
     form = await options.async_init(entry.entry_id)
     result = await options.async_configure(form["flow_id"], {"stirrer_channel_count": "2", "master_address": "none"})
     assert result["type"] == FlowResultType.CREATE_ENTRY
+    await ha.async_block_till_done()
     assert "master_address" not in entry.data
-    assert _payloads(stirrer, 5)[-4:] == ["19 ff ff", "1a ff ff", "1b ff ff", "1c ff ff"]
-    assert _payloads(stirrer, 27)[-1] == "00 7f 01 00 00 00"
+    assert entry.options["stirrer_channel_count"] == 2
+    assert _payloads(stirrer, 5) == ["19 ff ff", "1b ff ff", "1c ff ff"]
+    assert _payloads(stirrer, 27) == ["00 7f 01 00 00 00", "01 7f 01 00 00 00"]
+    assert _payloads(stirrer, 21) == ["01 03 07 00 00 1e"]
+    assert _payloads(stirrer, 32)[-2:] == ["02 00 00", "03 00 00"]
 
 
 async def test_stirrer_unlink_failure_keeps_link_for_retry(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
