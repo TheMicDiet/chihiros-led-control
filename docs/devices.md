@@ -79,6 +79,7 @@ Edit schedules in the [dashboard card](dashboard-card.md#dosing-pump) or call `c
 | Custom | Up to 2 same-day windows (≥30 min each) splitting daily volume equally |
 
 - **Validation:** ≥0.2 mL per dose, ≤24 doses/day, windows ≥30 min.
+- **Precision:** Manual doses round to the nearest 0.1 mL. Scheduled volumes are truncated to tenths; `daily_ml` is limited to 6553.4 mL because the next value means “unspecified”. For hourly programs, check the per-dose preview before saving: 7 mL/day produces 24 slots of 0.2 mL, not 0.29 mL.
 - **Saved attribute:** `saved_schedule` on `switch.*_pump_N_schedule` uses a Monday-first 7-bit `frequency` mask (`0x40` Mon … `0x01` Sun, `0x7F` everyday).
 - **Channel actions:** Also supports `chihiros.reset_dosing_channel`, `chihiros.reset_total_dosed` (zeroes lifetime counter), `chihiros.set_dosing_channel_color` (`DYTDOSE` color index), and `chihiros.set_volume_alert` (low-container alert).
 - **First-of-day latch:** With `daily_ml`, `set_dosing_schedule` queries today's counter, waits 700 ms, and sends `first_setting: true` if cached today is zero (slot-only edits skip this). On DYDOSE-8, `false` inhibits scheduled doses through the next midnight slot. Pass `first_setting` in YAML (or `--first-setting` / `--not-first-setting` in CLI) to bypass the query.
@@ -112,6 +113,7 @@ data:
 ## Magnetic stirrers
 
 - **Controls (`DYMIXR`):** Configure 2 or 4 channels, each with a manual switch (state reflects the last command, not actual motion), custom name, speed, and pre-run.
+- **Interrupted stop or speed change:** Check the motor and stop it explicitly if needed. Changing speed will not restart it until you successfully start it again.
 - **Speed and pre-run:** The stirrer does not report these values. Set both in **Settings** or call `chihiros.set_stirrer_settings` with `channel` (1–4), `speed` (0–20) and `pre_seconds` (0–999). Once the pair is known, you can change either number separately.
 
 ### Timer schedules
@@ -175,7 +177,7 @@ data:
 | **Configured power** (sensor, W) | Last device-reported configured power (`unknown` until reported). |
 | **Mode** (select) | `manual` (fixed target) or `auto` (stored schedule). Exposes `saved_heater_schedule` (`start`, `end`, `temperature_c`). |
 | **Automatic power increase** (switch) | Lets firmware raise configured wattage in either mode (not an on/off switch). |
-| **Protection temperature** (number, °C) | Overheat protection limit. |
+| **Protection temperature** (number, °C) | Unknown until set in HA. The heater does not report this limit. Reconfirm older settings, which could show a default of 37 °C. |
 | **Calibration temperature** (number, °C) | Reference thermometer reading for sensor calibration. |
 | **Backlight** (switch) | Always on/off (`unknown` while scheduled via `chihiros.set_heater_backlight_schedule` or library/CLI `backlight-schedule`). Exposes `backlight_schedule`. |
 | **Temperature unit** (select) | Device display only; HA uses your instance unit system. |
@@ -237,6 +239,7 @@ Follow a linked master Chihiros light instead of classic daily windows:
 - `switch.*_co2_manual`: Manual CO₂ output (`switch.turn_on` / `switch.turn_off`).
 - Link/unlink via **Configure**, the dashboard card, or `chihiros.set_co2_master`.
 - `chihiros.sync_co2_from_master`: Replay the linked light's saved schedule (shifted by delay offset).
+- If the offset moves a period to another day, its weekdays move too. Choose an offset that keeps each shifted light period within one day. After an interrupted sync, check the valve and sync again or unlink to cancel any periods that may have been installed.
 - `chihiros.co2_set_linked_scene`: Write or cancel a linked scene directly.
 
 ### Schedule recovery
@@ -253,5 +256,6 @@ Standalone Chihiros cooling fans (`DYFAN`, `DYNFAN`) support three modes:
 - **Manual:** On/off switch and speed slider (0–100%).
 - **Auto:** Use `chihiros.set_fan_thresholds` to set both temperatures and select Auto (`stop_c` and `start_c`, whole degrees Celsius, `0 ≤ stop < start ≤ 100`). Selecting Auto separately requires both thresholds. Changing one number requires the other to be known. **Eco mode** is available in Auto.
 - **Timed:** Saved daily or overnight speed and target temperature periods (edit in the card or via `chihiros.set_fan_schedule`; `temperature_c` defaults to 25 °C). Pass `expected` with the last saved period list to reject a write if the schedule changed since it was read.
+- **Interrupted schedule:** When `fan_schedule_uncertain` is true, check cooling immediately. The last saved periods are a draft, not proof of active cooling. Save the complete schedule again or clear it with `periods: []`.
 
 Also exposes **Alert temperature**, **Calibration temperature**, and live water temperature, ambient temperature, and humidity sensors (when reported).

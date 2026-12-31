@@ -37,6 +37,7 @@ from .dose_history import effective_monday_first_frequency
 from .dosing import deserialize_points, is_legacy_dosing_pump, serialize_points
 from .dosing_services import async_require_pump_channel_control
 from .lib.chihiros_led_control.protocol.dosing import (
+    DAILY_DOSE_MAX_ML,
     DOSE_VOLUME_MAX_ML,
     DOSING_CHANNEL_MAX,
     DOSING_SCHEDULE_MAX_POINTS,
@@ -44,6 +45,7 @@ from .lib.chihiros_led_control.protocol.dosing import (
     DosingWorkPoint,
     create_dosing_schedule_command,
     create_reset_dosing_channel_command,
+    encode_dose_volume_ml,
 )
 from .lib.chihiros_led_control.protocol.stirrer import validate_stirrer_work_points
 from .models import DosingChihirosData, PendingDosingWrite, StirrerChihirosData
@@ -132,7 +134,7 @@ SET_DOSING_SCHEDULE_SCHEMA = vol.Schema(
         vol.Optional(ATTR_COMPENSATE): vol.Boolean(),
         # When omitted, the pump client queries and then uses the channel's cached counter.
         vol.Optional(ATTR_FIRST_SETTING): vol.Boolean(),
-        vol.Optional(ATTR_DAILY_ML): vol.All(finite_float, vol.Range(min=0, max=DOSE_VOLUME_MAX_ML)),
+        vol.Optional(ATTR_DAILY_ML): vol.All(finite_float, vol.Range(min=0, max=DAILY_DOSE_MAX_ML)),
         vol.Optional("expected"): {
             vol.Required("schedule"): vol.Any(
                 None,
@@ -840,13 +842,22 @@ async def _async_program_dosing_schedule(
     frequency = _pump_schedule_frequency(request, daily_ml)
     record = data.dosing_programming.channel_record(channel)
     active, compensate = _schedule_activation(data, channel, request, record)
+
+    def wire_volume(volume: float) -> float:
+        high, low = encode_dose_volume_ml(volume)
+        return (high * 256 + low) / 10
+
+    recorded_points = serialize_points(points)
+    if mode != "free":
+        for point in recorded_points:
+            point["volume_ml"] = wire_volume(point["volume_ml"])
     setup: dict[str, Any] = {
         "active": active,
         "compensate": compensate,
         "programming_uncertain": False,
         "mode": mode,
-        "points": serialize_points(points),
-        "dose_per_day_ml": daily_ml,
+        "points": recorded_points,
+        "dose_per_day_ml": wire_volume(daily_ml) if daily_ml is not None else None,
         "frequency": frequency,
     }
     if (

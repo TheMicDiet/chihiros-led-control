@@ -83,6 +83,8 @@ class _StoredCo2Schedule(_StoredCo2ScheduleRequired, total=False):
     override_on: bool
     synced_scenes: list[dict[str, Any]]
     synced_delay_minutes: int
+    synced_pending: bool
+    synced_rotated: bool
     manual_on: bool
 
 
@@ -148,6 +150,8 @@ class Co2Schedule:
         self._cancel_override_expiry: Callable[[], None] | None = None
         self._synced_scenes: list[dict[str, Any]] = []
         self._synced_delay_minutes = 0
+        self.synced_pending = False
+        self.synced_rotated = False
         self._manual_on: bool | None = None
         self.linking_lock = asyncio.Lock()
         self._unsubscribes = [client.add_schedule_interruption_callback(self._async_interrupted)]
@@ -244,7 +248,12 @@ class Co2Schedule:
 
     @property
     def synced_scenes(self) -> list[dict[str, Any]]:
-        """Return the last un-delayed master-light scenes synced to this controller."""
+        """Return confirmed un-delayed master-light scenes."""
+        return [] if self.synced_pending else list(self._synced_scenes)
+
+    @property
+    def recoverable_scenes(self) -> list[dict[str, Any]]:
+        """Return scenes which may need cancellation, including ambiguous writes."""
         return list(self._synced_scenes)
 
     @property
@@ -252,12 +261,16 @@ class Co2Schedule:
         """Return the delay offset applied when the stored scenes were written."""
         return self._synced_delay_minutes
 
-    async def async_set_synced_scenes(self, scenes: list[dict[str, Any]], *, delay_minutes: int = 0) -> None:
-        """Persist the latest synced master-light scene snapshot and applied delay."""
+    async def async_set_synced_scenes(
+        self, scenes: list[dict[str, Any]], *, delay_minutes: int = 0, pending: bool = False, rotated: bool = False
+    ) -> None:
+        """Persist the scene snapshot, including writes that may have reached the device."""
         async with self._lock:
             self._check_open()
             self._synced_scenes = list(scenes)
             self._synced_delay_minutes = delay_minutes
+            self.synced_pending = pending
+            self.synced_rotated = rotated
             await self._async_save_state(self._stored_state(self._rows, self._pending_clear))
         self._coordinator.async_update_listeners()
 
@@ -265,6 +278,8 @@ class Co2Schedule:
         raw = saved.get("synced_scenes")
         if isinstance(raw, list):
             self._synced_scenes = [dict(item) for item in raw if isinstance(item, dict)]
+        self.synced_pending = saved.get("synced_pending", False)
+        self.synced_rotated = saved.get("synced_rotated", False)
         raw_delay = saved.get("synced_delay_minutes")
         if isinstance(raw_delay, int) and not isinstance(raw_delay, bool):
             self._synced_delay_minutes = raw_delay
@@ -588,6 +603,8 @@ class Co2Schedule:
         if self._synced_scenes or self._synced_delay_minutes:
             state["synced_scenes"] = list(self._synced_scenes)
             state["synced_delay_minutes"] = self._synced_delay_minutes
+            state["synced_pending"] = self.synced_pending
+            state["synced_rotated"] = self.synced_rotated
         if self._manual_on is not None:
             state["manual_on"] = self._manual_on
 

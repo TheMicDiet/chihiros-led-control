@@ -29,6 +29,7 @@ from .models import DeviceKind, LedControllerMode
 from .power_profiles import get_power_profile
 from .protocol.co2 import CO2_MAX_WINDOWS, Co2Window, validate_schedule_window, validate_schedule_windows
 from .protocol.dosing import (
+    DAILY_DOSE_MAX_ML,
     DOSE_VOLUME_MAX_ML,
     DOSING_CHANNEL_MAX,
     MANUAL_DOSE_VOLUME_MAX_ML,
@@ -522,7 +523,7 @@ def dosing_program(
     channel: ChannelArg,
     points: Annotated[list[str] | None, typer.Argument()] = None,
     mode: Annotated[str, typer.Option(case_sensitive=False)] = "timer",
-    daily_ml: Annotated[float | None, typer.Option(min=0, max=DOSE_VOLUME_MAX_ML)] = None,
+    daily_ml: Annotated[float | None, typer.Option(min=0, max=DAILY_DOSE_MAX_ML)] = None,
     weekdays: Annotated[list[WeekdaySelect] | None, typer.Option()] = None,
     enable: EnableOpt = True,
     compensate: Annotated[
@@ -691,6 +692,7 @@ def stirrer_schedule(
     device_address: str,
     channel: ChannelArg,
     points: Annotated[list[str], typer.Argument()],
+    pre_seconds: Annotated[int, typer.Option(min=0, max=999, help="Pre-run already configured on this channel.")],
     weekdays: Annotated[list[WeekdaySelect], typer.Option()] = [WeekdaySelect.everyday],
     disable: Annotated[bool, typer.Option("--disable")] = False,
 ) -> None:
@@ -702,7 +704,7 @@ def stirrer_schedule(
     """
     work_points = [_parse_stir_point(point) for point in points]
     try:
-        validate_stirrer_work_points(work_points)
+        validate_stirrer_work_points(work_points, pre_seconds=pre_seconds)
     except ValueError as ex:
         raise typer.BadParameter(str(ex)) from ex
     frequency = encode_selected_weekdays(weekdays)

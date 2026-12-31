@@ -210,6 +210,7 @@
     "fanScheduleClearConfirm": "Alle Lüfter-Zeiträume löschen und in den manuellen Modus wechseln?",
     "fanScheduleCleared": "Lüfterzeitplan gelöscht.",
     "fanScheduleHint": "Tägliche Kühlzeiten mit gewünschter Lüfterdrehzahl (0–100 %) und Zieltemperatur festlegen.",
+    "fanScheduleInterrupted": "Die letzte Änderung wurde unterbrochen. Prüfe jetzt die Kühlung. Kontrolliere und speichere den Zeitplan oder lösche ihn.",
     "fanScheduleRemove": "Zeitraum {n} entfernen",
     "fanScheduleSave": "Speichern und Zeitplan aktivieren",
     "fanScheduleSaved": "Lüfterzeitplan gespeichert.",

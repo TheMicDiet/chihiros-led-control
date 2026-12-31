@@ -68,6 +68,7 @@ class HeaterNumberStoredData(NumberExtraStoredData):
     """Native number data with provenance preserved while unavailable."""
 
     heater_setting_known: bool
+    protection_confirmed: bool = False
 
 
 class ChihirosHeaterNumber(ChihirosHeaterEntity, RestoreNumber):
@@ -126,6 +127,7 @@ class ChihirosHeaterNumber(ChihirosHeaterEntity, RestoreNumber):
             self.native_unit_of_measurement,
             value,
             value is not None,
+            protection_confirmed=isinstance(self, ChihirosHeaterProtectorNumber) and value is not None,
         )
 
     async def _async_restore_native_value(self) -> float | None:
@@ -238,6 +240,15 @@ class ChihirosHeaterPowerNumber(ChihirosHeaterNumber):
 
 class ChihirosHeaterProtectorNumber(ChihirosHeaterNumber):
     """Overheat protection temperature."""
+
+    _attr_assumed_state = True
+
+    async def _async_restore_native_value(self) -> float | None:
+        """Older snapshots marked the invented 37 °C default as known."""
+        extra = await self.async_get_last_extra_data()
+        if extra is None or extra.as_dict().get("protection_confirmed") is not True:
+            return None
+        return await super()._async_restore_native_value()
 
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
     _attr_device_class = NumberDeviceClass.TEMPERATURE

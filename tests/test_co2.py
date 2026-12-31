@@ -424,6 +424,24 @@ async def test_co2_temporary_override_apro_only() -> None:
 
 
 @pytest.mark.component
+async def test_linked_scene_weekday_rollover_and_overnight_rejection() -> None:
+    """Offsets rotate Monday-first masks in both directions without installing overnight scenes."""
+    ble = ScriptedTransport(name="DYNCO2-test", realtime=False)
+    ctrl = ChihirosCo2Controller(ScriptedBLEDevice(ble.name, ble.address), transport=ble)
+    try:
+        await ctrl.set_linked_scene(datetime.time(23), datetime.time(23, 30), 64, offset_minutes=120)
+        await ctrl.set_linked_scene(datetime.time(0, 30), datetime.time(1), 64, offset_minutes=-60)
+        with pytest.raises(ValueError, match="overnight"):
+            await ctrl.set_linked_scene(datetime.time(23), datetime.time(23, 30), 64, offset_minutes=45)
+        assert [(f[0], f[5], list(f[6:-1])) for f in ble.writes if f[5] == 0x26] == [
+            (0xA5, 0x26, [1, 0, 1, 30, 32, 100]),
+            (0xA5, 0x26, [23, 30, 23, 59, 1, 100]),
+        ]
+    finally:
+        await ctrl.disconnect()
+
+
+@pytest.mark.component
 async def test_co2_linked_commands_and_classic_schedule_guards() -> None:
     """Linked manual/scene commands work only on DYNCO2/DYNSCO2, which reject classic schedule replacement."""
     for prefix in ("DYNCO2", "DYNSCO2"):

@@ -368,7 +368,7 @@ set_dosing_schedule:
       selector:
         number:
           min: 0
-          max: 6553.5
+          max: 6553.4
           step: 0.1
           mode: box
           unit_of_measurement: mL

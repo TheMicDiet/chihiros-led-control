@@ -210,6 +210,7 @@
     "fanScheduleClearConfirm": "Clear all fan periods and switch to Manual?",
     "fanScheduleCleared": "Fan schedule cleared.",
     "fanScheduleHint": "Set daily cooling periods with target fan speed (0–100%) and temperature.",
+    "fanScheduleInterrupted": "The last update was interrupted. Check cooling now. Review and save the Timed schedule or clear it.",
     "fanScheduleRemove": "Remove period {n}",
     "fanScheduleSave": "Save and enable Timed",
     "fanScheduleSaved": "Fan schedule saved.",

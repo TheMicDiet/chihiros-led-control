@@ -36,6 +36,33 @@ from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 pytestmark = [pytest.mark.homeassistant, pytest.mark.integration]
 
 
+async def test_heater_protection_requires_a_confirmed_setting(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """An old assumed default is unknown, but an explicit 37 °C survives reload without a write."""
+    ble = ScriptedResponder()
+    proxy.advertise(HEATER, "DYHET-test", ble)
+    entry = await _add_device(ha, HEATER)
+    entity = _entity(ha, entry, "number", "heater_protector_temperature")
+    assert ha.states.is_state(entity, "unknown")
+    assert await ha.config_entries.async_unload(entry.entry_id)
+    legacy = StoredState(State(entity, "37"), NumberExtraStoredData(40, 0, 0.1, "°C", 37), dt_util.utcnow()).as_dict()
+    legacy["extra_data"]["heater_setting_known"] = True
+    restore = async_get_restore_state(ha)
+    await restore.store.async_save([legacy])
+    await restore.async_load()
+    assert await ha.config_entries.async_setup(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.is_state(entity, "unknown")
+    assert not _payloads(ble, 47)
+    await _call(ha, "number", "set_value", entity_id=entity, value=37)
+    assert _payloads(ble, 47) == ["25 00"]
+    ble.writes.clear()
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert float(ha.states.get(entity).state) == 37
+    assert ha.states.get(entity).attributes["assumed_state"] is True
+    assert not _payloads(ble, 47)
+
+
 async def test_vivid_fan_thresholds_and_switches_restore_across_reload(
     ha: HomeAssistant, proxy: PeripheralProxy
 ) -> None:
@@ -556,6 +583,49 @@ async def test_standalone_fan_end_to_end_lifecycle(ha: HomeAssistant, proxy: Per
     assert await ha.config_entries.async_remove(entry.entry_id)
     await ha.async_block_till_done()
     assert await fan_schedule_store(ha, STANDALONE_FAN).async_load() is None
+
+
+@pytest.mark.parametrize("operation", ["service", "preset"])
+async def test_fan_schedule_failed_replacement_requires_explicit_recovery(
+    ha: HomeAssistant, proxy: PeripheralProxy, operation: str
+) -> None:
+    """A reset followed by a failed period cannot restore a stale active program."""
+    from bleak_retry_connector import BleakError
+
+    ble = ScriptedResponder()
+    failed = False
+
+    def fail_period(_frame: bytes) -> list[bytes]:
+        if failed:
+            raise BleakError("period write failed")
+        return []
+
+    ble.expect(0xA5, 25, respond=fail_period)
+    proxy.advertise(STANDALONE_FAN, "DYFAN-test", ble)
+    entry = await _add_device(ha, STANDALONE_FAN)
+    fan = _entity(ha, entry, "fan", "fan")
+    period = {"start": "09:00", "end": "21:00", "speed": 60}
+    await _call(ha, DOMAIN, "set_fan_schedule", entry_id=entry.entry_id, periods=[period])
+    failed = True
+    with pytest.raises(HomeAssistantError):
+        if operation == "service":
+            await _call(ha, DOMAIN, "set_fan_schedule", entry_id=entry.entry_id, periods=[{**period, "speed": 70}])
+        else:
+            await _call(ha, "fan", "set_preset_mode", entity_id=fan, preset_mode="Timed")
+    assert any(frame[5:7] == bytes((5, 0x28)) for frame in ble.writes)
+    assert ha.states.get(fan).attributes["fan_schedule_uncertain"] is True
+    assert ha.states.get(fan).attributes.get("preset_mode") is None
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.get(fan).attributes["fan_schedule_uncertain"] is True
+    before = len(ble.writes)
+    with pytest.raises(ServiceValidationError, match="set_fan_schedule"):
+        await _call(ha, "fan", "set_preset_mode", entity_id=fan, preset_mode="Timed")
+    assert len(ble.writes) == before
+    failed = False
+    await _call(ha, DOMAIN, "set_fan_schedule", entry_id=entry.entry_id, periods=[period])
+    assert ha.states.get(fan).attributes["fan_schedule_uncertain"] is False
+    assert ha.states.get(fan).attributes["preset_mode"] == "Timed"
 
 
 async def test_fan_schedule_compare_and_replace(ha: HomeAssistant, proxy: PeripheralProxy) -> None:

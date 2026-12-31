@@ -100,6 +100,7 @@ async def async_trigger_dose_ml(
 ) -> None:
     """Trigger a manual dose, then update local totals and broadcast to slaves."""
     manual_dose_frame = await chihiros_data.device.dose_ml(pump_idx, volume_ml, extra=extra)
+    volume_ml = ((manual_dose_frame[-3] << 8) | manual_dose_frame[-2]) / 10
     storage_error: WriteError | None = None
     try:
         await chihiros_data.dosing_totals.async_add_dose(pump_idx, volume_ml)

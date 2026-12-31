@@ -324,9 +324,7 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
             elif (light := find_light_data_by_address(self.hass, master)) is not None:
                 await async_set_co2_master(self.hass, self.config_entry, data, light, delay=delay, sync_now=True)
             else:
-                new_data = {**self.config_entry.data, CONF_CO2_MASTER_ADDRESS: master, CONF_CO2_DELAY_MINUTES: delay}
-                self.hass.config_entries.async_update_entry(self.config_entry, data=new_data)
-                data.coordinator.async_update_listeners()
+                raise HomeAssistantError("Master light is not loaded")
         except HomeAssistantError as err:
             return await self.async_step_co2_linked(
                 errors={"base": "schedule_error"}, description_placeholders={"error": str(err)}

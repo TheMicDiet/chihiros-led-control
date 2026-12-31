@@ -33,7 +33,12 @@ def _editable_single(points: list[dict[str, Any]], daily_ml: float) -> bool:
 
 
 def _editable_auto(points: list[dict[str, Any]], daily_ml: float) -> bool:
-    return len(points) == 1 and round(daily_ml * 10) >= 2 * 24 and points[0].get("start_hour") == 0
+    return (
+        len(points) == 1
+        and round(daily_ml * 10) >= 2 * 24
+        and points[0].get("start_hour") == 0
+        and points[0].get("volume_ml") == (round(daily_ml * 1000) // 100 // 24) / 10
+    )
 
 
 def _is_number(value: object) -> bool:

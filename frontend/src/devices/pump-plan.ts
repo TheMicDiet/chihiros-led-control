@@ -25,7 +25,7 @@ export function calculate(view: View, schedule: SavedSchedule, legacy: boolean):
   for (const point of points) {
     const start = point.start_hour * 60 + point.start_minute;
     if (hourly) {
-      const ml = legacy ? each : point.volume_ml ?? Number(each.toFixed(2));
+      const ml = legacy ? each : Math.floor(Math.round((point.volume_ml ?? each) * 1000) / 100) / 10;
       for (let h = 0; h < 24; h++) doses.push({ at: h * 60 + point.start_minute, ml });
     } else if (windows) {
       const duration = point.duration_minutes ?? 0;
@@ -47,7 +47,7 @@ export function calculate(view: View, schedule: SavedSchedule, legacy: boolean):
   }
   return {
     doses, total: doses.reduce((sum, dose) => sum + dose.ml, 0),
-    rounded: legacy && split && tenths % count !== 0, estimated: !legacy && split,
+    rounded: (hourly || (legacy && windows)) && tenths % count !== 0, estimated: !legacy && split,
   };
 }
 

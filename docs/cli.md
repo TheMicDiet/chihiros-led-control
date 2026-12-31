@@ -73,7 +73,7 @@ chihirosctl dosing today "$device"
 
 ## Magnetic stirrers
 
-Dosing and stirrer commands support channels 1–4. `speed` requires `--pre-seconds` because both settings are sent together.
+Dosing and stirrer commands support channels 1–4. `speed` writes speed and `--pre-seconds` together. `schedule` now requires `--pre-seconds` too: supply the channel's existing pre-run (0 if disabled). This checks duration and overlap without changing that setting.
 
 **Breaking change:** `stirrer schedule` now describes points as `HH:MM:SECONDS`, not `HH:MM:MINUTES`. Existing commands send the same duration to the device: `08:00:5` runs for five seconds. For five minutes, use `08:00:300`. Check scripts against the 999-second limit including pre-run.
 
@@ -81,7 +81,7 @@ Dosing and stirrer commands support channels 1–4. `speed` requires `--pre-seco
 chihirosctl stirrer on "$device" 1 --seconds 300
 chihirosctl stirrer off "$device" 1
 chihirosctl stirrer speed "$device" 1 20 --pre-seconds 30
-chihirosctl stirrer schedule "$device" 1 08:00:10 20:30:5 --weekdays monday
+chihirosctl stirrer schedule "$device" 1 08:00:10 20:30:5 --weekdays monday --pre-seconds 30
 ```
 
 ## Heaters

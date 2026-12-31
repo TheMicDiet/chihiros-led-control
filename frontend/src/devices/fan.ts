@@ -56,7 +56,8 @@ function renderScheduleSection(
   const [minTemp, maxTemp] = tempBounds(fahrenheit);
   const defaultTemp = toDisplayTemp(DEFAULT_FAN_TEMP_C, fahrenheit);
   const pending = view.actionState('fan_schedule') === 'pending';
-  const saved = view.state(id)?.attributes.saved_fan_schedule ?? [];
+  const attrs = view.state(id)?.attributes;
+  const saved = attrs?.saved_fan_schedule ?? [];
   const local = view.fanScheduleDraft;
   const expected = local?.expected ?? saved;
   const stale = !pending && !sameSchedule(expected, saved);
@@ -110,6 +111,7 @@ function renderScheduleSection(
     });
   };
   return html`<section class="stack">
+    ${attrs?.fan_schedule_uncertain ? html`<p class="warn" role="alert">${t.fanScheduleInterrupted}</p>` : nothing}
     <p class="hint">${t.fanScheduleHint}</p>
     ${savedText ? html`<p class="hint">${savedText}</p>` : nothing}
     <fieldset class="stack" ?disabled=${pending}>
@@ -162,7 +164,7 @@ function renderScheduleSection(
       ${local ? html`<button @click=${() => view.setFanScheduleDraft(undefined)}>${t.discardDraft}</button>` : nothing}
       <button class="primary" ?disabled=${!available || !allValid || stale} @click=${save}>${t.fanScheduleSave}</button>
     </div>
-    ${saved.length ? html`<button class="text-action" ?disabled=${!available || stale} @click=${clear}>${t.fanScheduleClear}</button>` : nothing}
+    ${saved.length || attrs?.fan_schedule_uncertain ? html`<button class="text-action" ?disabled=${!available || stale} @click=${clear}>${t.fanScheduleClear}</button>` : nothing}
     </fieldset>
     ${stale ? nothing : view.feedback('fan_schedule')}
   </section>`;
@@ -254,7 +256,8 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
   const humidity = view.value(p.fan_humidity_percent);
   const humidityUnit = view.unit(p.fan_humidity_percent) || '%';
   const saved = state?.attributes.saved_fan_schedule ?? [];
-  const setupTimed = !saved.length && !timed && presets.includes('Timed');
+  const uncertain = state?.attributes.fan_schedule_uncertain;
+  const setupTimed = (uncertain || !saved.length) && !timed && presets.includes('Timed');
   const thresholds = state?.attributes.fan_thresholds;
   const setupAuto = presets.includes('Auto') && (thresholds?.low == null || thresholds.high == null);
   const unitLabel = (label: string, entity: EntityId) => withUnit(view, label, entity);
@@ -285,6 +288,7 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
   const active = schedule?.active;
   return html`
     ${view.head('', available)}
+    ${uncertain ? html`<p class="warn" role="alert">${t.fanScheduleInterrupted}</p>` : nothing}
     ${temp !== null || timed ? html`<div class="big">
       ${temp !== null ? html`<div><button type="button" class="metric"
         aria-label=${`${t.heaterWater}: ${view.fmt(temp)} ${unit}`} @click=${() => view.moreInfo(p.fan_temperature_celsius)}>

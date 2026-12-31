@@ -135,6 +135,7 @@ class FanScheduleStore:
         self.lock = asyncio.Lock()
         self.periods: list[dict[str, Any]] = []
         self.mode: str = FAN_PRESET_MANUAL
+        self.schedule_uncertain = False
         self.temp_pair: dict[str, int | None] = {"low": None, "high": None}
         self.has_temp_pair = False
 
@@ -143,6 +144,7 @@ class FanScheduleStore:
         stored = await self._store.async_load()
         if isinstance(stored, dict):
             self.periods = _normalize_stored_periods(stored.get("periods"))
+            self.schedule_uncertain = stored.get("schedule_uncertain") is True
             mode = stored.get("mode")
             if mode in FAN_PRESET_MODES and (mode != FAN_PRESET_TIMED or self.periods):
                 self.mode = mode
@@ -199,7 +201,11 @@ class FanScheduleStore:
 
     async def async_save(self) -> None:
         """Persist the current periods, operating mode, and last accepted thresholds."""
-        record: dict[str, Any] = {"periods": self.periods, "mode": self.mode}
+        record: dict[str, Any] = {
+            "periods": self.periods,
+            "mode": self.mode,
+            "schedule_uncertain": self.schedule_uncertain,
+        }
         if self.has_temp_pair:
             record["temp_pair"] = self.temp_pair
         await self._store.async_save(record)
@@ -232,6 +238,49 @@ async def _async_fan_write(data: FanChihirosData, operation: Callable[[], Awaita
             raise HomeAssistantError(f"Could not {label}: {ex}") from ex
 
 
+async def _async_replace_fan_schedule(
+    data: FanChihirosData, periods: list[FanSchedulePeriod], saved: list[dict[str, Any]]
+) -> None:
+    """Journal a reset before submission and retain uncertainty after an ambiguous failure."""
+    store = data.fan_store
+    previous_uncertain = store.schedule_uncertain
+    store.schedule_uncertain = True
+    try:
+        await store.async_save()
+    except BaseException:
+        store.schedule_uncertain = previous_uncertain
+        raise
+
+    submitted = False
+
+    def mark_uncertain() -> None:
+        nonlocal submitted
+        submitted = True
+
+    remove_callback = data.device.add_mode_uncertainty_callback(mark_uncertain)
+    try:
+        if periods:
+            await data.device.set_schedule(periods)
+        else:
+            await data.device.clear_schedule()
+    except BaseException:
+        store.schedule_uncertain = previous_uncertain or submitted
+        raise
+    else:
+        store.periods = saved
+        store.mode = FAN_PRESET_TIMED if saved else FAN_PRESET_MANUAL
+        store.schedule_uncertain = False
+    finally:
+        remove_callback()
+        try:
+            await store.async_save()
+        except BaseException:
+            store.schedule_uncertain = True
+            raise
+        finally:
+            data.coordinator.async_update_listeners()
+
+
 class _StandaloneFanBase(ChihirosCoordinatorEntity):
     def __init__(self, data: FanChihirosData, suffix: str, translation_key: str) -> None:
         super().__init__(data, suffix)
@@ -252,7 +301,9 @@ class ChihirosStandaloneFanEntity(_StandaloneFanBase, FanEntity, RestoreEntity):
         self._percentage = 0
 
     @property
-    def is_on(self) -> bool:
+    def is_on(self) -> bool | None:
+        if self._fan_data.fan_store.schedule_uncertain:
+            return None
         if self._fan_data.fan_store.mode in (FAN_PRESET_AUTO, FAN_PRESET_TIMED):
             return True
         return self._percentage > 0
@@ -262,13 +313,18 @@ class ChihirosStandaloneFanEntity(_StandaloneFanBase, FanEntity, RestoreEntity):
         return self._percentage
 
     @property
-    def preset_mode(self) -> str:
-        return self._fan_data.fan_store.mode
+    def preset_mode(self) -> str | None:
+        store = self._fan_data.fan_store
+        return None if store.schedule_uncertain else store.mode
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         store = self._fan_data.fan_store
-        return {"saved_fan_schedule": list(store.periods), "fan_thresholds": dict(store.temp_pair)}
+        return {
+            "saved_fan_schedule": list(store.periods),
+            "fan_thresholds": dict(store.temp_pair),
+            "fan_schedule_uncertain": store.schedule_uncertain,
+        }
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -284,9 +340,12 @@ class ChihirosStandaloneFanEntity(_StandaloneFanBase, FanEntity, RestoreEntity):
 
     async def _apply_preset_command(self, preset_mode: str) -> None:
         if preset_mode == FAN_PRESET_TIMED:
-            if not self._fan_data.fan_store.periods:
+            store = self._fan_data.fan_store
+            if store.schedule_uncertain:
+                raise ServiceValidationError("Replace the fan schedule using chihiros.set_fan_schedule first")
+            if not store.periods:
                 raise HomeAssistantError("Save a timed schedule before selecting Timed mode")
-            await self._fan_data.device.set_schedule(_schedule_periods(self._fan_data.fan_store.periods))
+            await _async_replace_fan_schedule(self._fan_data, _schedule_periods(store.periods), store.periods)
             return
         if preset_mode == FAN_PRESET_AUTO:
             await self._apply_auto_thresholds()
@@ -551,13 +610,7 @@ async def _async_set_fan_schedule(hass: HomeAssistant, call: ServiceCall) -> Non
     async def apply() -> None:
         if expected is not None and expected != data.fan_store.periods:
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key="fan_schedule_stale")
-        if periods:
-            await data.device.set_schedule(periods)
-        else:
-            await data.device.clear_schedule()
-        data.fan_store.periods = saved
-        data.fan_store.mode = FAN_PRESET_TIMED if saved else FAN_PRESET_MANUAL
-        await data.fan_store.async_save()
+        await _async_replace_fan_schedule(data, periods, saved)
 
     await _async_fan_write(data, apply, "update fan schedule")
     data.coordinator.async_update_listeners()

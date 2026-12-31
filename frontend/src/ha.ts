@@ -54,6 +54,7 @@ export interface EntityState {
       readonly points: readonly { readonly start: string; readonly seconds: number }[];
     } | null;
     readonly saved_fan_schedule?: readonly FanPeriod[];
+    readonly fan_schedule_uncertain?: boolean;
     readonly fan_thresholds?: { readonly low: number | null; readonly high: number | null };
     readonly confirmed_thresholds?: readonly [number, number];
     readonly saved_heater_schedule?: readonly { start: string; end: string; temperature_c: number }[] | null;

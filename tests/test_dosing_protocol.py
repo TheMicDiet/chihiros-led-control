@@ -51,6 +51,15 @@ def test_dosing_volume_dosing_set_and_manual_dose_encoding() -> None:
     assert (frame[0], frame[5], _payload(frame)) == (165, 27, [0, 127, 1, 0, 0, 100])
     assert _payload(commands.create_dosing_set_command(MSG_ID, 3, 0.0, 1, is_first_setting=False)) == [3, 1, 1, 1, 0, 0]
     assert _payload(commands.create_dosing_set_command(MSG_ID, 0, None, 127, is_first_setting=True))[-2:] == [255, 255]
+    assert _payload(commands.create_dosing_set_command(MSG_ID, 0, 6553.4, 127, is_first_setting=True))[-2:] == [
+        255,
+        254,
+    ]
+    with pytest.raises(ValueError, match="Daily dose"):
+        commands.create_dosing_set_command(MSG_ID, 0, 6553.5, 127, is_first_setting=True)
+    assert _payload(
+        commands.create_dosing_schedule_command(MSG_ID, 0, DosingMode.SINGLE, [DosingWorkPoint(0, 0, 6553.5)])[0]
+    )[-2:] == [255, 255]
     assert _payload(commands.create_manual_dose_command(MSG_ID, 3, 105.5)) == [3, 0, 0, 4, 31]
     with pytest.raises(ValueError, match="Channel"):
         commands.create_dosing_set_command(MSG_ID, 4, 1.0, 127, is_first_setting=True)

@@ -177,6 +177,49 @@ def test_co2_override_linked_scene_and_manual_codecs() -> None:
 
 
 @pytest.mark.component
+async def test_fan_schedule_cancellation_before_submission_preserves_mode() -> None:
+    """A cancelled connection cannot have submitted the schedule reset."""
+    transport = ScriptedTransport(name="DYFAN-test", realtime=False)
+    fan = ChihirosFan(ScriptedBLEDevice(transport.name, transport.address), COOLING_FAN, transport=transport)
+    uncertain: list[bool] = []
+    fan.add_mode_uncertainty_callback(lambda: uncertain.append(True))
+    hold = transport.pause("connect")
+    period = fan_proto.FanSchedulePeriod(datetime.time(8), datetime.time(20), 50, 127)
+    task = asyncio.create_task(fan.set_schedule([period]))
+    try:
+        await hold.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert uncertain == []
+        assert not transport.writes
+    finally:
+        hold.release.set()
+        await fan.disconnect()
+
+
+@pytest.mark.component
+async def test_fan_schedule_cancellation_reports_reset_submission() -> None:
+    """Cancellation after the reset boundary marks the program uncertain."""
+    transport = ScriptedTransport(name="DYFAN-test", realtime=False)
+    fan = ChihirosFan(ScriptedBLEDevice(transport.name, transport.address), COOLING_FAN, transport=transport)
+    uncertain: list[bool] = []
+    fan.add_mode_uncertainty_callback(lambda: uncertain.append(True))
+    hold = transport.pause("write", mode=5)
+    period = fan_proto.FanSchedulePeriod(datetime.time(8), datetime.time(20), 50, 127)
+    task = asyncio.create_task(fan.set_schedule([period]))
+    try:
+        await hold.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert uncertain == [True]
+    finally:
+        hold.release.set()
+        await fan.disconnect()
+
+
+@pytest.mark.component
 async def test_concurrent_fan_speed_preserves_latest_temperature() -> None:
     """A queued speed change uses the temperature committed by the preceding write."""
     transport = ScriptedTransport(name="DYFAN-test", realtime=False)

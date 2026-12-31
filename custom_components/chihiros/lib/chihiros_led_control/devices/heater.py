@@ -57,7 +57,7 @@ class ChihirosHeater(BaseChihirosDevice):
         self._setting_temperature: float | None = None
         self._power_watts: int | None = None
         self._power_notification_sequence = 0
-        self._protector_temperature = commands.HEATER_DEFAULT_PROTECTOR_TEMPERATURE_C
+        self._protector_temperature: float | None = None
         self._automatic_power = False
         self._celsius = True
         self._backlight: bool | None = True
@@ -111,8 +111,8 @@ class ChihirosHeater(BaseChihirosDevice):
         return self._power_watts
 
     @property
-    def protector_temperature_celsius(self) -> float:
-        """Return the tracked overheat protection temperature."""
+    def protector_temperature_celsius(self) -> float | None:
+        """Return the last commanded protection temperature, if known."""
         return self._protector_temperature
 
     @property

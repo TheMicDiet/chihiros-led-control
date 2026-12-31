@@ -39,7 +39,7 @@ def _window_events(points: list[DosingWorkPoint], total: float, legacy_pump: boo
     count = sum(point.number for point in points)
     if not count:
         return
-    volume = (_wire_tenths(total) // count) / 10 if legacy_pump else total / count
+    volume = (_wire_tenths(total) // count) / 10 if legacy_pump else _wire_tenths(total) / 10 / count
     for point in points:
         start = _start_minute(point)
         step = point.duration_minutes // (point.number - 1) if legacy_pump and point.number > 1 else 0
@@ -57,18 +57,18 @@ def _dose_events(
     if mode == "free":
         yield from _window_events(points, daily_ml, legacy_pump)
     elif mode == "auto" and points:
-        volume = (_wire_tenths(daily_ml) // 24) / 10 if legacy_pump else points[0].volume_ml
+        volume = (_wire_tenths(daily_ml) // 24) / 10 if legacy_pump else _wire_tenths(points[0].volume_ml) / 10
         for hour in range(24):
             yield hour * 60 + points[0].start_minute, volume
     elif legacy_pump and mode == "single" and points:
         yield _start_minute(points[0]), _wire_tenths(daily_ml) / 10
     else:
-        yield from _slot_events(points, legacy_pump)
+        yield from _slot_events(points)
 
 
-def _slot_events(points: list[DosingWorkPoint], legacy_pump: bool) -> Iterator[tuple[int, float]]:
+def _slot_events(points: list[DosingWorkPoint]) -> Iterator[tuple[int, float]]:
     for point in points:
-        volume = _wire_tenths(point.volume_ml) / 10 if legacy_pump else point.volume_ml
+        volume = _wire_tenths(point.volume_ml) / 10
         yield _start_minute(point), volume
 
 

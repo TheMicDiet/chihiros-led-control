@@ -415,6 +415,23 @@ test('pump 2 windows validate dose times and limits, and remove windows', async 
   expect(afterRemoval.points[0]).toMatchObject({ start_hour: 8, start_minute: 0, duration_minutes: 720, number: 3 });
 });
 
+test('generic hourly preview and saved dose use whole wire tenths', async ({ page }) => {
+  const pump = await card(page, 'Test generic');
+  const e = devices.generic.layout.channels[1].entities;
+  await service('chihiros', 'reset_dosing_channel', { device_id: devices.generic.id, channel: 2 });
+  await openPumpSchedule(pump, 2);
+  await pump.getByRole('combobox', { name: 'Schedule activation' }).selectOption('false');
+  await pump.getByRole('combobox', { name: 'Interrupt compensation' }).selectOption('false');
+  await selectScheduleMode(pump, 'Hourly');
+  await setScheduleField(pump, 'Daily dose (mL)', '7.05');
+  await expect(pump.getByRole('button', { name: 'Save schedule' })).toBeDisabled();
+  await setScheduleField(pump, 'Daily dose (mL)', '7');
+  await expect(pump.locator('.draft-actions')).toContainText('≈ 4.8 mL/day · 24 × 0.2 mL');
+  const saved = await savePausedSchedule(pump, e, 'auto', 1);
+  expect(saved.daily_ml).toBe(7);
+  expect(saved.points[0].volume_ml).toBe(0.2);
+});
+
 test('generic pump keeps estimated window timing without DYDOSE rounding', async ({ page }) => {
   const pump = await card(page, 'Test generic');
   await openPumpSchedule(pump, 1);

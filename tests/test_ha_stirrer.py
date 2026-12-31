@@ -811,6 +811,47 @@ async def test_restored_stirrer_command_does_not_restart_motor(ha: HomeAssistant
     assert not _payloads(ble, 20)
 
 
+@pytest.mark.parametrize("interrupted", ["stop", "number", "action"])
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_interrupted_stirrer_command_requires_new_start(
+    ha: HomeAssistant, proxy: PeripheralProxy, interrupted: str, cancelled: bool
+) -> None:
+    """An ambiguous stop or restart cannot authorize a later implicit motor start."""
+    ble = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", ble)
+    entry = await _add_device(ha, STIRRER, stirrer_channel_count=2)
+    switch = _entity(ha, entry, "switch", "stir_channel_1")
+    speed = _entity(ha, entry, "number", "stir_channel_1_speed")
+    await _call(ha, DOMAIN, "set_stirrer_settings", address=STIRRER, channel=1, pre_seconds=3, speed=12)
+    await _call(ha, "switch", "turn_on", entity_id=switch)
+    failing = True
+
+    def fail_write(_frame: bytes) -> list[bytes]:
+        if failing:
+            if cancelled:
+                raise asyncio.CancelledError
+            raise BleakError("ambiguous write")
+        return []
+
+    ble.expect(165, 20 if interrupted == "stop" else 42, respond=fail_write)
+    with pytest.raises(asyncio.CancelledError if cancelled else HomeAssistantError):
+        if interrupted == "stop":
+            await _call(ha, "switch", "turn_off", entity_id=switch)
+        elif interrupted == "number":
+            await _call(ha, "number", "set_value", entity_id=speed, value=11)
+        else:
+            await _call(ha, DOMAIN, "set_stirrer_settings", address=STIRRER, channel=1, pre_seconds=3, speed=11)
+    failing = False
+    ble.writes.clear()
+    await _call(ha, "number", "set_value", entity_id=speed, value=10)
+    await _call(ha, DOMAIN, "set_stirrer_settings", address=STIRRER, channel=1, pre_seconds=3, speed=9)
+    assert not _payloads(ble, 20)
+    await _call(ha, "switch", "turn_on", entity_id=switch)
+    ble.writes.clear()
+    await _call(ha, "number", "set_value", entity_id=speed, value=8)
+    assert len(_payloads(ble, 20)) == 2
+
+
 async def test_stirrer_removes_legacy_and_excess_channel_entities(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
     """Upgrade clamps stale 8-channel stirrers to 4 and drops all channel 5–8 entities."""
     _pump(proxy)

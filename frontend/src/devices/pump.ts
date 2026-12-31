@@ -160,7 +160,7 @@ function evaluateDraft(draft: PumpScheduleDraft) {
   let incomplete = false;
 
   if (draft.type !== 'timer') {
-    if (dailyMl === null || dailyMl < 0 || dailyMl > MAX_DOSE_ML) validFields = false;
+    if (dailyMl === null || dailyMl < 0 || dailyMl > MAX_DOSE_ML || !isTenth(dailyMl)) validFields = false;
   }
 
   if (draft.type === 'single') {
@@ -173,8 +173,9 @@ function evaluateDraft(draft: PumpScheduleDraft) {
     const minute = parseNumber(draft.hourlyMinute);
     if (minute === null || !Number.isInteger(minute) || minute < 0 || minute > 59 || dailyMl === null) validFields = false;
     else {
-      points.push({ start_hour: 0, start_minute: minute });
-      payloadPoints.push({ start: `00:${String(minute).padStart(2, '0')}`, ml: Number((dailyMl / 24).toFixed(2)) });
+      const ml = Math.floor(Math.round(dailyMl * 10) / 24) / 10;
+      points.push({ start_hour: 0, start_minute: minute, volume_ml: ml });
+      payloadPoints.push({ start: `00:${String(minute).padStart(2, '0')}`, ml });
     }
   } else if (draft.type === 'timer') {
     let sumTenths = 0;
@@ -294,7 +295,7 @@ function editor(view: View, ch: Channel, layout: PumpLayout): TemplateResult {
   const disabled = pending || !available;
   const update = (patch: Partial<PumpScheduleDraft>) => view.setPumpScheduleDraft(ch.channel, { ...draft, ...patch });
   const dailyVal = parseNumber(draft.dailyMl);
-  const dailyBad = dailyVal === null || dailyVal < 0 || dailyVal > MAX_DOSE_ML;
+  const dailyBad = dailyVal === null || dailyVal < 0 || dailyVal > MAX_DOSE_ML || !isTenth(dailyVal);
   const minuteVal = parseNumber(draft.hourlyMinute);
   const minuteBad = minuteVal === null || !Number.isInteger(minuteVal) || minuteVal < 0 || minuteVal > 59;
   const dailyField = () => html`<label>${t.dailyDose}<input type="number" min="0.1" max=${MAX_DOSE_ML} step="0.1"

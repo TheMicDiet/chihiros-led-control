@@ -74,14 +74,51 @@ async def test_dosing_local_totals_reported_volume_and_schedule_modes(
     with pytest.raises(vol.Invalid, match="at most 4"):
         await _call(ha, DOMAIN, "dose_ml", **selector, pump=5, ml=2.5)
     assert _payloads(ble, 27) == []
-    await _call(ha, DOMAIN, "dose_ml", **selector, pump=2, ml=2.5)
-    assert _payloads(ble, 27) == ["01 00 02 00 19"]
-    assert (ha.states.get(local).state, ha.states.get(reported).state) == ("2.5", "2.7")
+    await _call(ha, DOMAIN, "dose_ml", **selector, pump=2, ml=2.56)
+    assert _payloads(ble, 27) == ["01 00 02 00 1a"]
+    assert (ha.states.get(local).state, ha.states.get(reported).state) == ("2.6", "2.7")
 
     assert await ha.config_entries.async_reload(entry.entry_id)
     await ha.async_block_till_done(wait_background_tasks=True)
-    assert (ha.states.get(local).state, ha.states.get(reported).state) == ("2.5", "2.7")
-    assert _payloads(ble, 27) == ["01 00 02 00 19"]
+    assert (ha.states.get(local).state, ha.states.get(reported).state) == ("2.6", "2.7")
+    assert _payloads(ble, 27) == ["01 00 02 00 1a"]
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+async def test_schedule_wire_precision_and_reload(ha: HomeAssistant, proxy: PeripheralProxy, legacy: bool) -> None:
+    """Saved schedules and BLE writes agree even for sub-tenth caller inputs."""
+    if legacy:
+        pump = _pump(proxy)
+    else:
+        pump = ScriptedResponder()
+        proxy.advertise(PUMP, "DYTDOS-test", pump)
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    target = {"entry_id": entry.entry_id, "channel": 1}
+    request = {
+        **target,
+        "mode": "auto",
+        "points": [{"start": "00:00", "ml": 0.29}],
+        "daily_ml": 7.19,
+        "frequency": 127,
+        "active": True,
+        "compensate": False,
+        "first_setting": True,
+    }
+    before = list(pump.writes)
+    with pytest.raises(vol.Invalid):
+        await _call(ha, DOMAIN, "set_dosing_schedule", **{**request, "daily_ml": 6553.5})
+    assert pump.writes == before
+    await _call(ha, DOMAIN, "set_dosing_schedule", **request)
+    assert _payloads(pump, 27)[-1][-5:] == "00 47"
+    assert _payloads(pump, 21)[-1][-5:] == "00 02"
+    switch = _entity(ha, entry, "switch", "dosing_pump_1_schedule")
+    for _ in range(2):
+        record = ha.data[DOMAIN][entry.entry_id].dosing_programming.channel_record(0)
+        assert record["dose_per_day_ml"] == 7.1
+        assert record["points"][0]["volume_ml"] == 0.2
+        assert ha.states.get(switch).attributes["schedule_editable"]
+        assert await ha.config_entries.async_reload(entry.entry_id)
+        await ha.async_block_till_done(wait_background_tasks=True)
 
 
 @pytest.mark.parametrize("legacy", [True, False])
@@ -1358,11 +1395,11 @@ async def _assert_saved_schedule_estimates(
         local_midnight + timedelta(minutes=minute)
         for minute in ([0, 15, 30, 40, 65] if legacy else [0, 10, 20, 40, 65])
     ]
-    assert [dose.volume_ml for dose in doses] == pytest.approx([1.2] * 4 + [0.2] if legacy else [5.19 / 4] * 4 + [0.22])
-    assert planned_daily_ml(record, legacy) == pytest.approx(4.8 if legacy else 5.19)
-    assert planned_daily_ml(current, legacy) == pytest.approx(4.8 if legacy else 5.28)
+    assert [dose.volume_ml for dose in doses] == pytest.approx([1.2] * 4 + [0.2] if legacy else [5.1 / 4] * 4 + [0.2])
+    assert planned_daily_ml(record, legacy) == pytest.approx(4.8 if legacy else 5.1)
+    assert planned_daily_ml(current, legacy) == pytest.approx(4.8)
     days = _entity(ha, entry, "sensor", "dosing_pump_1_container_days_left")
-    assert float(ha.states.get(days).state) == pytest.approx(20.8 if legacy else 18.9)
+    assert float(ha.states.get(days).state) == pytest.approx(20.8)
     card = importlib.import_module(f"custom_components.{DOMAIN}.frontend")
     schedule = _entity(ha, entry, "switch", "dosing_pump_1_schedule")
     assert card.device_entities(ha, er.async_get(ha).async_get(schedule).device_id)["legacy_pump"] is legacy
@@ -1385,13 +1422,22 @@ def test_dosing_arithmetic_and_hacs_metadata() -> None:
     for mode, expected in (("single", 3.1), ("timer", 1.9)):
         record = {"active": True, "frequency": 127, "mode": mode, "points": points, "dose_per_day_ml": 3.19}
         assert planned_daily_ml(record, True) == pytest.approx(expected)
-        assert planned_daily_ml(record, False) == pytest.approx(1.99)
+        assert planned_daily_ml(record, False) == pytest.approx(1.9)
 
     assert not _is_schedule_editable(
         {"mode": "auto", "dose_per_day_ml": 4.7, "points": [{"start_hour": 0, "start_minute": 0}]}, 127
     )
     assert _is_schedule_editable(
-        {"mode": "auto", "dose_per_day_ml": 4.8, "points": [{"start_hour": 0, "start_minute": 0}]}, 127
+        {"mode": "auto", "dose_per_day_ml": 4.8, "points": [{"start_hour": 0, "start_minute": 0, "volume_ml": 0.2}]},
+        127,
+    )
+    assert _is_schedule_editable(
+        {"mode": "auto", "dose_per_day_ml": 7.1, "points": [{"start_hour": 0, "start_minute": 0, "volume_ml": 0.2}]},
+        127,
+    )
+    assert not _is_schedule_editable(
+        {"mode": "auto", "dose_per_day_ml": 7.1, "points": [{"start_hour": 0, "start_minute": 0, "volume_ml": 0.3}]},
+        127,
     )
     assert _is_schedule_editable(
         {

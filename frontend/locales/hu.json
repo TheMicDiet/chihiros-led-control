@@ -210,6 +210,7 @@
     "fanScheduleClearConfirm": "Törlöd az összes ventilátor-időszakot és kézi módra váltasz?",
     "fanScheduleCleared": "Ventilátor-ütemezés törölve.",
     "fanScheduleHint": "Napi hűtési időszakok beállítása célventilátor-sebességgel (0–100%) és célhőmérséklettel.",
+    "fanScheduleInterrupted": "Az utolsó frissítés megszakadt. Ellenőrizd most a hűtést. Nézd át és mentsd az időzítést, vagy töröld.",
     "fanScheduleRemove": "{n}. időszak törlése",
     "fanScheduleSave": "Mentés és az időzített mód bekapcsolása",
     "fanScheduleSaved": "Ventilátor-ütemezés mentve.",
