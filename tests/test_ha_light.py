@@ -1256,6 +1256,35 @@ async def test_set_led_levels_target_and_control_permissions(ha: HomeAssistant, 
     assert _payloads(ble, 7)
 
 
+@pytest.mark.parametrize(("model", "level"), [("DYWPR120", 140), ("DYNA2", 80)])
+async def test_schedule_control_permissions(ha: HomeAssistant, proxy: PeripheralProxy, model: str, level: int) -> None:
+    """Reject unauthorized replacements and clears before sending any BLE traffic."""
+    from homeassistant.auth.const import GROUP_ID_READ_ONLY, GROUP_ID_USER
+    from homeassistant.core import Context
+    from homeassistant.exceptions import Unauthorized, UnknownUser
+
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, f"{model}-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    await ha.auth.async_create_user("owner")
+    reader = await ha.auth.async_create_user("observer", group_ids=[GROUP_ID_READ_ONLY])
+    controller = await ha.auth.async_create_user("aquarist", group_ids=[GROUP_ID_USER])
+    period = {"start": "08:00", "end": "17:00", "brightness": level}
+    for service, payload in (
+        ("set_schedule", {"entry_id": entry.entry_id, "periods": [period]}),
+        ("set_schedule", {"address": LIGHT, "periods": []}),
+        ("set_auto_curve", {"curve": {"0": [[480, level]]}}),
+        ("reset_auto_curve", {"entry_id": entry.entry_id}),
+    ):
+        before = list(ble.writes)
+        for user_id, error in ((reader.id, Unauthorized), ("missing-user", UnknownUser)):
+            with pytest.raises(error):
+                await ha.services.async_call(DOMAIN, service, payload, blocking=True, context=Context(user_id=user_id))
+            assert ble.writes == before
+        await ha.services.async_call(DOMAIN, service, payload, blocking=True, context=Context(user_id=controller.id))
+        assert ble.writes != before
+
+
 async def test_set_led_levels_rejects_invalid_targets_and_booleans(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
     """set_led_levels rejects non-lights, disabled lights, and boolean levels instead of no-oping."""
     import voluptuous as vol

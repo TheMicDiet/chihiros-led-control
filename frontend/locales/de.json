@@ -333,6 +333,7 @@
     "lightDraftChangedIn": "{section} enthält ungespeicherte Entwurfsänderungen. Die Auswahl von Beleuchtungsplan übernimmt sie nicht.",
     "lightFades": "Aufgang {a}–{b} · Untergang {c}–{d}",
     "lightModeUnknown": "Modus unbekannt. Manuell oder Beleuchtungsplan wählen.",
+    "lightMixUnknown": "Die Kanalwerte sind unbekannt. Wähle in Home Assistant eine Farbe, um die Regler zu aktivieren.",
     "lightPartial": "Home Assistant kennt das vollständige Programm nicht mehr. Vor dem Ersetzen die Lampe prüfen.",
     "lightPeriods": "Beleuchtungszeiten",
     "lightRampLimit": "Höchstens {n} Minuten je Übergang, damit beide in den Zeitraum passen.",

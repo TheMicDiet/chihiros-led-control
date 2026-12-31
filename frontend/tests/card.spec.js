@@ -1577,6 +1577,27 @@ test('lamp schedule tabs separate modes and edit the curve locally', { tag: '@li
   await expect(lamp.locator('.light-plan')).toContainText('08:00–17:00');
 });
 
+test('manual sliders wait for a confirmed blend after leaving Schedule', { tag: '@lighting' }, async ({ page }) => {
+  const { id, layout } = devices.wrgb;
+  const p = layout.parts;
+  await service('chihiros', 'set_led_levels', { device_id: id, levels: [140, 26, 0, 0] });
+  const lamp = await card(page, 'Test wrgb');
+  const green = lamp.getByRole('slider', { name: /Green brightness/ });
+  await expect(green).toBeEnabled();
+  await service('chihiros', 'set_auto_curve', { device_id: id, curve: { 0: [[480, 70]] } });
+  await expect(green).toBeHidden();
+  await lamp.getByRole('button', { name: 'Manual', exact: true }).click();
+  await expect(green).toBeDisabled();
+  await expect(lamp.getByRole('slider', { name: 'Master brightness' })).toBeDisabled();
+  await expect(lamp.getByText(/Channel levels are unknown/)).toBeVisible();
+  expect((await state(p.rgbw)).attributes.raw_levels).toBeUndefined();
+  await service('chihiros', 'set_led_levels', { device_id: id, levels: [140, 26, 0, 0] });
+  await expect(green).toBeEnabled();
+  await green.press('ArrowLeft');
+  await expect.poll(async () => (await state(p.rgbw)).attributes.raw_levels)
+    .toEqual({ red: 140, green: 25, blue: 0, white: 0 });
+});
+
 test('manual lamp edits restore integer channels after a config entry reload', { tag: '@lighting' }, async ({ page }) => {
   const { entry, layout } = devices.wrgb;
   const id = layout.parts.rgbw;

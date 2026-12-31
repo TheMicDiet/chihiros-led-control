@@ -334,6 +334,7 @@
     "lightDraftChangedIn": "{section} has unsaved draft changes. Selecting Schedule does not apply them.",
     "lightFades": "Sunrise {a}–{b} · Sunset {c}–{d}",
     "lightModeUnknown": "Mode unknown. Select Manual or Schedule to take control.",
+    "lightMixUnknown": "Channel levels are unknown. Set a color in Home Assistant to enable the sliders.",
     "lightPartial": "Home Assistant no longer knows the complete program. Check the lamp before replacing it.",
     "lightPeriods": "Lighting periods",
     "lightRampLimit": "Use at most {n} min per fade so both fit.",

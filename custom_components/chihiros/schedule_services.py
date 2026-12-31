@@ -24,7 +24,7 @@ from .lib.chihiros_led_control.schedule_validation import (
 )
 from .lib.chihiros_led_control.weekday_encoding import WeekdaySelect
 from .models import ChihirosData, LedChihirosData, ha_led_level
-from .service_utils import DEVICE_SELECTOR_SCHEMA, resolve_service_device
+from .service_utils import DEVICE_SELECTOR_SCHEMA, async_require_light_control, resolve_service_device
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -145,7 +145,7 @@ async def _explicit_schedule(
 
 async def _async_set_schedule_service(call: ServiceCall) -> None:
     """Replace or clear the full schedule of the selected light."""
-    await async_apply_schedule(_resolve_light(call), call.data[ATTR_PERIODS])
+    await async_apply_schedule(await _async_resolve_light(call), call.data[ATTR_PERIODS])
 
 
 async def async_apply_schedule(data: LedChihirosData, periods: list[dict[str, Any]]) -> None:
@@ -217,7 +217,7 @@ async def _async_write_auto_curve(data: ChihirosData, points: list[tuple[int, in
 
 async def _async_set_auto_curve_service(call: ServiceCall) -> None:
     """Replace the device's auto curve with 0x5A/0x06 points (app format)."""
-    await async_apply_auto_curve(_resolve_light(call), call.data[ATTR_CURVE])
+    await async_apply_auto_curve(await _async_resolve_light(call), call.data[ATTR_CURVE])
 
 
 async def async_apply_auto_curve(data: LedChihirosData, curve: dict[int, list[list[int]]]) -> None:
@@ -259,7 +259,7 @@ def _finalize_auto_curve_reset(data: LedChihirosData, *, previous: str, revision
 
 async def _async_reset_auto_curve_service(call: ServiceCall) -> None:
     """Clear only custom points, leaving scene programming and drafts intact."""
-    data = _resolve_light(call)
+    data = await _async_resolve_light(call)
     _validate_curve_channels(data, {})
     store = data.light_schedule
     async with data.coordinator.async_device_command():
@@ -314,10 +314,11 @@ def async_remove_schedule_services(hass: HomeAssistant) -> None:
             hass.services.async_remove(DOMAIN, service)
 
 
-def _resolve_light(call: ServiceCall) -> LedChihirosData:
+async def _async_resolve_light(call: ServiceCall) -> LedChihirosData:
     data = resolve_service_device(call.hass, call.data)
     if not isinstance(data, LedChihirosData):
         raise HomeAssistantError(f"{data.device.name} is not a light")
+    await async_require_light_control(call, data)
     return data
 
 

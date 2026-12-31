@@ -7,7 +7,6 @@ import math
 from typing import Any, cast
 
 import voluptuous as vol
-from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_RGB_COLOR,
@@ -18,7 +17,7 @@ from homeassistant.components.light import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import HomeAssistantError, Unauthorized, UnknownUser
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -29,7 +28,7 @@ from .entity import ChihirosCoordinatorEntity
 from .lib.chihiros_led_control.models import LedSpec
 from .models import ChihirosData, LedChihirosData
 from .runtime import LedChihirosClient
-from .service_utils import DEVICE_SELECTOR_SCHEMA, resolve_service_device
+from .service_utils import DEVICE_SELECTOR_SCHEMA, async_require_light_control, resolve_service_device
 
 _LOGGER = logging.getLogger(__name__)
 _SET_LEVELS = "set_led_levels"
@@ -84,40 +83,32 @@ def async_remove_level_service(hass: HomeAssistant) -> None:
         hass.services.async_remove(DOMAIN, _SET_LEVELS)
 
 
-def _resolve_level_light_by_entity_id(hass: HomeAssistant, entity_id: str) -> ChihirosRGBLightEntity:
+def _resolve_level_light_by_entity_id(hass: HomeAssistant, entity_id: str) -> LedChihirosData:
     entry = er.async_get(hass).async_get(entity_id)
     if entry is None or entry.platform != DOMAIN or entry.domain != "light":
         raise HomeAssistantError(f"Chihiros light entity not found: {entity_id}")
     data = hass.data.get(DOMAIN, {}).get(entry.config_entry_id)
     if not isinstance(data, LedChihirosData):
         raise HomeAssistantError(f"Chihiros light entity is not loaded: {entity_id}")
-    if data.device.power_profile is None:
-        raise HomeAssistantError("This model does not support dynamic power limits")
     if data.rgb_light is None or data.rgb_light.entity_id != entity_id:
         raise HomeAssistantError(f"Light entity {entity_id} is not loaded or does not support raw RGB/RGBW levels")
-    return data.rgb_light
+    return data
 
 
 async def _async_set_levels_service(call: ServiceCall) -> None:
     """Route a complete blend to a power-limited RGB or RGBW lamp."""
     if entity_id := call.data.get("entity_id"):
-        entity = _resolve_level_light_by_entity_id(call.hass, entity_id)
+        data = _resolve_level_light_by_entity_id(call.hass, entity_id)
     else:
         data = resolve_service_device(call.hass, call.data)
         if not isinstance(data, LedChihirosData):
             raise HomeAssistantError(f"{data.device.name} is not a light")
-        if data.device.power_profile is None:
-            raise HomeAssistantError("This model does not support dynamic power limits")
-        if data.rgb_light is None:
-            raise HomeAssistantError(f"Light entity for {data.device.name} is not loaded or is disabled")
-        entity = data.rgb_light
-    if (user_id := call.context.user_id) is not None:
-        user = await call.hass.auth.async_get_user(user_id)
-        if user is None:
-            raise UnknownUser(context=call.context, permission=POLICY_CONTROL, user_id=user_id)
-        if not user.is_admin and not user.permissions.check_entity(entity.entity_id, POLICY_CONTROL):
-            raise Unauthorized(context=call.context, permission=POLICY_CONTROL, user_id=user_id)
-    await entity.async_set_levels(call.data["levels"])
+    if data.device.power_profile is None:
+        raise HomeAssistantError("This model does not support dynamic power limits")
+    await async_require_light_control(call, data)
+    if data.rgb_light is None:
+        raise HomeAssistantError(f"Light entity for {data.device.name} is not loaded or is disabled")
+    await data.rgb_light.async_set_levels(call.data["levels"])
 
 
 def _channel_maximum(device: LedChihirosClient, color: str) -> int:

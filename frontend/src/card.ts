@@ -289,6 +289,12 @@ class ChihirosCard extends LitElement implements View {
     for (const [id, edit] of this.selectEdits) {
       if (edit.ackTimer !== undefined && home.states[id]?.state === edit.value) this.finishSelect(id, edit);
     }
+    if (this.deviceLayout?.kind === "light" && this.deviceLayout.power_profile) {
+      // A schedule or mode change can invalidate the blend during a drag.
+      for (const [id, edit] of this.lightEdits) {
+        if (!edit.submitted && !home.states[id]?.attributes.raw_levels) this.lightEdits.delete(id);
+      }
+    }
     const device = this.config?.device;
     const firmware = this.deviceLayout?.parts.firmware_version;
     if (previous && device && (
@@ -1157,8 +1163,7 @@ class ChihirosCard extends LitElement implements View {
       const brightness = attributes?.brightness ?? 255;
       const raw = this.deviceLayout?.kind === "light" && this.deviceLayout.channel_maxima;
       const components = raw ? undefined : edit?.components?.slice() ?? source?.map((v) => Math.round(v * brightness / 255));
-      // Restored HA colours can yield fractional percentages without raw_levels.
-      edit = { value: raw ? values.map(Math.round) : [...values], components };
+      edit = { value: [...values], components };
       this.lightEdits.set(id, edit);
     }
     edit.value[index] = value;

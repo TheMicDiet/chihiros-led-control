@@ -333,6 +333,7 @@
     "lightDraftChangedIn": "A(z) {section} nem mentett módosításokat tartalmaz. Az Ütemezés kiválasztása nem alkalmazza ezeket.",
     "lightFades": "Napkelte {a}–{b} · Napnyugta {c}–{d}",
     "lightModeUnknown": "Ismeretlen mód. Válaszd a Kézi vagy az Ütemezés lehetőséget.",
+    "lightMixUnknown": "A csatornák szintje ismeretlen. A csúszkák használatához válassz színt a Home Assistantban.",
     "lightPartial": "A Home Assistant nem ismeri a teljes programot. Csere előtt ellenőrizd a lámpát.",
     "lightPeriods": "Világítási időszakok",
     "lightRampLimit": "A két átmenethez legfeljebb {n} percet adj meg átmenetenként.",

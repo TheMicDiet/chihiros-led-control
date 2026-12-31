@@ -25,7 +25,9 @@ function manualLight(view: View, id: string): ManualLight {
   const keys = modes?.includes('rgbw') ? RGBW : modes?.includes('rgb') ? RGB : [attrs?.color ?? ''];
   const components = keys === RGBW ? attrs?.rgbw_color : keys === RGB ? attrs?.rgb_color : [255];
   const brightness = attrs?.brightness;
-  const raw = state?.state === 'on' && attrs?.raw_levels ? keys.map((key) => attrs.raw_levels![key] ?? 0) : undefined;
+  const confirmed = state?.state === 'on' ? attrs?.raw_levels : undefined;
+  const raw = confirmed && keys.every((key) => Number.isInteger(confirmed[key]))
+    ? keys.map((key) => confirmed[key]) : undefined;
   // Retain HA's full component precision for ordinary master and preset edits.
   const levels = state?.state === 'off' ? keys.map(() => 0)
     : raw?.some((level) => level > 100) ? raw
@@ -226,10 +228,12 @@ export function renderManualLight(view: View, layout: LightLayout, ids: readonly
   const lights = ids.map((id) => manualLight(view, id));
   const canAdjust = lights.every(({ id, levels }) => view.available(id) && levels !== undefined && view.actionState(id) !== 'pending');
   const value = Math.round(peak(lights, true));
+  const unknownMix = layout.power_profile && anyOn && lights.some((light) => !light.raw);
   return html`
     <section class="settings-section">
-      ${masterBrightness(view, lights, canAdjust, value)}
-      ${lights.map((light) => channelSliders(view, layout, light, anyOn))}
+      ${unknownMix ? html`<p class="hint" role="status">${view.t.lightMixUnknown}</p>` : nothing}
+      ${masterBrightness(view, lights, canAdjust && !unknownMix, value)}
+      ${lights.map((light) => channelSliders(view, layout, light, anyOn && !unknownMix))}
     </section>
     ${colorTemperature(view, lights, layout, canAdjust, value)}
     ${colorPresets(view, layout, lights[0], layout.color_presets, canAdjust)}`;
