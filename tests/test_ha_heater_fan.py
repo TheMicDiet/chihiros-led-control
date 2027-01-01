@@ -1006,3 +1006,52 @@ async def test_heater_auto_defaults_and_backlight_schedule_services(ha: HomeAssi
             weekdays=["monday"],
             frequency=64,
         )
+
+
+async def test_heater_target_and_protector_dynamic_bounds(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Heater target and protector enforce the vendor app's dynamic 2 °C gap and 37 °C protector cap."""
+    ble = ScriptedResponder()
+    proxy.advertise(HEATER, "DYHET-test", ble)
+    entry = await _add_device(ha, HEATER)
+    target = _entity(ha, entry, "number", "heater_temperature")
+    protector = _entity(ha, entry, "number", "heater_protector_temperature")
+    assert ha.states.get(target).attributes["min"] == 10.0
+    assert ha.states.get(target).attributes["max"] == 35.0
+    assert ha.states.get(protector).attributes["min"] == 12.0
+    assert ha.states.get(protector).attributes["max"] == 37.0
+
+    await _call(ha, DOMAIN, "set_heater_auto_defaults", entry_id=entry.entry_id, temperature_c=26.0, power_watts=400)
+    assert ha.states.get(protector).attributes["min"] == 28.0
+    await _call(ha, "number", "set_value", entity_id=protector, value=30.0)
+    assert ha.states.get(target).attributes["max"] == 28.0
+
+    ble.writes.clear()
+    with pytest.raises(ServiceValidationError, match="28.0"):
+        await _call(ha, DOMAIN, "set_heater_auto_defaults", entry_id=entry.entry_id, temperature_c=29.0)
+    with pytest.raises(ServiceValidationError, match="28.0"):
+        await _call(
+            ha,
+            DOMAIN,
+            "set_heater_schedule",
+            entry_id=entry.entry_id,
+            periods=[{"start": "08:00", "end": "18:00", "temperature_c": 29.0}],
+        )
+    assert ble.writes == []
+
+    await _call(
+        ha,
+        DOMAIN,
+        "set_heater_schedule",
+        entry_id=entry.entry_id,
+        periods=[{"start": "08:00", "end": "18:00", "temperature_c": 27.5}],
+    )
+    assert ha.states.get(protector).attributes["min"] == 29.5
+    with pytest.raises(ServiceValidationError):
+        await _call(ha, "number", "set_value", entity_id=protector, value=29.0)
+
+    ble.writes.clear()
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ha.states.get(target).attributes["max"] == 28.0
+    assert ha.states.get(protector).attributes["min"] == 29.5
+    assert _payloads(ble, 47) == []

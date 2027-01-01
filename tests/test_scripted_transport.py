@@ -571,7 +571,7 @@ async def test_partial_program_write_and_cancellation_are_not_replayed(caplog: p
 
 async def test_legacy_pump_clock_subtypes_and_validation_guards(legacy_pump) -> None:
     """Legacy pump writes Monday-first clock, distinguishes subtypes, and validates locally."""
-    for name in ("DYDOSE-test", "DYDOSED-test"):
+    for name in ("DYDOSE-test", "DYDOSED-test", "DYNDOS-test"):
         ble = ScriptedTransport(name=name, realtime=False)
         pump = ChihirosDosingPump(
             ScriptedBLEDevice(ble.name, ble.address), transport=ble, clock=lambda: datetime(2026, 11, 23, 7, 59)

@@ -58,9 +58,9 @@ Lights restore previous on/off, brightness, and color even though schedules run 
 
 ## State ownership and recovery
 
-- **LEDs:** Mode changes and full replacements share a device lock. Only full replacements retain in-memory reconnect replay authority.
-- **CO₂:** Periods live per config entry on `switch.*_co2_schedule`, locked with recovery. HA records pending clears before writing; volatile profiles replay enabled windows on renewed availability (pending clears win; routine clock sync never touches slots).
+- **LEDs:** Mode changes and full replacements share a device lock. Only explicit `enable_auto_mode()` retains in-memory replay authority; reconnects never replay schedules automatically (use the opt-in `periodic_sync` option).
+- **CO₂:** Periods live per config entry on `switch.*_co2_schedule`, locked with recovery. HA records pending clears before writing; automatic replay, recovery retries, and nightly `03:17` sync only run when opted in via the `periodic_sync` option (default `off`).
 - **Heaters & stirrers:** Commit local setpoints after successful writes; start/stop and paired settings share a channel lock.
 - **Fans:** Start/stop temperature controls share one locked pair. Only confirmed VIVID III pairs may seed later writes; older displayed temperatures are not proof that the user chose them. Last nonzero manual speed persists while off.
-- **Dosing & midnight rollover:** Channel lock wraps programming, recording, and mirroring. Persistence failures after a pump write still attempt slave updates. Midnight callbacks keep doses recorded after lazy rollover.
+- **Dosing & midnight rollover:** Channel lock wraps programming, recording, and mirroring. Persistence failures after a pump write still attempt slave updates. Midnight callbacks keep doses recorded after lazy rollover. Dosing pumps are excluded from opt-in `periodic_sync` schedule replay.
 - **Lifecycle & single-attempt writes:** Setup unwinds acquired resources on failure/cancel. Manual dosing, timed calibration, and opaque raw-frame broadcasts use a single transport attempt (no automatic replay).

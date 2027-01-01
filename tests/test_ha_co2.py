@@ -76,12 +76,17 @@ async def test_fake_co2_schedule_through_device_picker(tmp_path: Path) -> None:
             os.environ["CHIHIROS_FAKE_DEVICES"] = old_value
 
 
+async def _enable_co2_sync(ha: HomeAssistant, entry, mode: str = "on_reconnect") -> None:
+    ha.config_entries.async_update_entry(entry, options={**entry.options, "periodic_sync": mode})
+
+
 async def _assert_co2_schedule_switch_lifecycle(
     ha: HomeAssistant, proxy: PeripheralProxy, address: str, prefix: str, replays: bool
 ) -> None:
     ble = ScriptedResponder()
     proxy.advertise(address, f"{prefix}-test", ble)
     entry = await _add_device(ha, address)
+    await _enable_co2_sync(ha, entry)
     switch = _entity(ha, entry, "switch", "co2_schedule")
     assert ha.states.is_state(switch, "off") and ble.writes == []
 
@@ -148,6 +153,7 @@ async def test_co2_schedule_survives_restart_while_unreachable(tmp_path: Path) -
         try:
             adapter.advertise(CO2, name, ble)
             entry = await _add_device(ha, CO2)
+            await _enable_co2_sync(ha, entry)
             entry_id = entry.entry_id
             switch = _entity(ha, entry, "switch", "co2_schedule")
             await _replace_co2(
@@ -186,10 +192,11 @@ async def test_co2_schedule_survives_restart_while_unreachable(tmp_path: Path) -
 
 
 async def test_co2_manage_multiple_schedule_rows(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """Migrate a single window, manage rows via service, drop obsolete entities, and abort options."""
+    """Migrate a single window, manage rows via service, drop obsolete entities, and expose options."""
     ble = ScriptedResponder()
     proxy.advertise(CO2, "DYPCO2-test", ble)
     entry = await _add_device(ha, CO2)
+    await _enable_co2_sync(ha, entry)
     switch = _entity(ha, entry, "switch", "co2_schedule")
     registry = er.async_get(ha)
     obsolete = [
@@ -212,8 +219,9 @@ async def test_co2_manage_multiple_schedule_rows(ha: HomeAssistant, proxy: Perip
     assert _payloads(ble, 22) == ["09 00 64", "0b 00 00"]
 
     options_result = await ha.config_entries.options.async_init(entry.entry_id)
-    assert options_result["type"] is FlowResultType.ABORT
-    assert options_result["reason"] == "no_options"
+    assert options_result["type"] is FlowResultType.FORM
+    assert options_result["step_id"] == "periodic_sync"
+    assert options_result["data_schema"]({}) == {"periodic_sync": "on_reconnect"}
 
     ble.writes.clear()
     await _replace_co2(
@@ -427,6 +435,7 @@ async def test_co2_service_interrupted_replace_recovers_all_windows(ha: HomeAssi
     ble = ScriptedResponder()
     proxy.advertise(CO2, "DYPCO2-test", ble)
     entry = await _add_device(ha, CO2)
+    await _enable_co2_sync(ha, entry)
     first = _entity(ha, entry, "switch", "co2_schedule")
     await _call(ha, "switch", "turn_on", entity_id=first)
     old = _co2_row(1, "09:00", "17:00", True)
@@ -502,6 +511,9 @@ async def _assert_co2_resync(
     ble = ScriptedResponder()
     proxy.advertise(address, name, ble)
     entry = await _add_device(ha, address)
+    await _enable_co2_sync(ha, entry)
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done(wait_background_tasks=True)
     switch = _entity(ha, entry, "switch", "co2_schedule")
     await _call(ha, "switch", "turn_on", entity_id=switch)
 
@@ -563,6 +575,7 @@ async def test_co2_unload_cancels_inflight_startup_replay(ha: HomeAssistant, pro
     ble = ScriptedResponder()
     proxy.advertise(CO2, "DYPCO2-test", ble)
     entry = await _add_device(ha, CO2)
+    await _enable_co2_sync(ha, entry)
     switch = _entity(ha, entry, "switch", "co2_schedule")
     await _call(ha, "switch", "turn_on", entity_id=switch)
 
@@ -588,6 +601,7 @@ async def test_co2_interrupted_replay_restores_pending_clear(ha: HomeAssistant, 
     ble = ScriptedResponder()
     proxy.advertise(CO2, "DYPCO2-test", ble)
     entry = await _add_device(ha, CO2)
+    await _enable_co2_sync(ha, entry)
     switch = _entity(ha, entry, "switch", "co2_schedule")
     await _replace_co2(
         ha,
@@ -630,6 +644,7 @@ async def test_co2_crash_snapshot_clears_previous_and_attempted_windows(tmp_path
         try:
             adapter.advertise(CO2, "DYPCO2-test", ble)
             entry = await _add_device(hass, CO2)
+            await _enable_co2_sync(hass, entry)
             _entity(hass, entry, "switch", "co2_schedule")
             await _replace_co2(
                 hass,
@@ -684,6 +699,7 @@ async def test_co2_five_row_limit_and_legacy_six_active_recovery(ha: HomeAssista
     ble = ScriptedResponder()
     proxy.advertise(CO2, "DYPCO2-test", ble)
     entry = await _add_device(ha, CO2)
+    await _enable_co2_sync(ha, entry)
     five = [_co2_row(1, "09:00", "17:00", False)] + [
         {"start": f"{hour:02}:00", "end": f"{hour:02}:30", "enabled": False} for hour in range(1, 5)
     ]
@@ -785,6 +801,7 @@ async def test_co2_unreadable_journal_keeps_entry_unloaded(ha: HomeAssistant, pr
     ble = ScriptedResponder()
     proxy.advertise(CO2, "DYPCO2-test", ble)
     entry = await _add_device(ha, CO2)
+    await _enable_co2_sync(ha, entry)
     key = f"{DOMAIN}.co2_schedule.{entry.entry_id}"
     await Store(ha, 1, key, atomic_writes=True).async_save(
         {
@@ -912,6 +929,7 @@ async def test_co2_failed_clock_write_preserves_enabled_schedule(ha: HomeAssista
     ble = ScriptedResponder()
     proxy.advertise(CO2, "DYPCO2-test", ble)
     entry = await _add_device(ha, CO2)
+    await _enable_co2_sync(ha, entry)
     switch = _entity(ha, entry, "switch", "co2_schedule")
     await _replace_co2(ha, entry, [_co2_row(1, "09:00", "17:00", False)], [_co2_row(1, "12:30", "19:00", False)])
     await _call(ha, "switch", "turn_on", entity_id=switch)
@@ -1213,7 +1231,7 @@ async def test_dynco2_duplicate_light_names_unloaded_master_and_options_flow(
     assert result["type"] == FlowResultType.FORM
     assert result["step_id"] == "co2_linked"
     defaults = result["data_schema"]({})
-    assert defaults == {"master_address": second_light, "delay_minutes": -15}
+    assert defaults == {"master_address": second_light, "delay_minutes": -15, "periodic_sync": "off"}
 
 
 async def test_dynco2_constant_period_sends_manual_and_leaves_synced_scenes_empty(

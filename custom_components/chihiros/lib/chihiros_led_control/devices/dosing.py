@@ -113,7 +113,7 @@ class ChihirosDosingPump(BaseChihirosDevice):
         auth_1 = commands.create_dose_auth_1_command(self.get_next_msg_id())
         auth_2 = commands.create_dose_auth_2_command(self.get_next_msg_id())
         manual_dose_frame = commands.create_manual_dose_command(
-            self.get_next_msg_id(), pump_idx, volume_ml, extra=extra and self.uses_dydose_8_protocol
+            self.get_next_msg_id(), pump_idx, volume_ml, extra=extra
         )
         commands_to_send = [auth_1, auth_2, manual_dose_frame]
         # A disconnect after the final write is ambiguous: the pump may already

@@ -67,8 +67,8 @@ async def test_rounded_curve_across_midnight() -> None:
 
 @pytest.mark.component
 @pytest.mark.parametrize("interrupt", [False, True])
-async def test_vivid_curve_partial_upload_stays_within_budget(interrupt: bool) -> None:
-    """Every transmitted prefix must be safe, even if a point fails and the batch restarts."""
+async def test_vivid_curve_preserves_point_order_on_upload(interrupt: bool) -> None:
+    """Valid curves transmit in caller order like My Chihiros without sorting by level."""
     device, transport = _device("DYVVD3-test")
     points = [(0, 480, 130), (0, 720, 0), (1, 480, 130), (1, 720, 0), (2, 720, 145), (2, 480, 0)]
     if interrupt:
@@ -79,8 +79,6 @@ async def test_vivid_curve_partial_upload_stays_within_budget(interrupt: bool) -
         await device.set_auto_curve(points)
     await device.disconnect()
 
-    profile = device.power_profile
-    assert profile is not None
     installed = []
     attempts = 0
     for frame in transport.writes:
@@ -89,11 +87,10 @@ async def test_vivid_curve_partial_upload_stays_within_budget(interrupt: bool) -
         elif frame[5] == 6:
             channel, hour, minute, level = frame[6:-1]
             installed.append((channel, hour * 60 + minute, level))
-            profile.validate_curve(installed)
             if level == 145:
                 attempts += 1
     assert attempts == (3 if interrupt else 1)
-    assert sorted(installed) == ([] if interrupt else sorted(points))
+    assert installed == ([] if interrupt else points)
 
 
 @pytest.mark.component

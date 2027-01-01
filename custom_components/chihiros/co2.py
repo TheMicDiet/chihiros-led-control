@@ -22,7 +22,13 @@ from homeassistant.helpers.event import async_call_later, async_track_point_in_t
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN
+from .const import (
+    DOMAIN,
+    PERIODIC_SYNC_BOTH,
+    PERIODIC_SYNC_NIGHTLY,
+    PERIODIC_SYNC_OFF,
+    PERIODIC_SYNC_ON_RECONNECT,
+)
 from .coordinator import ChihirosDataUpdateCoordinator
 from .entity import ChihirosCoordinatorEntity
 from .lib.chihiros_led_control.exceptions import CharacteristicMissingError
@@ -127,11 +133,19 @@ def _active_windows(rows: Mapping[int, Co2ScheduleRow]) -> tuple[Co2Window, ...]
 class Co2Schedule:
     """Serialize schedule commands and own recovery for one config entry."""
 
-    def __init__(self, client: Co2ChihirosClient, coordinator: ChihirosDataUpdateCoordinator, entry_id: str) -> None:
+    def __init__(
+        self,
+        client: Co2ChihirosClient,
+        coordinator: ChihirosDataUpdateCoordinator,
+        entry_id: str,
+        *,
+        periodic_sync: str = PERIODIC_SYNC_OFF,
+    ) -> None:
         """Initialize an unknown switch and the default editable times."""
         self._client = client
         spec = client.model.spec
         self._replay_on_availability = isinstance(spec, Co2ControllerSpec) and spec.replay_on_availability
+        self._periodic_sync = periodic_sync
         self._coordinator = coordinator
         self._hass = coordinator.hass
         self._store = co2_schedule_store(self._hass, entry_id)
@@ -362,16 +376,22 @@ class Co2Schedule:
 
     @callback
     def async_start(self) -> None:
-        """Start schedule recovery and daily clock sync after platforms are set up."""
+        """Start optional schedule recovery and nightly clock sync after platforms are set up."""
         if not self._client.supports_linked_co2:
-            self._unsubscribes.append(self._coordinator.async_add_listener(self._async_availability_changed))
-            resync_time = CO2_DAILY_RESYNC
-            self._unsubscribes.append(
-                async_track_time_change(
-                    self._hass, self._async_request_resync, hour=resync_time.hour, minute=resync_time.minute, second=0
+            if self._periodic_sync in (PERIODIC_SYNC_ON_RECONNECT, PERIODIC_SYNC_BOTH):
+                self._unsubscribes.append(self._coordinator.async_add_listener(self._async_availability_changed))
+                self._async_availability_changed()
+            if self._periodic_sync in (PERIODIC_SYNC_NIGHTLY, PERIODIC_SYNC_BOTH):
+                resync_time = CO2_DAILY_RESYNC
+                self._unsubscribes.append(
+                    async_track_time_change(
+                        self._hass,
+                        self._async_request_resync,
+                        hour=resync_time.hour,
+                        minute=resync_time.minute,
+                        second=0,
+                    )
                 )
-            )
-            self._async_availability_changed()
         self._schedule_override_expiry()
 
     async def async_close(self) -> None:
@@ -645,7 +665,11 @@ class Co2Schedule:
         return any(row.enabled for row in self._rows.values())
 
     def _should_resync(self) -> bool:
-        return not self._closed and (self._pending_clear is not None or self._has_enabled_rows())
+        return (
+            self._periodic_sync != PERIODIC_SYNC_OFF
+            and not self._closed
+            and (self._pending_clear is not None or self._has_enabled_rows())
+        )
 
     @callback
     def _async_request_resync(self, _now: datetime.datetime | None = None) -> None:

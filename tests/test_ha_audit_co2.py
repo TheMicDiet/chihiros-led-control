@@ -122,9 +122,20 @@ async def test_co2_delay_validation_master_switch_cancel_and_manual_unlink(
 
     await _call(ha, DOMAIN, "set_co2_master", entry_id=co2.entry_id, master_address=LIGHT, delay_minutes=0)
     delay = _entity(ha, co2, "number", "co2_delay_minutes")
+    # Wrapping a light period across midnight succeeds like My Chihiros.
+    await _call(ha, "number", "set_value", entity_id=delay, value=180)
+    assert co2.data.get("co2_delay_minutes") == 180
+    assert [(f[0], f[5], list(f[6:-1])) for f in co2_ble.writes if f[5] == 0x26][-1] == (
+        0xA5,
+        0x26,
+        [11, 0, 1, 0, 0x7F, 0x64],
+    )
+
+    # An invalid master schedule leaves the previously persisted delay untouched.
+    light_a_data.light_schedule.managed_periods = [{"start": "23:00", "end": "01:00", "brightness": 50}]
     with pytest.raises(HomeAssistantError):
-        await _call(ha, "number", "set_value", entity_id=delay, value=180)
-    assert co2.data.get("co2_delay_minutes") == 0
+        await _call(ha, "number", "set_value", entity_id=delay, value=60)
+    assert co2.data.get("co2_delay_minutes") == 180
 
     co2_ble.writes.clear()
     await _call(
@@ -137,7 +148,7 @@ async def test_co2_delay_validation_master_switch_cancel_and_manual_unlink(
         sync_now=False,
     )
     assert [(f[0], f[5], list(f[6:-1])) for f in co2_ble.writes if f[5] == 0x26] == [
-        (0xA5, 0x26, [8, 0, 22, 0, 0x7F, 0xFF])
+        (0xA5, 0x26, [11, 0, 1, 0, 0x7F, 0xFF])
     ]
 
     light_a_data.light_schedule.managed_periods = [{"start": "09:00", "end": "09:00", "brightness": 50}]

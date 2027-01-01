@@ -986,7 +986,7 @@ async def test_generic_pump_limits_to_four_channels_and_iso_programming(
     assert _payloads(pump, 21) == ["03 03 08 1e 00 19"]
     assert _payloads(pump, 27) == ["03 40 01 00 00 19"]
     await _call(ha, DOMAIN, "dose_ml", address=PUMP, pump=4, ml=2.5)
-    assert _payloads(pump, 27)[-1] == "03 00 00 00 19"
+    assert _payloads(pump, 27)[-1] == "03 00 02 00 19"
 
 
 async def _assert_calibration_decision(ha: HomeAssistant, proxy: PeripheralProxy, address: str, decision: str) -> None:

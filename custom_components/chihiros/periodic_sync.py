@@ -1,0 +1,268 @@
+"""Optional per-device periodic re-sync for power-loss recovery.
+
+Disabled by default so Home Assistant never overwrites changes made in the
+My Chihiros app without explicit user opt-in. Dosing pumps are excluded
+from automatic schedule replay to avoid overdosing or DYDOSE inhibit issues.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import datetime
+import functools
+import logging
+from collections.abc import Awaitable, Callable
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.event import async_track_time_change
+
+from .co2_linking import async_sync_co2_from_master
+from .const import (
+    CONF_CO2_MASTER_ADDRESS,
+    CONF_MASTER_ADDRESS,
+    CONF_PERIODIC_SYNC,
+    PERIODIC_SYNC_BOTH,
+    PERIODIC_SYNC_NIGHTLY,
+    PERIODIC_SYNC_OFF,
+    PERIODIC_SYNC_ON_RECONNECT,
+    PERIODIC_SYNC_OPTIONS,
+)
+from .coordinator import MODE_AUTO, MODE_MANUAL, ChihirosDataUpdateCoordinator
+from .dosing import deserialize_points
+from .lib.chihiros_led_control.protocol.stirrer import validate_stirrer_work_points
+from .models import (
+    ChihirosData,
+    Co2ChihirosData,
+    FanChihirosData,
+    HeaterChihirosData,
+    LedChihirosData,
+    StirrerChihirosData,
+)
+from .schedule_services import _async_replace_schedule
+from .standalone_fan import FAN_PRESET_AUTO, FAN_PRESET_TIMED, _schedule_periods
+
+_LOGGER = logging.getLogger(__name__)
+PERIODIC_SYNC_TIME = datetime.time(3, 17)
+
+
+def normalize_periodic_sync(value: object) -> str:
+    """Return a supported periodic sync mode, defaulting safely to off."""
+    candidate = str(value).lower() if value is not None else PERIODIC_SYNC_OFF
+    return candidate if candidate in PERIODIC_SYNC_OPTIONS else PERIODIC_SYNC_OFF
+
+
+def entry_periodic_sync(entry: ConfigEntry) -> str:
+    """Read the configured periodic sync mode for one config entry."""
+    return normalize_periodic_sync(entry.options.get(CONF_PERIODIC_SYNC, PERIODIC_SYNC_OFF))
+
+
+class PeriodicSyncScheduler:
+    """Run an opt-in device re-sync nightly and/or when Bluetooth availability returns."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        coordinator: ChihirosDataUpdateCoordinator,
+        mode: str,
+        sync_fn: Callable[[], Awaitable[None]],
+        *,
+        label: str,
+    ) -> None:
+        """Initialize the scheduler without arming timers until ``async_start``."""
+        self._hass = hass
+        self._coordinator = coordinator
+        self._mode = normalize_periodic_sync(mode)
+        self._sync_fn = sync_fn
+        self._label = label
+        self._unsubscribes: list[Callable[[], None]] = []
+        self._task: asyncio.Task[None] | None = None
+        self._was_available = False
+        self._closed = False
+
+    @callback
+    def async_start(self) -> None:
+        """Arm the configured triggers; a no-op when mode is off."""
+        if self._mode == PERIODIC_SYNC_OFF or self._closed:
+            return
+        if self._mode in (PERIODIC_SYNC_NIGHTLY, PERIODIC_SYNC_BOTH):
+            self._unsubscribes.append(
+                async_track_time_change(
+                    self._hass,
+                    self._async_trigger,
+                    hour=PERIODIC_SYNC_TIME.hour,
+                    minute=PERIODIC_SYNC_TIME.minute,
+                    second=0,
+                )
+            )
+        if self._mode in (PERIODIC_SYNC_ON_RECONNECT, PERIODIC_SYNC_BOTH):
+            self._unsubscribes.append(self._coordinator.async_add_listener(self._async_availability_changed))
+            self._async_availability_changed()
+
+    async def async_close(self) -> None:
+        """Unsubscribe triggers and cancel any in-flight sync task."""
+        self._closed = True
+        for unsub in self._unsubscribes:
+            unsub()
+        self._unsubscribes.clear()
+        if self._task is not None:
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+            self._task = None
+
+    @callback
+    def _async_availability_changed(self) -> None:
+        available = self._coordinator.always_available or self._coordinator.available
+        was_available = self._was_available
+        self._was_available = available
+        if available and not was_available:
+            self._async_trigger()
+
+    @callback
+    def _async_trigger(self, _now: datetime.datetime | None = None) -> None:
+        if self._closed or self._task is not None:
+            return
+        self._task = self._hass.async_create_background_task(
+            self._async_run(), f"chihiros periodic sync {self._label}", eager_start=False
+        )
+
+    async def _async_run(self) -> None:
+        try:
+            await self._sync_fn()
+        except asyncio.CancelledError:
+            raise
+        except Exception as ex:  # noqa: BLE001 — background recovery must not crash HA
+            _LOGGER.warning("%s: Periodic sync failed: %s", self._label, ex)
+        finally:
+            self._task = None
+
+
+async def _sync_led(data: LedChihirosData) -> None:
+    """Re-apply confirmed HA lamp state without touching active timers or unknown programs."""
+    store = data.light_schedule
+    if store.temporary.active or store.acclimation.active:
+        return
+    if store.saved_kind in ("unknown", "partial", "writing"):
+        return
+    mode = data.coordinator.commanded_mode
+    if mode == MODE_AUTO:
+        async with data.coordinator.async_mode_command(MODE_AUTO):
+            await _sync_led_auto(data)
+    elif mode == MODE_MANUAL and data.valid_manual_levels(store.manual_levels):
+        async with data.coordinator.async_mode_command(MODE_MANUAL):
+            await data.device.set_brightness(store.manual_levels)
+
+
+async def _sync_led_auto(data: LedChihirosData) -> None:
+    store = data.light_schedule
+    if store.saved_kind == "scene" and store.managed_periods:
+        await _async_replace_schedule(data, store.managed_periods)
+    elif store.saved_kind == "curve" and (curve := store.saved_curve):
+        points = [
+            (int(channel), int(minute), int(level))
+            for channel, raw_points in curve.items()
+            for minute, level in raw_points
+        ]
+        if points:
+            await data.device.set_auto_curve(points)
+
+
+async def _sync_heater(data: HeaterChihirosData) -> None:
+    """Re-apply only explicitly confirmed heater settings and scenes."""
+    client = data.device
+    store = data.heater_schedule
+    mode = data.coordinator.commanded_mode
+    temp = client.setting_temperature_celsius
+    power = client.power_watts
+    if temp is not None and power is not None:
+        if mode == MODE_AUTO and store.saved_scenes is not None:
+            async with data.coordinator.async_mode_command(MODE_AUTO):
+                await client.replace_scenes(store.saved_scenes)
+        elif mode == MODE_MANUAL:
+            async with data.coordinator.async_mode_command(MODE_MANUAL):
+                await client.set_manual_state(temp, power)
+    async with data.coordinator.async_device_command():
+        if (protector := client.protector_temperature_celsius) is not None:
+            await client.set_protector_temperature(protector)
+        if (backlight := store.backlight_schedule) is not None:
+            await client.set_backlight_schedule(
+                backlight.start_hour,
+                backlight.start_minute,
+                backlight.end_hour,
+                backlight.end_minute,
+                weekdays=backlight.weekdays,
+            )
+
+
+async def _sync_fan(data: FanChihirosData) -> None:
+    """Re-apply confirmed standalone fan schedule or auto thresholds."""
+    store = data.fan_store
+    async with store.lock:
+        if store.schedule_uncertain:
+            return
+        async with data.coordinator.async_device_command():
+            if store.mode == FAN_PRESET_TIMED and store.periods:
+                await data.device.set_schedule(_schedule_periods(store.periods))
+            elif store.mode == FAN_PRESET_AUTO and store.temp_pair_confirmed:
+                low, high = store.temp_pair["low"], store.temp_pair["high"]
+                if low is not None and high is not None:
+                    await data.device.set_temperature_range(low, high)
+
+
+async def _sync_stirrer(entry: ConfigEntry, data: StirrerChihirosData) -> None:
+    """Re-apply confirmed stirrer settings (and standalone timers) without running motors."""
+    linked = bool(entry.data.get(CONF_MASTER_ADDRESS))
+    async with data.dosing_programming.channel_lock(-1):
+        for channel in range(len(data.stirrer_states)):
+            async with data.dosing_programming.channel_lock(channel):
+                await _sync_stirrer_channel(data, channel, linked=linked)
+
+
+async def _sync_stirrer_channel(data: StirrerChihirosData, channel: int, *, linked: bool) -> None:
+    state = data.stirrer_states[channel]
+    async with state.lock:
+        pre_seconds, speed = state.pre_seconds, state.speed
+        if pre_seconds is None or speed is None:
+            return
+        await data.device.set_pre_second(channel, pre_seconds, speed, restart=False)
+    if linked:
+        return
+    record = data.dosing_programming.channel_record(channel)
+    if not record or not record.get("points"):
+        return
+    points = deserialize_points(record["points"])
+    validate_stirrer_work_points(points, pre_seconds=pre_seconds)
+    await data.device.set_stir_schedule(
+        channel,
+        points,
+        frequency=int(record.get("frequency", 127)),
+        active=bool(record.get("active", True)),
+    )
+
+
+async def _sync_linked_co2(hass: HomeAssistant, entry: ConfigEntry, data: Co2ChihirosData) -> None:
+    if entry.data.get(CONF_CO2_MASTER_ADDRESS):
+        await async_sync_co2_from_master(hass, entry, data)
+
+
+def build_periodic_sync_scheduler(
+    hass: HomeAssistant, entry: ConfigEntry, data: ChihirosData
+) -> PeriodicSyncScheduler | None:
+    """Build a scheduler for families that support opt-in periodic sync."""
+    mode = entry_periodic_sync(entry)
+    if mode == PERIODIC_SYNC_OFF:
+        return None
+    sync_fn: Callable[[], Awaitable[None]] | None = None
+    if isinstance(data, LedChihirosData):
+        sync_fn = functools.partial(_sync_led, data)
+    elif isinstance(data, HeaterChihirosData):
+        sync_fn = functools.partial(_sync_heater, data)
+    elif isinstance(data, FanChihirosData):
+        sync_fn = functools.partial(_sync_fan, data)
+    elif isinstance(data, StirrerChihirosData):
+        sync_fn = functools.partial(_sync_stirrer, entry, data)
+    elif isinstance(data, Co2ChihirosData) and data.device.supports_linked_co2:
+        sync_fn = functools.partial(_sync_linked_co2, hass, entry, data)
+    if sync_fn is None:
+        return None
+    return PeriodicSyncScheduler(hass, data.coordinator, mode, sync_fn, label=data.coordinator.address)

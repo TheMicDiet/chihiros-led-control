@@ -63,12 +63,20 @@
             "not_loaded": "Das Gerät wurde noch nicht geladen."
         },
         "step": {
+            "periodic_sync": {
+                "title": "Regelmäßige Synchronisierung",
+                "description": "Optional bestätigte Home-Assistant-Einstellungen und Zeitpläne erneut senden, um nach einem Stromausfall wiederherzustellen. Auslassen, wenn du das Gerät auch in der My-Chihiros-App bearbeitest.",
+                "data": {
+                    "periodic_sync": "Synchronisierung nach Stromausfall"
+                }
+            },
             "co2_linked": {
                 "title": "Verknüpfte CO₂-Steuerung",
                 "description": "Spiegelt den Zeitplan einer Master-Leuchte mit optionalem Versatz auf diese CO₂-Steuerung.",
                 "data": {
                     "master_address": "Master-Licht",
-                    "delay_minutes": "Szenen-Versatz (Minuten)"
+                    "delay_minutes": "Szenen-Versatz (Minuten)",
+                    "periodic_sync": "Synchronisierung nach Stromausfall"
                 }
             },
             "init": {
@@ -77,7 +85,8 @@
                 "data": {
                     "master_address": "Hauptpumpe",
                     "pump_count": "Pumpenkanäle",
-                    "stirrer_channel_count": "Rührkanäle"
+                    "stirrer_channel_count": "Rührkanäle",
+                    "periodic_sync": "Synchronisierung nach Stromausfall"
                 }
             }
         }
@@ -660,6 +669,14 @@
         }
     },
     "selector": {
+        "periodic_sync": {
+            "options": {
+                "off": "Aus (Änderungen aus der App nie überschreiben)",
+                "nightly": "Nächtlich (03:17)",
+                "on_reconnect": "Bei erneuter Verbindung",
+                "both": "Nächtlich (03:17) und bei erneuter Verbindung"
+            }
+        },
         "calibration_pump": {
             "options": {
                 "1": "Pumpe 1",

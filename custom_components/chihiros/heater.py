@@ -35,11 +35,15 @@ from .heater_schedule import (
     HEATER_SETTINGS_UNKNOWN_MESSAGE,
     SCENE_MAX_TEMPERATURE_C,
     SCENE_MIN_TEMPERATURE_C,
+    max_heater_target_temperature,
+    min_heater_protector_temperature,
 )
 from .lib.chihiros_led_control.devices.heater import HeaterSettingsUnknownError
 from .lib.chihiros_led_control.protocol.heater import (
     HEATER_MAX_POWER_WATTS,
     HEATER_MAX_TEMPERATURE_C,
+    HEATER_PROTECTOR_GAP_C,
+    HEATER_PROTECTOR_MAX_TEMPERATURE_C,
 )
 from .models import HeaterChihirosData
 
@@ -193,6 +197,11 @@ class ChihirosHeaterTemperatureNumber(ChihirosHeaterNumber):
         super().__init__(data, "heater_temperature", "heater_temperature")
 
     @property
+    def native_max_value(self) -> float:
+        """Follow the vendor app ceiling (protector temperature minus 2 °C)."""
+        return max_heater_target_temperature(self._client.protector_temperature_celsius)
+
+    @property
     def extra_state_attributes(self) -> dict[str, bool]:
         """Mark values recorded after paired-setting provenance was introduced."""
         return {"heater_setting_known": self._client.setting_temperature_celsius is not None}
@@ -205,11 +214,13 @@ class ChihirosHeaterTemperatureNumber(ChihirosHeaterNumber):
         """Restore the shared target temperature only when no live value exists."""
         if self._client.setting_temperature_celsius is None:
             self._client.restore_setting_temperature(value)
+            self.coordinator.async_update_listeners()
 
     async def _async_write_value(self, value: float) -> None:
         """Set the target temperature (the client switches to manual mode)."""
         async with self.coordinator.async_mode_command(MODE_MANUAL):
             await self._client.set_temperature(value)
+        self.coordinator.async_update_listeners()
 
 
 class ChihirosHeaterPowerNumber(ChihirosHeaterNumber):
@@ -249,6 +260,26 @@ class ChihirosHeaterProtectorNumber(ChihirosHeaterNumber):
     """Overheat protection temperature."""
 
     _attr_assumed_state = True
+    _attr_native_min_value = SCENE_MIN_TEMPERATURE_C + HEATER_PROTECTOR_GAP_C
+    _attr_native_max_value = HEATER_PROTECTOR_MAX_TEMPERATURE_C
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_device_class = NumberDeviceClass.TEMPERATURE
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, data: HeaterChihirosData) -> None:
+        """Initialize the protection temperature number."""
+        super().__init__(data, "heater_protector_temperature", "heater_protection_temperature")
+        self._schedule = data.heater_schedule
+
+    async def async_added_to_hass(self) -> None:
+        """Track saved scenes so the dynamic minimum stays in sync."""
+        await super().async_added_to_hass()
+        self.async_on_remove(async_dispatcher_connect(self.hass, self._schedule.signal, self.async_write_ha_state))
+
+    @property
+    def native_min_value(self) -> float:
+        """Follow the vendor app floor (highest target/scene temperature plus 2 °C)."""
+        return min_heater_protector_temperature(self._client.setting_temperature_celsius, self._schedule.saved_scenes)
 
     async def _async_restore_native_value(self) -> float | None:
         """Older snapshots marked the invented 37 °C default as known."""
@@ -257,13 +288,11 @@ class ChihirosHeaterProtectorNumber(ChihirosHeaterNumber):
             return None
         return await super()._async_restore_native_value()
 
-    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
-    _attr_device_class = NumberDeviceClass.TEMPERATURE
-    _attr_entity_category = EntityCategory.CONFIG
-
-    def __init__(self, data: HeaterChihirosData) -> None:
-        """Initialize the protection temperature number."""
-        super().__init__(data, "heater_protector_temperature", "heater_protection_temperature")
+    def _restore_client_value(self, value: float) -> None:
+        """Restore the tracked protection temperature without writing to the device."""
+        if self._client.protector_temperature_celsius is None:
+            self._client.restore_protector_temperature(value)
+            self.coordinator.async_update_listeners()
 
     def _fallback_value(self) -> float | None:
         """Return the restored protection temperature, or the client's tracked value."""
@@ -275,6 +304,7 @@ class ChihirosHeaterProtectorNumber(ChihirosHeaterNumber):
         """Set the overheat protection temperature."""
         async with self.coordinator.async_device_command():
             await self._client.set_protector_temperature(value)
+        self.coordinator.async_update_listeners()
 
 
 class ChihirosHeaterCalibrationNumber(ChihirosHeaterNumber):

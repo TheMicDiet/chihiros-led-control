@@ -14,20 +14,36 @@ from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResu
 from homeassistant.const import CONF_ADDRESS, CONF_NAME
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import selector
 
 from .co2_linking import (
     async_set_co2_master,
     co2_linked_card_state,
     find_light_data_by_address,
 )
-from .const import CONF_CO2_DELAY_MINUTES, CONF_CO2_MASTER_ADDRESS, CONF_MASTER_ADDRESS, DOMAIN
+from .const import (
+    CONF_CO2_DELAY_MINUTES,
+    CONF_CO2_MASTER_ADDRESS,
+    CONF_MASTER_ADDRESS,
+    CONF_PERIODIC_SYNC,
+    DOMAIN,
+    PERIODIC_SYNC_OPTIONS,
+)
 from .discovery import ChihirosDiscovery
 from .dosing import CONF_PUMP_COUNT, PUMP_COUNT, is_dosing_capable, normalize_pump_count, pump_count_options
 from .fake import FakeChihirosDeviceInfo, iter_enabled_fake_devices
 from .lib.chihiros_led_control import create_device, needs_device_type
 from .lib.chihiros_led_control.factory import is_known_unsupported_device
 from .master_slave_services import async_mirror_pump_to_stirrer, async_restore_standalone_stirrer
-from .models import Co2ChihirosData, DosingChihirosData, StirrerChihirosData
+from .models import (
+    Co2ChihirosData,
+    DosingChihirosData,
+    FanChihirosData,
+    HeaterChihirosData,
+    LedChihirosData,
+    StirrerChihirosData,
+)
+from .periodic_sync import entry_periodic_sync, normalize_periodic_sync
 from .runtime import ChihirosClient
 from .stirrer import (
     CONF_STIRRER_CHANNEL_COUNT,
@@ -257,14 +273,25 @@ class ChihirosConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(step_id="user", data_schema=data_schema, errors=errors)
 
 
+def _periodic_sync_selector() -> selector.SelectSelector:
+    return selector.SelectSelector(
+        selector.SelectSelectorConfig(options=list(PERIODIC_SYNC_OPTIONS), translation_key="periodic_sync")
+    )
+
+
 class ChihirosOptionsFlow(OptionsFlowWithReload):
-    """Change channel counts and, for a stirrer, the linked master pump.
+    """Configure optional periodic sync, channel counts, and stirrer master link.
 
     The master link is stored on the stirrer's config entry data (the same
     ``master_address`` the ``chihiros.set_stirrer_master`` service writes), so
     both surfaces share one source of truth. Selecting a master here replays
     the pump's recorded programming immediately, best-effort.
     """
+
+    @property
+    def automatic_reload(self) -> bool:
+        """Let LED entries reload via their update listener (avoids HA ValueError)."""
+        return not self.config_entry.update_listeners
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Show the options for the configured device type."""
@@ -274,12 +301,28 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
         if isinstance(data, Co2ChihirosData):
             if data.device.supports_linked_co2:
                 return await self.async_step_co2_linked(user_input)
-            return self.async_abort(reason="no_options")
+            return await self.async_step_periodic_sync(user_input)
         if isinstance(data, DosingChihirosData):
             return self._pump_count_step(data, user_input)
         if isinstance(data, StirrerChihirosData):
             return await self._async_stirrer_step(data, user_input)
+        if isinstance(data, (LedChihirosData, HeaterChihirosData, FanChihirosData)):
+            return await self.async_step_periodic_sync(user_input)
         return self.async_abort(reason="no_options")
+
+    async def async_step_periodic_sync(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Configure optional periodic re-sync for power-loss recovery."""
+        if user_input is not None:
+            options = {
+                **self.config_entry.options,
+                CONF_PERIODIC_SYNC: normalize_periodic_sync(user_input.get(CONF_PERIODIC_SYNC)),
+            }
+            return self.async_create_entry(title="", data=options)
+        current = entry_periodic_sync(self.config_entry)
+        return self.async_show_form(
+            step_id="periodic_sync",
+            data_schema=vol.Schema({vol.Required(CONF_PERIODIC_SYNC, default=current): _periodic_sync_selector()}),
+        )
 
     async def async_step_co2_linked(
         self,
@@ -301,6 +344,7 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
         if current_master != UNLINKED_MASTER and current_master not in choices:
             choices[current_master] = current_master
         current_delay = int(self.config_entry.data.get(CONF_CO2_DELAY_MINUTES, 0) or 0)
+        current_sync = entry_periodic_sync(self.config_entry)
         return self.async_show_form(
             step_id="co2_linked",
             data_schema=vol.Schema(
@@ -309,6 +353,7 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
                     vol.Required("delay_minutes", default=current_delay): vol.All(
                         vol.Coerce(int), vol.Range(min=-720, max=720)
                     ),
+                    vol.Optional(CONF_PERIODIC_SYNC, default=current_sync): _periodic_sync_selector(),
                 }
             ),
             errors=errors or {},
@@ -329,7 +374,13 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
             return await self.async_step_co2_linked(
                 errors={"base": "schedule_error"}, description_placeholders={"error": str(err)}
             )
-        return self.async_create_entry(title="", data=self.config_entry.options)
+        options = {
+            **self.config_entry.options,
+            CONF_PERIODIC_SYNC: normalize_periodic_sync(
+                user_input.get(CONF_PERIODIC_SYNC, entry_periodic_sync(self.config_entry))
+            ),
+        }
+        return self.async_create_entry(title="", data=options)
 
     def _pump_count_step(self, data: DosingChihirosData, user_input: dict[str, Any] | None) -> ConfigFlowResult:
         """Handle the dosing-pump channel-count form.
@@ -390,13 +441,21 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
             data.mirror_channel_count = selected_channel_count
             data.coordinator.async_update_listeners()
             set_stirrer_pre_run_entities_enabled(self.hass, data.device.address, selected_channel_count, enabled=True)
-        return self.async_create_entry(title="", data={CONF_STIRRER_CHANNEL_COUNT: selected_channel_count})
+        options = {
+            **self.config_entry.options,
+            CONF_STIRRER_CHANNEL_COUNT: selected_channel_count,
+            CONF_PERIODIC_SYNC: normalize_periodic_sync(
+                user_input.get(CONF_PERIODIC_SYNC, entry_periodic_sync(self.config_entry))
+            ),
+        }
+        return self.async_create_entry(title="", data=options)
 
     def _async_stirrer_form(self, *, error: str | None = None) -> ConfigFlowResult:
-        """Render the stirrer options form (channel count + master pump)."""
+        """Render the stirrer options form (channel count + master pump + periodic sync)."""
         entry = self.config_entry
         current_count = entry_stirrer_channel_count(entry)
         current_master = str(entry.data.get(CONF_MASTER_ADDRESS, "")) or UNLINKED_MASTER
+        current_sync = entry_periodic_sync(entry)
         data_schema = vol.Schema(
             {
                 vol.Required(CONF_STIRRER_CHANNEL_COUNT, default=str(current_count)): vol.All(
@@ -405,6 +464,7 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
                 vol.Optional(CONF_MASTER_ADDRESS, default=current_master): vol.In(
                     self._master_select_options(current_master)
                 ),
+                vol.Optional(CONF_PERIODIC_SYNC, default=current_sync): _periodic_sync_selector(),
             }
         )
         return self.async_show_form(

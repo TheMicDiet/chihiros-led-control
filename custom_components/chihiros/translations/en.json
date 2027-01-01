@@ -63,19 +63,28 @@
             "not_loaded": "The device is not loaded yet"
         },
         "step": {
+            "periodic_sync": {
+                "title": "Periodic sync",
+                "description": "Optionally re-apply confirmed Home Assistant settings and schedules to recover from power loss. Leave off if you also edit this device in the My Chihiros app.",
+                "data": {
+                    "periodic_sync": "Power-loss sync"
+                }
+            },
             "co2_linked": {
                 "title": "Linked CO2 controller",
                 "description": "Mirror a master Chihiros light's schedule onto this CO2 controller with an optional offset.",
                 "data": {
                     "master_address": "Master light",
-                    "delay_minutes": "Scene delay offset (minutes)"
+                    "delay_minutes": "Scene delay offset (minutes)",
+                    "periodic_sync": "Power-loss sync"
                 }
             },
             "init": {
                 "data": {
                     "master_address": "Master pump",
                     "pump_count": "Pump channels",
-                    "stirrer_channel_count": "Stir channels"
+                    "stirrer_channel_count": "Stir channels",
+                    "periodic_sync": "Power-loss sync"
                 },
                 "description": "Choose how many channels this device should expose",
                 "title": "Chihiros options"
@@ -129,6 +138,14 @@
         }
     },
     "selector": {
+        "periodic_sync": {
+            "options": {
+                "off": "Off (never overwrite vendor app changes)",
+                "nightly": "Nightly (03:17)",
+                "on_reconnect": "On reconnect",
+                "both": "Nightly (03:17) and on reconnect"
+            }
+        },
         "calibration_pump": {
             "options": {
                 "1": "Pump 1",

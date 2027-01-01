@@ -149,7 +149,7 @@ class LedPowerProfile:
         return self._assess(levels, sliders=True)[2]
 
     def validate_curve(self, points: Sequence[tuple[int, int, int]]) -> Sequence[tuple[int, int, int]]:
-        """Validate daily interpolation and return a safe point transmission order.
+        """Validate daily interpolation and return the points in their original order.
 
         Times and levels use the same daily interpolation as the power sensor.
         Individual channel, time and level limits are validated by the driver.
@@ -172,10 +172,8 @@ class LedPowerProfile:
             levels = {channel: curve_level(curve, minute) for channel, curve in curves.items()}
             self.validate_levels(levels)
 
-        # Custom mode is live during upload. Inserting a point no lower than
-        # either neighbor can only raise the interpolated curve, including
-        # across midnight. Every prefix is therefore bounded by the final curve.
-        return sorted(points, key=lambda point: point[2])
+        # Match My Chihiros: keep the supplied point order rather than sorting by level.
+        return points
 
     def validate_levels(self, levels: Mapping[int, int]) -> None:
         """Reject blends outside the model's app-compatible power envelope."""

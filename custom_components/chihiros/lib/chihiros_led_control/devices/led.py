@@ -260,12 +260,8 @@ class ChihirosDevice(BaseChihirosDevice):
         return await super()._connection_prelude()
 
     async def _connection_prelude(self) -> Sequence[bytes]:
-        """Replay library-owned Lite auto schedules even when unchanged."""
-        prelude = list(await self._connection_prelude_without_replay())
-        if self._auto_mode and self._should_replay_owned_schedule():
-            prelude.extend(self._schedule_setup())
-            prelude.extend(self._replay_schedule())
-        return prelude
+        """Invalidate manual levels on connect without replaying schedules."""
+        return await self._connection_prelude_without_replay()
 
     def _parse_notification(self, data: bytes | bytearray) -> ParsedNotification | None:
         """Parse LED and accessory notifications."""

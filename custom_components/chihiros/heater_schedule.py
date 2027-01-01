@@ -21,6 +21,8 @@ from .lib.chihiros_led_control.devices.heater import HeaterSettingsUnknownError
 from .lib.chihiros_led_control.protocol.heater import (
     HEATER_MAX_POWER_WATTS,
     HEATER_MAX_SCENES,
+    HEATER_PROTECTOR_GAP_C,
+    HEATER_PROTECTOR_MAX_TEMPERATURE_C,
     HeaterBacklightSchedule,
     HeaterScene,
     validate_heater_scenes,
@@ -47,9 +49,36 @@ HEATER_SETTINGS_UNKNOWN_MESSAGE = (
 )
 STORAGE_VERSION = 1
 STORAGE_KEY = "chihiros_heater_schedule"
-# Scene targets stay within a range that is safe for an aquarium.
+# Scene targets stay within the vendor app's default 10–35 °C range (protector - 2 °C).
 SCENE_MIN_TEMPERATURE_C = 10.0
-SCENE_MAX_TEMPERATURE_C = 35.0
+SCENE_MAX_TEMPERATURE_C = HEATER_PROTECTOR_MAX_TEMPERATURE_C - HEATER_PROTECTOR_GAP_C
+
+
+def max_heater_target_temperature(protector_c: float | None) -> float:
+    """Return the app's dynamic target-temperature ceiling (protector - 2 °C)."""
+    if protector_c is None:
+        return SCENE_MAX_TEMPERATURE_C
+    return max(SCENE_MIN_TEMPERATURE_C, min(SCENE_MAX_TEMPERATURE_C, round(protector_c - HEATER_PROTECTOR_GAP_C, 1)))
+
+
+def min_heater_protector_temperature(target_c: float | None, saved_scenes: tuple[HeaterScene, ...] | None) -> float:
+    """Return the app's dynamic protector floor (highest target/scene + 2 °C)."""
+    highest = SCENE_MIN_TEMPERATURE_C
+    if target_c is not None:
+        highest = max(highest, target_c)
+    if saved_scenes:
+        highest = max(highest, *(scene.temperature_c for scene in saved_scenes))
+    return min(HEATER_PROTECTOR_MAX_TEMPERATURE_C, round(highest + HEATER_PROTECTOR_GAP_C, 1))
+
+
+def validate_heater_target_against_protector(protector_c: float | None, *temperatures: float) -> None:
+    """Reject targets above the known overheat protector minus the app's 2 °C gap."""
+    limit = max_heater_target_temperature(protector_c)
+    for temp in temperatures:
+        if temp > limit:
+            raise ServiceValidationError(
+                f"Heater target temperature must not exceed {limit:.1f} °C (protection temperature minus 2 °C)"
+            )
 
 
 def _strict_int(value: Any) -> int:
@@ -341,15 +370,20 @@ async def _handle_set_heater_schedule(call: ServiceCall) -> None:
         )
     except ValueError as ex:
         raise HomeAssistantError(str(ex)) from ex
+    validate_heater_target_against_protector(
+        data.device.protector_temperature_celsius, *(scene.temperature_c for scene in scenes)
+    )
     await async_write_heater_schedule(data.coordinator, data.device, data.heater_schedule, scenes)
 
 
 async def _handle_set_heater_auto_defaults(call: ServiceCall) -> None:
     data = _resolve_heater(call.hass, call.data)
     await async_require_device_control(call, data, [("select", "heater_mode")])
+    if (temperature_c := call.data.get("temperature_c")) is not None:
+        validate_heater_target_against_protector(data.device.protector_temperature_celsius, temperature_c)
     try:
         async with data.coordinator.async_device_command():
-            await data.device.set_state(call.data.get("temperature_c"), call.data.get("power_watts"))
+            await data.device.set_state(temperature_c, call.data.get("power_watts"))
     except HeaterSettingsUnknownError as ex:
         raise ServiceValidationError(HEATER_SETTINGS_UNKNOWN_MESSAGE) from ex
     except Exception as ex:

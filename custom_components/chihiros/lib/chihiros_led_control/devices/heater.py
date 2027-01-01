@@ -222,6 +222,11 @@ class ChihirosHeater(BaseChihirosDevice):
         commands.encode_heater_power_watts(power_watts)
         self._power_watts = power_watts
 
+    def restore_protector_temperature(self, temperature_c: float) -> None:
+        """Restore tracked protection temperature without writing to the device."""
+        commands.split_heater_temperature(temperature_c)
+        self._protector_temperature = temperature_c
+
     def restore_backlight_schedule(self, schedule: commands.HeaterBacklightSchedule) -> None:
         """Restore the tracked backlight schedule without writing to the device."""
         self._backlight = None

@@ -640,12 +640,20 @@
             "not_loaded": "Az eszköz még nincs betöltve."
         },
         "step": {
+            "periodic_sync": {
+                "title": "Időszakos szinkronizálás",
+                "description": "Igény szerint újra elküldi a megerősített Home Assistant beállításokat és ütemezéseket áramszünet utáni helyreállításhoz. Hagyd kikapcsolva, ha a My Chihiros alkalmazásban is módosítod az eszközt.",
+                "data": {
+                    "periodic_sync": "Áramszünet utáni szinkronizálás"
+                }
+            },
             "co2_linked": {
                 "title": "Összekapcsolt CO₂-vezérlő",
                 "description": "Egy mester Chihiros lámpa ütemezésének tükrözése erre a CO₂-vezérlőre opcionális eltolással.",
                 "data": {
                     "master_address": "Mester lámpa",
-                    "delay_minutes": "Jelenet eltolás (perc)"
+                    "delay_minutes": "Jelenet eltolás (perc)",
+                    "periodic_sync": "Áramszünet utáni szinkronizálás"
                 }
             },
             "init": {
@@ -654,12 +662,21 @@
                 "data": {
                     "master_address": "Vezérlőpumpa",
                     "pump_count": "Pumpacsatornák",
-                    "stirrer_channel_count": "Keverőcsatornák"
+                    "stirrer_channel_count": "Keverőcsatornák",
+                    "periodic_sync": "Áramszünet utáni szinkronizálás"
                 }
             }
         }
     },
     "selector": {
+        "periodic_sync": {
+            "options": {
+                "off": "Ki (soha ne írja felül az alkalmazás módosításait)",
+                "nightly": "Éjszaka (03:17)",
+                "on_reconnect": "Újracsatlakozáskor",
+                "both": "Éjszaka (03:17) és újracsatlakozáskor"
+            }
+        },
         "calibration_pump": {
             "options": {
                 "1": "1. pumpa",

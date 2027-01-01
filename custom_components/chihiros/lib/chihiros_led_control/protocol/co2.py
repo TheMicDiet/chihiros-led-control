@@ -122,10 +122,7 @@ def validate_linked_scene(
     wire_end = datetime.time(end_hour, end_minute)
     if shifted_start == wire_end:
         raise ValueError("Linked CO2 scene start and end times must differ")
-    # The direct CLI accepts explicit overnight scenes. A light's same-day
-    # period must not silently become one as a side effect of its offset.
-    if shifted_start > wire_end and (start < end or (end.hour, end.minute) == (0, 0)):
-        raise ValueError("Offset would create an overnight CO2 scene")
+    # Match My Chihiros: offsets wrap modulo 1440 and may cross midnight.
     return shifted_start, end_hour, end_minute
 
 

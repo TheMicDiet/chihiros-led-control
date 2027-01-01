@@ -64,6 +64,7 @@ from .models import (
     StirrerChihirosData,
 )
 from .number import FanTemperaturePair, async_register_vivid_fan_service, async_remove_vivid_fan_service
+from .periodic_sync import build_periodic_sync_scheduler, entry_periodic_sync
 from .runtime import (
     Co2ChihirosClient,
     FanChihirosClient,
@@ -142,19 +143,27 @@ def _async_start_family_data(hass: HomeAssistant, entry: ConfigEntry, data: Chih
     elif isinstance(data, LedChihirosData):
         data.light_schedule.temporary.start(data)
         data.light_schedule.acclimation.start(data)
-        entry.async_on_unload(entry.add_update_listener(_async_light_entry_updated))
+        last_options = dict(entry.options)
+
+        async def _on_light_updated(hass: HomeAssistant, updated: ConfigEntry) -> None:
+            nonlocal last_options
+            current = hass.data[DOMAIN].get(updated.entry_id)
+            if isinstance(current, LedChihirosData) and current.title != updated.title:
+                current.title = updated.title
+                async_notify_light_entries_changed(hass)
+            if dict(updated.options) != last_options:
+                last_options = dict(updated.options)
+                await hass.config_entries.async_reload(updated.entry_id)
+
+        entry.async_on_unload(entry.add_update_listener(_on_light_updated))
         async_notify_light_entries_changed(hass)
     elif isinstance(data, StirrerChihirosData):
         set_stirrer_pre_run_entities_enabled(hass, data.coordinator.address, len(data.stirrer_states), enabled=True)
     elif isinstance(data, Co2ChihirosData):
         data.co2_schedule.async_start()
-
-
-async def _async_light_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    data = hass.data[DOMAIN].get(entry.entry_id)
-    if isinstance(data, LedChihirosData) and data.title != entry.title:
-        data.title = entry.title
-        async_notify_light_entries_changed(hass)
+    if (scheduler := build_periodic_sync_scheduler(hass, entry, data)) is not None:
+        scheduler.async_start()
+        entry.async_on_unload(scheduler.async_close)
 
 
 async def _async_create_entry_data(
@@ -189,7 +198,9 @@ async def _async_create_entry_data(
         )
     if kind is DeviceKind.CO2_CONTROLLER:
         async_remove_obsolete_co2_entities(hass, entry, address)
-        schedule = Co2Schedule(cast(Co2ChihirosClient, client), coordinator, entry.entry_id)
+        schedule = Co2Schedule(
+            cast(Co2ChihirosClient, client), coordinator, entry.entry_id, periodic_sync=entry_periodic_sync(entry)
+        )
         cleanup.push_async_callback(schedule.async_close)
         await schedule.async_load()
         return Co2ChihirosData(entry.title, client, coordinator, schedule)
