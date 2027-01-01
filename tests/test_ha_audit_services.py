@@ -129,7 +129,7 @@ async def test_dose_and_calibration_storage_failures_preserve_completed_writes(h
         with pytest.raises(HomeAssistantError, match="Dose succeeded.*local totals"):
             await _call(ha, DOMAIN, "dose_ml", address=PUMP, pump=1, ml=2)
         await ha.async_block_till_done()
-        assert _payloads(pump, 27) == _payloads(stirrer, 27) == ["00 00 02 00 14"]
+        assert _payloads(pump, 27) == _payloads(stirrer, 27) == ["00 00 00 00 14"]
         assert ha.states.is_state(_entity(ha, entry, "sensor", "dosing_pump_1_dosed_today"), "2.0")
 
         result = await manager.async_configure(flow_id, {})

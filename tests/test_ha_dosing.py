@@ -75,13 +75,13 @@ async def test_dosing_local_totals_reported_volume_and_schedule_modes(
         await _call(ha, DOMAIN, "dose_ml", **selector, pump=5, ml=2.5)
     assert _payloads(ble, 27) == []
     await _call(ha, DOMAIN, "dose_ml", **selector, pump=2, ml=2.56)
-    assert _payloads(ble, 27) == ["01 00 02 00 1a"]
+    assert _payloads(ble, 27) == ["01 00 00 00 1a"]
     assert (ha.states.get(local).state, ha.states.get(reported).state) == ("2.6", "2.7")
 
     assert await ha.config_entries.async_reload(entry.entry_id)
     await ha.async_block_till_done(wait_background_tasks=True)
     assert (ha.states.get(local).state, ha.states.get(reported).state) == ("2.6", "2.7")
-    assert _payloads(ble, 27) == ["01 00 02 00 1a"]
+    assert _payloads(ble, 27) == ["01 00 00 00 1a"]
 
 
 @pytest.mark.parametrize("legacy", [True, False])
@@ -485,7 +485,7 @@ async def test_direct_pump_services_respect_control_permissions(ha: HomeAssistan
 
     for service, payload in (("dose_ml", dose), ("set_dosing_schedule", schedule)):
         await ha.services.async_call(DOMAIN, service, payload, blocking=True, context=Context(user_id=controller.id))
-    assert _payloads(pump, 27)[-2:] == ["00 00 02 00 0a", "00 7f 01 00 00 14"]
+    assert _payloads(pump, 27)[-2:] == ["00 00 00 00 0a", "00 7f 01 00 00 14"]
     assert _payloads(pump, 32)[-1] == "00 01 00"
 
 
@@ -986,7 +986,7 @@ async def test_generic_pump_limits_to_four_channels_and_iso_programming(
     assert _payloads(pump, 21) == ["03 03 08 1e 00 19"]
     assert _payloads(pump, 27) == ["03 40 01 00 00 19"]
     await _call(ha, DOMAIN, "dose_ml", address=PUMP, pump=4, ml=2.5)
-    assert _payloads(pump, 27)[-1] == "03 00 02 00 19"
+    assert _payloads(pump, 27)[-1] == "03 00 00 00 19"
 
 
 async def _assert_calibration_decision(ha: HomeAssistant, proxy: PeripheralProxy, address: str, decision: str) -> None:
@@ -1074,8 +1074,8 @@ async def test_linked_manual_dose_and_calibration_stop_at_configured_stirrer_cou
         assert (await manager.async_configure(flow_id, {"volume_ml": 2.5}))["step_id"] == "calibrate_test"
         manager.async_abort(flow_id)
 
-    assert _payloads(pump, 27) == ["01 00 02 00 0a", "02 00 02 00 0a"]
-    assert _payloads(stirrer, 27) == ["01 00 02 00 0a"]
+    assert _payloads(pump, 27) == ["01 00 00 00 0a", "02 00 00 00 0a"]
+    assert _payloads(stirrer, 27) == ["01 00 00 00 0a"]
     assert _payloads(pump, 22) == ["01 05 ff ff", "01 ff 02 32", "02 05 ff ff", "02 ff 02 32"]
     assert _payloads(stirrer, 22) == ["01 05 ff ff", "01 ff 02 32"]
 

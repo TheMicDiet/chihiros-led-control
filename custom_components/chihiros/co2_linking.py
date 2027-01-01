@@ -226,12 +226,15 @@ async def _async_cancel_synced_scenes_locked(co2_data: Co2ChihirosData, *, clear
         )
     for scene in tuple(remaining):
         start, end = scene.start_time, scene.end_time
+        weekdays = scene.weekdays
         offset = delay
-        if not rotated:
-            # Snapshots from older releases used the unshifted weekday mask on the wire.
+        if rotated:
+            # Snapshots written by releases that rotated weekdays cancel their exact rotated wire frame.
+            days = ((start.hour * 60 + start.minute + delay) // 1440) % 7
+            weekdays = ((weekdays >> days) | (weekdays << (7 - days))) & 0x7F
             start, end = shift_window_minutes(start, end, delay)
             offset = 0
-        await co2_data.device.set_linked_scene(start, end, scene.weekdays, cancel=True, offset_minutes=offset)
+        await co2_data.device.set_linked_scene(start, end, weekdays, cancel=True, offset_minutes=offset)
         remaining.pop(0)
         await schedule.async_set_synced_scenes(
             [item.as_dict() for item in remaining],
@@ -272,7 +275,7 @@ async def _async_sync_locked(
         and unchanged
         and not schedule.synced_manual_on
         and not schedule.synced_pending
-        and schedule.synced_rotated
+        and not schedule.synced_rotated
     ):
         return False
     if manual_on is None:
@@ -286,13 +289,13 @@ async def _async_sync_locked(
         for scene in new_scenes:
             written.append(scene)
             await schedule.async_set_synced_scenes(
-                [item.as_dict() for item in written], delay_minutes=delay_minutes, pending=True, rotated=True
+                [item.as_dict() for item in written], delay_minutes=delay_minutes, pending=True, rotated=False
             )
             await co2_data.device.set_linked_scene(
                 scene.start_time, scene.end_time, scene.weekdays, offset_minutes=delay_minutes
             )
         await schedule.async_set_synced_scenes(
-            [item.as_dict() for item in written], delay_minutes=delay_minutes if written else 0, rotated=True
+            [item.as_dict() for item in written], delay_minutes=delay_minutes if written else 0, rotated=False
         )
     return True
 

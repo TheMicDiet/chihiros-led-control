@@ -88,7 +88,7 @@ Other observed `0x5a / 0x05` first parameters:
 - Captured delete (`02:30–05:10`, 1-min ramp, everyday, msg ID `0x0017`):
   `a5 01 13 00 17 19 02 1e 05 0a 01 7f ff ff ff ff ff ff ff ff 71`
 - Full replacement (`replace_settings`) syncs time, sends `5a/05 [28, ff, ff]`, selects `5a/05 [12, ff, ff]`, then writes `a5/19` entries (max 7 settings, one per day). `LedSpec.scene_min_firmware` (normally 20) gates scene replacement; custom curves stay separate.
-- Lite prefixes (everyday only, in-memory reconnect replay after full replacement):
+- Lite prefixes (everyday only, in-memory replay authority for explicit `enable_auto_mode()` after full replacement; reconnects never replay automatically):
   `DYZSD DYNA2N DYNA2 DYNC2N DYCXD DYECO MDTM DYDD DYCOM DYNCM DYFISHDL DYLITE DYZLPD DYZPRO`
 
 ### Auto Curve Points (`0x5a / 0x06`)

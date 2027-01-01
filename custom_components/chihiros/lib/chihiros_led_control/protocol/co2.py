@@ -145,8 +145,7 @@ def create_linked_scene_command(
             end_hour, end_minute = 23, 59
     else:
         shifted_start, end_hour, end_minute = validate_linked_scene(start, end, weekdays, offset_minutes=offset_minutes)
-    days = ((start.hour * 60 + start.minute + offset_minutes) // 1440) % 7
-    weekdays = ((weekdays >> days) | (weekdays << (7 - days))) & 0x7F
+    # Match My Chihiros (DeviceWorkDuration::delay): wrap times modulo 1440 without rotating weekdays.
     state = CO2_LINKED_STATE_CANCEL if cancel else CO2_LINKED_STATE_ON
     parameters = [shifted_start.hour, shifted_start.minute, end_hour, end_minute, weekdays, state]
     return create_command_encoding(CO2_OVERRIDE_COMMAND_ID, CO2_LINKED_SCENE_COMMAND, msg_id, parameters)

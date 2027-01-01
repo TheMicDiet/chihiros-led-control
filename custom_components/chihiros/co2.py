@@ -386,7 +386,7 @@ class Co2Schedule:
                 self._unsubscribes.append(
                     async_track_time_change(
                         self._hass,
-                        self._async_request_resync,
+                        self._async_nightly_resync,
                         hour=resync_time.hour,
                         minute=resync_time.minute,
                         second=0,
@@ -670,6 +670,12 @@ class Co2Schedule:
             and not self._closed
             and (self._pending_clear is not None or self._has_enabled_rows())
         )
+
+    @callback
+    def _async_nightly_resync(self, _now: datetime.datetime) -> None:
+        if self._has_enabled_rows():
+            self._needs_replay = True
+        self._async_request_resync()
 
     @callback
     def _async_request_resync(self, _now: datetime.datetime | None = None) -> None:

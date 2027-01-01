@@ -60,7 +60,7 @@ async def test_linked_stirrer_mirrors_program_and_verbatim_dose(ha: HomeAssistan
     stirrer.expect(165, 27, [1], fail=True)
     await _call(ha, DOMAIN, "dose_ml", address=PUMP, pump=2, ml=3.5)
     assert [frame for frame in stirrer.writes if frame[5] == 27][-1] == pump.writes[-1]
-    assert _payloads(stirrer, 27).count("01 00 02 00 23") == 1  # No replay after losing the slave's ACK.
+    assert _payloads(stirrer, 27).count("01 00 00 00 23") == 1  # No replay after losing the slave's ACK.
     await _call(ha, DOMAIN, "set_stirrer_master", address=STIRRER)
     assert "master_address" not in stir.data
     before = list(stirrer.writes)

@@ -45,9 +45,9 @@ data:
 - **Power limits:** Native HA brightness scales the mix proportionally if needed. Exact manual levels, scenes and curves are checked without changing other channels. A complete blend can slightly exceed nominal watts if the app's rounded slider limit allows one channel to reach its requested level with the others held fixed. For example, `[140, 137, 2, 0]` on WRGB II Pro 120 displays 140 W and is accepted. Curves are checked every minute, including the fade across midnight.
 - **VIVID III:** The lamp reports whether a fan is connected, independently of its speed. Estimated power uses the app's 110 W display until a connected fan is reported, then the 180 W display. This changes the displayed watts, not the allowed channel levels. The estimated power sensor's `fan_present` attribute is unknown until reported.
 - **Estimated power:** Based on the last known manual blend or the schedule HA successfully sent, not a meter reading. In Schedule mode HA estimates the current blend every minute using local time, including fades, custom curves and acclimatization. Outside a known lighting period it shows 0 W. Unknown or partially written programs show no estimate. Changes made in the vendor app aren't detected.
-- **Curve uploads:** When channel peaks would exceed the budget together, the integration sends lower points first to keep partially uploaded curves within the modeled limit. This does not change the saved times or levels.
+- **Curve uploads:** Curve points are validated against the model's power envelope across the full 24-hour cycle and sent in caller order, matching My Chihiros.
 - **Scene encoding:** End time `00:00` encodes as `23:59`. Known firmware below 20 rejects scene replacement; custom curves remain separate.
-- **Lite controllers:** Everyday schedules only. A successful full replacement enables authoritative reconnect replay in memory.
+- **Lite controllers:** Everyday schedules only. Only explicit `enable_auto_mode()` retains in-memory replay authority; reconnects never replay schedules automatically unless you opt in via **Configure → Periodic sync**.
 - **Restart state:** `switch.*_schedule` (or `switch.*_auto_mode` on older installs) restores the last successful HA mode command without sending it, or shows `unknown` if none exists or a failed write may have changed mode. VIVID III **Temperature Protection** and **Indicator LED** restore last known values as assumptions.
 - **VIVID III fan:** Restarting or reloading never sends Auto or the fan temperatures to the lamp. Use `chihiros.set_vivid_fan_thresholds` to set `start_c` and `stop_c` together (whole degrees, 15–60 °C, start at least 2 °C above stop). Restored readings are for display, not live feedback.
 
@@ -239,13 +239,13 @@ Follow a linked master Chihiros light instead of classic daily windows:
 - `switch.*_co2_manual`: Manual CO₂ output (`switch.turn_on` / `switch.turn_off`).
 - Link/unlink via **Configure**, the dashboard card, or `chihiros.set_co2_master`.
 - `chihiros.sync_co2_from_master`: Replay the linked light's saved schedule (shifted by delay offset).
-- If the offset moves a period to another day, its weekdays move too. Choose an offset that keeps each shifted light period within one day. After an interrupted sync, check the valve and sync again or unlink to cancel any periods that may have been installed.
+- Matching My Chihiros, offsets wrap start and end times modulo 24 hours without rotating the weekday mask. After an interrupted sync, check the valve and sync again or unlink to cancel any periods that may have been installed.
 - `chihiros.co2_set_linked_scene`: Write or cancel a linked scene directly.
 
 ### Schedule recovery
 
 - Controllers do not report valve position or stored schedules; HA remembers windows while offline.
-- Version-3 firmware (`DYPCO2`, `DYAPRCO2`) clears RAM schedules on reboot, so HA replays enabled windows on startup and after observed BLE outages. `DYCO2` and the daily 03:17 sync are clock-only. Failed recovery/sync retries after 1 min, then every 15 min.
+- Automatic replay, recovery retries, and nightly `03:17` sync are **off by default** so Home Assistant never overwrites My Chihiros app changes. Enable them per device via **Configure → Periodic sync** (`nightly`, `on_reconnect`, or `both`). When opted into `on_reconnect`, version-3 firmware (`DYPCO2`, `DYAPRCO2`) replays enabled windows on renewed availability while `DYCO2` is clock-only; `nightly` replays enabled windows at `03:17` (pending clears always win). Failed opted-in recovery/sync retries after 1 min, then every 15 min.
 - If an update is interrupted mid-write, `switch.*_co2_schedule` shows `unknown` with `needs_recovery: true` until cleared. Re-enable windows after clearing finishes.
 - HA cannot see vendor-app schedules and overwrites them when writing. Close the vendor app if it holds the BLE connection; call `switch.turn_on` on `switch.*_co2_schedule` to resend enabled windows.
 

@@ -102,9 +102,12 @@ class ChihirosDosingPump(BaseChihirosDevice):
         for batch in batches:
             await self._send_command(batch, 3, notification_wait=STATUS_NOTIFICATION_WAIT)
 
-    async def dose_ml(self, pump_idx: int, volume_ml: float, *, extra: bool = True) -> bytes:
+    async def dose_ml(self, pump_idx: int, volume_ml: float, *, extra: bool = False) -> bytes:
         """Trigger an immediate manual dose on one pump channel.
 
+        Defaults to ``extra=False`` (subtype ``0x00``) to match My Chihiros'
+        ``tempDosing(vol)`` manual-dose flow; pass ``extra=True`` (subtype
+        ``0x02``) to also accumulate into today's counter like ``startWork``.
         Returns the exact ``tempDosingCode`` frame that was sent — the app
         broadcasts this frame verbatim to every connected device when a
         stirrer slave is linked (DOSING_CONTROL.md §5, 0xa62d78).

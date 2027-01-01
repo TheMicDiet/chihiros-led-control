@@ -12,9 +12,11 @@ import datetime
 import functools
 import logging
 from collections.abc import Awaitable, Callable
+from typing import cast
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.event import async_track_time_change
 
 from .co2_linking import async_sync_co2_from_master
@@ -22,6 +24,7 @@ from .const import (
     CONF_CO2_MASTER_ADDRESS,
     CONF_MASTER_ADDRESS,
     CONF_PERIODIC_SYNC,
+    DOMAIN,
     PERIODIC_SYNC_BOTH,
     PERIODIC_SYNC_NIGHTLY,
     PERIODIC_SYNC_OFF,
@@ -30,17 +33,21 @@ from .const import (
 )
 from .coordinator import MODE_AUTO, MODE_MANUAL, ChihirosDataUpdateCoordinator
 from .dosing import deserialize_points
+from .lib.chihiros_led_control.models import LedSpec
 from .lib.chihiros_led_control.protocol.stirrer import validate_stirrer_work_points
+from .master_slave_services import async_mirror_pump_to_stirrer
 from .models import (
     ChihirosData,
     Co2ChihirosData,
+    DosingChihirosData,
     FanChihirosData,
     HeaterChihirosData,
     LedChihirosData,
     StirrerChihirosData,
+    ha_led_level,
 )
 from .schedule_services import _async_replace_schedule
-from .standalone_fan import FAN_PRESET_AUTO, FAN_PRESET_TIMED, _schedule_periods
+from .standalone_fan import FAN_PRESET_AUTO, FAN_PRESET_TIMED, _async_replace_fan_schedule, _schedule_periods
 
 _LOGGER = logging.getLogger(__name__)
 PERIODIC_SYNC_TIME = datetime.time(3, 17)
@@ -158,8 +165,10 @@ async def _sync_led_auto(data: LedChihirosData) -> None:
     if store.saved_kind == "scene" and store.managed_periods:
         await _async_replace_schedule(data, store.managed_periods)
     elif store.saved_kind == "curve" and (curve := store.saved_curve):
+        spec = cast(LedSpec, data.device.model.spec)
+        power_limited = data.device.power_profile is not None
         points = [
-            (int(channel), int(minute), int(level))
+            (int(channel), int(minute), ha_led_level(spec, int(channel), int(level), power_limited=power_limited))
             for channel, raw_points in curve.items()
             for minute, level in raw_points
         ]
@@ -171,6 +180,9 @@ async def _sync_heater(data: HeaterChihirosData) -> None:
     """Re-apply only explicitly confirmed heater settings and scenes."""
     client = data.device
     store = data.heater_schedule
+    if (protector := client.protector_temperature_celsius) is not None:
+        async with data.coordinator.async_device_command():
+            await client.set_protector_temperature(protector)
     mode = data.coordinator.commanded_mode
     temp = client.setting_temperature_celsius
     power = client.power_watts
@@ -181,10 +193,8 @@ async def _sync_heater(data: HeaterChihirosData) -> None:
         elif mode == MODE_MANUAL:
             async with data.coordinator.async_mode_command(MODE_MANUAL):
                 await client.set_manual_state(temp, power)
-    async with data.coordinator.async_device_command():
-        if (protector := client.protector_temperature_celsius) is not None:
-            await client.set_protector_temperature(protector)
-        if (backlight := store.backlight_schedule) is not None:
+    if (backlight := store.backlight_schedule) is not None:
+        async with data.coordinator.async_device_command():
             await client.set_backlight_schedule(
                 backlight.start_hour,
                 backlight.start_minute,
@@ -202,20 +212,41 @@ async def _sync_fan(data: FanChihirosData) -> None:
             return
         async with data.coordinator.async_device_command():
             if store.mode == FAN_PRESET_TIMED and store.periods:
-                await data.device.set_schedule(_schedule_periods(store.periods))
+                await _async_replace_fan_schedule(data, _schedule_periods(store.periods), store.periods)
             elif store.mode == FAN_PRESET_AUTO and store.temp_pair_confirmed:
                 low, high = store.temp_pair["low"], store.temp_pair["high"]
                 if low is not None and high is not None:
                     await data.device.set_temperature_range(low, high)
 
 
-async def _sync_stirrer(entry: ConfigEntry, data: StirrerChihirosData) -> None:
-    """Re-apply confirmed stirrer settings (and standalone timers) without running motors."""
-    linked = bool(entry.data.get(CONF_MASTER_ADDRESS))
+def _find_master_pump(hass: HomeAssistant, master_address: str) -> DosingChihirosData | None:
+    target = master_address.upper()
+    for candidate in hass.data.get(DOMAIN, {}).values():
+        if isinstance(candidate, DosingChihirosData) and candidate.device.address.upper() == target:
+            return candidate
+    return None
+
+
+async def _sync_stirrer(hass: HomeAssistant, entry: ConfigEntry, data: StirrerChihirosData) -> None:
+    """Re-apply confirmed stirrer settings and schedules without running motors."""
+    master_address = str(entry.data.get(CONF_MASTER_ADDRESS, "") or "")
+    linked = bool(master_address)
     async with data.dosing_programming.channel_lock(-1):
         for channel in range(len(data.stirrer_states)):
             async with data.dosing_programming.channel_lock(channel):
                 await _sync_stirrer_channel(data, channel, linked=linked)
+        if linked:
+            await _sync_linked_stirrer(hass, data, master_address)
+
+
+async def _sync_linked_stirrer(hass: HomeAssistant, data: StirrerChihirosData, master_address: str) -> None:
+    master = _find_master_pump(hass, master_address)
+    if master is None or not master.dosing_programming.channels:
+        return
+    try:
+        await async_mirror_pump_to_stirrer(master, data, allow_empty=True)
+    except ServiceValidationError as ex:
+        _LOGGER.debug("%s: Skipping linked stirrer sync: %s", data.coordinator.address, ex)
 
 
 async def _sync_stirrer_channel(data: StirrerChihirosData, channel: int, *, linked: bool) -> None:
@@ -260,7 +291,7 @@ def build_periodic_sync_scheduler(
     elif isinstance(data, FanChihirosData):
         sync_fn = functools.partial(_sync_fan, data)
     elif isinstance(data, StirrerChihirosData):
-        sync_fn = functools.partial(_sync_stirrer, entry, data)
+        sync_fn = functools.partial(_sync_stirrer, hass, entry, data)
     elif isinstance(data, Co2ChihirosData) and data.device.supports_linked_co2:
         sync_fn = functools.partial(_sync_linked_co2, hass, entry, data)
     if sync_fn is None:

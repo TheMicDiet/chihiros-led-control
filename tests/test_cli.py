@@ -279,7 +279,7 @@ def test_cli_surfaces_failed_dose_without_repeating_it() -> None:
     peripheral.ble.expect(165, 27, [0], fail=True)
     result = RUNNER.invoke(app, ["dosing", "dose", ADDRESS, "1", "2.5"], obj=peripheral.access)
     assert result.exit_code == 1 and isinstance(result.exception, BleakError)
-    assert [frame[6:-1].hex(" ") for frame in peripheral.ble.writes if frame[5] == 27] == ["00 00 02 00 19"]
+    assert [frame[6:-1].hex(" ") for frame in peripheral.ble.writes if frame[5] == 27] == ["00 00 00 00 19"]
     assert peripheral.ble.connections == 1 and not peripheral.ble.is_connected
 
 

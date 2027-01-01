@@ -1191,7 +1191,7 @@ async def test_dynco2_stale_sync_and_overnight_leave_existing_scene_untouched(
 async def test_dynco2_legacy_scene_cancel_preserves_original_weekdays(
     ha: HomeAssistant, proxy: PeripheralProxy
 ) -> None:
-    """A pre-upgrade snapshot cancels its original unrotated wire frame."""
+    """Pre-upgrade unrotated and rotated snapshots both cancel their exact original wire frames."""
     co2_ble = ScriptedResponder()
     proxy.advertise(CO2, "DYNCO2-test", co2_ble)
     entry = await _add_device(ha, CO2)
@@ -1200,6 +1200,13 @@ async def test_dynco2_legacy_scene_cancel_preserves_original_weekdays(
     co2_ble.writes.clear()
     await _call(ha, DOMAIN, "set_co2_master", entry_id=entry.entry_id)
     assert _co2_frames(co2_ble, 0x26) == [(0xA5, 0x26, [1, 0, 1, 30, 64, 0xFF])]
+
+    await schedule.async_set_synced_scenes(
+        [{"start": "23:00", "end": "23:30", "weekdays": 64}], delay_minutes=120, rotated=True
+    )
+    co2_ble.writes.clear()
+    await _call(ha, DOMAIN, "set_co2_master", entry_id=entry.entry_id)
+    assert _co2_frames(co2_ble, 0x26) == [(0xA5, 0x26, [1, 0, 1, 30, 32, 0xFF])]
 
 
 async def test_dynco2_duplicate_light_names_unloaded_master_and_options_flow(

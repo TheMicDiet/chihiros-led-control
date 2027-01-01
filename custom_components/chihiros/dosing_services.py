@@ -96,7 +96,7 @@ async def async_trigger_dose_ml(
     pump_idx: int,
     volume_ml: float,
     *,
-    extra: bool = True,
+    extra: bool = False,
 ) -> None:
     """Trigger a manual dose, then update local totals and broadcast to slaves."""
     manual_dose_frame = await chihiros_data.device.dose_ml(pump_idx, volume_ml, extra=extra)

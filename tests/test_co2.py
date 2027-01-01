@@ -425,7 +425,7 @@ async def test_co2_temporary_override_apro_only() -> None:
 
 @pytest.mark.component
 async def test_linked_scene_weekday_rollover_and_midnight_wrap() -> None:
-    """Offsets rotate Monday-first masks and wrap across midnight like My Chihiros."""
+    """Offsets wrap across midnight without rotating weekdays, matching My Chihiros."""
     ble = ScriptedTransport(name="DYNCO2-test", realtime=False)
     ctrl = ChihirosCo2Controller(ScriptedBLEDevice(ble.name, ble.address), transport=ble)
     try:
@@ -433,8 +433,8 @@ async def test_linked_scene_weekday_rollover_and_midnight_wrap() -> None:
         await ctrl.set_linked_scene(datetime.time(0, 30), datetime.time(1), 64, offset_minutes=-60)
         await ctrl.set_linked_scene(datetime.time(23), datetime.time(23, 30), 64, offset_minutes=45)
         assert [(f[0], f[5], list(f[6:-1])) for f in ble.writes if f[5] == 0x26] == [
-            (0xA5, 0x26, [1, 0, 1, 30, 32, 100]),
-            (0xA5, 0x26, [23, 30, 23, 59, 1, 100]),
+            (0xA5, 0x26, [1, 0, 1, 30, 64, 100]),
+            (0xA5, 0x26, [23, 30, 23, 59, 64, 100]),
             (0xA5, 0x26, [23, 45, 0, 15, 64, 100]),
         ]
     finally:
