@@ -166,7 +166,7 @@ export function buildMessages(card?: unknown, ha?: unknown) {
     temp: entity.sensor.fan_temperature.name,
     acclimatization: entity.switch.acclimatization.name,
     fan: entity.fan.fan.name,
-    stirMasterPump: resolvedHa.options.step.init.data.master_address,
+    stirMasterPump: resolvedHa.options.step.stirrer.data.master_address,
     channelNames: {
       red: entity.light.red.name,
       green: entity.light.green.name,
