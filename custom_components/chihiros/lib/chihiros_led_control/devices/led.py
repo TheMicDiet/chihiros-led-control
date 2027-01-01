@@ -382,18 +382,12 @@ class ChihirosDevice(BaseChihirosDevice):
                     raise ValueError(_COMPLETE_BLEND_REQUIRED)
                 blend = self._channel_levels | brightness_by_channel
             self._validate_power_limit(blend)
-            levels = sorted(brightness_by_channel.items())
-            if self._power_profile is not None:
-                # Off targets also form the first part of a safe reconnect batch.
-                levels.sort(key=lambda item: (item[1] != 0, item[1] > self._channel_levels.get(item[0], 0)))
+            levels = sorted(brightness_by_channel.items(), key=self._manual_write_order)
             switch = bytes(commands.create_switch_to_manual_mode_command(self.get_next_msg_id()))
+            frames = [switch, *(self._level_frame(ch, level) for ch, level in levels)]
             with self._observe_mode_write() as mark_submitted:
-                if self._power_profile is not None and not partial:
-                    await self._send_full_blend(switch, levels, mark_submitted)
-                else:
-                    frames = [switch, *(self._level_frame(ch, level) for ch, level in levels)]
-                    boundary = self._manual_write_boundary(mark_submitted, partial=partial)
-                    await self._send_command(frames, 1 if partial else 3, boundary=boundary)
+                boundary = self._brightness_boundary(mark_submitted, partial=partial)
+                await self._send_command(frames, 1 if partial else 3, boundary=boundary)
             self._auto_mode = False
             self._channel_levels.update(blend)
 
@@ -404,81 +398,36 @@ class ChihirosDevice(BaseChihirosDevice):
             )
         )
 
-    async def _send_full_blend(
-        self, switch: bytes, levels: list[tuple[int, int]], mark_submitted: Callable[[], None]
-    ) -> None:
-        """Use the warm ordering only while its validated starting blend survives."""
-        frames = [self._level_frame(ch, level) for ch, level in levels]
-        prefix = switch
+    def _manual_write_order(self, item: tuple[int, int]) -> tuple[int, float, int]:
+        """Order only requested levels; never insert a temporary dimming frame."""
+        channel, level = item
+        if self._power_profile is None or level == 0:
+            return (0, 0, channel)
+        # Apply known decreases before increases. Within each group, reduce the
+        # worst-case remaining load first, including if BLE reconnects mid-batch.
+        # The lamp has no manual level readback, so this is not a measured load.
+        curve = self._power_profile.channels[channel]
+        priority = 1 if level <= self._channel_levels.get(channel, 0) else 2
+        return (priority, curve.power_at(level) - curve.power_at(curve.max_level), channel)
+
+    def _brightness_boundary(self, before_write: Callable[[], None], *, partial: bool) -> WriteBoundary | None:
+        if self._power_profile is None:
+            return self._manual_write_boundary(before_write)
 
         def invalidate() -> None:
-            mark_submitted()
+            before_write()
             self._channel_levels.clear()
 
-        def prepare_unknown() -> list[bytes]:
-            if not self._needs_blend_staging(levels):
-                return [switch]
-            # The first nonzero target can overwrite its old level directly once
-            # every other channel is down. Zero targets already lead the batch.
-            nonzero = [ch for ch, level in levels if level]
-            return [switch, *(self._level_frame(ch, 0) for ch in nonzero[1:])]
+        async def reject_partial_reconnect() -> Sequence[bytes]:
+            # A different controller could have changed the omitted channels.
+            self._channel_levels.clear()
+            raise ValueError(_COMPLETE_BLEND_REQUIRED)
 
-        async def reconnect() -> Sequence[bytes]:
-            nonlocal prefix
-            prelude = list(await self._connection_prelude_without_replay())
-            invalidate()
-            # The transport emits one attempt prefix after the connection prelude.
-            # Keep the switch exactly once even when a warm batch reconnects.
-            setup = prepare_unknown()
-            prefix = setup.pop()
-            return [*prelude, *setup]
+        prelude = reject_partial_reconnect if partial else self._connection_prelude_without_replay
+        return WriteBoundary(0, invalidate, prelude)
 
-        def start_attempt() -> bytes:
-            invalidate()
-            return prefix
-
-        if not self._channel_levels:
-            frames = [*prepare_unknown(), *frames]
-            boundary = WriteBoundary(0, invalidate, self._connection_prelude_without_replay)
-        else:
-            boundary = WriteBoundary(0, mark_submitted, reconnect, attempt_prefix=start_attempt)
-        await self._send_command(frames, 3, boundary=boundary)
-
-    def _needs_blend_staging(self, levels: list[tuple[int, int]]) -> bool:
-        """Reserve staging for overdrive and blends with little power headroom."""
-        profile = self._power_profile
-        assert profile is not None  # nosec
-        # Leave room for any one channel still at its hardware maximum.
-        # This is not readback: an external controller can change multiple levels.
-        requested = headroom = 0.0
-        for channel, level in levels:
-            if level > 100:
-                return True
-            curve = profile.channels[channel]
-            watts = curve.power_at(level)
-            requested += watts
-            headroom = max(headroom, curve.power_at(curve.max_level) - watts)
-        return requested + headroom > profile.max_led_power()
-
-    def _manual_write_boundary(
-        self,
-        before_write: Callable[[], None],
-        *,
-        partial: bool = False,
-    ) -> WriteBoundary | None:
+    def _manual_write_boundary(self, before_write: Callable[[], None]) -> WriteBoundary | None:
         """Observe a manual-mode write; Lite reconnects must not replay the auto schedule first."""
-        if partial:
-
-            def invalidate() -> None:
-                before_write()
-                self._channel_levels.clear()
-
-            async def reject_partial_reconnect() -> Sequence[bytes]:
-                # A different controller could have changed the omitted channels.
-                self._channel_levels.clear()
-                raise ValueError(_COMPLETE_BLEND_REQUIRED)
-
-            return WriteBoundary(0, invalidate, reject_partial_reconnect)
         replay = self._auto_mode and self._should_replay_owned_schedule()
         return self._mode_write_boundary(
             before_write, prelude=self._connection_prelude_without_replay if replay else None

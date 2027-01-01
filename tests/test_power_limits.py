@@ -58,7 +58,7 @@ async def test_calibrated_name_selects_only_supported_channels() -> None:
     assert not ble.writes
 
     await lamp.set_brightness([10, 20, 30])
-    assert [frame[6:8] for frame in ble.writes if frame[5] == 7] == [
+    assert sorted(frame[6:8] for frame in ble.writes if frame[5] == 7) == [
         b"\x00\x0a",
         b"\x01\x14",
         b"\x02\x1e",
@@ -204,34 +204,48 @@ async def test_manual_writes_never_blank_channels(transition: str) -> None:
                 raise BleakError("connection lost")
             return []
 
-        ble.expect(90, 7, [0, 31], respond=fail_first_write)
+        ble.expect(90, 7, respond=fail_first_write)
     ble.writes.clear()
 
     await lamp.set_brightness([31, 31, 31, 31])
     writes = [frame[6:8] for frame in ble.writes if frame[5] == 7]
-    expected = [bytes([ch, 31]) for ch in range(4)]
     if transition == "retry":
-        expected.insert(0, bytes([0, 31]))
-    assert writes == expected
+        assert writes[0] == writes[1]
+        writes = writes[1:]
+    assert sorted(writes) == [bytes([ch, 31]) for ch in range(4)]
     assert sum(frame[5:7] == bytes([5, 11]) for frame in ble.writes) == (2 if transition == "retry" else 1)
     assert lamp.channel_levels == {"red": 31, "green": 31, "blue": 31, "white": 31}
     await lamp.disconnect()
 
 
 @pytest.mark.component
-async def test_daylight_step_after_idle_timeout() -> None:
-    """A DYU1500 reconnect must not pulse any channel off between one-percent steps."""
-    ble = ScriptedTransport(realtime=False, name="DYU1500-test", idle_disconnect_delay=0.005)
+@pytest.mark.parametrize(
+    ("name", "target"),
+    [
+        ("DYU1500-test", [40] * 4),
+        ("DYU1500-test", [99] * 4),
+        ("DYU1500-test", [140, 40, 35, 40]),
+        ("DYWPR120-test", [100] * 4),
+        ("DYWPR120-test", [140, 137, 2, 0]),
+        ("DYVVD3-test", [20, 20, 20, 250]),
+    ],
+)
+async def test_daylight_step_after_idle_timeout(name: str, target: list[int]) -> None:
+    """Even at maximum output, an idle reconnect sends only final channel values."""
+    ble = ScriptedTransport(realtime=False, name=name, idle_disconnect_delay=0.005)
     lamp = ChihirosDevice(ScriptedBLEDevice(ble.name, ble.address), transport=ble)
     hold = ble.pause("disconnect")
     try:
-        await lamp.set_brightness([39] * 4)
+        await lamp.set_brightness([max(0, level - 1) for level in target])
         await asyncio.wait_for(hold.wait(), 5)
         ble.writes.clear()
         hold.release.set()
-        await lamp.set_brightness([40] * 4)
+        await lamp.set_brightness(target)
         assert ble.connections == 2
-        assert [frame[6:8] for frame in ble.writes if frame[5] == 7] == [bytes([ch, 40]) for ch in range(4)]
+        assert sum(frame[5:7] == bytes([5, 11]) for frame in ble.writes) == 1
+        assert sorted(frame[6:8] for frame in ble.writes if frame[5] == 7) == [
+            bytes([ch, level]) for ch, level in enumerate(target)
+        ]
     finally:
         hold.release.set()
         await lamp.disconnect()
@@ -256,12 +270,6 @@ async def test_reconnect_invalidates_manual_baseline(reconnect: str) -> None:
         with pytest.raises(ValueError, match="provide all channel levels"):
             await pending
         assert lamp.channel_levels == {}
-        ble.writes.clear()
-        await lamp.set_brightness([100] * 4)
-        assert [frame[6:8] for frame in ble.writes if frame[5] == 7] == [
-            *(bytes([ch, 0]) for ch in range(1, 4)),
-            *(bytes([ch, 100]) for ch in range(4)),
-        ]
     else:
         if reconnect == "schedule_retry":
 
@@ -273,12 +281,9 @@ async def test_reconnect_invalidates_manual_baseline(reconnect: str) -> None:
             ble.expect(90, 5, [5, 255, 255], respond=fail_first_reset)
         await lamp.reset_auto_curve()
         assert lamp.channel_levels == {}
-        ble.writes.clear()
-        await lamp.set_brightness([100] * 4)
-        assert [frame[6:8] for frame in ble.writes if frame[5] == 7] == [
-            *(bytes([ch, 0]) for ch in range(1, 4)),
-            *(bytes([ch, 100]) for ch in range(4)),
-        ]
+    ble.writes.clear()
+    await lamp.set_brightness([100] * 4)
+    assert sorted(frame[6:8] for frame in ble.writes if frame[5] == 7) == [bytes([ch, 100]) for ch in range(4)]
 
     assert lamp.channel_levels == {"red": 100, "green": 100, "blue": 100, "white": 100}
     await lamp.disconnect()
@@ -316,11 +321,11 @@ async def test_manual_frames_remain_power_safe(name: str, old: list[int], target
             # A different controller changed the blend before the second connection.
             levels.update(enumerate(old))
         if frame[5] == 7:
+            assert frame[7] == target[frame[6]]
             levels[frame[6]] = frame[7]
             lamp.power_profile.validate_levels(levels)
     assert levels == dict(enumerate(target))
-    if transition == "warm":
-        assert sum(frame[5] == 7 for frame in ble.writes) == 4
+    assert sum(frame[5] == 7 for frame in ble.writes) == (5 if transition == "retry" else 4)
     await lamp.disconnect()
 
 
