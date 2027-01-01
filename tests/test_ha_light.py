@@ -331,7 +331,7 @@ async def test_temporary_light_manual_restore_and_override(ha: HomeAssistant, pr
     assert ha.states.get(temporary).attributes["brightness"] == 65
     await _call(ha, "switch", "turn_off", entity_id=temporary)
     assert ha.states.get(light).attributes["raw_levels"] == original
-    assert _payloads(ble, 7)[-1] == "00 64"  # Reduce green, blue and white before raising red.
+    assert sorted(_payloads(ble, 7)[-4:]) == ["00 64", "01 00", "02 00", "03 33"]
     await _call(ha, "switch", "turn_on", entity_id=temporary)
     await _call(ha, "light", "turn_off", entity_id=light)
     assert ha.states.is_state(temporary, "off")
@@ -1341,3 +1341,29 @@ async def test_auto_to_manual_emits_coherent_light_state(ha: HomeAssistant, prox
     assert light_on_events
     assert light_on_events[0].attributes["raw_levels"] == {"red": 68, "green": 120, "blue": 100, "white": 100}
     assert ha.states.get(power).state == "138"
+
+
+async def test_legacy_firmware_light_overrides_stale_scene_controller(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Known firmware below 20 forces CUSTOM_CURVE even if auto_controller was previously SCENE."""
+    from custom_components.chihiros.lib.chihiros_led_control.models import LedControllerMode
+
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYNA2-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    data = ha.data[DOMAIN][entry.entry_id]
+    auto = _entity(ha, entry, "switch", "auto_mode")
+    data.light_schedule.auto_controller = LedControllerMode.SCENE
+    ble.expect(90, 4, [1], respond=lambda _f: [bytes([0x5B, 19, 0, 0, 0, 0x0A, 0, 0])])
+    await data.device.query_status()
+    ble.writes.clear()
+
+    await _call(ha, "switch", "turn_on", entity_id=auto)
+    assert data.light_schedule.auto_controller is LedControllerMode.CUSTOM_CURVE
+    assert _payloads(ble, 5) == ["03 ff ff"]
+
+    data.light_schedule.auto_controller = LedControllerMode.SCENE
+    ble.writes.clear()
+    await _call(ha, DOMAIN, "set_schedule", entry_id=entry.entry_id, periods=[])
+    assert _payloads(ble, 5) == ["05 ff ff"]

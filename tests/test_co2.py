@@ -424,18 +424,40 @@ async def test_co2_temporary_override_apro_only() -> None:
 
 
 @pytest.mark.component
-async def test_linked_scene_weekday_rollover_and_overnight_rejection() -> None:
-    """Offsets rotate Monday-first masks in both directions without installing overnight scenes."""
+async def test_linked_scene_with_plain_transport_sends_clock_before_scene() -> None:
+    """The basic transport contract supports both warm scene updates and cancellation."""
+
+    class PlainTransport(ScriptedTransport):
+        async def send(self, frames, *, attempts: int, notification_wait: float) -> None:
+            await super().send(frames, attempts=attempts, notification_wait=notification_wait)
+
+    ble = PlainTransport(name="DYNCO2-test", realtime=False)
+    ctrl = ChihirosCo2Controller(ScriptedBLEDevice(ble.name, ble.address), transport=ble)
+    try:
+        await ctrl.set_linked_manual(on=True)
+        ble.writes.clear()
+        await ctrl.set_linked_scene(datetime.time(9), datetime.time(17))
+        await ctrl.set_linked_scene(datetime.time(9), datetime.time(17), cancel=True)
+        assert [frame[5] for frame in ble.writes] == [9, 0x26, 0x26]
+        assert list(ble.writes[1][6:-1]) == [9, 0, 17, 0, 127, 100]
+        assert list(ble.writes[2][6:-1]) == [9, 0, 17, 0, 127, 255]
+    finally:
+        await ctrl.disconnect()
+
+
+@pytest.mark.component
+async def test_linked_scene_weekday_rollover_and_midnight_wrap() -> None:
+    """Offsets wrap across midnight without rotating weekdays, matching My Chihiros."""
     ble = ScriptedTransport(name="DYNCO2-test", realtime=False)
     ctrl = ChihirosCo2Controller(ScriptedBLEDevice(ble.name, ble.address), transport=ble)
     try:
         await ctrl.set_linked_scene(datetime.time(23), datetime.time(23, 30), 64, offset_minutes=120)
         await ctrl.set_linked_scene(datetime.time(0, 30), datetime.time(1), 64, offset_minutes=-60)
-        with pytest.raises(ValueError, match="overnight"):
-            await ctrl.set_linked_scene(datetime.time(23), datetime.time(23, 30), 64, offset_minutes=45)
+        await ctrl.set_linked_scene(datetime.time(23), datetime.time(23, 30), 64, offset_minutes=45)
         assert [(f[0], f[5], list(f[6:-1])) for f in ble.writes if f[5] == 0x26] == [
-            (0xA5, 0x26, [1, 0, 1, 30, 32, 100]),
-            (0xA5, 0x26, [23, 30, 23, 59, 1, 100]),
+            (0xA5, 0x26, [1, 0, 1, 30, 64, 100]),
+            (0xA5, 0x26, [23, 30, 23, 59, 64, 100]),
+            (0xA5, 0x26, [23, 45, 0, 15, 64, 100]),
         ]
     finally:
         await ctrl.disconnect()
@@ -462,6 +484,13 @@ async def test_co2_linked_commands_and_classic_schedule_guards() -> None:
                 (0xA5, 0x26, [9, 15, 17, 15, 0x7F, 0x64]),
                 (0xA5, 0x26, [9, 0, 23, 59, 0x3F, 0xFF]),
             ]
+            # Linked scene writes must prepend a clock sync frame (0x5A/0x09).
+            assert any(f[0] == 0x5A and f[5] == 0x09 for f in ble.writes)
+            # sync_clock matches BaseChihirosDevice.sync_clock(timestamp=...).
+            # encode_timestamp writes (year % 100, month, isoweekday, hour, minute, second).
+            ble.writes.clear()
+            await ctrl.sync_clock(datetime.datetime(2026, 12, 31, 8, 15, 0))
+            assert [(f[0], f[5], list(f[6:-1])) for f in ble.writes] == [(0x5A, 0x09, [26, 12, 4, 8, 15, 0])]
         finally:
             await ctrl.disconnect()
 

@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 from collections.abc import Sequence
 
 from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
+from bleak.exc import BleakDBusError
+from bleak_retry_connector import BLEAK_RETRY_EXCEPTIONS
 
 from ..models import DeviceModel
 from ..protocol import heater as commands
@@ -17,8 +20,8 @@ from ..protocol.notifications import (
     ParsedNotification,
 )
 from ..registry import HEATER
-from ..transport import BATCH_WRITE_DELAY, ChihirosTransport, WriteBoundary
-from .base import COMMAND_NOTIFICATION_WAIT, STATUS_NOTIFICATION_WAIT, BaseChihirosDevice, DeviceClock
+from ..transport import BATCH_WRITE_DELAY, BLEAK_BACKOFF_TIME, ChihirosTransport, WriteBoundary
+from .base import COMMAND_NOTIFICATION_WAIT, DEFAULT_ATTEMPTS, STATUS_NOTIFICATION_WAIT, BaseChihirosDevice, DeviceClock
 
 # The app waits 300 ms after deleting the scenes before writing new ones.
 HEATER_SCENE_RESET_DELAY = 0.3
@@ -147,6 +150,11 @@ class ChihirosHeater(BaseChihirosDevice):
         notification = self.last_heater_status_notification
         return commands.heater_alarm_names(notification.alarms) if notification else ()
 
+    async def sync_clock(self, timestamp: datetime.datetime | None = None) -> None:
+        """Synchronize the heater RTC without racing an active heater command."""
+        async with self._state_lock:
+            await super().sync_clock(timestamp)
+
     async def set_temperature(self, temperature_c: float) -> None:
         """Switch to manual mode and set the target temperature.
 
@@ -221,6 +229,11 @@ class ChihirosHeater(BaseChihirosDevice):
         commands.encode_heater_power_watts(power_watts)
         self._power_watts = power_watts
 
+    def restore_protector_temperature(self, temperature_c: float) -> None:
+        """Restore tracked protection temperature without writing to the device."""
+        commands.split_heater_temperature(temperature_c)
+        self._protector_temperature = temperature_c
+
     def restore_backlight_schedule(self, schedule: commands.HeaterBacklightSchedule) -> None:
         """Restore the tracked backlight schedule without writing to the device."""
         self._backlight = None
@@ -250,14 +263,21 @@ class ChihirosHeater(BaseChihirosDevice):
             await self.query_status()
             if self._power_watts is None:
                 raise HeaterSettingsUnknownError(_HEATER_SETTINGS_UNKNOWN)
+            with self._observe_mode_write() as mark_submitted:
+                await self._write_scenes_with_retry(scenes, mark_submitted)
+
+    async def _write_scenes_with_retry(self, scenes: tuple[commands.HeaterScene, ...], mark_submitted) -> None:
+        """Retry the full reset→wait→auto→scenes sequence so retries never append duplicates."""
+        assert self._setting_temperature is not None and self._power_watts is not None
+        for attempt in range(1, DEFAULT_ATTEMPTS + 1):
             reset = commands.create_heater_reset_scenes_command(self.get_next_msg_id())
             auto = commands.create_heater_auto_mode_command(self.get_next_msg_id())
-            with self._observe_mode_write() as mark_submitted:
+            try:
                 await self._send_command(
-                    reset, 3, notification_wait=0, boundary=self._mode_write_boundary(mark_submitted)
+                    reset, 1, notification_wait=0, boundary=self._mode_write_boundary(mark_submitted)
                 )
                 await self._wait(HEATER_SCENE_RESET_DELAY)
-                await self._send_command(auto, 3)
+                await self._send_command(auto, 1)
                 shared = commands.create_heater_set_command(
                     self.get_next_msg_id(),
                     manual=False,
@@ -268,7 +288,13 @@ class ChihirosHeater(BaseChihirosDevice):
                     bytes(shared),
                     *(bytes(commands.create_heater_scene_command(self.get_next_msg_id(), scene)) for scene in scenes),
                 ]
-                await self._send_command(frames, 3)
+                await self._send_command(frames, 1)
+                return
+            except BLEAK_RETRY_EXCEPTIONS as ex:
+                if attempt == DEFAULT_ATTEMPTS:
+                    raise
+                if isinstance(ex, BleakDBusError):
+                    await self._wait(BLEAK_BACKOFF_TIME)
 
     async def set_automatic_power(self, enabled: bool) -> None:
         """Enable or disable automatic power escalation without switching mode."""

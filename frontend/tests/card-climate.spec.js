@@ -783,7 +783,8 @@ test('DYNCO2 linked-light card manages linking, offset validation, live sync, an
     device_id: devices.fan.id,
     periods: [{ start: '09:00', end: '18:00', brightness: 70 }],
   });
-  const masterLight = (await state(masterEntity)).attributes.available_lights
+  const layout = await ws({ type: 'chihiros/device_entities', device_id: devices.newCo2.id });
+  const masterLight = layout.available_lights
     .find((light) => light.address === 'FA:CE:C0:00:00:05');
   expect(masterLight).toBeTruthy();
 
@@ -843,7 +844,7 @@ test('DYNCO2 linked-light card manages linking, offset validation, live sync, an
   await expect(select).toHaveValue('');
   await expect(syncNow).toHaveCount(0);
   await expect(unlink).toHaveCount(0);
-  await expect.poll(async () => (await state(masterEntity)).attributes.linked_master).toBeNull();
+  await expect.poll(async () => (await state(masterEntity)).state).toBe('None');
 
   await back.click();
   await expect(co2.getByText('Not linked to a light yet. Open Settings to link a master light.')).toBeVisible();
@@ -859,19 +860,20 @@ test('linked CO₂ counts down across midnight and skips unscheduled days', asyn
     device_id: devices.wrgb.id,
     periods: [{ ...monday, start: '21:00', end: '23:30' }],
   });
-  await expect(service('chihiros', 'set_co2_master', link)).rejects.toThrow(/overnight CO2 scene/);
+  // Offsets wrap across midnight without rotating weekdays, matching My Chihiros.
+  await service('chihiros', 'set_co2_master', link);
+  await expect(co2.getByText('Scheduled on until 00:30', { exact: true })).toBeVisible();
+  await expect(co2.getByText('15 min left', { exact: true })).toBeVisible();
 
-  // Shift the whole Monday period to Tuesday rather than straddling midnight.
   await service('chihiros', 'set_schedule', {
     device_id: devices.wrgb.id,
     periods: [{ ...monday, start: '23:00', end: '23:30' }],
   });
-  await service('chihiros', 'set_co2_master', link);
-  await expect(co2.getByText('Scheduled on until 00:30', { exact: true })).toBeVisible();
-  await expect(co2.getByText('15 min left', { exact: true })).toBeVisible();
+  await expect.poll(async () => (await state(devices.newCo2.layout.parts.co2_master_light))
+    .attributes.synced_scenes[0]?.start).toBe('23:00');
   await page.clock.setFixedTime(new Date('2026-12-26T21:30:00Z')); // Saturday UTC
   await page.reload();
-  await expect(co2.getByText('Next start: Tuesday at 00:00 · in 50 h 30 min', { exact: true })).toBeVisible();
+  await expect(co2.getByText('Next start: Monday at 00:00 · in 26 h 30 min', { exact: true })).toBeVisible();
 });
 
 test('heater exposes manual power presets, auto defaults, and scheduled backlight', async ({ page }) => {

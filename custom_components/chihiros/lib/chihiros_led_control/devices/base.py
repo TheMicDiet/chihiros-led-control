@@ -270,6 +270,12 @@ class BaseChihirosDevice:
         elif delay > 0:
             await asyncio.sleep(delay)
 
+    async def sync_clock(self, timestamp: datetime.datetime | None = None) -> None:
+        """Synchronize the device RTC without modifying its mode or stored schedule."""
+        time_value = self._device_time() if timestamp is None else timestamp
+        cmd = create_command_encoding(90, 9, self.get_next_msg_id(), encode_timestamp(time_value))
+        await self._send_command(cmd, 3)
+
     async def disconnect(self) -> None:
         """Disconnect from the device through its transport."""
         await self.transport.disconnect()

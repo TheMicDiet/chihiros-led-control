@@ -120,10 +120,10 @@ def _single_volume_record(point: DosingWorkPoint) -> list[int]:
 def _free_mode_record(point: DosingWorkPoint) -> list[int]:
     """Encode one free-mode point as ``[sh, sm, eh, em, number]`` (no volume)."""
     _validate_work_point_time(point)
-    if point.duration_minutes < 1:
-        raise ValueError("Free-mode work points need a duration of at least 1 minute")
-    if not 0 <= point.number <= 255:
-        raise ValueError("Free-mode dose count must be between 0 and 255")
+    if not 1 <= point.duration_minutes <= 24 * 60:
+        raise ValueError("Free-mode work points need a duration between 1 and 1440 minutes")
+    if not 1 <= point.number <= 255:
+        raise ValueError("Free-mode dose count must be between 1 and 255")
     total_minute = point.start_minute + point.duration_minutes
     end_hour = point.start_hour + total_minute // 60
     end_minute = total_minute % 60

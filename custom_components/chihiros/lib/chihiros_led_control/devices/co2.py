@@ -11,9 +11,9 @@ from bleak.backends.scanner import AdvertisementData
 
 from ..models import Co2ControllerSpec, DeviceModel
 from ..protocol import co2 as commands
-from ..protocol.frame import create_command_encoding
+from ..protocol.frame import create_command_encoding, encode_timestamp
 from ..registry import CO2_CONTROLLER
-from ..transport import ChihirosTransport, WriteBoundary, finish_shielded_cleanup
+from ..transport import ChihirosTransport, UnsupportedWriteBoundary, WriteBoundary, finish_shielded_cleanup
 from .base import BaseChihirosDevice, DeviceClock
 
 # The reference implementation paces CO2 frames 200 ms apart.
@@ -54,15 +54,20 @@ class ChihirosCo2Controller(BaseChihirosDevice):
         """Authenticate without implicitly writing the clock."""
         return [create_command_encoding(90, 4, self.get_next_msg_id(), [1])]
 
-    def _clock_frame(self, message_id: tuple[int, int]) -> bytes:
-        return bytes(create_command_encoding(90, 9, message_id, self._encode_device_timestamp()))
+    def _clock_frame(self, message_id: tuple[int, int], timestamp: datetime.datetime | None = None) -> bytes:
+        encoded = self._encode_device_timestamp() if timestamp is None else encode_timestamp(timestamp)
+        return bytes(create_command_encoding(90, 9, message_id, encoded))
 
-    async def sync_clock(self) -> None:
+    async def sync_clock(self, timestamp: datetime.datetime | None = None) -> None:
         """Synchronize the controller clock without modifying its schedule."""
         async with self._lock:
             message_id = self.get_next_msg_id()
             boundary = WriteBoundary(
-                0, lambda: None, self._connection_prelude, CO2_FRAME_DELAY, lambda: self._clock_frame(message_id)
+                0,
+                lambda: None,
+                self._connection_prelude,
+                CO2_FRAME_DELAY,
+                lambda: self._clock_frame(message_id, timestamp),
             )
             await self._send_command([], 3, notification_wait=0, boundary=boundary)
 
@@ -153,7 +158,18 @@ class ChihirosCo2Controller(BaseChihirosDevice):
             frame = commands.create_linked_scene_command(
                 self.get_next_msg_id(), start, end, weekdays, cancel=cancel, offset_minutes=offset_minutes
             )
-            await self._send_command([bytes(frame)], 1, notification_wait=0)
+            if cancel:
+                await self._send_command([bytes(frame)], 1, notification_wait=0)
+                return
+            clock_id = self.get_next_msg_id()
+            boundary = WriteBoundary(
+                0, lambda: None, self._connection_prelude, CO2_FRAME_DELAY, lambda: self._clock_frame(clock_id)
+            )
+            try:
+                await self._send_command([bytes(frame)], 1, notification_wait=0, boundary=boundary)
+            except UnsupportedWriteBoundary:
+                # The basic transport contract still supports a clock and scene batch.
+                await self._send_command([self._clock_frame(clock_id), bytes(frame)], 1, notification_wait=0)
 
     def _schedule_frames(self, windows: Sequence[commands.Co2Window], *, enabled: bool) -> Iterator[bytearray]:
         start_value, end_value = (

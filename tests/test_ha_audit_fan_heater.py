@@ -21,7 +21,7 @@ from ha_harness import ha as ha  # noqa: E402
 from ha_harness import proxy as proxy  # noqa: E402
 from ha_peripheral import PeripheralProxy  # noqa: E402
 from homeassistant.core import HomeAssistant  # noqa: E402
-from homeassistant.exceptions import HomeAssistantError  # noqa: E402
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError  # noqa: E402
 from homeassistant.helpers.storage import Store  # noqa: E402
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM  # noqa: E402
 
@@ -115,3 +115,44 @@ async def test_heater_pre_reset_failure_recovery(ha: HomeAssistant, proxy: Perip
     assert await ha.config_entries.async_reload(entry.entry_id)
     await ha.async_block_till_done()
     assert ha.states.get(mode).attributes["saved_heater_schedule"] == saved
+
+
+async def test_heater_bounds_fan_overlap_clear_and_ble_refresh(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Heater rejects unsafe boiling targets, fan rejects overlaps while allowing legacy clears, and BLE refreshes."""
+    from custom_components.chihiros.standalone_fan import fan_schedule_store
+
+    heater_ble, fan_ble = ScriptedResponder(), ScriptedResponder()
+    proxy.advertise(HEATER, "DYHET-test", heater_ble)
+    proxy.advertise(STANDALONE_FAN, "DYFAN-test", fan_ble)
+    heater_entry = await _add_device(ha, HEATER)
+    fan_entry = await _add_device(ha, STANDALONE_FAN)
+    heater_ble.writes.clear()
+    fan_ble.writes.clear()
+
+    temp = _entity(ha, heater_entry, "number", "heater_temperature")
+    with pytest.raises(ServiceValidationError):
+        await _call(ha, "number", "set_value", entity_id=temp, value=78.0)
+    assert not heater_ble.writes
+
+    overlapping = [
+        {"start": "09:00", "end": "21:00", "speed": 60, "temperature_c": 25, "weekdays": 127},
+        {"start": "12:00", "end": "18:00", "speed": 80, "temperature_c": 25, "weekdays": 127},
+    ]
+    with pytest.raises(vol.Invalid, match="overlap"):
+        await _call(ha, DOMAIN, "set_fan_schedule", entry_id=fan_entry.entry_id, periods=overlapping)
+    assert not fan_ble.writes
+
+    # Pre-existing overlapping periods in storage can still be cleared via expected=[...], periods=[].
+    await fan_schedule_store(ha, STANDALONE_FAN).async_save({"mode": "Timed", "periods": overlapping})
+    assert await ha.config_entries.async_reload(fan_entry.entry_id)
+    await ha.async_block_till_done()
+    await _call(ha, DOMAIN, "set_fan_schedule", entry_id=fan_entry.entry_id, expected=overlapping, periods=[])
+    assert ha.states.get(_entity(ha, fan_entry, "fan", "fan")).attributes["saved_fan_schedule"] == []
+
+    # Initial and post-outage advertisements refresh BLEDevice and RSSI on the runtime driver.
+    assert ha.data[DOMAIN][heater_entry.entry_id].device.rssi == -50
+    proxy.expire(HEATER, "DYHET-test")
+    await ha.async_block_till_done()
+    proxy.advertise(HEATER, "DYHET-test", heater_ble, rssi=-42)
+    await ha.async_block_till_done()
+    assert ha.data[DOMAIN][heater_entry.entry_id].device.rssi == -42

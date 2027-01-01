@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 from collections.abc import Callable, Sequence
 from functools import partial
 
@@ -88,6 +89,11 @@ class ChihirosDosingPump(BaseChihirosDevice):
                 parsed.dose_use_in_day_ul,
             )
 
+    async def sync_clock(self, timestamp: datetime.datetime | None = None) -> None:
+        """Synchronize the pump RTC without racing a dosing mutation."""
+        async with self._mutation_lock:
+            await super().sync_clock(timestamp)
+
     async def query_status(self) -> None:
         """Request counters and, on legacy pumps, a fresh schedule mode snapshot."""
         commands_to_send = [
@@ -102,9 +108,12 @@ class ChihirosDosingPump(BaseChihirosDevice):
         for batch in batches:
             await self._send_command(batch, 3, notification_wait=STATUS_NOTIFICATION_WAIT)
 
-    async def dose_ml(self, pump_idx: int, volume_ml: float, *, extra: bool = True) -> bytes:
+    async def dose_ml(self, pump_idx: int, volume_ml: float, *, extra: bool = False) -> bytes:
         """Trigger an immediate manual dose on one pump channel.
 
+        Defaults to ``extra=False`` (subtype ``0x00``) to match My Chihiros'
+        ``tempDosing(vol)`` manual-dose flow; pass ``extra=True`` (subtype
+        ``0x02``) to also accumulate into today's counter like ``startWork``.
         Returns the exact ``tempDosingCode`` frame that was sent — the app
         broadcasts this frame verbatim to every connected device when a
         stirrer slave is linked (DOSING_CONTROL.md §5, 0xa62d78).
@@ -113,7 +122,7 @@ class ChihirosDosingPump(BaseChihirosDevice):
         auth_1 = commands.create_dose_auth_1_command(self.get_next_msg_id())
         auth_2 = commands.create_dose_auth_2_command(self.get_next_msg_id())
         manual_dose_frame = commands.create_manual_dose_command(
-            self.get_next_msg_id(), pump_idx, volume_ml, extra=extra and self.uses_dydose_8_protocol
+            self.get_next_msg_id(), pump_idx, volume_ml, extra=extra
         )
         commands_to_send = [auth_1, auth_2, manual_dose_frame]
         # A disconnect after the final write is ambiguous: the pump may already
@@ -295,6 +304,8 @@ class ChihirosDosingPump(BaseChihirosDevice):
         self, channel: int, *, active: bool, compensate: bool | None, mode: commands.DosingMode | None
     ) -> list[bytearray]:
         if self.uses_dydose_8_protocol and active and mode is None:
+            if compensate is not None:
+                raise ValueError("DYDOSE cannot update interrupt compensation without reprogramming its schedule")
             return []  # A daily-settings-only write must not clear the existing slots.
         if compensate is None:
             raise ValueError("Specify interrupt compensation explicitly when programming channel activation")
@@ -398,6 +409,8 @@ class ChihirosDosingPump(BaseChihirosDevice):
         self._validate_channel(channel)
         if seconds is None and volume_ml is None:
             raise ValueError("Calibration needs either seconds or volume_ml")
+        if seconds is not None and volume_ml is not None:
+            raise ValueError("Specify either seconds or volume_ml, not both")
         if self.uses_dydose_8_protocol and seconds not in (None, 5):
             raise ValueError("DYDOSE calibration only supports a fixed 5-second run")
         cmd = commands.create_dosing_calibrate_command(self.get_next_msg_id(), channel, seconds, volume_ml)

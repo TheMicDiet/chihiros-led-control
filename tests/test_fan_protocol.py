@@ -120,6 +120,13 @@ def test_fan_validation_errors() -> None:
     ):
         with pytest.raises(ValueError, match="differ"):
             fan_proto.create_fan_schedule_command((0, 1), fan_proto.FanSchedulePeriod(start, end, 50, 127))
+    with pytest.raises(ValueError, match="overlap"):
+        fan_proto.validate_fan_schedule_periods(
+            [
+                fan_proto.FanSchedulePeriod(datetime.time(23, 0), datetime.time(1, 0), speed=50, weekdays=1),
+                fan_proto.FanSchedulePeriod(datetime.time(0, 30), datetime.time(2, 0), speed=60, weekdays=64),
+            ]
+        )
 
 
 @pytest.mark.unit

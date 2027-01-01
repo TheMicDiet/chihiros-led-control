@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
+import time
+from dataclasses import dataclass
 from typing import Any, cast
 
 import voluptuous as vol
@@ -16,7 +18,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.helpers.restore_state import async_get as async_get_restore_data
 from homeassistant.util.unit_conversion import TemperatureConverter
 
@@ -35,7 +37,7 @@ from .lib.chihiros_led_control.models import LedFeature
 from .lib.chihiros_led_control.protocol.dosing import MANUAL_DOSE_VOLUME_MAX_ML, MANUAL_DOSE_VOLUME_MIN_ML
 from .models import ChihirosData, DosingChihirosData, HeaterChihirosData, LedChihirosData, StirrerChihirosData
 from .runtime import DosingChihirosClient, LedChihirosClient, has_led_feature
-from .service_utils import DEVICE_SELECTOR_SCHEMA, finite_float, resolve_service_device
+from .service_utils import DEVICE_SELECTOR_SCHEMA, async_require_device_control, finite_float, resolve_service_device
 from .standalone_fan import standalone_fan_entities
 from .stirrer import ChihirosStirPreRunNumber, ChihirosStirSpeedNumber
 
@@ -185,15 +187,12 @@ class FanTemperaturePair:
             raise HomeAssistantError(f"Failed to set fan temperatures for {data.title}") from ex
         self.values = [start, stop]
         self.trusted = True
+        self.updated_at = time.time()
         self.initialized = True
         async_dispatcher_send(hass, _fan_temp_signal(data.device.address))
 
 
-def _confirmed_thresholds(state: State | None) -> list[int] | None:
-    """Return a validated confirmed [start, stop] pair from saved state, if present."""
-    if state is None:
-        return None
-    saved = state.attributes.get("confirmed_thresholds")
+def _validate_confirmed_pair(saved: Any) -> list[int] | None:
     if (
         isinstance(saved, (list, tuple))
         and len(saved) == 2
@@ -202,6 +201,13 @@ def _confirmed_thresholds(state: State | None) -> list[int] | None:
     ):
         return list(saved)
     return None
+
+
+def _confirmed_thresholds(state: State | None) -> list[int] | None:
+    """Return a validated confirmed [start, stop] pair from saved state, if present."""
+    if state is None:
+        return None
+    return _validate_confirmed_pair(state.attributes.get("confirmed_thresholds"))
 
 
 def _latest_confirmed_thresholds(own: State | None, partner: State | None) -> list[int] | None:
@@ -214,6 +220,38 @@ def _latest_confirmed_thresholds(own: State | None, partner: State | None) -> li
     if not candidates:
         return None
     return max(candidates, key=lambda item: item[0])[1]
+
+
+def _latest_stored_confirmed_thresholds(own_stored: Any, partner_stored: Any) -> tuple[list[int], float] | None:
+    """Pick the most recently saved valid confirmed pair and timestamp from extra data or state."""
+    candidates: list[tuple[float, list[int]]] = []
+    for stored in (own_stored, partner_stored):
+        if stored is None:
+            continue
+        extra = stored.extra_data.as_dict() if stored.extra_data is not None else {}
+        saved = _validate_confirmed_pair(extra.get("confirmed_thresholds")) or _confirmed_thresholds(stored.state)
+        if saved is not None:
+            timestamp = extra.get("updated")
+            if isinstance(timestamp, int | float) and not isinstance(timestamp, bool):
+                candidates.append((float(timestamp), saved))
+            else:
+                candidates.append((stored.last_seen.timestamp(), saved))
+    if not candidates:
+        return None
+    timestamp, saved = max(candidates, key=lambda item: item[0])
+    return saved, timestamp
+
+
+@dataclass
+class _FanThresholdStoredData(ExtraStoredData):
+    """Persist confirmed VIVID III fan thresholds across offline restarts."""
+
+    confirmed_thresholds: list[int] | None
+    updated: float | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        """Serialize threshold state."""
+        return {"confirmed_thresholds": self.confirmed_thresholds, "updated": self.updated}
 
 
 class ChihirosFanTempNumberBase(ChihirosCoordinatorEntity, NumberEntity, RestoreEntity):
@@ -243,17 +281,38 @@ class ChihirosFanTempNumberBase(ChihirosCoordinatorEntity, NumberEntity, Restore
         async with self._pair.lock:
             if not self._pair.initialized:
                 self._pair.initialized = True
+                own_stored = self._stored_state_for_entity(self.entity_id)
+                partner_entity_id = er.async_get(self.hass).async_get_entity_id(
+                    "number", DOMAIN, chihiros_unique_id(self._device.address, self._partner_unique_id_suffix)
+                )
+                partner_stored = self._stored_state_for_entity(partner_entity_id) if partner_entity_id else None
                 own = await self.async_get_last_state()
-                partner = self._partner_restored_state()
+                partner = partner_stored.state if partner_stored is not None else self._partner_restored_state()
                 states = (own, partner) if self._is_start else (partner, own)
                 values = [self._stored_value(state) if state is not None else None for state in states]
                 self._pair.values = [round(value) if value is not None else None for value in values]
-                if (saved := _latest_confirmed_thresholds(own, partner)) is not None:
+                if (restored := _latest_stored_confirmed_thresholds(own_stored, partner_stored)) is not None:
+                    self._pair.values, self._pair.updated_at = restored
+                    self._pair.trusted = True
+                elif (saved := _latest_confirmed_thresholds(own, partner)) is not None:
                     self._pair.values = saved
                     self._pair.trusted = True
         self.async_on_remove(
             async_dispatcher_connect(self.hass, _fan_temp_signal(self._device.address), self._async_temp_updated)
         )
+
+    @property
+    def extra_restore_state_data(self) -> _FanThresholdStoredData:
+        """Keep confirmed thresholds across restarts while the lamp is unavailable."""
+        return _FanThresholdStoredData(
+            list(self._pair.values) if self._pair.trusted and all(v is not None for v in self._pair.values) else None,
+            getattr(self._pair, "updated_at", None) if self._pair.trusted else None,
+        )
+
+    def _stored_state_for_entity(self, entity_id: str) -> Any:
+        restore_data = async_get_restore_data(self.hass)
+        getter = getattr(restore_data, "async_get_stored_state", None)
+        return getter(entity_id) if callable(getter) else restore_data.last_states.get(entity_id)  # type: ignore[attr-defined]
 
     @callback
     def _async_temp_updated(self) -> None:
@@ -366,6 +425,7 @@ async def _async_set_vivid_fan_thresholds(hass: HomeAssistant, call: ServiceCall
     data = resolve_service_device(hass, call.data)
     if not isinstance(data, LedChihirosData) or not has_led_feature(data.device, LedFeature.FAN):
         raise ServiceValidationError("Select a VIVID III light with a fan")
+    await async_require_device_control(call, data, [("fan", "fan")])
     pair = data.fan_temperature_pair
     if pair is None:
         pair = data.fan_temperature_pair = FanTemperaturePair()

@@ -32,7 +32,7 @@ docker compose up
 
 Open <http://localhost:8123>, complete onboarding, and add **Chihiros** under **Settings → Devices & services → Add integration**. Set `CHIHIROS_FAKE_DEVICES=0` to disable fake devices.
 
-- **Real Bluetooth on Linux:** `docker compose -f docker-compose.bluetooth.yml up` (host networking, privileged mode, `/run/dbus` read-only).
+- **Real Bluetooth on Linux:** `docker compose -f docker-compose.bluetooth.yml up` (host networking, `NET_ADMIN`/`NET_RAW` capabilities, `/run/dbus` read-only).
 - **Reset local HA state:** Stop the container and remove generated files under `dev/homeassistant/config/` while keeping `configuration.yaml`.
 
 ## Home Assistant demo devices

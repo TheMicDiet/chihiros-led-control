@@ -59,6 +59,12 @@ class Co2LinkedScene:
         """Return ``end`` parsed as a wall-clock time."""
         return datetime.time.fromisoformat(self.end)
 
+    def legacy_weekdays(self, delay: int) -> int:
+        """Return the weekday mask installed by pre-upgrade weekday rotation."""
+        start = self.start_time
+        days = ((start.hour * 60 + start.minute + delay) // 1440) % 7
+        return ((self.weekdays >> days) | (self.weekdays << (7 - days))) & 0x7F
+
     def as_dict(self) -> dict[str, Any]:
         """Serialize for Home Assistant Store persistence."""
         return {"start": self.start, "end": self.end, "weekdays": self.weekdays}
@@ -179,9 +185,12 @@ async def async_set_co2_master(
                 new_data.pop(CONF_CO2_MASTER_ADDRESS, None)
                 new_data[CONF_CO2_DELAY_MINUTES] = 0
             else:
+                old_master = str(entry.data.get(CONF_CO2_MASTER_ADDRESS) or "")
                 new_data = {**entry.data, CONF_CO2_MASTER_ADDRESS: master.device.address, CONF_CO2_DELAY_MINUTES: delay}
                 if sync_now:
                     await _async_sync_locked(data, master, delay, force=True)
+                elif old_master.upper() != master.device.address.upper():
+                    await _async_cancel_synced_scenes_locked(data)
             hass.config_entries.async_update_entry(entry, data=new_data)
         except _LINK_ERRORS as ex:
             raise HomeAssistantError(f"Could not change CO2 master: {ex}") from ex
@@ -212,7 +221,7 @@ def _scene_keys(scenes: Sequence[Co2LinkedScene]) -> set[str]:
     return {scene.key for scene in scenes}
 
 
-async def _async_cancel_synced_scenes_locked(co2_data: Co2ChihirosData) -> None:
+async def _async_cancel_synced_scenes_locked(co2_data: Co2ChihirosData, *, clear_manual: bool = True) -> None:
     schedule = co2_data.co2_schedule
     delay = schedule.synced_delay_minutes
     remaining = [Co2LinkedScene.from_dict(raw) for raw in schedule.recoverable_scenes]
@@ -223,19 +232,24 @@ async def _async_cancel_synced_scenes_locked(co2_data: Co2ChihirosData) -> None:
         )
     for scene in tuple(remaining):
         start, end = scene.start_time, scene.end_time
+        weekdays = scene.weekdays
         offset = delay
-        if not rotated:
-            # Snapshots from older releases used the unshifted weekday mask on the wire.
+        if rotated:
+            # Snapshots written by releases that rotated weekdays cancel their exact rotated wire frame.
+            weekdays = scene.legacy_weekdays(delay)
             start, end = shift_window_minutes(start, end, delay)
             offset = 0
-        await co2_data.device.set_linked_scene(start, end, scene.weekdays, cancel=True, offset_minutes=offset)
+        await co2_data.device.set_linked_scene(start, end, weekdays, cancel=True, offset_minutes=offset)
         remaining.pop(0)
         await schedule.async_set_synced_scenes(
             [item.as_dict() for item in remaining],
             delay_minutes=delay if remaining else 0,
             pending=bool(remaining),
-            rotated=rotated,
+            rotated=rotated and bool(remaining),
         )
+    if clear_manual and schedule.synced_manual_on:
+        await co2_data.device.set_linked_manual(on=False)
+        await schedule.async_set_manual_state(False, from_sync=False)
 
 
 async def async_cancel_synced_scenes(co2_data: Co2ChihirosData) -> None:
@@ -260,26 +274,33 @@ async def _async_sync_locked(
     new_scenes, manual_on = extract_light_scenes(light_data)
     old_scenes = [Co2LinkedScene.from_dict(raw) for raw in schedule.recoverable_scenes]
     unchanged = _scene_keys(old_scenes) == _scene_keys(new_scenes) and schedule.synced_delay_minutes == delay_minutes
-    if not force and manual_on is None and unchanged and not schedule.synced_pending and schedule.synced_rotated:
+    if (
+        not force
+        and manual_on is None
+        and unchanged
+        and not schedule.synced_manual_on
+        and not schedule.synced_pending
+        and not schedule.synced_rotated
+    ):
         return False
     if manual_on is None:
         _validate_light_scenes(new_scenes, delay_minutes)
-    await _async_cancel_synced_scenes_locked(co2_data)
+    await _async_cancel_synced_scenes_locked(co2_data, clear_manual=manual_on is None)
     if manual_on is not None:
         await co2_data.device.set_linked_manual(on=manual_on)
-        await schedule.async_set_manual_state(manual_on)
+        await schedule.async_set_manual_state(manual_on, from_sync=True)
     else:
         written: list[Co2LinkedScene] = []
         for scene in new_scenes:
             written.append(scene)
             await schedule.async_set_synced_scenes(
-                [item.as_dict() for item in written], delay_minutes=delay_minutes, pending=True, rotated=True
+                [item.as_dict() for item in written], delay_minutes=delay_minutes, pending=True, rotated=False
             )
             await co2_data.device.set_linked_scene(
                 scene.start_time, scene.end_time, scene.weekdays, offset_minutes=delay_minutes
             )
         await schedule.async_set_synced_scenes(
-            [item.as_dict() for item in written], delay_minutes=delay_minutes if written else 0, rotated=True
+            [item.as_dict() for item in written], delay_minutes=delay_minutes if written else 0, rotated=False
         )
     return True
 
@@ -290,18 +311,40 @@ async def async_sync_co2_from_light(
     light_data: LedChihirosData,
     *,
     force: bool = False,
+    delay_override: int | None = None,
 ) -> bool:
     """Mirror a master light's saved schedule onto a linked New/Smart CO2 controller."""
     async with co2_data.co2_schedule.linking_lock:
-        hass = co2_data.coordinator.hass
-        _check_loaded(hass, co2_entry, co2_data)
-        if (
-            str(co2_entry.data.get(CONF_CO2_MASTER_ADDRESS, "")).upper() != light_data.device.address.upper()
-            or find_light_data_by_address(hass, light_data.device.address) is not light_data
-        ):
-            return False
-        delay_minutes = int(co2_entry.data.get(CONF_CO2_DELAY_MINUTES, 0) or 0)
-        return await _async_sync_locked(co2_data, light_data, delay_minutes, force=force)
+        return await _async_sync_co2_from_light_locked(
+            co2_entry, co2_data, light_data, force=force, delay_override=delay_override
+        )
+
+
+async def _async_sync_co2_from_light_locked(
+    co2_entry: ConfigEntry,
+    co2_data: Co2ChihirosData,
+    light_data: LedChihirosData,
+    *,
+    force: bool = False,
+    delay_override: int | None = None,
+) -> bool:
+    hass = co2_data.coordinator.hass
+    _check_loaded(hass, co2_entry, co2_data)
+    if (
+        str(co2_entry.data.get(CONF_CO2_MASTER_ADDRESS, "")).upper() != light_data.device.address.upper()
+        or find_light_data_by_address(hass, light_data.device.address) is not light_data
+    ):
+        return False
+    store = light_data.light_schedule
+    if store.saved_kind in ("partial", "writing"):
+        raise HomeAssistantError(
+            f"Master light {light_data.title or light_data.device.name} schedule is {store.saved_kind}; "
+            "save a complete light schedule before syncing CO2"
+        )
+    delay_minutes = (
+        int(co2_entry.data.get(CONF_CO2_DELAY_MINUTES, 0) or 0) if delay_override is None else delay_override
+    )
+    return await _async_sync_locked(co2_data, light_data, delay_minutes, force=force)
 
 
 async def async_propagate_light_to_linked_co2(hass: HomeAssistant, light_data: LedChihirosData) -> None:
@@ -346,11 +389,20 @@ def co2_linked_card_state(hass: HomeAssistant, entry: ConfigEntry | None, data: 
     delay = int(entry.data.get(CONF_CO2_DELAY_MINUTES, 0) or 0) if entry else 0
     target = str(master_addr or "").upper()
     master_name = next((item["name"] for item in lights if item["address"].upper() == target), None)
+    schedule = data.co2_schedule
+    scenes = schedule.synced_scenes
+    if schedule.synced_rotated:
+        scenes = [
+            {**raw, "installed_weekdays": Co2LinkedScene.from_dict(raw).legacy_weekdays(schedule.synced_delay_minutes)}
+            for raw in scenes
+        ]
     return {
+        "linked": bool(master_addr),
         "linked_master": master_addr,
         "linked_master_name": master_name,
         "linked_delay_minutes": delay,
-        "synced_scenes": data.co2_schedule.synced_scenes,
+        "synced_scenes": scenes,
+        "synced_delay_minutes": schedule.synced_delay_minutes,
         "available_lights": lights,
     }
 

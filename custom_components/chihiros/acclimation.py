@@ -142,9 +142,17 @@ class Acclimation:
             self._require_auto(data)
             if self.active and not self._error:
                 return
-            if not self.active:
+            was_active = self.active
+            revision = data.device.schedule_revision
+            if not was_active:
                 self._create_plan(data)
-            await self._apply(data)
+            try:
+                await self._apply(data)
+            except (Exception, asyncio.CancelledError):
+                if not was_active and data.device.schedule_revision == revision:
+                    self.cancel()
+                    self._changed(data)
+                raise
 
     async def async_turn_off(self, data: LedChihirosData) -> None:
         """Restore the original managed program when stopping early."""

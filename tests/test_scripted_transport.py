@@ -322,7 +322,7 @@ async def test_pump_dose_status_and_retry_boundaries() -> None:
     assert _trace(ble)[2:] == [
         "a5: 04 04",
         "a5: 04 05",
-        "a5: 1b 01 00 02 00 14",
+        "a5: 1b 01 00 00 00 14",
         "a5: 04 04",
         "a5: 04 05",
         "5a: 04 01",
@@ -476,7 +476,7 @@ async def test_extra_dose_waits_until_counter_based_programming_finishes(legacy_
     hold = ble.pause("write", mode=4)
     program = asyncio.create_task(pump.program_channel(0, active=True, dose_per_day_ml=1.0))
     await hold.wait()
-    dose = asyncio.create_task(pump.dose_ml(0, 0.2))
+    dose = asyncio.create_task(pump.dose_ml(0, 0.2, extra=True))
     await asyncio.sleep(0)
     hold.release.set()
     assert await program is True
@@ -571,19 +571,19 @@ async def test_partial_program_write_and_cancellation_are_not_replayed(caplog: p
 
 async def test_legacy_pump_clock_subtypes_and_validation_guards(legacy_pump) -> None:
     """Legacy pump writes Monday-first clock, distinguishes subtypes, and validates locally."""
-    for name in ("DYDOSE-test", "DYDOSED-test"):
+    for name in ("DYDOSE-test", "DYDOSED-test", "DYNDOS-test"):
         ble = ScriptedTransport(name=name, realtime=False)
         pump = ChihirosDosingPump(
             ScriptedBLEDevice(ble.name, ble.address), transport=ble, clock=lambda: datetime(2026, 11, 23, 7, 59)
         )
         await pump.dose_ml(0, 2.5)
-        await pump.dose_ml(0, 4.0, extra=False)
+        await pump.dose_ml(0, 4.0, extra=True)
         await pump.disconnect()
         trace = _trace(ble)
         assert trace[1] == "5a: 09 1a 0b 01 07 3b 00"
         assert [line for line in trace if line.startswith("a5: 1b")] == [
-            "a5: 1b 00 00 02 00 19",
-            "a5: 1b 00 00 00 00 28",
+            "a5: 1b 00 00 00 00 19",
+            "a5: 1b 00 00 02 00 28",
         ]
 
     ble, pump = legacy_pump
@@ -606,6 +606,10 @@ async def test_legacy_pump_clock_subtypes_and_validation_guards(legacy_pump) -> 
         await pump.set_channel_active(0, active=True, compensate=False)
     with pytest.raises(ValueError, match="5-second"):
         await pump.calibrate_channel(0, seconds=10)
+    with pytest.raises(ValueError, match="not both"):
+        await pump.calibrate_channel(0, seconds=5, volume_ml=4.0)
+    with pytest.raises(ValueError, match="reprogramming its schedule"):
+        await pump.program_channel(0, active=True, compensate=False, dose_per_day_ml=1.5, is_first_setting=False)
     with pytest.raises(ValueError, match="at most 24"):
         await pump.set_schedule(
             0, DosingMode.TIMER, [DosingWorkPoint(8, i, volume_ml=1) for i in range(25)], compensate=False

@@ -122,10 +122,7 @@ def validate_linked_scene(
     wire_end = datetime.time(end_hour, end_minute)
     if shifted_start == wire_end:
         raise ValueError("Linked CO2 scene start and end times must differ")
-    # The direct CLI accepts explicit overnight scenes. A light's same-day
-    # period must not silently become one as a side effect of its offset.
-    if shifted_start > wire_end and (start < end or (end.hour, end.minute) == (0, 0)):
-        raise ValueError("Offset would create an overnight CO2 scene")
+    # Match My Chihiros: offsets wrap modulo 1440 and may cross midnight.
     return shifted_start, end_hour, end_minute
 
 
@@ -148,8 +145,7 @@ def create_linked_scene_command(
             end_hour, end_minute = 23, 59
     else:
         shifted_start, end_hour, end_minute = validate_linked_scene(start, end, weekdays, offset_minutes=offset_minutes)
-    days = ((start.hour * 60 + start.minute + offset_minutes) // 1440) % 7
-    weekdays = ((weekdays >> days) | (weekdays << (7 - days))) & 0x7F
+    # Match My Chihiros (DeviceWorkDuration::delay): wrap times modulo 1440 without rotating weekdays.
     state = CO2_LINKED_STATE_CANCEL if cancel else CO2_LINKED_STATE_ON
     parameters = [shifted_start.hour, shifted_start.minute, end_hour, end_minute, weekdays, state]
     return create_command_encoding(CO2_OVERRIDE_COMMAND_ID, CO2_LINKED_SCENE_COMMAND, msg_id, parameters)

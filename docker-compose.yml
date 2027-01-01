@@ -6,7 +6,7 @@ services:
     container_name: chihiros-ha-test
     restart: unless-stopped
     ports:
-      - "8123:8123"
+      - "127.0.0.1:8123:8123"
     environment:
       TZ: ${TZ:-Europe/Berlin}
       CHIHIROS_FAKE_DEVICES: ${CHIHIROS_FAKE_DEVICES:-1}

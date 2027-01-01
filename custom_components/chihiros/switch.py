@@ -8,6 +8,7 @@ from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -118,14 +119,20 @@ class ChihirosVivid3Switch(ChihirosCoordinatorEntity, SwitchEntity, RestoreEntit
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Enable the setting on the device."""
-        async with self.coordinator.async_device_command():
-            await self._setter(True)
-        self._attr_is_on = True
-        self.async_write_ha_state()
+        await self._async_apply(True)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Disable the setting on the device."""
-        async with self.coordinator.async_device_command():
-            await self._setter(False)
-        self._attr_is_on = False
+        await self._async_apply(False)
+
+    async def _async_apply(self, enabled: bool) -> None:
+        try:
+            async with self.coordinator.async_device_command():
+                await self._async_write_enabled(enabled)
+        except Exception as ex:
+            raise HomeAssistantError(f"Failed to set {self.name}") from ex
+        self._attr_is_on = enabled
         self.async_write_ha_state()
+
+    async def _async_write_enabled(self, enabled: bool) -> None:
+        await self._setter(enabled)

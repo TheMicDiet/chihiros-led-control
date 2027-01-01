@@ -88,6 +88,7 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
         self.data: dict[str, Any] = {}
         self.dosing_counter_observer: Callable[[Sequence[int] | None], None] | None = None
         self.commanded_mode: str | None = None
+        self.mode_revision = 0
         self._mode_state: DeferredProgramStore[str | None] | None = None
         self._command_lock = asyncio.Lock()
         self._remove_mode_callback: Callable[[], None] | None = None
@@ -143,6 +144,8 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
     @callback
     def async_record_mode(self, mode: str | None, *, notify: bool = True) -> None:
         """Record a completed mode change or uncertainty under the command lock."""
+        # Even another command for the same mode supersedes an interrupted replay.
+        self.mode_revision += 1
         if self.commanded_mode == mode:
             return
         self.commanded_mode = mode
@@ -229,9 +232,11 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
         change: bluetooth.BluetoothChange,
     ) -> None:
         """Handle a Bluetooth event."""
-        if not self.always_available and not self.available:
-            _LOGGER.debug("%s: Chihiros device available: %s", self.address, change)
-            super()._async_handle_bluetooth_event(service_info, change)
+        if not self.always_available:
+            self.api.set_ble_device_and_advertisement_data(service_info.device, service_info.advertisement)
+            if not self.available:
+                _LOGGER.debug("%s: Chihiros device available: %s", self.address, change)
+                super()._async_handle_bluetooth_event(service_info, change)
 
     @callback
     def _async_handle_unavailable(self, service_info: bluetooth.BluetoothServiceInfoBleak) -> None:

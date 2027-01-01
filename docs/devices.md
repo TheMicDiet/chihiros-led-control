@@ -42,12 +42,13 @@ data:
 ### Limits & state notes
 
 - **Units:** Native HA brightness uses `0..255`. On power-limited lamps, 100% still means raw 100; card sliders, schedules and curves also accept higher levels up to the channel limit. Other lamps scale `0..100` percentages to their channel maxima (e.g. `DYRGBV`: `[115, 130, 200]`). The library and CLI take raw model units.
+- **Manual transitions:** Reconnecting or retrying sends only the requested levels, never temporary zeroes. The driver lowers known levels first and prioritizes channels with the highest maximum power when levels are unknown. The lamp has no level readback. The final blend is checked, but intermediate power can exceed the budget on cold starts or if another controller changed the lamp. An interrupted write can leave that blend in place.
 - **Power limits:** Native HA brightness scales the mix proportionally if needed. Exact manual levels, scenes and curves are checked without changing other channels. A complete blend can slightly exceed nominal watts if the app's rounded slider limit allows one channel to reach its requested level with the others held fixed. For example, `[140, 137, 2, 0]` on WRGB II Pro 120 displays 140 W and is accepted. Curves are checked every minute, including the fade across midnight.
 - **VIVID III:** The lamp reports whether a fan is connected, independently of its speed. Estimated power uses the app's 110 W display until a connected fan is reported, then the 180 W display. This changes the displayed watts, not the allowed channel levels. The estimated power sensor's `fan_present` attribute is unknown until reported.
 - **Estimated power:** Based on the last known manual blend or the schedule HA successfully sent, not a meter reading. In Schedule mode HA estimates the current blend every minute using local time, including fades, custom curves and acclimatization. Outside a known lighting period it shows 0 W. Unknown or partially written programs show no estimate. Changes made in the vendor app aren't detected.
-- **Curve uploads:** When channel peaks would exceed the budget together, the integration sends lower points first to keep partially uploaded curves within the modeled limit. This does not change the saved times or levels.
+- **Curve uploads:** Curve points are checked across the full 24-hour cycle and sent in caller order unless an interrupted upload could exceed the model's power limit. In that case, lower levels are sent first.
 - **Scene encoding:** End time `00:00` encodes as `23:59`. Known firmware below 20 rejects scene replacement; custom curves remain separate.
-- **Lite controllers:** Everyday schedules only. A successful full replacement enables authoritative reconnect replay in memory.
+- **Lite controllers:** Everyday schedules only. In **Configure → Automatic sync**, `off` disables background sync, `clock` syncs only the RTC, and `full` ("Clock and schedule") also re-sends confirmed Home Assistant settings. Configure daily sync (default `03:17`) and startup/reconnect triggers (default minimum outage `2` minutes) independently; a newer lamp command supersedes a pending schedule retry. Non-Lite LEDs offer only `off` and `clock`, without rewriting stored schedules.
 - **Restart state:** `switch.*_schedule` (or `switch.*_auto_mode` on older installs) restores the last successful HA mode command without sending it, or shows `unknown` if none exists or a failed write may have changed mode. VIVID III **Temperature Protection** and **Indicator LED** restore last known values as assumptions.
 - **VIVID III fan:** Restarting or reloading never sends Auto or the fan temperatures to the lamp. Use `chihiros.set_vivid_fan_thresholds` to set `start_c` and `stop_c` together (whole degrees, 15–60 °C, start at least 2 °C above stop). Restored readings are for display, not live feedback.
 
@@ -140,7 +141,7 @@ data:
 Linking is persisted HA bookkeeping (no BLE pairing frame exists). Set it via **Configure → Master pump**, the card, or `chihiros.set_stirrer_master`. Allow ~30 s after linking for pre-run fields to appear.
 
 - `chihiros.set_stirrer_master`: Link a pump (replays its saved schedule) or omit master fields to unlink (restores saved standalone timers and clears other channels).
-- `chihiros.mirror_stirrer`: Replay the pump's recorded program on demand. Missing daily settings and unknown dose delay are not sent. Use `delay` to explicitly override dose delay.
+- `chihiros.mirror_stirrer`: Replay the pump's recorded program on demand. Missing daily settings and unknown dose delay are not sent. Use `delay` to explicitly override dose delay. Both this action and `chihiros.sync_device` with `scope: full` on a linked stirrer require administrator access.
 - **Automatic mirroring:** `set_dosing_schedule` (supply `daily_ml` with `weekdays`/`frequency`), `set_channel_active`, `dose_ml` (acts as immediate stir), and `reset_dosing_channel` replay to linked stirrers.
 - **Stir-before-dose timing:** Devices share clocks without coordination. Use **Pre-run** (seconds before each point) and/or `chihiros.set_dose_delay` (pump wait before dosing); at defaults both act together.
 
@@ -239,13 +240,13 @@ Follow a linked master Chihiros light instead of classic daily windows:
 - `switch.*_co2_manual`: Manual CO₂ output (`switch.turn_on` / `switch.turn_off`).
 - Link/unlink via **Configure**, the dashboard card, or `chihiros.set_co2_master`.
 - `chihiros.sync_co2_from_master`: Replay the linked light's saved schedule (shifted by delay offset).
-- If the offset moves a period to another day, its weekdays move too. Choose an offset that keeps each shifted light period within one day. After an interrupted sync, check the valve and sync again or unlink to cancel any periods that may have been installed.
+- Matching My Chihiros, offsets wrap start and end times modulo 24 hours without rotating the weekday mask. After an interrupted sync, check the valve and sync again or unlink to cancel any periods that may have been installed.
 - `chihiros.co2_set_linked_scene`: Write or cancel a linked scene directly.
 
 ### Schedule recovery
 
 - Controllers do not report valve position or stored schedules; HA remembers windows while offline.
-- Version-3 firmware (`DYPCO2`, `DYAPRCO2`) clears RAM schedules on reboot, so HA replays enabled windows on startup and after observed BLE outages. `DYCO2` and the daily 03:17 sync are clock-only. Failed recovery/sync retries after 1 min, then every 15 min.
+- Automatic sync is **off by default** so Home Assistant never overwrites My Chihiros app changes. Enable it per device via **Configure → Automatic sync** (`off`/`clock` on flash-backed devices including dosing pumps, `DYCO2`, and linked `DYNCO2`/`DYNSCO2`; `off`/`clock`/`full` on volatile-RAM `DYPCO2`, `DYAPRCO2`, and Lite LEDs). Configure daily sync (default `03:17`) and startup/reconnect triggers (default minimum outage `2` minutes) independently; options reloads do not trigger immediate writes. Use `chihiros.sync_device` (`scope: clock` or `full`) from smart-plug/UPS automations for immediate recovery after short outages. Interrupted explicit writes (`needs_recovery: true` / pending clears) always retry immediately on renewed availability even when `periodic_sync` is off, and pending clears always win. Failed background sync retries with bounded backoff (`1`, `5`, `15` min) when reachable, or immediately when availability returns.
 - If an update is interrupted mid-write, `switch.*_co2_schedule` shows `unknown` with `needs_recovery: true` until cleared. Re-enable windows after clearing finishes.
 - HA cannot see vendor-app schedules and overwrites them when writing. Close the vendor app if it holds the BLE connection; call `switch.turn_on` on `switch.*_co2_schedule` to resend enabled windows.
 

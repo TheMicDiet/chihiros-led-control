@@ -178,27 +178,28 @@ function renderManualPower(view: View, p: HeaterLayout['parts']): TemplateResult
   const id = p.heater_power;
   const configured = view.numberValue(id);
   const available = view.available(id);
+  const busy = view.actionState(id) === 'pending';
   const level = Math.max(0, Math.min(100, (configured ?? 0) / 20));
   return html`<div class="settings-section">
     <details class="disclosure">
       <summary>${t.heaterAdjustPower} · ${view.fmt(configured, 0)} W</summary>
       <input type="range" min="0" max="2000" step="10"
         aria-label=${t.heaterConfiguredPower} aria-valuetext=${`${view.fmt(configured, 0)} W`}
-        .value=${live(String(configured ?? 0))} style=${`--level:${level}%`} ?disabled=${!available}
+        .value=${live(String(configured ?? 0))} style=${`--level:${level}%`} ?disabled=${!available || busy}
         @input=${(ev: Event) => view.previewNumber(id, Number((ev.currentTarget as HTMLInputElement).value))}
         @change=${() => view.commitNumber(id)}>
       <div class="power-presets" role="group" aria-label=${t.heaterConfiguredPower}>
         ${[200, 400, 800, 1200, 1600, 2000].map((watts) => {
           const current = configured === watts;
           return html`<button type="button" class="opt ${current ? 'sel' : ''}" aria-pressed=${current}
-            ?disabled=${!available || view.actionState('heater_power_preset') === 'pending'}
+            ?disabled=${!available || busy}
             @click=${() => {
-              if (!current) view.run(id, 'number.set_value', { value: watts }, { feedbackKey: 'heater_power_preset' });
+              if (!current) view.run(id, 'number.set_value', { value: watts }, { feedbackKey: id });
             }}>${watts} W</button>`;
         })}
       </div>
     </details>
-    ${view.feedback('heater_power_preset')}
+    ${view.feedback(id)}
   </div>`;
 }
 

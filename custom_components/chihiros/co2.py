@@ -18,7 +18,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.event import async_call_later, async_track_point_in_time, async_track_time_change
+from homeassistant.helpers.event import async_call_later, async_track_point_in_time
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.storage import Store
 
@@ -26,7 +26,6 @@ from .const import DOMAIN
 from .coordinator import ChihirosDataUpdateCoordinator
 from .entity import ChihirosCoordinatorEntity
 from .lib.chihiros_led_control.exceptions import CharacteristicMissingError
-from .lib.chihiros_led_control.models import Co2ControllerSpec
 from .lib.chihiros_led_control.protocol.co2 import (
     CO2_MAX_WINDOWS,
     Co2Window,
@@ -39,7 +38,6 @@ from .storage import async_write_program
 
 _LOGGER = logging.getLogger(__name__)
 
-CO2_DAILY_RESYNC = datetime.time(3, 17)
 CO2_RESYNC_FIRST_RETRY = datetime.timedelta(minutes=1)
 CO2_RESYNC_RETRY = datetime.timedelta(minutes=15)
 _CO2_WRITE_ERRORS = (*BLEAK_RETRY_EXCEPTIONS, CharacteristicMissingError)
@@ -86,6 +84,7 @@ class _StoredCo2Schedule(_StoredCo2ScheduleRequired, total=False):
     synced_pending: bool
     synced_rotated: bool
     manual_on: bool
+    synced_manual_on: bool
 
 
 def _read_saved_schedule(
@@ -129,8 +128,6 @@ class Co2Schedule:
     def __init__(self, client: Co2ChihirosClient, coordinator: ChihirosDataUpdateCoordinator, entry_id: str) -> None:
         """Initialize an unknown switch and the default editable times."""
         self._client = client
-        spec = client.model.spec
-        self._replay_on_availability = isinstance(spec, Co2ControllerSpec) and spec.replay_on_availability
         self._coordinator = coordinator
         self._hass = coordinator.hass
         self._store = co2_schedule_store(self._hass, entry_id)
@@ -139,7 +136,6 @@ class Co2Schedule:
         self._next_row = _PRIMARY_ROW + 1
         self._pending_clear: tuple[Co2Window, ...] | None = None
         self._interrupted: bool | None = None
-        self._needs_replay = False
         self._closed = False
         self._was_available = False
         self._resync: asyncio.Task[None] | None = None
@@ -153,6 +149,7 @@ class Co2Schedule:
         self.synced_pending = False
         self.synced_rotated = False
         self._manual_on: bool | None = None
+        self.synced_manual_on = False
         self.linking_lock = asyncio.Lock()
         self._unsubscribes = [client.add_schedule_interruption_callback(self._async_interrupted)]
 
@@ -212,39 +209,52 @@ class Co2Schedule:
 
     async def async_set_override_state(self, minutes: int, *, on: bool, seconds: int = 0) -> None:
         """Persist an accepted temporary override, schedule auto-expiry, and notify listeners."""
-        deadline = datetime.datetime.now(datetime.UTC) + datetime.timedelta(minutes=minutes, seconds=seconds)
         async with self._lock:
-            self._check_open()
-            self._override_until = deadline
-            self._override_on = on
-            try:
-                await self._async_save_state(self._stored_state(self._rows, self._pending_clear))
-            finally:
-                self._schedule_override_expiry()
-                self._coordinator.async_update_listeners()
+            await self.async_set_override_state_locked(minutes, on=on, seconds=seconds)
+
+    async def async_set_override_state_locked(self, minutes: int, *, on: bool, seconds: int = 0) -> None:
+        """Persist an accepted temporary override while holding ``self._lock``."""
+        deadline = datetime.datetime.now(datetime.UTC) + datetime.timedelta(minutes=minutes, seconds=seconds)
+        self._check_open()
+        self._override_until = deadline
+        self._override_on = on
+        try:
+            await self._async_save_state(self._stored_state(self._rows, self._pending_clear))
+        finally:
+            self._schedule_override_expiry()
+            self._coordinator.async_update_listeners()
 
     async def async_clear_override_state(self) -> None:
         """Clear and persist cancellation of the temporary override and notify listeners."""
         async with self._lock:
-            self._check_open()
-            self._override_until = None
-            self._override_on = None
-            self._cancel_override_timer()
+            await self.async_clear_override_state_locked()
+
+    async def async_clear_override_state_locked(self) -> None:
+        """Clear and persist cancellation while holding ``self._lock``."""
+        self._check_open()
+        self._override_until = None
+        self._override_on = None
+        self._cancel_override_timer()
+        try:
             await self._async_save_state(self._stored_state(self._rows, self._pending_clear))
-        self._coordinator.async_update_listeners()
+        finally:
+            self._coordinator.async_update_listeners()
 
     @property
     def manual_on(self) -> bool | None:
         """Return the last commanded manual CO2 state, if known."""
         return self._manual_on
 
-    async def async_set_manual_state(self, on: bool) -> None:
+    async def async_set_manual_state(self, on: bool, *, from_sync: bool = False) -> None:
         """Persist the latest commanded manual state and notify listeners."""
         async with self._lock:
             self._check_open()
             self._manual_on = on
-            await self._async_save_state(self._stored_state(self._rows, self._pending_clear))
-        self._coordinator.async_update_listeners()
+            self.synced_manual_on = from_sync and on
+            try:
+                await self._async_save_state(self._stored_state(self._rows, self._pending_clear))
+            finally:
+                self._coordinator.async_update_listeners()
 
     @property
     def synced_scenes(self) -> list[dict[str, Any]]:
@@ -283,6 +293,7 @@ class Co2Schedule:
         raw_delay = saved.get("synced_delay_minutes")
         if isinstance(raw_delay, int) and not isinstance(raw_delay, bool):
             self._synced_delay_minutes = raw_delay
+        self.synced_manual_on = saved.get("synced_manual_on") is True
 
     @property
     def rows(self) -> Mapping[int, Co2ScheduleRow]:
@@ -350,17 +361,32 @@ class Co2Schedule:
 
     @callback
     def async_start(self) -> None:
-        """Start schedule recovery and daily clock sync after platforms are set up."""
+        """Start always-on pending-clear recovery for interrupted explicit writes."""
         if not self._client.supports_linked_co2:
+            # Always track availability so interrupted explicit writes finish clearing.
             self._unsubscribes.append(self._coordinator.async_add_listener(self._async_availability_changed))
-            resync_time = CO2_DAILY_RESYNC
-            self._unsubscribes.append(
-                async_track_time_change(
-                    self._hass, self._async_request_resync, hour=resync_time.hour, minute=resync_time.minute, second=0
-                )
-            )
             self._async_availability_changed()
         self._schedule_override_expiry()
+
+    async def async_sync_clock(self) -> None:
+        """Sync the controller RTC under the schedule lock; pending clears always win."""
+        async with self._lock:
+            self._check_open()
+            if self._pending_clear is not None:
+                await self._async_write(self._rows, disabled=self._pending_clear)
+                return
+            await self._client.sync_clock()
+
+    async def async_replay_enabled(self) -> None:
+        """Replay enabled windows under the schedule lock; pending clears always win."""
+        async with self._lock:
+            self._check_open()
+            if self._pending_clear is not None:
+                await self._async_write(self._rows, disabled=self._pending_clear)
+            elif self._has_enabled_rows():
+                await self._async_write(self._rows)
+            else:
+                await self._client.sync_clock()
 
     async def async_close(self) -> None:
         """Stop timers and finish in-flight work before the BLE client disconnects."""
@@ -374,6 +400,15 @@ class Co2Schedule:
             async with self._lock:
                 for unsubscribe in self._unsubscribes:
                     unsubscribe()
+
+    @property
+    def lock(self) -> asyncio.Lock:
+        """Return the schedule lock serializing override and classic schedule commands."""
+        return self._lock
+
+    def check_open(self) -> None:
+        """Raise if the device is unloading."""
+        self._check_open()
 
     def _check_open(self) -> None:
         if self._closed:
@@ -545,7 +580,6 @@ class Co2Schedule:
         self._rows, self._pending_clear = rows, pending
         if next_row is not None:
             self._next_row = next_row
-        self._needs_replay = False
         if pending is None:
             self._async_reset_retry()
         else:
@@ -607,6 +641,8 @@ class Co2Schedule:
             state["synced_rotated"] = self.synced_rotated
         if self._manual_on is not None:
             state["manual_on"] = self._manual_on
+        if self.synced_manual_on:
+            state["synced_manual_on"] = True
 
     async def _async_save_state(
         self, state: _StoredCo2Schedule, *, after_save: Callable[[], None] | None = None
@@ -621,17 +657,14 @@ class Co2Schedule:
     def _async_availability_changed(self) -> None:
         available, was_available = self._available, self._was_available
         self._was_available = available
-        if available and not was_available:
-            # Availability is not a reboot signal. Replay only on profiles
-            # known to lose their slots on reboot.
-            self._needs_replay = self._replay_on_availability and self._has_enabled_rows()
+        if available and not was_available and self._pending_clear is not None:
             self._async_request_resync()
 
     def _has_enabled_rows(self) -> bool:
         return any(row.enabled for row in self._rows.values())
 
     def _should_resync(self) -> bool:
-        return not self._closed and (self._pending_clear is not None or self._has_enabled_rows())
+        return not self._closed and self._pending_clear is not None
 
     @callback
     def _async_request_resync(self, _now: datetime.datetime | None = None) -> None:
@@ -639,7 +672,7 @@ class Co2Schedule:
             return
         self._async_cancel_retry()
         self._resync = self._hass.async_create_background_task(
-            self._async_resync(), f"chihiros CO2 resync {self._coordinator.address}", eager_start=False
+            self._async_resync(), f"chihiros CO2 recovery {self._coordinator.address}", eager_start=False
         )
 
     async def _async_resync(self) -> None:
@@ -649,23 +682,16 @@ class Co2Schedule:
                     return
                 await self._async_apply_resync()
         except _CO2_RESYNC_ERRORS as ex:
-            _LOGGER.warning("%s: Could not re-sync the CO2 controller: %s", self._coordinator.address, ex)
+            _LOGGER.warning("%s: Could not finish clearing the CO2 controller: %s", self._coordinator.address, ex)
             self._async_schedule_retry()
             return
         finally:
             self._resync = None
         self._async_reset_retry()
-        # Availability may have returned while a clock-only update was in flight.
-        if self._needs_replay:
-            self._async_request_resync()
 
     async def _async_apply_resync(self) -> None:
-        if self._pending_clear is not None:
-            await self._async_write(self._rows, disabled=self._pending_clear)
-        elif self._needs_replay:
-            await self._async_write(self._rows)
-        else:
-            await self._client.sync_clock()
+        assert self._pending_clear is not None
+        await self._async_write(self._rows, disabled=self._pending_clear)
 
     @callback
     def _async_schedule_retry(self) -> None:
@@ -814,12 +840,14 @@ class ChihirosCo2ManualSwitch(ChihirosCoordinatorEntity, SwitchEntity, RestoreEn
             self._attr_is_on = last_state.state == "on"
 
     async def _async_set_manual(self, *, on: bool) -> None:
-        try:
-            await self._device.set_linked_manual(on=on)
-        except (ValueError, *_CO2_WRITE_ERRORS) as ex:
-            raise HomeAssistantError(f"Could not set manual CO2 state for {self._device.name}: {ex}") from ex
-        self._attr_is_on = on
-        await self._schedule.async_set_manual_state(on)
+        async with self._schedule.linking_lock:
+            self._schedule.check_open()
+            try:
+                await self._device.set_linked_manual(on=on)
+            except (ValueError, *_CO2_WRITE_ERRORS) as ex:
+                raise HomeAssistantError(f"Could not set manual CO2 state for {self._device.name}: {ex}") from ex
+            self._attr_is_on = on
+            await self._schedule.async_set_manual_state(on)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Send manual ON (0x5A/0x27 [0x64])."""

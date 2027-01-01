@@ -57,7 +57,7 @@ async def test_scene_end_encoding_and_weekday_selector_classification() -> None:
 
 @pytest.mark.component
 async def test_scene_initialization_and_unchanged_lite_reconnect() -> None:
-    """Scene replacement and every Lite auto reconnect replay reset/mode/entries."""
+    """Scene replacement and explicit auto enable keep Lite schedules, while reconnect never replays."""
     device, transport = _device()
     await device.replace_settings([_scene()])
     assert device.controller_mode is LedControllerMode.SCENE
@@ -71,7 +71,7 @@ async def test_scene_initialization_and_unchanged_lite_reconnect() -> None:
         await device.disconnect()
         before = len(transport.writes)
         await device.query_status()
-        assert _operations(transport.writes[before:]) == expected
+        assert _operations(transport.writes[before:]) == []
     assert transport.connections == 3
     await device.set_manual_mode()
     before = len(transport.writes)
@@ -92,6 +92,9 @@ async def test_reset_auto_curve_preserves_owned_scene_replay() -> None:
     await device.disconnect()
     before = len(transport.writes)
     await device.query_status()
+    assert _operations(transport.writes[before:]) == []
+    before = len(transport.writes)
+    await device.enable_auto_mode()
     assert [payload for _, _, payload in _operations(transport.writes[before:])][:2] == [
         bytes([0x28, 255, 255]),
         bytes([18, 255, 255]),
@@ -164,6 +167,9 @@ async def test_scene_firmware_and_capability_gates() -> None:
         await device.disconnect()
         before = len(transport.writes)
         await device.query_status()
+        assert _operations(transport.writes[before:]) == []
+        before = len(transport.writes)
+        await device.enable_auto_mode()
         assert _operations(transport.writes[before:]) == expected_curve
         await device.disconnect()
 
@@ -299,7 +305,10 @@ async def test_all_day_weekdays_mixed_aliases_and_explicit_custom_controller() -
         await device.disconnect()
         before = len(transport.writes)
         await device.query_status()
-        assert bool(_operations(transport.writes[before:])) is not weekdays
+        assert _operations(transport.writes[before:]) == []
+        before = len(transport.writes)
+        await device.enable_auto_mode()
+        assert (len(_operations(transport.writes[before:])) > 1) is not weekdays
         await device.disconnect()
 
     custom, custom_ble = _device("DYRGB-test")
@@ -402,6 +411,9 @@ async def _cancel_before_reset(phase: str) -> None:
     await device.disconnect()
     before = len(transport.writes)
     await device.query_status()
+    assert _operations(transport.writes[before:]) == []
+    before = len(transport.writes)
+    await device.enable_auto_mode()
     assert _operations(transport.writes[before:]) == expected_replay
     await device.disconnect()
 
@@ -456,6 +468,9 @@ async def test_cancelled_queued_operations_preserve_lite_replay() -> None:
         assert device.controller_mode is LedControllerMode.SCENE
         await device.disconnect()
         await device.query_status()
+        assert _operations(transport.writes[before:]) == []
+        before = len(transport.writes)
+        await device.enable_auto_mode()
         assert _operations(transport.writes[before:]) == expected
         await device.disconnect()
 
@@ -471,6 +486,9 @@ async def test_cancelled_queued_operations_preserve_lite_replay() -> None:
         before = len(transport.writes)
         await device.disconnect()
         await device.query_status()
+        assert _operations(transport.writes[before:]) == []
+        before = len(transport.writes)
+        await device.enable_auto_mode()
         assert device.controller_mode is controller and _operations(transport.writes[before:]) == original
         await device.disconnect()
 

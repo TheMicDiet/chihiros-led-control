@@ -45,9 +45,9 @@ const haTranslationsPlugin = {
         if (entry !== undefined) exceptions[key] = entry;
       }
       if (Object.keys(exceptions).length) subset.exceptions = exceptions;
-      const masterAddress = data.options?.step?.init?.data?.master_address;
+      const masterAddress = data.options?.step?.stirrer?.data?.master_address;
       if (masterAddress) {
-        subset.options = { step: { init: { data: { master_address: masterAddress } } } };
+        subset.options = { step: { stirrer: { data: { master_address: masterAddress } } } };
       }
       const entity = {};
       for (const [domain, keys] of Object.entries(HA_ENTITY_KEYS)) {

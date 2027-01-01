@@ -10,6 +10,7 @@ import datetime
 import functools
 import math
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any
 
 import voluptuous as vol
@@ -28,16 +29,26 @@ from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityCategory
-from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.helpers.restore_state import async_get as async_get_restore_state
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
 from .entity import ChihirosCoordinatorEntity, chihiros_unique_id
 from .lib.chihiros_led_control.exceptions import CharacteristicMissingError
-from .lib.chihiros_led_control.protocol.fan import FAN_DEFAULT_SCHEDULE_TEMP_C, FanSchedulePeriod
+from .lib.chihiros_led_control.protocol.fan import (
+    FAN_DEFAULT_SCHEDULE_TEMP_C,
+    FanSchedulePeriod,
+    validate_fan_schedule_periods,
+)
 from .models import ChihirosData, FanChihirosData
-from .service_utils import DEVICE_SELECTOR_SCHEMA, finite_float, parse_start_minutes, resolve_service_device
+from .service_utils import (
+    DEVICE_SELECTOR_SCHEMA,
+    async_require_device_control,
+    finite_float,
+    parse_start_minutes,
+    resolve_service_device,
+)
 
 SERVICE_SET_FAN_SCHEDULE = "set_fan_schedule"
 SERVICE_SET_FAN_THRESHOLDS = "set_fan_thresholds"
@@ -77,12 +88,25 @@ _FAN_PERIOD_SCHEMA = vol.All(
     ),
     _validate_fan_period,
 )
-_FAN_PERIODS_SCHEMA = vol.All(list, vol.Length(max=FAN_MAX_SCHEDULE_PERIODS), [_FAN_PERIOD_SCHEMA])
+
+
+_FAN_EXPECTED_PERIODS_SCHEMA = vol.All(list, vol.Length(max=FAN_MAX_SCHEDULE_PERIODS), [_FAN_PERIOD_SCHEMA])
+
+
+def _validate_fan_period_overlaps(periods: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    try:
+        validate_fan_schedule_periods(_schedule_periods(periods))
+    except ValueError as ex:
+        raise vol.Invalid(str(ex)) from ex
+    return periods
+
+
+_FAN_PERIODS_SCHEMA = vol.All(_FAN_EXPECTED_PERIODS_SCHEMA, _validate_fan_period_overlaps)
 FAN_SCHEDULE_SCHEMA = vol.Schema(
     {
         **DEVICE_SELECTOR_SCHEMA,
         vol.Required("periods"): _FAN_PERIODS_SCHEMA,
-        vol.Optional("expected"): _FAN_PERIODS_SCHEMA,
+        vol.Optional("expected"): _FAN_EXPECTED_PERIODS_SCHEMA,
     }
 )
 
@@ -138,6 +162,8 @@ class FanScheduleStore:
         self.schedule_uncertain = False
         self.temp_pair: dict[str, int | None] = {"low": None, "high": None}
         self.has_temp_pair = False
+        self.temp_pair_confirmed = False
+        self.temp_pair_legacy = False
 
     async def async_load(self) -> None:
         """Load persisted periods and mode, ignoring malformed records."""
@@ -148,13 +174,13 @@ class FanScheduleStore:
             mode = stored.get("mode")
             if mode in FAN_PRESET_MODES and (mode != FAN_PRESET_TIMED or self.periods):
                 self.mode = mode
-            self._load_temp_pair(stored.get("temp_pair"))
+            self._load_temp_pair(stored.get("temp_pair"), confirmed=stored.get("temp_pair_confirmed"))
         elif isinstance(stored, list):
             self.periods = _normalize_stored_periods(stored)
             if self.periods:
                 self.mode = FAN_PRESET_TIMED
 
-    def _load_temp_pair(self, pair: Any) -> None:
+    def _load_temp_pair(self, pair: Any, *, confirmed: Any) -> None:
         if not isinstance(pair, dict):
             return
         low, high = pair.get("low"), pair.get("high")
@@ -165,6 +191,10 @@ class FanScheduleStore:
                 return
             self.temp_pair = {"low": low, "high": high}
             self.has_temp_pair = low is not None or high is not None
+            # Older stores did not distinguish migrated pairs from successful writes.
+            complete = low is not None and high is not None
+            self.temp_pair_confirmed = complete and confirmed is True
+            self.temp_pair_legacy = self.has_temp_pair and confirmed is not True
 
     @staticmethod
     def _legacy_thresholds(hass: HomeAssistant, address: str) -> dict[str, int]:
@@ -185,11 +215,11 @@ class FanScheduleStore:
             number = NumberExtraStoredData.from_dict(stored.extra_data.as_dict())
             value = number.native_value if number is not None else None
             if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value):
-                values[key] = max(lower, min(upper, int(value)))
+                values[key] = max(lower, min(upper, round(value)))
         return values
 
     async def async_migrate_temp_pair(self, hass: HomeAssistant, address: str) -> None:
-        """Recover legacy number values even when either entity is disabled."""
+        """Recover legacy number values for display only until explicitly confirmed."""
         if self.has_temp_pair or not (values := self._legacy_thresholds(hass, address)):
             return
         low, high = values.get("low"), values.get("high")
@@ -197,6 +227,8 @@ class FanScheduleStore:
             return
         self.temp_pair = {"low": low, "high": high}
         self.has_temp_pair = True
+        self.temp_pair_confirmed = False
+        self.temp_pair_legacy = True
         await self.async_save()
 
     async def async_save(self) -> None:
@@ -208,6 +240,8 @@ class FanScheduleStore:
         }
         if self.has_temp_pair:
             record["temp_pair"] = self.temp_pair
+            if self.temp_pair_confirmed or self.temp_pair_legacy:
+                record["temp_pair_confirmed"] = self.temp_pair_confirmed
         await self._store.async_save(record)
 
 
@@ -288,6 +322,17 @@ class _StandaloneFanBase(ChihirosCoordinatorEntity):
         self._attr_translation_key = translation_key
 
 
+@dataclass
+class _StandaloneFanExtraData(ExtraStoredData):
+    """Persist standalone fan speed across offline restarts."""
+
+    percentage: int
+
+    def as_dict(self) -> dict[str, Any]:
+        """Serialize speed."""
+        return {"percentage": self.percentage}
+
+
 class ChihirosStandaloneFanEntity(_StandaloneFanBase, FanEntity, RestoreEntity):
     """Manual, auto-temperature, and timed schedule control for a standalone cooling fan."""
 
@@ -323,6 +368,7 @@ class ChihirosStandaloneFanEntity(_StandaloneFanBase, FanEntity, RestoreEntity):
         return {
             "saved_fan_schedule": list(store.periods),
             "fan_thresholds": dict(store.temp_pair),
+            "fan_thresholds_confirmed": store.temp_pair_confirmed,
             "fan_schedule_uncertain": store.schedule_uncertain,
         }
 
@@ -330,7 +376,17 @@ class ChihirosStandaloneFanEntity(_StandaloneFanBase, FanEntity, RestoreEntity):
         await super().async_added_to_hass()
         await self._restore_last_state()
 
+    @property
+    def extra_restore_state_data(self) -> _StandaloneFanExtraData:
+        """Persist manual speed even when the fan is unavailable."""
+        return _StandaloneFanExtraData(self._percentage)
+
     async def _restore_last_state(self) -> None:
+        if (extra := await self.async_get_last_extra_data()) is not None:
+            percentage = extra.as_dict().get("percentage")
+            if isinstance(percentage, int | float) and not isinstance(percentage, bool):
+                self._percentage = max(0, min(100, int(percentage)))
+                return
         last_state = await self.async_get_last_state()
         if last_state is None:
             return
@@ -353,9 +409,10 @@ class ChihirosStandaloneFanEntity(_StandaloneFanBase, FanEntity, RestoreEntity):
         await self._fan_data.device.set_speed(self._percentage)
 
     async def _apply_auto_thresholds(self) -> None:
-        pair = self._fan_data.fan_store.temp_pair
+        store = self._fan_data.fan_store
+        pair = store.temp_pair
         low, high = pair["low"], pair["high"]
-        if low is None or high is None:
+        if not store.temp_pair_confirmed or low is None or high is None:
             raise ServiceValidationError(
                 "Set both fan thresholds using chihiros.set_fan_thresholds before selecting Auto"
             )
@@ -367,8 +424,10 @@ class ChihirosStandaloneFanEntity(_StandaloneFanBase, FanEntity, RestoreEntity):
 
         async def apply() -> None:
             await self._apply_preset_command(preset_mode)
-            self._fan_data.fan_store.mode = preset_mode
-            await self._fan_data.fan_store.async_save()
+            store = self._fan_data.fan_store
+            store.mode = preset_mode
+            store.schedule_uncertain = False
+            await store.async_save()
 
         await _async_fan_write(self._fan_data, apply, f"set fan mode to {preset_mode}")
         self._fan_data.coordinator.async_update_listeners()
@@ -379,8 +438,10 @@ class ChihirosStandaloneFanEntity(_StandaloneFanBase, FanEntity, RestoreEntity):
         async def apply() -> None:
             await self._fan_data.device.set_speed(clamped)
             self._percentage = clamped
-            self._fan_data.fan_store.mode = FAN_PRESET_MANUAL
-            await self._fan_data.fan_store.async_save()
+            store = self._fan_data.fan_store
+            store.mode = FAN_PRESET_MANUAL
+            store.schedule_uncertain = False
+            await store.async_save()
 
         await _async_fan_write(self._fan_data, apply, "set fan speed")
         self._fan_data.coordinator.async_update_listeners()
@@ -436,13 +497,19 @@ async def _async_store_temp_pair(data: FanChihirosData, low: int, high: int) -> 
     store = data.fan_store
     store.temp_pair.update(low=low, high=high)
     store.has_temp_pair = True
+    store.temp_pair_confirmed = True
+    store.temp_pair_legacy = False
     store.mode = FAN_PRESET_AUTO
+    store.schedule_uncertain = False
     await store.async_save()
 
 
 async def _async_apply_temp_pair(data: FanChihirosData, threshold: str, value: int) -> None:
     async def apply() -> None:
-        pair = data.fan_store.temp_pair
+        store = data.fan_store
+        if not store.temp_pair_confirmed:
+            raise ServiceValidationError("Set both fan thresholds using chihiros.set_fan_thresholds")
+        pair = store.temp_pair
         low = value if threshold == "low" else pair["low"]
         high = value if threshold == "high" else pair["high"]
         if low is None or high is None:
@@ -470,7 +537,7 @@ class ChihirosStandaloneFanLowTempNumber(_StandaloneFanTempNumber):
         return float(value) if value is not None else None
 
     async def async_set_native_value(self, value: float) -> None:
-        await _async_apply_temp_pair(self._fan_data, "low", int(value))
+        await _async_apply_temp_pair(self._fan_data, "low", round(value))
 
 
 class ChihirosStandaloneFanHighTempNumber(_StandaloneFanTempNumber):
@@ -488,7 +555,7 @@ class ChihirosStandaloneFanHighTempNumber(_StandaloneFanTempNumber):
         return float(value) if value is not None else None
 
     async def async_set_native_value(self, value: float) -> None:
-        await _async_apply_temp_pair(self._fan_data, "high", int(value))
+        await _async_apply_temp_pair(self._fan_data, "high", round(value))
 
 
 class ChihirosStandaloneFanAlertTempNumber(_StandaloneFanRestoredTempNumber):
@@ -498,7 +565,7 @@ class ChihirosStandaloneFanAlertTempNumber(_StandaloneFanRestoredTempNumber):
         super().__init__(data, "fan_alert_temp", "fan_alert_temperature", None)
 
     async def async_set_native_value(self, value: float) -> None:
-        temp = max(0, min(100, int(value)))
+        temp = max(0, min(100, round(value)))
 
         async def apply() -> None:
             await self._fan_data.device.set_alert_temperature(temp)
@@ -591,6 +658,7 @@ def _fan_for_call(hass: HomeAssistant, call: ServiceCall) -> FanChihirosData:
 
 async def _async_set_fan_thresholds(hass: HomeAssistant, call: ServiceCall) -> None:
     data = _fan_for_call(hass, call)
+    await async_require_device_control(call, data, [("fan", "fan")])
     low, high = int(call.data["stop_c"]), int(call.data["start_c"])
 
     async def apply() -> None:
@@ -603,6 +671,7 @@ async def _async_set_fan_thresholds(hass: HomeAssistant, call: ServiceCall) -> N
 async def _async_set_fan_schedule(hass: HomeAssistant, call: ServiceCall) -> None:
     """Replace or clear a standalone cooling fan's timed schedule."""
     data = _fan_for_call(hass, call)
+    await async_require_device_control(call, data, [("fan", "fan")])
     saved = call.data["periods"]
     periods = _schedule_periods(saved)
     expected = call.data.get("expected")

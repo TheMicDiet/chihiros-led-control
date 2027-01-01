@@ -122,8 +122,10 @@ class ChihirosCard extends LitElement implements View {
   private loading?: Promise<DeviceLayout>;
   private refreshAfterLoad = false;
   private refreshTimer?: number;
-  private entrySubscription?: Promise<() => void>;
+  private entrySubscription?: { connection: HomeAssistant["connection"]; promise: Promise<() => void> };
   private registrySubscription?: RegistrySubscription;
+  private failedEntryConnection?: HomeAssistant["connection"];
+  private failedRegistryConnection?: HomeAssistant["connection"];
   private registryReady = false;
   private readonly deviceEntities = new Set<string>();
   private tracked: readonly string[] = [];
@@ -191,9 +193,11 @@ class ChihirosCard extends LitElement implements View {
     this.clearTransientTimers();
     const subscription = this.entrySubscription;
     this.entrySubscription = undefined;
-    if (subscription) void subscription.then((unsubscribe) => unsubscribe(), () => {});
+    if (subscription) void subscription.promise.then((unsubscribe) => unsubscribe(), () => {});
     this.registrySubscription?.unsubscribe();
     this.registrySubscription = undefined;
+    this.failedEntryConnection = undefined;
+    this.failedRegistryConnection = undefined;
     this.registryReady = false;
   }
 
@@ -270,6 +274,10 @@ class ChihirosCard extends LitElement implements View {
   set hass(home: HomeAssistant) {
     const previous = this.home;
     this.home = home;
+    if (previous?.connected === false && home.connected) {
+      this.failedEntryConnection = undefined;
+      this.failedRegistryConnection = undefined;
+    }
     this.subscribeEntries();
     this.subscribeRegistry();
     if (previous?.connected === false && home.connected) this.indexDeviceEntities();
@@ -398,9 +406,16 @@ class ChihirosCard extends LitElement implements View {
   }
 
   private subscribeRegistry(): void {
-    if (!this.isConnected || !this.home || this.registrySubscription?.connection === this.home.connection) return;
+    if (
+      !this.isConnected ||
+      !this.home ||
+      this.home.connected === false ||
+      this.registrySubscription?.connection === this.home.connection ||
+      this.failedRegistryConnection === this.home.connection
+    ) return;
     this.registrySubscription?.unsubscribe();
     this.registryReady = false;
+    const connection = this.home.connection;
     const subscription = watchRegistry(this.home, ({ entity_id: id, old_entity_id: old, changes }, owner) => {
       const device = this.config?.device;
       if (!device) return;
@@ -421,7 +436,10 @@ class ChihirosCard extends LitElement implements View {
       }
     }, () => {
       subscription.unsubscribe();
-      if (this.registrySubscription === subscription) this.registrySubscription = undefined;
+      if (this.registrySubscription === subscription) {
+        this.registrySubscription = undefined;
+        this.failedRegistryConnection = connection;
+      }
     });
   }
 
@@ -431,8 +449,17 @@ class ChihirosCard extends LitElement implements View {
   }
 
   private subscribeEntries(): void {
-    if (!this.isConnected || !this.home || this.entrySubscription) return;
-    const subscription = this.home.connection.subscribeMessage<readonly {
+    if (
+      !this.isConnected ||
+      !this.home ||
+      this.home.connected === false ||
+      this.entrySubscription?.connection === this.home.connection ||
+      this.failedEntryConnection === this.home.connection
+    ) return;
+    const previous = this.entrySubscription;
+    if (previous) void previous.promise.then((unsubscribe) => unsubscribe(), () => {});
+    const connection = this.home.connection;
+    const promise = connection.subscribeMessage<readonly {
       type: string | null;
       entry: { domain: string };
     }[]>((events) => {
@@ -442,9 +469,13 @@ class ChihirosCard extends LitElement implements View {
         this.scheduleLayoutRefresh();
       }
     }, { type: "config_entries/subscribe" });
-    this.entrySubscription = subscription;
-    void subscription.catch(() => {
-      if (this.entrySubscription === subscription) this.entrySubscription = undefined;
+    const entry = { connection, promise };
+    this.entrySubscription = entry;
+    void promise.catch(() => {
+      if (this.entrySubscription === entry) {
+        this.entrySubscription = undefined;
+        this.failedEntryConnection = connection;
+      }
     });
   }
 
@@ -1204,6 +1235,7 @@ class ChihirosCard extends LitElement implements View {
     edit.submitted = true;
     const status: ActionStatus = { pending: true };
     this.actions.set(id, status);
+    this.requestUpdate();
     void this.call(domain, service, id, data, { status, failure: this.t.settingFailed }).then((ok) => {
       status.pending = false;
       status.failed = !ok;

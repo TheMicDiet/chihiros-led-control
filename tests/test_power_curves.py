@@ -68,7 +68,7 @@ async def test_rounded_curve_across_midnight() -> None:
 @pytest.mark.component
 @pytest.mark.parametrize("interrupt", [False, True])
 async def test_vivid_curve_partial_upload_stays_within_budget(interrupt: bool) -> None:
-    """Every transmitted prefix must be safe, even if a point fails and the batch restarts."""
+    """A missing final zero must not leave the blue peak active alongside red and green."""
     device, transport = _device("DYVVD3-test")
     points = [(0, 480, 130), (0, 720, 0), (1, 480, 130), (1, 720, 0), (2, 720, 145), (2, 480, 0)]
     if interrupt:
@@ -79,21 +79,31 @@ async def test_vivid_curve_partial_upload_stays_within_budget(interrupt: bool) -
         await device.set_auto_curve(points)
     await device.disconnect()
 
-    profile = device.power_profile
-    assert profile is not None
-    installed = []
+    installed = {}
     attempts = 0
     for frame in transport.writes:
         if frame[5:7] == bytes([5, 5]):
             installed.clear()
         elif frame[5] == 6:
             channel, hour, minute, level = frame[6:-1]
-            installed.append((channel, hour * 60 + minute, level))
-            profile.validate_curve(installed)
+            installed[(channel, hour * 60 + minute)] = level
+            device.power_profile.validate_curve([(ch, minute, value) for (ch, minute), value in installed.items()])
             if level == 145:
                 attempts += 1
     assert attempts == (3 if interrupt else 1)
-    assert sorted(installed) == ([] if interrupt else sorted(points))
+    assert installed == ({} if interrupt else {(ch, minute): level for ch, minute, level in points})
+
+
+@pytest.mark.component
+async def test_vivid_safe_curve_preserves_caller_order() -> None:
+    """A safe, non-monotone upload keeps the caller's order even with staggered peaks."""
+    device, transport = _device("DYVVD3-test")
+    points = [(0, 480, 130), (0, 720, 0), (1, 480, 130), (1, 720, 0), (2, 480, 0), (2, 720, 145)]
+    await device.set_auto_curve(points)
+    assert [frame[6:-1] for frame in transport.writes if frame[5] == 6] == [
+        bytes((channel, minute // 60, minute % 60, level)) for channel, minute, level in points
+    ]
+    await device.disconnect()
 
 
 @pytest.mark.component

@@ -64,6 +64,11 @@ from .models import (
     StirrerChihirosData,
 )
 from .number import FanTemperaturePair, async_register_vivid_fan_service, async_remove_vivid_fan_service
+from .periodic_sync import (
+    async_register_sync_service,
+    async_remove_sync_service,
+    build_periodic_sync_scheduler,
+)
 from .runtime import (
     Co2ChihirosClient,
     FanChihirosClient,
@@ -125,14 +130,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _async_update_services(hass)
         cleanup.push_async_callback(hass.config_entries.async_unload_platforms, entry, PLATFORMS)
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-        _async_start_family_data(hass, entry, data)
+        _async_start_family_data(hass, entry, data, cleanup)
         if cancel_simulation := async_start_fake_simulation(hass, data):
             entry.async_on_unload(cancel_simulation)
         cleanup.pop_all()
     return True
 
 
-def _async_start_family_data(hass: HomeAssistant, entry: ConfigEntry, data: ChihirosData) -> None:
+def _async_start_family_data(
+    hass: HomeAssistant, entry: ConfigEntry, data: ChihirosData, cleanup: AsyncExitStack
+) -> None:
     """Arm timers and status polling only after all platforms have loaded."""
     if isinstance(data, DosingChihirosData):
         data.coordinator.async_start_status_refresh()
@@ -142,19 +149,33 @@ def _async_start_family_data(hass: HomeAssistant, entry: ConfigEntry, data: Chih
     elif isinstance(data, LedChihirosData):
         data.light_schedule.temporary.start(data)
         data.light_schedule.acclimation.start(data)
-        entry.async_on_unload(entry.add_update_listener(_async_light_entry_updated))
+        last_options = dict(entry.options)
+
+        async def _on_light_updated(hass: HomeAssistant, updated: ConfigEntry) -> None:
+            nonlocal last_options
+            current = hass.data[DOMAIN].get(updated.entry_id)
+            if isinstance(current, LedChihirosData) and current.title != updated.title:
+                current.title = updated.title
+                async_notify_light_entries_changed(hass)
+            if dict(updated.options) != last_options:
+                last_options = dict(updated.options)
+                await hass.config_entries.async_reload(updated.entry_id)
+
+        entry.async_on_unload(entry.add_update_listener(_on_light_updated))
         async_notify_light_entries_changed(hass)
     elif isinstance(data, StirrerChihirosData):
         set_stirrer_pre_run_entities_enabled(hass, data.coordinator.address, len(data.stirrer_states), enabled=True)
     elif isinstance(data, Co2ChihirosData):
         data.co2_schedule.async_start()
-
-
-async def _async_light_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    data = hass.data[DOMAIN].get(entry.entry_id)
-    if isinstance(data, LedChihirosData) and data.title != entry.title:
-        data.title = entry.title
-        async_notify_light_entries_changed(hass)
+    started_entries: set[str] = hass.data.setdefault(f"{DOMAIN}_sync_started", set())
+    run_on_first_available = entry.entry_id not in started_entries
+    started_entries.add(entry.entry_id)
+    if (
+        scheduler := build_periodic_sync_scheduler(hass, entry, data, run_on_first_available=run_on_first_available)
+    ) is not None:
+        data.periodic_sync = scheduler
+        cleanup.push_async_callback(scheduler.async_close)
+        scheduler.async_start()
 
 
 async def _async_create_entry_data(
@@ -198,6 +219,7 @@ async def _async_create_entry_data(
         heater_store = HeaterScheduleStore(hass, address)
         cleanup.push_async_callback(heater_store.async_close)
         await heater_store.async_load()
+        await heater_store.async_restore_protector(hass, address, cast(HeaterChihirosClient, client))
         return HeaterChihirosData(entry.title, cast(HeaterChihirosClient, client), coordinator, heater_store)
     if kind is DeviceKind.FAN:
         fan_store = FanScheduleStore(hass, address)
@@ -222,23 +244,30 @@ def _async_remove_entry_data(hass: HomeAssistant, entry_id: str) -> None:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload a config entry."""
+    """Unload a config entry, unwinding every resource even on cancellation."""
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         chihiros_data: ChihirosData = hass.data[DOMAIN].pop(entry.entry_id)
         if isinstance(chihiros_data, LedChihirosData):
             async_notify_light_entries_changed(hass)
-        if isinstance(chihiros_data, Co2ChihirosData):
-            await chihiros_data.co2_schedule.async_close()
-        await chihiros_data.coordinator.async_close()
-        try:
-            await _async_close_family_data(chihiros_data)
-        except WriteError:
-            _LOGGER.exception("Could not save device state while unloading %s", entry.title)
-        finally:
-            ir.async_delete_issue(hass, DOMAIN, calibration_issue_id(entry.entry_id))
-            _async_update_services(hass)
-            await chihiros_data.device.disconnect()
+        async with AsyncExitStack() as stack:
+            stack.push_async_callback(chihiros_data.device.disconnect)
+            stack.callback(_async_update_services, hass)
+            stack.callback(ir.async_delete_issue, hass, DOMAIN, calibration_issue_id(entry.entry_id))
+            stack.push_async_callback(_async_close_family_data_safe, entry.title, chihiros_data)
+            stack.push_async_callback(chihiros_data.coordinator.async_close)
+            if isinstance(chihiros_data, Co2ChihirosData):
+                stack.push_async_callback(chihiros_data.co2_schedule.async_close)
+            if chihiros_data.periodic_sync is not None:
+                stack.push_async_callback(chihiros_data.periodic_sync.async_close)
     return unload_ok
+
+
+async def _async_close_family_data_safe(title: str, chihiros_data: ChihirosData) -> None:
+    """Stop family trackers and log storage write errors without aborting teardown."""
+    try:
+        await _async_close_family_data(chihiros_data)
+    except WriteError:
+        _LOGGER.exception("Could not save device state while unloading %s", title)
 
 
 async def _async_close_family_data(chihiros_data: ChihirosData) -> None:
@@ -255,6 +284,8 @@ async def _async_close_family_data(chihiros_data: ChihirosData) -> None:
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Discard command history when the device is removed, not on reload."""
+    if started := hass.data.get(f"{DOMAIN}_sync_started"):
+        started.discard(entry.entry_id)
     ir.async_delete_issue(hass, DOMAIN, calibration_issue_id(entry.entry_id))
     await commanded_mode_store(hass, entry.entry_id).async_remove()
     await co2_schedule_store(hass, entry.entry_id).async_remove()
@@ -285,5 +316,9 @@ _FAMILY_SERVICES = (
 def _async_update_services(hass: HomeAssistant) -> None:
     """Register services for the capabilities of configured devices."""
     kinds = {data.device.device_kind for data in hass.data.get(DOMAIN, {}).values()}
+    if kinds:
+        async_register_sync_service(hass)
+    else:
+        async_remove_sync_service(hass)
     for kind, register, remove in _FAMILY_SERVICES:
         (register if kind in kinds else remove)(hass)

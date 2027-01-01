@@ -10,7 +10,9 @@ locally persisted model state.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from dataclasses import dataclass
 from typing import Any, cast
 
 from homeassistant.components.number import NumberEntity, NumberMode
@@ -18,11 +20,12 @@ from homeassistant.components.switch import SwitchEntity
 from homeassistant.components.text import TextEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfTime
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.entity import EntityCategory
-from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.util.file import WriteError
 
 from .const import CONF_MASTER_ADDRESS, DOMAIN
@@ -105,6 +108,34 @@ def require_pre_run(seconds: int | None, channel: int) -> int:
     return seconds
 
 
+def _stir_uncertain_signal(address: str, channel: int) -> str:
+    return f"{DOMAIN}_stir_uncertain_{address.lower()}_{channel}"
+
+
+def require_stirrer_channel(data: StirrerChihirosData, channel: int) -> None:
+    """Reject writes to channels being retired or already retired."""
+    count = data.active_channel_count
+    if channel >= count:
+        raise ServiceValidationError(f"{data.device.name} has {count} stir channels configured")
+
+
+def publish_stirrer_running(data: StirrerChihirosData, channel: int, running: bool | None) -> None:
+    """Publish a confirmed or ambiguous motor command immediately."""
+    data.stirrer_states[channel].running = running is True
+    async_dispatcher_send(data.coordinator.hass, _stir_uncertain_signal(data.device.address, channel), running)
+
+
+async def async_stop_retiring_channel(data: StirrerChihirosData, channel: int) -> None:
+    """Stop a retiring motor under its state lock while ownership is held."""
+    async with data.stirrer_states[channel].lock:
+        try:
+            await data.device.stir(channel, False)
+        except BaseException:
+            publish_stirrer_running(data, channel, None)
+            raise
+        publish_stirrer_running(data, channel, False)
+
+
 async def async_write_stirrer_settings(data: StirrerChihirosData, channel: int, seconds: int, speed: int) -> None:
     """Send and persist the pair while the caller holds the channel state lock."""
     state = data.stirrer_states[channel]
@@ -114,7 +145,11 @@ async def async_write_stirrer_settings(data: StirrerChihirosData, channel: int, 
         state.running = False
     try:
         await data.device.set_pre_second(channel, seconds, speed, restart=restart)
-    except Exception as ex:
+    except (Exception, asyncio.CancelledError) as ex:
+        if restart:
+            async_dispatcher_send(data.coordinator.hass, _stir_uncertain_signal(data.device.address, channel))
+        if isinstance(ex, asyncio.CancelledError):
+            raise
         raise HomeAssistantError(f"Failed to set stirrer settings: {ex}") from ex
     if restart:
         state.running = True
@@ -236,9 +271,21 @@ class ChihirosStirSwitch(
     async def async_added_to_hass(self) -> None:
         """Restore the last known optimistic state without re-sending it."""
         await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                _stir_uncertain_signal(self._chihiros_data.device.address, self._channel),
+                self._async_mark_uncertain,
+            )
+        )
         if last_state := await self.async_get_last_state():
             # A restored command is not evidence that the motor is still running.
-            self._attr_is_on = last_state.state == "on"
+            self._attr_is_on = last_state.state == "on" if last_state.state in ("on", "off") else None
+
+    @callback
+    def _async_mark_uncertain(self, running: bool | None = None) -> None:
+        self._attr_is_on = running
+        self.async_write_ha_state()
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -256,12 +303,19 @@ class ChihirosStirSwitch(
     async def _apply(self, on: bool) -> None:
         """Serialize start/stop with configuration and commit after success."""
         async with self._state.lock:
+            require_stirrer_channel(self._chihiros_data, self._channel)
             client = stirrer_client(self._device)
             # A failed or cancelled command may already have reached the device.
             self._state.running = False
             try:
                 await client.stir(self._channel, on)
+            except asyncio.CancelledError:
+                self._attr_is_on = None
+                self.async_write_ha_state()
+                raise
             except Exception as ex:
+                self._attr_is_on = None
+                self.async_write_ha_state()
                 raise HomeAssistantError(f"Failed to {'start' if on else 'stop'} {self.name}") from ex
             self._state.running = on
             self._attr_is_on = on
@@ -310,6 +364,7 @@ class ChihirosStirNumberBase(ChihirosCoordinatorEntity, NumberEntity):
         # Speed and pre-run share one (0xA5, 42) frame: serialize concurrent
         # writes so the second frame always carries both committed values.
         async with self._state.lock:
+            require_stirrer_channel(self._chihiros_data, self._channel)
             clamped = int(min(max(value, self.native_min_value), self.native_max_value))
             seconds, speed = self._paired_values(clamped)
             if seconds is None or speed is None:
@@ -379,6 +434,17 @@ class ChihirosStirPreRunNumber(ChihirosStirNumberBase):
         return value, self._state.speed
 
 
+@dataclass
+class _StirChannelNameStoredData(ExtraStoredData):
+    """Persist custom stirrer channel label across offline restarts."""
+
+    name: str
+
+    def as_dict(self) -> dict[str, Any]:
+        """Serialize label."""
+        return {"name": self.name}
+
+
 class ChihirosStirChannelNameText(ChihirosCoordinatorEntity, TextEntity, RestoreEntity):
     """Local custom label for one magnetic-stirrer channel (app's ``changeChannelLabel``)."""
 
@@ -392,9 +458,19 @@ class ChihirosStirChannelNameText(ChihirosCoordinatorEntity, TextEntity, Restore
         self._state = _channel_states(chihiros_data)[channel]
         self._attr_translation_placeholders = {"channel": str(channel + 1)}
 
+    @property
+    def extra_restore_state_data(self) -> _StirChannelNameStoredData:
+        """Persist label even when the stirrer is unavailable."""
+        return _StirChannelNameStoredData(self._state.name)
+
     async def async_added_to_hass(self) -> None:
         """Restore the last saved channel label."""
         await super().async_added_to_hass()
+        if (extra := await self.async_get_last_extra_data()) is not None:
+            saved = extra.as_dict().get("name")
+            if isinstance(saved, str):
+                self._state.name = saved.strip()[:40]
+                return
         if last_state := await self.async_get_last_state():
             if last_state.state not in ("unknown", "unavailable"):
                 self._state.name = last_state.state.strip()[:40]

@@ -57,6 +57,27 @@ async def test_sea_led_curve_uses_wall_clock_and_validates_before_writes() -> No
     ]
 
 
+async def test_lite_enable_auto_mode_clears_partial_curve_and_clears_levels() -> None:
+    """Lite replay failure triggers a cleanup reset, and non-Lite auto mode clears cached levels."""
+    lite, ble = _light("DYNA2-test")
+    await lite.set_auto_curve([(0, 480, 0), (0, 540, 100), (0, 1080, 0)])
+    await lite.set_manual_mode()
+    ble.writes.clear()
+    ble.expect(90, 6, [0, 18, 0, 0], fail=True)
+    with pytest.raises(BleakError):
+        await lite.enable_auto_mode()
+    # Trailing reset_auto (0x5A/0x05 [5, 255, 255]) clears the partial curve.
+    assert ble.writes[-1][5:-1] == bytes((5, 5, 255, 255))
+    await lite.disconnect()
+
+    standard, _sble = _light("DYNWRGB-test")
+    await standard.set_brightness({"red": 100, "green": 50, "blue": 0})
+    assert standard.channel_levels == {"red": 100, "green": 50, "blue": 0}
+    await standard.enable_auto_mode()
+    assert standard.channel_levels == {}
+    await standard.disconnect()
+
+
 async def test_fan_thresholds_commit_only_after_success() -> None:
     """A failed replacement leaves the last applied hysteresis on the device API."""
     light, ble = _light("DYVVD3-test")

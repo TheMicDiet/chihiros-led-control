@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import datetime
+import math
 from typing import Any
 
 import voluptuous as vol
+from homeassistant.components.number import NumberExtraStoredData
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.restore_state import async_get as async_get_restore_state
 from homeassistant.helpers.storage import Store
 from homeassistant.util.file import WriteError
 
@@ -21,6 +24,8 @@ from .lib.chihiros_led_control.devices.heater import HeaterSettingsUnknownError
 from .lib.chihiros_led_control.protocol.heater import (
     HEATER_MAX_POWER_WATTS,
     HEATER_MAX_SCENES,
+    HEATER_PROTECTOR_GAP_C,
+    HEATER_PROTECTOR_MAX_TEMPERATURE_C,
     HeaterBacklightSchedule,
     HeaterScene,
     validate_heater_scenes,
@@ -31,6 +36,7 @@ from .runtime import HeaterChihirosClient
 from .service_utils import (
     DEVICE_SELECTOR_SCHEMA,
     WEEKDAY_VALUES,
+    async_require_device_control,
     finite_float,
     parse_start_minutes,
     resolve_service_device,
@@ -46,9 +52,36 @@ HEATER_SETTINGS_UNKNOWN_MESSAGE = (
 )
 STORAGE_VERSION = 1
 STORAGE_KEY = "chihiros_heater_schedule"
-# Scene targets stay within a range that is safe for an aquarium.
+# Scene targets stay within the vendor app's default 10–35 °C range (protector - 2 °C).
 SCENE_MIN_TEMPERATURE_C = 10.0
-SCENE_MAX_TEMPERATURE_C = 35.0
+SCENE_MAX_TEMPERATURE_C = HEATER_PROTECTOR_MAX_TEMPERATURE_C - HEATER_PROTECTOR_GAP_C
+
+
+def max_heater_target_temperature(protector_c: float | None) -> float:
+    """Return the app's dynamic target-temperature ceiling (protector - 2 °C)."""
+    if protector_c is None:
+        return SCENE_MAX_TEMPERATURE_C
+    return max(SCENE_MIN_TEMPERATURE_C, min(SCENE_MAX_TEMPERATURE_C, round(protector_c - HEATER_PROTECTOR_GAP_C, 1)))
+
+
+def min_heater_protector_temperature(target_c: float | None, saved_scenes: tuple[HeaterScene, ...] | None) -> float:
+    """Return the app's dynamic protector floor (highest target/scene + 2 °C)."""
+    highest = SCENE_MIN_TEMPERATURE_C
+    if target_c is not None:
+        highest = max(highest, target_c)
+    if saved_scenes:
+        highest = max(highest, *(scene.temperature_c for scene in saved_scenes))
+    return min(HEATER_PROTECTOR_MAX_TEMPERATURE_C, round(highest + HEATER_PROTECTOR_GAP_C, 1))
+
+
+def validate_heater_target_against_protector(protector_c: float | None, *temperatures: float) -> None:
+    """Reject targets above the known overheat protector minus the app's 2 °C gap."""
+    limit = max_heater_target_temperature(protector_c)
+    for temp in temperatures:
+        if temp > limit:
+            raise ServiceValidationError(
+                f"Heater target temperature must not exceed {limit:.1f} °C (protection temperature minus 2 °C)"
+            )
 
 
 def _strict_int(value: Any) -> int:
@@ -206,6 +239,7 @@ class HeaterScheduleStore:
         """Create the store; call ``async_load`` before use."""
         self.saved_scenes: tuple[HeaterScene, ...] | None = None
         self.backlight_schedule: HeaterBacklightSchedule | None = None
+        self.protector_temperature: float | None = None
         self._state = DeferredProgramStore(hass, heater_schedule_store(hass, address), self._data, 1)
         self.signal = f"{STORAGE_KEY}_{address.lower()}"
 
@@ -216,6 +250,41 @@ class HeaterScheduleStore:
             return
         self.saved_scenes = _load_saved_scenes(data.get("saved_scenes"))
         self.backlight_schedule = _load_backlight_schedule(data.get("backlight_schedule"))
+        value = data.get("protector_temperature")
+        if (
+            isinstance(value, int | float)
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+            and SCENE_MIN_TEMPERATURE_C + HEATER_PROTECTOR_GAP_C <= value <= HEATER_PROTECTOR_MAX_TEMPERATURE_C
+        ):
+            self.protector_temperature = float(value)
+
+    async def async_restore_protector(self, hass: HomeAssistant, address: str, client: HeaterChihirosClient) -> None:
+        """Restore confirmed protection independently of the number entity."""
+        if self.protector_temperature is None:
+            registry = er.async_get(hass)
+            entity_id = registry.async_get_entity_id(
+                "number", DOMAIN, chihiros_unique_id(address, "heater_protector_temperature")
+            )
+            restore = async_get_restore_state(hass)
+            lookup = getattr(restore, "async_get_stored_state", None) or restore.last_states.get
+            stored = lookup(entity_id) if entity_id is not None else None
+            if stored is not None and stored.extra_data is not None:
+                extra = stored.extra_data.as_dict()
+                number = NumberExtraStoredData.from_dict(extra)
+                value = number.native_value if number is not None else None
+                if (
+                    extra.get("protection_confirmed") is True
+                    and isinstance(value, int | float)
+                    and not isinstance(value, bool)
+                    and math.isfinite(value)
+                    and SCENE_MIN_TEMPERATURE_C + HEATER_PROTECTOR_GAP_C <= value <= HEATER_PROTECTOR_MAX_TEMPERATURE_C
+                ):
+                    self.protector_temperature = float(value)
+                    self.async_save()
+                    await self.async_flush()
+        if self.protector_temperature is not None and client.protector_temperature_celsius is None:
+            client.restore_protector_temperature(self.protector_temperature)
 
     def saved_program(self) -> list[dict[str, str | float]] | None:
         """Serialize the last daily program sent by HA, distinct from device readback."""
@@ -245,6 +314,7 @@ class HeaterScheduleStore:
         return {
             "saved_scenes": self.saved_program(),
             "backlight_schedule": self.saved_backlight_schedule(),
+            "protector_temperature": self.protector_temperature,
         }
 
     @callback
@@ -262,7 +332,10 @@ class HeaterScheduleStore:
 
 
 async def _replace_heater_scenes(
-    client: HeaterChihirosClient, store: HeaterScheduleStore, scenes: tuple[HeaterScene, ...]
+    coordinator: ChihirosDataUpdateCoordinator,
+    client: HeaterChihirosClient,
+    store: HeaterScheduleStore,
+    scenes: tuple[HeaterScene, ...],
 ) -> None:
     previous = store.saved_scenes
     uncertain = False
@@ -284,6 +357,8 @@ async def _replace_heater_scenes(
                 store.async_save()
                 await store.async_flush()
             raise
+        # The device accepted auto mode; record it before the trailing disk flush.
+        coordinator.async_record_mode(MODE_AUTO)
         store.saved_scenes = scenes
         store.async_save()
         await store.async_flush()
@@ -304,7 +379,12 @@ async def async_write_heater_schedule(
         raise HomeAssistantError(str(ex)) from ex
     try:
         async with coordinator.async_mode_command(MODE_AUTO):
-            await _replace_heater_scenes(client, store, scenes)
+            validate_heater_target_against_protector(
+                client.protector_temperature_celsius, *(scene.temperature_c for scene in scenes)
+            )
+            await _replace_heater_scenes(coordinator, client, store, scenes)
+    except ServiceValidationError:
+        raise
     except HeaterSettingsUnknownError as ex:
         raise ServiceValidationError(HEATER_SETTINGS_UNKNOWN_MESSAGE) from ex
     except Exception as ex:
@@ -328,6 +408,7 @@ def _backlight_mask(data: dict[str, Any]) -> int:
 
 async def _handle_set_heater_schedule(call: ServiceCall) -> None:
     data = _resolve_heater(call.hass, call.data)
+    await async_require_device_control(call, data, [("select", "heater_mode")])
     try:
         scenes = tuple(
             HeaterScene(period["start"], period["end"], period["temperature_c"]) for period in call.data["periods"]
@@ -339,9 +420,15 @@ async def _handle_set_heater_schedule(call: ServiceCall) -> None:
 
 async def _handle_set_heater_auto_defaults(call: ServiceCall) -> None:
     data = _resolve_heater(call.hass, call.data)
+    await async_require_device_control(call, data, [("select", "heater_mode")])
+    temperature_c = call.data.get("temperature_c")
     try:
         async with data.coordinator.async_device_command():
-            await data.device.set_state(call.data.get("temperature_c"), call.data.get("power_watts"))
+            if temperature_c is not None:
+                validate_heater_target_against_protector(data.device.protector_temperature_celsius, temperature_c)
+            await data.device.set_state(temperature_c, call.data.get("power_watts"))
+    except ServiceValidationError:
+        raise
     except HeaterSettingsUnknownError as ex:
         raise ServiceValidationError(HEATER_SETTINGS_UNKNOWN_MESSAGE) from ex
     except Exception as ex:
@@ -351,11 +438,12 @@ async def _handle_set_heater_auto_defaults(call: ServiceCall) -> None:
 
 async def _handle_set_heater_backlight_schedule(call: ServiceCall) -> None:
     data = _resolve_heater(call.hass, call.data)
+    await async_require_device_control(call, data, [("switch", "heater_backlight")])
     start: datetime.time = call.data["start"]
     end: datetime.time = call.data["end"]
     schedule = HeaterBacklightSchedule(start.hour, start.minute, end.hour, end.minute, _backlight_mask(call.data))
-    try:
-        async with data.coordinator.async_device_command():
+    async with data.coordinator.async_device_command():
+        try:
             await data.device.set_backlight_schedule(
                 schedule.start_hour,
                 schedule.start_minute,
@@ -363,18 +451,18 @@ async def _handle_set_heater_backlight_schedule(call: ServiceCall) -> None:
                 schedule.end_minute,
                 weekdays=schedule.weekdays,
             )
-    except Exception as ex:
-        raise HomeAssistantError(f"Could not set backlight schedule for {data.device.name}: {ex}") from ex
-    data.heater_schedule.backlight_schedule = schedule
-    data.heater_schedule.async_save()
-    try:
-        await data.heater_schedule.async_flush()
-    except WriteError as ex:
-        raise HomeAssistantError(
-            f"Backlight schedule was sent to {data.device.name}, but saving it failed: {ex}"
-        ) from ex
-    finally:
-        async_dispatcher_send(data.coordinator.hass, data.heater_schedule.signal)
+        except Exception as ex:
+            raise HomeAssistantError(f"Could not set backlight schedule for {data.device.name}: {ex}") from ex
+        data.heater_schedule.backlight_schedule = schedule
+        data.heater_schedule.async_save()
+        try:
+            await data.heater_schedule.async_flush()
+        except WriteError as ex:
+            raise HomeAssistantError(
+                f"Backlight schedule was sent to {data.device.name}, but saving it failed: {ex}"
+            ) from ex
+        finally:
+            async_dispatcher_send(data.coordinator.hass, data.heater_schedule.signal)
 
 
 _HEATER_SERVICES = (

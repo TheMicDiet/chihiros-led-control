@@ -149,11 +149,17 @@ class TemporaryLight:
             deadline = dt_util.utcnow() + timedelta(minutes=draft.temporary_minutes)
             extending = self.active
             if not extending:
-                # The first write may partly succeed. Keep its restore target even on failure.
+                # The first write may partly succeed. Persist its restore target before BLE.
                 self._target = target
                 self._deadline = deadline
                 self._arm(data)
                 self._changed(data)
+                try:
+                    await data.light_schedule.async_flush()
+                except BaseException:
+                    self.cancel()
+                    self._changed(data)
+                    raise
             try:
                 await data.device.set_brightness(levels)
             except asyncio.CancelledError as ex:

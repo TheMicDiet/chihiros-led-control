@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 from collections.abc import Sequence
 
 from bleak.backends.device import BLEDevice
@@ -40,6 +41,11 @@ class ChihirosFan(BaseChihirosDevice):
     def _record_notification(self, notification: ParsedNotification) -> None:
         if isinstance(notification, FanTemperatureNotification):
             self.last_temperature_notification = notification
+
+    async def sync_clock(self, timestamp: datetime.datetime | None = None) -> None:
+        """Synchronize the fan RTC without racing a fan command."""
+        async with self._lock:
+            await super().sync_clock(timestamp)
 
     async def query_status(self) -> None:
         """Do nothing: standalone fans push temperature notifications passively."""
@@ -83,8 +89,7 @@ class ChihirosFan(BaseChihirosDevice):
     async def set_schedule(self, periods: Sequence[commands.FanSchedulePeriod]) -> None:
         """Validate and replace timed fan speed schedules in a single locked batch."""
         validated_periods = tuple(periods)
-        for period in validated_periods:
-            commands.validate_fan_schedule_period(period)
+        commands.validate_fan_schedule_periods(validated_periods)
         async with self._lock:
             frames = [
                 commands.create_fan_reset_schedule_command(self.get_next_msg_id()),

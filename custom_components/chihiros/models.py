@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from .lib.chihiros_led_control.models import LedSpec
     from .light import ChihirosRGBLightEntity
     from .number import FanTemperaturePair
+    from .periodic_sync import PeriodicSyncScheduler
     from .standalone_fan import FanScheduleStore
 
 
@@ -53,6 +54,7 @@ class ChihirosData:
     title: str
     device: BaseChihirosClient
     coordinator: ChihirosDataUpdateCoordinator
+    periodic_sync: PeriodicSyncScheduler | None = field(default=None, init=False, repr=False)
 
 
 @dataclass
@@ -90,6 +92,16 @@ class StirrerChihirosData(ChihirosData):
     stirrer_states: list[StirrerChannelState]
     dosing_programming: DosingProgrammingTracker
     mirror_channel_count: int | None = None
+    retiring_channel_count: int | None = None
+
+    @property
+    def active_channel_count(self) -> int:
+        """Return the channels currently safe for ordinary writes."""
+        return min(
+            count
+            for count in (len(self.stirrer_states), self.mirror_channel_count, self.retiring_channel_count)
+            if count is not None
+        )
 
 
 @dataclass

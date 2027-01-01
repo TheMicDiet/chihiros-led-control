@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -260,12 +260,8 @@ class ChihirosDevice(BaseChihirosDevice):
         return await super()._connection_prelude()
 
     async def _connection_prelude(self) -> Sequence[bytes]:
-        """Replay library-owned Lite auto schedules even when unchanged."""
-        prelude = list(await self._connection_prelude_without_replay())
-        if self._auto_mode and self._should_replay_owned_schedule():
-            prelude.extend(self._schedule_setup())
-            prelude.extend(self._replay_schedule())
-        return prelude
+        """Invalidate manual levels on connect without replaying schedules."""
+        return await self._connection_prelude_without_replay()
 
     def _parse_notification(self, data: bytes | bytearray) -> ParsedNotification | None:
         """Parse LED and accessory notifications."""
@@ -386,69 +382,54 @@ class ChihirosDevice(BaseChihirosDevice):
                     raise ValueError(_COMPLETE_BLEND_REQUIRED)
                 blend = self._channel_levels | brightness_by_channel
             self._validate_power_limit(blend)
-            commands_to_send = [commands.create_switch_to_manual_mode_command(self.get_next_msg_id())]
-            for channel, level in self._ordered_levels(brightness_by_channel):
-                commands_to_send.append(
-                    commands.create_set_brightness_command(
-                        self.get_next_msg_id(), channel, self.model.spec.to_wire_level(channel, level)
-                    )
-                )
+            levels = sorted(brightness_by_channel.items(), key=self._manual_write_order)
+            switch = bytes(commands.create_switch_to_manual_mode_command(self.get_next_msg_id()))
+            frames = [switch, *(self._level_frame(ch, level) for ch, level in levels)]
             with self._observe_mode_write() as mark_submitted:
-                await self._send_command(
-                    commands_to_send,
-                    1 if partial else 3,
-                    boundary=self._manual_write_boundary(mark_submitted, changing_levels=True, partial=partial),
-                )
+                boundary = self._brightness_boundary(mark_submitted, partial=partial)
+                await self._send_command(frames, 1 if partial else 3, boundary=boundary)
             self._auto_mode = False
             self._channel_levels.update(blend)
 
-    def _ordered_levels(self, levels: dict[int, int]) -> Iterable[tuple[int, int]]:
-        """Keep every intermediate blend safe even if the cached baseline goes stale."""
-        if self._power_profile is None:
-            return levels.items()
-        if self._channel_levels:
-            # Apply decreases first without momentarily blanking unchanged channels.
-            return sorted(levels.items(), key=lambda item: item[1] > self._channel_levels[item[0]])
-        # With no baseline, clear the other channels before the first nonzero target.
-        first = next((ch for ch, level in levels.items() if level), None)
-        return [
-            *((ch, 0) for ch in levels if ch != first),
-            *((ch, level) for ch, level in levels.items() if level),
-        ]
-
-    def _manual_write_boundary(
-        self, before_write: Callable[[], None], *, changing_levels: bool = False, partial: bool = False
-    ) -> WriteBoundary | None:
-        """Observe a manual-mode write; Lite reconnects must not replay the auto schedule first."""
-        if changing_levels and self._power_profile is not None:
-
-            def invalidate() -> None:
-                before_write()
-                self._channel_levels.clear()
-
-            async def reconnect() -> Sequence[bytes]:
-                if partial:
-                    # A different controller could have changed the omitted channels.
-                    self._channel_levels.clear()
-                    raise ValueError(_COMPLETE_BLEND_REQUIRED)
-                # A warm batch is ordered against the previous blend. On a new
-                # connection (including retries), establish a safe baseline first.
-                prelude = list(await self._connection_prelude_without_replay())
-                invalidate()
-                prelude.append(bytes(commands.create_switch_to_manual_mode_command(self.get_next_msg_id())))
-                prelude.extend(
-                    bytes(commands.create_set_brightness_command(self.get_next_msg_id(), channel, 0))
-                    for channel in self.model.color_channels.values()
-                )
-                return prelude
-
-            return WriteBoundary(
-                0, invalidate, reconnect if self._channel_levels else self._connection_prelude_without_replay
+    def _level_frame(self, channel: int, level: int) -> bytes:
+        return bytes(
+            commands.create_set_brightness_command(
+                self.get_next_msg_id(), channel, self.model.spec.to_wire_level(channel, level)
             )
-        replay = self._auto_mode and self._should_replay_owned_schedule()
-        return self._mode_write_boundary(
-            before_write, prelude=self._connection_prelude_without_replay if replay else None
         )
+
+    def _manual_write_order(self, item: tuple[int, int]) -> tuple[int, float, int]:
+        """Order only requested levels; never insert a temporary dimming frame."""
+        channel, level = item
+        if self._power_profile is None or level == 0:
+            return (0, 0, channel)
+        curve = self._power_profile.channels[channel]
+        previous = self._channel_levels.get(channel, 0)
+        if level <= previous:
+            return (1, curve.power_at(level) - curve.power_at(previous), channel)
+        # No readback: resolve the largest potential loads first. This is only
+        # a hint if another controller changed the blend between connections.
+        return (2, -curve.power_at(curve.max_level), channel)
+
+    def _brightness_boundary(self, before_write: Callable[[], None], *, partial: bool) -> WriteBoundary | None:
+        if self._power_profile is None:
+            return self._manual_write_boundary(before_write)
+
+        def invalidate() -> None:
+            before_write()
+            self._channel_levels.clear()
+
+        async def reject_partial_reconnect() -> Sequence[bytes]:
+            # A different controller could have changed the omitted channels.
+            self._channel_levels.clear()
+            raise ValueError(_COMPLETE_BLEND_REQUIRED)
+
+        prelude = reject_partial_reconnect if partial else self._connection_prelude_without_replay
+        return WriteBoundary(0, invalidate, prelude)
+
+    def _manual_write_boundary(self, before_write: Callable[[], None]) -> WriteBoundary | None:
+        """Observe a manual-mode write without adding an unnecessary reconnect prelude."""
+        return self._mode_write_boundary(before_write)
 
     def _primary_schedule_color(self) -> str:
         """Return the single channel used by plain auto schedules."""
@@ -483,6 +464,11 @@ class ChihirosDevice(BaseChihirosDevice):
         """Prevent accessory/status reconnects between blend validation and transmission."""
         async with self._schedule_lock:
             await self._send_command(cmd, 3, notification_wait=notification_wait)
+
+    async def sync_clock(self, timestamp: datetime | None = None) -> None:
+        """Synchronize the clock without racing an LED transaction."""
+        async with self._schedule_lock:
+            await super().sync_clock(timestamp)
 
     async def query_status(self) -> None:
         """Ask the device to send its runtime/status notification snapshot."""
@@ -702,7 +688,7 @@ class ChihirosDevice(BaseChihirosDevice):
                 raise ValueError(f"Auto curve channel {channel} supports at most 1440 points")
         async with self._schedule_lock:
             if self._power_profile is not None:
-                points = self._power_profile.validate_curve(points)
+                points = self._power_profile.safe_curve_upload(points)
             commands_to_send = [
                 *self._schedule_setup(LedControllerMode.CUSTOM_CURVE),
                 *(
@@ -770,7 +756,20 @@ class ChihirosDevice(BaseChihirosDevice):
         elif self._should_replay_owned_schedule():
             # Replaying our own schedule never invalidates it, even on a failed write.
             frames = [time_cmd, *self._schedule_setup(), *self._replay_schedule()]
-            await self._send_command(frames, 3, boundary=self._schedule_boundary(1, mark_submitted))
+            started = False
+
+            def before_reset() -> None:
+                nonlocal started
+                started = True
+                mark_submitted()
+
+            try:
+                await self._send_command(frames, 3, boundary=self._schedule_boundary(1, before_reset))
+            except (Exception, asyncio.CancelledError) as ex:
+                if not started:
+                    raise
+                await self._finish_schedule_cleanup(ex)
+                raise
         else:
             mode_cmd = switch(self.get_next_msg_id())
             boundary = (
@@ -779,6 +778,7 @@ class ChihirosDevice(BaseChihirosDevice):
                 else self._mode_write_boundary(mark_submitted, index=1)
             )
             await self._send_command([time_cmd, mode_cmd], 3, boundary=boundary)
+            self._channel_levels.clear()
 
     def _should_replay_owned_schedule(self) -> bool:
         """Return whether Lite initialization can replay an authoritative schedule."""

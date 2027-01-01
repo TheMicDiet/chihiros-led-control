@@ -66,6 +66,7 @@ from .service_utils import (
 )
 from .stirrer import (
     STIRRER_CHANNEL_MAX,
+    async_stop_retiring_channel,
     require_pre_run,
     set_stirrer_pre_run_entities_enabled,
     stirrer_client,
@@ -116,7 +117,7 @@ DOSE_POINT_SCHEMA = vol.Schema(
         vol.Required("start"): vol.Any(str, datetime.time),
         vol.Optional("ml"): vol.All(finite_float, vol.Range(min=0, max=DOSE_VOLUME_MAX_ML)),
         vol.Optional("end"): vol.Any(str, datetime.time),
-        vol.Optional("count"): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
+        vol.Optional("count"): vol.All(vol.Coerce(int), vol.Range(min=1, max=255)),
     }
 )
 
@@ -397,6 +398,8 @@ async def _replay_recorded_channels(
     channels = master_data.dosing_programming.channels
     replay_count = min(configured_channels, master_data.dosing_totals.pump_count)
     _validate_replay(channels, replay_count, legacy_pump=legacy_pump)
+    for channel in range(configured_channels, clear_count or 0):
+        await async_stop_retiring_channel(stirrer_data, channel)
     client = stirrer_data.device
     standalone_count = min(STIRRER_CHANNEL_MAX, max(stirrer_data.dosing_programming.channels, default=-1) + 1)
     for channel in range(max(configured_channels, clear_count or 0, standalone_count)):
@@ -735,6 +738,11 @@ async def _observe_pump_programming(
             if submitted:
                 data.pending_writes.pop(channel, None)
                 tracker.history.update(channel, unknown)
+                del tracker.interrupted_channels[channel]
+                try:
+                    await tracker.async_flush()
+                except WriteError:
+                    _LOGGER.warning("Could not persist interrupted pump history for channel %d", channel + 1)
                 data.coordinator.async_update_listeners()
             else:
                 # Validation or the counter query failed before any mutation.
@@ -1138,6 +1146,8 @@ async def async_restore_standalone_stirrer(
     """Restore retained timers and clear retired channels before hiding their controls."""
     programs = _standalone_programs(data, channel_count)
     old_count = data.mirror_channel_count or len(data.stirrer_states)
+    for channel in range(channel_count, old_count):
+        await async_stop_retiring_channel(data, channel)
     for channel in range(max(old_count, channel_count)):
         try:
             await _restore_stirrer_channel(data.device, channel, programs.get(channel))

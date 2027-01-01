@@ -101,6 +101,7 @@ def test_calibrated_led_cli_requires_all_channels() -> None:
 
     result = RUNNER.invoke(app, ["set-brightness", ADDRESS, "140", "0", "0", "0"], obj=lamp.access)
     assert result.exit_code == 0, result.output
+    # Lower the other channels before applying red overdrive.
     assert [frame[6:8] for frame in lamp.ble.writes if frame[5] == 7] == [
         b"\x01\x00",
         b"\x02\x00",
@@ -114,7 +115,7 @@ def test_cli_local_validation_rejects_invalid_inputs_before_bluetooth() -> None:
     cases = (
         (
             ["dosing", "schedule", ADDRESS, "1", "08:00-09:00:256", "--mode", "free"],
-            "Dose count must be between 0 and 255",
+            "Dose count must be between 1 and 255",
         ),
         (["dosing", "program", ADDRESS, "1", "--weekdays", "monday"], "requires --daily-ml"),
         (["dosing", "program", ADDRESS, "1", "--first-setting"], "requires --daily-ml"),
@@ -279,7 +280,7 @@ def test_cli_surfaces_failed_dose_without_repeating_it() -> None:
     peripheral.ble.expect(165, 27, [0], fail=True)
     result = RUNNER.invoke(app, ["dosing", "dose", ADDRESS, "1", "2.5"], obj=peripheral.access)
     assert result.exit_code == 1 and isinstance(result.exception, BleakError)
-    assert [frame[6:-1].hex(" ") for frame in peripheral.ble.writes if frame[5] == 27] == ["00 00 02 00 19"]
+    assert [frame[6:-1].hex(" ") for frame in peripheral.ble.writes if frame[5] == 27] == ["00 00 00 00 19"]
     assert peripheral.ble.connections == 1 and not peripheral.ble.is_connected
 
 

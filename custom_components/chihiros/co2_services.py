@@ -26,6 +26,7 @@ from .service_utils import (
     ATTR_DEVICE_ID,
     ATTR_ENTRY_ID,
     DEVICE_SELECTOR_SCHEMA,
+    async_require_device_control,
     resolve_service_device,
 )
 
@@ -79,6 +80,7 @@ async def _async_set_co2_schedule(call: ServiceCall) -> None:
         raise HomeAssistantError(f"{data.device.name} is not a CO2 controller")
     if data.device.supports_linked_co2:
         raise HomeAssistantError("Classic CO2 schedules are not supported on DYNCO2 / DYNSCO2 controllers")
+    await async_require_device_control(call, data, [("switch", "co2_schedule")])
     expected = {row["row_id"]: _schedule_row(row) for row in call.data["expected"]}
     if len(expected) != len(call.data["expected"]):
         raise HomeAssistantError("The expected CO2 schedule contains a duplicate row")
@@ -123,22 +125,25 @@ def _require_apro_co2(data: Any) -> Co2ChihirosData:
 
 async def _async_co2_override(call: ServiceCall) -> None:
     data = _require_apro_co2(resolve_service_device(call.hass, call.data))
+    await async_require_device_control(call, data, [("switch", "co2_schedule")])
     mode = call.data["mode"]
-    if mode == "cancel":
+    async with data.co2_schedule.lock:
+        data.co2_schedule.check_open()
+        if mode == "cancel":
+            try:
+                await data.device.cancel_temporary_override()
+            except _OVERRIDE_ERRORS as ex:
+                raise HomeAssistantError(f"Could not cancel temporary CO2 override: {ex}") from ex
+            await data.co2_schedule.async_clear_override_state_locked()
+            return
+        minutes = int(call.data["minutes"])
+        seconds = int(call.data["seconds"])
+        on = mode == "on"
         try:
-            await data.device.cancel_temporary_override()
+            await data.device.set_temporary_override(minutes, on=on, duration_seconds=seconds)
         except _OVERRIDE_ERRORS as ex:
-            raise HomeAssistantError(f"Could not cancel temporary CO2 override: {ex}") from ex
-        await data.co2_schedule.async_clear_override_state()
-        return
-    minutes = int(call.data["minutes"])
-    seconds = int(call.data["seconds"])
-    on = mode == "on"
-    try:
-        await data.device.set_temporary_override(minutes, on=on, duration_seconds=seconds)
-    except _OVERRIDE_ERRORS as ex:
-        raise HomeAssistantError(f"Could not start temporary CO2 override: {ex}") from ex
-    await data.co2_schedule.async_set_override_state(minutes, on=on, seconds=seconds)
+            raise HomeAssistantError(f"Could not start temporary CO2 override: {ex}") from ex
+        await data.co2_schedule.async_set_override_state_locked(minutes, on=on, seconds=seconds)
 
 
 SET_CO2_LINKED_SCENE_SCHEMA = vol.Schema(
@@ -163,6 +168,7 @@ def _require_linked_co2(data: Any) -> Co2ChihirosData:
 
 async def _async_co2_set_linked_scene(call: ServiceCall) -> None:
     data = _require_linked_co2(resolve_service_device(call.hass, call.data))
+    await async_require_device_control(call, data, [("switch", "co2_manual")])
     try:
         await data.device.set_linked_scene(
             call.data["start"],
@@ -214,6 +220,7 @@ async def _async_set_co2_master(call: ServiceCall) -> None:
 
 async def _async_sync_co2_from_master(call: ServiceCall) -> None:
     data = _require_linked_co2(resolve_service_device(call.hass, call.data))
+    await async_require_device_control(call, data, [("switch", "co2_manual")])
     entry = entry_for_address(call.hass, data.device.address)
     if entry is None:
         raise HomeAssistantError(f"{data.device.name} is not linked to a master light")
