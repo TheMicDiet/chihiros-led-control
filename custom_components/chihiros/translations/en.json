@@ -78,7 +78,7 @@
                 "data_description": {
                     "periodic_sync": "Clock and schedule also re-sends your last Home Assistant settings.",
                     "periodic_sync_time": "Used when Daily is selected (seconds ignored).",
-                    "periodic_sync_min_outage_minutes": "Wait this long after Home Assistant marks the device unavailable."
+                    "periodic_sync_min_outage_minutes": "Wait this long on reconnect after Home Assistant marks the device unavailable."
                 }
             },
             "periodic_sync_clock": {
@@ -92,7 +92,7 @@
                 },
                 "data_description": {
                     "periodic_sync_time": "Used when Daily is selected (seconds ignored).",
-                    "periodic_sync_min_outage_minutes": "Wait this long after Home Assistant marks the device unavailable."
+                    "periodic_sync_min_outage_minutes": "Wait this long on reconnect after Home Assistant marks the device unavailable."
                 }
             },
             "periodic_sync_clock_heater": {
@@ -106,7 +106,7 @@
                 },
                 "data_description": {
                     "periodic_sync_time": "Used when Daily is selected (seconds ignored).",
-                    "periodic_sync_min_outage_minutes": "Wait this long after Home Assistant marks the device unavailable."
+                    "periodic_sync_min_outage_minutes": "Wait this long on reconnect after Home Assistant marks the device unavailable."
                 }
             },
             "co2_linked": {
@@ -128,7 +128,7 @@
                         },
                         "data_description": {
                             "periodic_sync_time": "Used when Daily is selected (seconds ignored).",
-                            "periodic_sync_min_outage_minutes": "Wait this long after Home Assistant marks the device unavailable."
+                            "periodic_sync_min_outage_minutes": "Wait this long on reconnect after Home Assistant marks the device unavailable."
                         }
                     }
                 }
@@ -151,7 +151,7 @@
                         },
                         "data_description": {
                             "periodic_sync_time": "Used when Daily is selected (seconds ignored).",
-                            "periodic_sync_min_outage_minutes": "Wait this long after Home Assistant marks the device unavailable."
+                            "periodic_sync_min_outage_minutes": "Wait this long on reconnect after Home Assistant marks the device unavailable."
                         }
                     }
                 }
@@ -175,7 +175,7 @@
                         },
                         "data_description": {
                             "periodic_sync_time": "Used when Daily is selected (seconds ignored).",
-                            "periodic_sync_min_outage_minutes": "Wait this long after Home Assistant marks the device unavailable."
+                            "periodic_sync_min_outage_minutes": "Wait this long on reconnect after Home Assistant marks the device unavailable."
                         }
                     }
                 }
@@ -239,8 +239,7 @@
         "periodic_sync_triggers": {
             "options": {
                 "daily": "Daily",
-                "startup": "On startup",
-                "outage": "After disconnect"
+                "reconnect": "On startup & reconnect"
             }
         },
         "calibration_pump": {

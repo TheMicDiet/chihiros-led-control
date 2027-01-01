@@ -92,7 +92,7 @@ async def test_dosing_pump_options_allow_clock_only_periodic_sync(ha: HomeAssist
             "pump_count": "2",
             "periodic_sync_settings": {
                 "periodic_sync": "clock",
-                "periodic_sync_triggers": ["daily", "outage"],
+                "periodic_sync_triggers": ["daily", "reconnect"],
                 "periodic_sync_time": "04:30",
                 "periodic_sync_min_outage_minutes": 5,
             },
@@ -102,7 +102,8 @@ async def test_dosing_pump_options_allow_clock_only_periodic_sync(ha: HomeAssist
     await ha.async_block_till_done(wait_background_tasks=True)
     assert entry.options["periodic_sync"] == "clock"
     assert entry.options["periodic_sync_time"] == "04:30"
-    assert entry.options["periodic_sync_on_startup"] is False
+    assert entry.options["periodic_sync_on_startup"] is True
+    assert entry.options["periodic_sync_on_outage"] is True
     assert entry.options["periodic_sync_min_outage_minutes"] == 5
 
     ble.writes.clear()
@@ -731,7 +732,7 @@ async def test_retry_waits_for_availability_when_offline(
         ha,
         entry.entry_id,
         "full",
-        periodic_sync_triggers=["daily", "startup", "outage"] if on_outage else ["daily"],
+        periodic_sync_triggers=["daily", "reconnect"] if on_outage else ["daily"],
     )
 
     proxy.expire(LIGHT, "DYNA2-test")
@@ -781,12 +782,12 @@ async def test_periodic_sync_custom_outage_threshold_and_validation(ha: HomeAssi
     assert invalid["data_schema"]({})["periodic_sync_time"] == "04:45"
     assert invalid["data_schema"]({})["periodic_sync_min_outage_minutes"] == 10
 
-    # Save outage-only sync with a 10-minute minimum outage.
+    # Save startup/reconnect-only sync with a 10-minute minimum outage.
     saved = await ha.config_entries.options.async_configure(
         invalid["flow_id"],
         {
             "periodic_sync": "full",
-            "periodic_sync_triggers": ["outage"],
+            "periodic_sync_triggers": ["reconnect"],
             "periodic_sync_time": "04:45",
             "periodic_sync_min_outage_minutes": 10,
         },
@@ -796,7 +797,7 @@ async def test_periodic_sync_custom_outage_threshold_and_validation(ha: HomeAssi
 
     scheduler = ha.data[DOMAIN][entry.entry_id].periodic_sync
     assert scheduler.config.daily is False
-    assert scheduler.config.on_startup is False
+    assert scheduler.config.on_startup is True
     assert scheduler.config.on_outage is True
     assert scheduler.config.min_outage == timedelta(minutes=10)
 

@@ -78,7 +78,7 @@
                 "data_description": {
                     "periodic_sync": "„Uhrzeit und Zeitplan“ sendet auch die letzten Home-Assistant-Einstellungen erneut.",
                     "periodic_sync_time": "Wird verwendet, wenn „Täglich“ ausgewählt ist (Sekunden ignoriert).",
-                    "periodic_sync_min_outage_minutes": "So lange warten, nachdem Home Assistant das Gerät als nicht verfügbar markiert."
+                    "periodic_sync_min_outage_minutes": "Beim erneuten Verbinden so lange warten, nachdem Home Assistant das Gerät als nicht verfügbar markiert."
                 }
             },
             "periodic_sync_clock": {
@@ -92,7 +92,7 @@
                 },
                 "data_description": {
                     "periodic_sync_time": "Wird verwendet, wenn „Täglich“ ausgewählt ist (Sekunden ignoriert).",
-                    "periodic_sync_min_outage_minutes": "So lange warten, nachdem Home Assistant das Gerät als nicht verfügbar markiert."
+                    "periodic_sync_min_outage_minutes": "Beim erneuten Verbinden so lange warten, nachdem Home Assistant das Gerät als nicht verfügbar markiert."
                 }
             },
             "periodic_sync_clock_heater": {
@@ -106,7 +106,7 @@
                 },
                 "data_description": {
                     "periodic_sync_time": "Wird verwendet, wenn „Täglich“ ausgewählt ist (Sekunden ignoriert).",
-                    "periodic_sync_min_outage_minutes": "So lange warten, nachdem Home Assistant das Gerät als nicht verfügbar markiert."
+                    "periodic_sync_min_outage_minutes": "Beim erneuten Verbinden so lange warten, nachdem Home Assistant das Gerät als nicht verfügbar markiert."
                 }
             },
             "co2_linked": {
@@ -128,7 +128,7 @@
                         },
                         "data_description": {
                             "periodic_sync_time": "Wird verwendet, wenn „Täglich“ ausgewählt ist (Sekunden ignoriert).",
-                            "periodic_sync_min_outage_minutes": "So lange warten, nachdem Home Assistant das Gerät als nicht verfügbar markiert."
+                            "periodic_sync_min_outage_minutes": "Beim erneuten Verbinden so lange warten, nachdem Home Assistant das Gerät als nicht verfügbar markiert."
                         }
                     }
                 }
@@ -151,7 +151,7 @@
                         },
                         "data_description": {
                             "periodic_sync_time": "Wird verwendet, wenn „Täglich“ ausgewählt ist (Sekunden ignoriert).",
-                            "periodic_sync_min_outage_minutes": "So lange warten, nachdem Home Assistant das Gerät als nicht verfügbar markiert."
+                            "periodic_sync_min_outage_minutes": "Beim erneuten Verbinden so lange warten, nachdem Home Assistant das Gerät als nicht verfügbar markiert."
                         }
                     }
                 }
@@ -175,7 +175,7 @@
                         },
                         "data_description": {
                             "periodic_sync_time": "Wird verwendet, wenn „Täglich“ ausgewählt ist (Sekunden ignoriert).",
-                            "periodic_sync_min_outage_minutes": "So lange warten, nachdem Home Assistant das Gerät als nicht verfügbar markiert."
+                            "periodic_sync_min_outage_minutes": "Beim erneuten Verbinden so lange warten, nachdem Home Assistant das Gerät als nicht verfügbar markiert."
                         }
                     }
                 }
@@ -784,8 +784,7 @@
         "periodic_sync_triggers": {
             "options": {
                 "daily": "Täglich",
-                "startup": "Beim Start",
-                "outage": "Nach Verbindungsabbruch"
+                "reconnect": "Beim Start & erneuten Verbinden"
             }
         },
         "calibration_pump": {

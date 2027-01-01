@@ -235,7 +235,7 @@ async def test_co2_manage_multiple_schedule_rows(ha: HomeAssistant, proxy: Perip
     assert options_result["step_id"] == "periodic_sync"
     assert options_result["data_schema"]({}) == {
         "periodic_sync": "full",
-        "periodic_sync_triggers": ["daily", "startup", "outage"],
+        "periodic_sync_triggers": ["daily", "reconnect"],
         "periodic_sync_time": "03:17",
         "periodic_sync_min_outage_minutes": 2,
     }

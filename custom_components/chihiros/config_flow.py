@@ -293,12 +293,10 @@ class ChihirosConfigFlow(ConfigFlow, domain=DOMAIN):
 PERIODIC_SYNC_SECTION = "periodic_sync_settings"
 CONF_PERIODIC_SYNC_TRIGGERS = "periodic_sync_triggers"
 PERIODIC_SYNC_TRIGGER_DAILY = "daily"
-PERIODIC_SYNC_TRIGGER_STARTUP = "startup"
-PERIODIC_SYNC_TRIGGER_OUTAGE = "outage"
+PERIODIC_SYNC_TRIGGER_RECONNECT = "reconnect"
 PERIODIC_SYNC_TRIGGER_OPTIONS = (
     PERIODIC_SYNC_TRIGGER_DAILY,
-    PERIODIC_SYNC_TRIGGER_STARTUP,
-    PERIODIC_SYNC_TRIGGER_OUTAGE,
+    PERIODIC_SYNC_TRIGGER_RECONNECT,
 )
 
 
@@ -306,10 +304,8 @@ def _triggers_from_config(config: PeriodicSyncConfig) -> list[str]:
     triggers: list[str] = []
     if config.daily:
         triggers.append(PERIODIC_SYNC_TRIGGER_DAILY)
-    if config.on_startup:
-        triggers.append(PERIODIC_SYNC_TRIGGER_STARTUP)
-    if config.on_outage:
-        triggers.append(PERIODIC_SYNC_TRIGGER_OUTAGE)
+    if config.on_startup or config.on_outage:
+        triggers.append(PERIODIC_SYNC_TRIGGER_RECONNECT)
     return triggers
 
 
@@ -317,11 +313,12 @@ def _expand_sync_input(values: dict[str, Any]) -> dict[str, Any]:
     if CONF_PERIODIC_SYNC_TRIGGERS not in values:
         return values
     selected = set(values.get(CONF_PERIODIC_SYNC_TRIGGERS) or ())
+    reconnect = PERIODIC_SYNC_TRIGGER_RECONNECT in selected
     return {
         **values,
         CONF_PERIODIC_SYNC_DAILY: PERIODIC_SYNC_TRIGGER_DAILY in selected,
-        CONF_PERIODIC_SYNC_ON_STARTUP: PERIODIC_SYNC_TRIGGER_STARTUP in selected,
-        CONF_PERIODIC_SYNC_ON_OUTAGE: PERIODIC_SYNC_TRIGGER_OUTAGE in selected,
+        CONF_PERIODIC_SYNC_ON_STARTUP: reconnect,
+        CONF_PERIODIC_SYNC_ON_OUTAGE: reconnect,
     }
 
 

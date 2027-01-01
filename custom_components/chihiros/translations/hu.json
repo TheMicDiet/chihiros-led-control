@@ -669,7 +669,7 @@
                 "data_description": {
                     "periodic_sync": "Az „Óra és ütemezés” a legutóbbi Home Assistant beállításokat is újraküldi.",
                     "periodic_sync_time": "Akkor használatos, ha a Napi ki van választva (a másodperceket figyelmen kívül hagyja).",
-                    "periodic_sync_min_outage_minutes": "Ennyi ideig vár, miután a Home Assistant elérhetetlennek jelöli az eszközt."
+                    "periodic_sync_min_outage_minutes": "Újracsatlakozáskor ennyi ideig vár, miután a Home Assistant elérhetetlennek jelöli az eszközt."
                 }
             },
             "periodic_sync_clock": {
@@ -683,7 +683,7 @@
                 },
                 "data_description": {
                     "periodic_sync_time": "Akkor használatos, ha a Napi ki van választva (a másodperceket figyelmen kívül hagyja).",
-                    "periodic_sync_min_outage_minutes": "Ennyi ideig vár, miután a Home Assistant elérhetetlennek jelöli az eszközt."
+                    "periodic_sync_min_outage_minutes": "Újracsatlakozáskor ennyi ideig vár, miután a Home Assistant elérhetetlennek jelöli az eszközt."
                 }
             },
             "periodic_sync_clock_heater": {
@@ -697,7 +697,7 @@
                 },
                 "data_description": {
                     "periodic_sync_time": "Akkor használatos, ha a Napi ki van választva (a másodperceket figyelmen kívül hagyja).",
-                    "periodic_sync_min_outage_minutes": "Ennyi ideig vár, miután a Home Assistant elérhetetlennek jelöli az eszközt."
+                    "periodic_sync_min_outage_minutes": "Újracsatlakozáskor ennyi ideig vár, miután a Home Assistant elérhetetlennek jelöli az eszközt."
                 }
             },
             "co2_linked": {
@@ -719,7 +719,7 @@
                         },
                         "data_description": {
                             "periodic_sync_time": "Akkor használatos, ha a Napi ki van választva (a másodperceket figyelmen kívül hagyja).",
-                            "periodic_sync_min_outage_minutes": "Ennyi ideig vár, miután a Home Assistant elérhetetlennek jelöli az eszközt."
+                            "periodic_sync_min_outage_minutes": "Újracsatlakozáskor ennyi ideig vár, miután a Home Assistant elérhetetlennek jelöli az eszközt."
                         }
                     }
                 }
@@ -742,7 +742,7 @@
                         },
                         "data_description": {
                             "periodic_sync_time": "Akkor használatos, ha a Napi ki van választva (a másodperceket figyelmen kívül hagyja).",
-                            "periodic_sync_min_outage_minutes": "Ennyi ideig vár, miután a Home Assistant elérhetetlennek jelöli az eszközt."
+                            "periodic_sync_min_outage_minutes": "Újracsatlakozáskor ennyi ideig vár, miután a Home Assistant elérhetetlennek jelöli az eszközt."
                         }
                     }
                 }
@@ -766,7 +766,7 @@
                         },
                         "data_description": {
                             "periodic_sync_time": "Akkor használatos, ha a Napi ki van választva (a másodperceket figyelmen kívül hagyja).",
-                            "periodic_sync_min_outage_minutes": "Ennyi ideig vár, miután a Home Assistant elérhetetlennek jelöli az eszközt."
+                            "periodic_sync_min_outage_minutes": "Újracsatlakozáskor ennyi ideig vár, miután a Home Assistant elérhetetlennek jelöli az eszközt."
                         }
                     }
                 }
@@ -784,8 +784,7 @@
         "periodic_sync_triggers": {
             "options": {
                 "daily": "Napi",
-                "startup": "Induláskor",
-                "outage": "Kapcsolat megszakadása után"
+                "reconnect": "Induláskor és újracsatlakozáskor"
             }
         },
         "calibration_pump": {
