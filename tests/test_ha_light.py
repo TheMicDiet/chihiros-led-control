@@ -331,7 +331,7 @@ async def test_temporary_light_manual_restore_and_override(ha: HomeAssistant, pr
     assert ha.states.get(temporary).attributes["brightness"] == 65
     await _call(ha, "switch", "turn_off", entity_id=temporary)
     assert ha.states.get(light).attributes["raw_levels"] == original
-    assert _payloads(ble, 7)[-1] == "00 64"  # Reduce green, blue and white before raising red.
+    assert _payloads(ble, 7)[-4:] == ["00 64", "01 00", "02 00", "03 33"]
     await _call(ha, "switch", "turn_on", entity_id=temporary)
     await _call(ha, "light", "turn_off", entity_id=light)
     assert ha.states.is_state(temporary, "off")

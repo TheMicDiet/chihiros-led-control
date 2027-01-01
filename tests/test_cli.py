@@ -102,10 +102,10 @@ def test_calibrated_led_cli_requires_all_channels() -> None:
     result = RUNNER.invoke(app, ["set-brightness", ADDRESS, "140", "0", "0", "0"], obj=lamp.access)
     assert result.exit_code == 0, result.output
     assert [frame[6:8] for frame in lamp.ble.writes if frame[5] == 7] == [
+        b"\x00\x8c",
         b"\x01\x00",
         b"\x02\x00",
         b"\x03\x00",
-        b"\x00\x8c",
     ]
 
 

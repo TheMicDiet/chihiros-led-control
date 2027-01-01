@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -387,7 +387,7 @@ class ChihirosDevice(BaseChihirosDevice):
                 blend = self._channel_levels | brightness_by_channel
             self._validate_power_limit(blend)
             commands_to_send = [commands.create_switch_to_manual_mode_command(self.get_next_msg_id())]
-            for channel, level in self._ordered_levels(brightness_by_channel):
+            for channel, level in sorted(brightness_by_channel.items()):
                 commands_to_send.append(
                     commands.create_set_brightness_command(
                         self.get_next_msg_id(), channel, self.model.spec.to_wire_level(channel, level)
@@ -402,20 +402,6 @@ class ChihirosDevice(BaseChihirosDevice):
             self._auto_mode = False
             self._channel_levels.update(blend)
 
-    def _ordered_levels(self, levels: dict[int, int]) -> Iterable[tuple[int, int]]:
-        """Keep every intermediate blend safe even if the cached baseline goes stale."""
-        if self._power_profile is None:
-            return levels.items()
-        if self._channel_levels:
-            # Apply decreases first without momentarily blanking unchanged channels.
-            return sorted(levels.items(), key=lambda item: item[1] > self._channel_levels[item[0]])
-        # With no baseline, clear the other channels before the first nonzero target.
-        first = next((ch for ch, level in levels.items() if level), None)
-        return [
-            *((ch, 0) for ch in levels if ch != first),
-            *((ch, level) for ch, level in levels.items() if level),
-        ]
-
     def _manual_write_boundary(
         self, before_write: Callable[[], None], *, changing_levels: bool = False, partial: bool = False
     ) -> WriteBoundary | None:
@@ -426,25 +412,13 @@ class ChihirosDevice(BaseChihirosDevice):
                 before_write()
                 self._channel_levels.clear()
 
-            async def reconnect() -> Sequence[bytes]:
-                if partial:
-                    # A different controller could have changed the omitted channels.
-                    self._channel_levels.clear()
-                    raise ValueError(_COMPLETE_BLEND_REQUIRED)
-                # A warm batch is ordered against the previous blend. On a new
-                # connection (including retries), establish a safe baseline first.
-                prelude = list(await self._connection_prelude_without_replay())
-                invalidate()
-                prelude.append(bytes(commands.create_switch_to_manual_mode_command(self.get_next_msg_id())))
-                prelude.extend(
-                    bytes(commands.create_set_brightness_command(self.get_next_msg_id(), channel, 0))
-                    for channel in self.model.color_channels.values()
-                )
-                return prelude
+            async def reject_partial_reconnect() -> Sequence[bytes]:
+                # A different controller could have changed the omitted channels.
+                self._channel_levels.clear()
+                raise ValueError(_COMPLETE_BLEND_REQUIRED)
 
-            return WriteBoundary(
-                0, invalidate, reconnect if self._channel_levels else self._connection_prelude_without_replay
-            )
+            prelude = reject_partial_reconnect if partial else self._connection_prelude_without_replay
+            return WriteBoundary(0, invalidate, prelude)
         replay = self._auto_mode and self._should_replay_owned_schedule()
         return self._mode_write_boundary(
             before_write, prelude=self._connection_prelude_without_replay if replay else None

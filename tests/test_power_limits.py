@@ -59,8 +59,6 @@ async def test_calibrated_name_selects_only_supported_channels() -> None:
 
     await lamp.set_brightness([10, 20, 30])
     assert [frame[6:8] for frame in ble.writes if frame[5] == 7] == [
-        b"\x01\x00",
-        b"\x02\x00",
         b"\x00\x0a",
         b"\x01\x14",
         b"\x02\x1e",
@@ -183,83 +181,84 @@ async def test_partial_writes_share_one_budget() -> None:
         await second
     assert lamp.channel_levels == {"red": 140, "green": 0, "blue": 0, "white": 0}
     writes = [frame[6:-1] for frame in ble.writes if frame[5] == 7]
-    assert sorted(writes[:-1]) == [b"\x01\x00", b"\x02\x00", b"\x03\x00"]
-    assert writes[-1] == b"\x00\x8c"
+    assert writes == [b"\x00\x8c", b"\x01\x00", b"\x02\x00", b"\x03\x00"]
     await lamp.disconnect()
 
 
 @pytest.mark.component
-@pytest.mark.parametrize("transition", ["unknown", "reconnect", "retry"])
-async def test_manual_transition_limits_every_frame(transition: str) -> None:
-    """A retained overdrive blend must stay safe even if a write stops after any channel."""
-    lamp, ble = _device("DYWPR120-test")
-    profile = POWER_PROFILES["DYWPR120"]
-    retained = dict(enumerate([68, 120, 100, 100]))
-    levels = dict.fromkeys(retained, 0)
-    if transition != "unknown":
-        await lamp.turn_off()
-    if transition == "reconnect":
+@pytest.mark.parametrize("transition", ["cold", "warm", "reconnect", "after_query", "retry"])
+async def test_manual_writes_never_blank_channels(transition: str) -> None:
+    """Manual writes send ascending channel frames without zeroing or duplicate mode switches."""
+    lamp, ble = _device("DYU1500-test")
+    if transition != "cold":
+        await lamp.set_brightness([30, 30, 30, 30])
+    if transition in ("reconnect", "after_query"):
         await lamp.disconnect()
-    if transition != "retry":
-        levels.update(retained)
+        if transition == "after_query":
+            await lamp.query_status()
+    if transition == "retry":
+        await lamp.disconnect()
 
-    def apply(frame: bytes) -> list[bytes]:
-        channel, level = frame[6:-1]
-        levels[channel] = level
-        profile.validate_levels(levels)
-        if transition == "retry" and ble.connections == 1 and level:
-            # Another client changed the lamp before the next connection.
-            levels.update(retained)
-            raise BleakError("connection lost")
-        return []
+        def fail_first_write(_frame: bytes) -> list[bytes]:
+            if ble.connections == 2:
+                raise BleakError("connection lost")
+            return []
 
-    ble.expect(90, 7, respond=apply)
-    await lamp.set_brightness([100] * 4)
-    assert levels == dict.fromkeys(retained, 100)
+        ble.expect(90, 7, [0, 31], respond=fail_first_write)
+    ble.writes.clear()
+
+    await lamp.set_brightness([31, 31, 31, 31])
+    if transition == "retry":
+        # Only the target frames from the failed attempt + retried attempt appear (never 0%).
+        assert [frame[6:8] for frame in ble.writes if frame[5] == 7] == [
+            bytes([0, 31]),
+            *(bytes([ch, 31]) for ch in range(4)),
+        ]
+        assert sum(frame[5:7] == bytes([5, 11]) for frame in ble.writes) == 2
+    else:
+        assert [frame[6:8] for frame in ble.writes if frame[5] == 7] == [bytes([ch, 31]) for ch in range(4)]
+        assert sum(frame[5:7] == bytes([5, 11]) for frame in ble.writes) == 1
+    assert lamp.channel_levels == {"red": 31, "green": 31, "blue": 31, "white": 31}
     await lamp.disconnect()
 
 
 @pytest.mark.component
-async def test_connected_manual_edit_keeps_other_channels_lit() -> None:
-    """A warm manual change must not briefly turn off the rest of the blend."""
-    lamp, ble = _device("DYWPR120-test")
-    await lamp.set_brightness([68, 120, 100, 100])
+async def test_partial_write_rejects_reconnect_without_frames() -> None:
+    """A partial update cannot run after a reconnect invalidates the cached baseline."""
+    lamp, ble = _device("DYU1500-test")
+    await lamp.set_brightness([30, 30, 30, 30])
+    await lamp.disconnect()
     ble.writes.clear()
-    await lamp.set_brightness([100] * 4)
-    channels = [frame[6:8] for frame in ble.writes if frame[5] == 7]
-    assert channels[0] == bytes([1, 100])
-    assert sorted(channels) == [bytes([ch, 100]) for ch in range(4)]
+
+    with pytest.raises(ValueError, match="provide all channel levels"):
+        await lamp.set_brightness({"green": 10})
+    assert not [frame for frame in ble.writes if frame[5] in (5, 7)]
+    assert lamp.channel_levels == {}
     await lamp.disconnect()
 
 
 @pytest.mark.component
 @pytest.mark.parametrize("reconnect", ["schedule", "schedule_retry", "waiting_query"])
-async def test_reconnect_invalidates_manual_baseline_for_every_frame(reconnect: str) -> None:
-    """A reconnecting schedule or query cannot leave an unsafe cached ordering."""
+async def test_reconnect_invalidates_manual_baseline(reconnect: str) -> None:
+    """A reconnecting schedule or query clears the cached manual blend."""
     lamp, ble = _device("DYWPR120-test")
-    profile = POWER_PROFILES["DYWPR120"]
-    levels = dict.fromkeys(range(4), 0)
-
-    def apply(frame: bytes) -> list[bytes]:
-        channel, level = frame[6:-1]
-        levels[channel] = level
-        profile.validate_levels(levels)
-        return []
-
-    ble.expect(90, 7, respond=apply)
     await lamp.turn_off()
     await lamp.disconnect()
-    levels.update(enumerate([68, 120, 100, 100]))
 
     if reconnect == "waiting_query":
         hold = ble.pause("subscribe")
         query = asyncio.create_task(lamp.query_status())
         await hold.wait()
-        pending = asyncio.create_task(lamp.set_brightness([100] * 4))
+        pending = asyncio.create_task(lamp.set_brightness({"green": 10}))
         await asyncio.sleep(0)
         hold.release.set()
         await query
-        await pending
+        with pytest.raises(ValueError, match="provide all channel levels"):
+            await pending
+        assert lamp.channel_levels == {}
+        ble.writes.clear()
+        await lamp.set_brightness([100] * 4)
+        assert [frame[6:8] for frame in ble.writes if frame[5] == 7] == [bytes([ch, 100]) for ch in range(4)]
     else:
         if reconnect == "schedule_retry":
 
@@ -271,9 +270,11 @@ async def test_reconnect_invalidates_manual_baseline_for_every_frame(reconnect: 
             ble.expect(90, 5, [5, 255, 255], respond=fail_first_reset)
         await lamp.reset_auto_curve()
         assert lamp.channel_levels == {}
+        ble.writes.clear()
         await lamp.set_brightness([100] * 4)
+        assert [frame[6:8] for frame in ble.writes if frame[5] == 7] == [bytes([ch, 100]) for ch in range(4)]
 
-    assert levels == dict.fromkeys(range(4), 100)
+    assert lamp.channel_levels == {"red": 100, "green": 100, "blue": 100, "white": 100}
     await lamp.disconnect()
 
 
