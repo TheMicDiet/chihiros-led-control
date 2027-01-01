@@ -46,7 +46,7 @@ from .heater_schedule import (
 )
 from .led_controls import LightScheduleStore, light_schedule_store
 from .led_schedule import async_remove_obsolete_light_entities
-from .lib.chihiros_led_control.models import Co2ControllerSpec, DeviceKind, LedFeature
+from .lib.chihiros_led_control.models import DeviceKind, LedFeature
 from .light import async_register_level_service, async_remove_level_service
 from .master_slave_services import (
     async_register_pump_services,
@@ -64,7 +64,11 @@ from .models import (
     StirrerChihirosData,
 )
 from .number import FanTemperaturePair, async_register_vivid_fan_service, async_remove_vivid_fan_service
-from .periodic_sync import build_periodic_sync_scheduler, entry_periodic_sync
+from .periodic_sync import (
+    async_register_sync_service,
+    async_remove_sync_service,
+    build_periodic_sync_scheduler,
+)
 from .runtime import (
     Co2ChihirosClient,
     FanChihirosClient,
@@ -163,7 +167,12 @@ def _async_start_family_data(
         set_stirrer_pre_run_entities_enabled(hass, data.coordinator.address, len(data.stirrer_states), enabled=True)
     elif isinstance(data, Co2ChihirosData):
         data.co2_schedule.async_start()
-    if (scheduler := build_periodic_sync_scheduler(hass, entry, data)) is not None:
+    started_entries: set[str] = hass.data.setdefault(f"{DOMAIN}_sync_started", set())
+    run_on_first_available = entry.entry_id not in started_entries
+    started_entries.add(entry.entry_id)
+    if (
+        scheduler := build_periodic_sync_scheduler(hass, entry, data, run_on_first_available=run_on_first_available)
+    ) is not None:
         data.periodic_sync = scheduler
         cleanup.push_async_callback(scheduler.async_close)
         scheduler.async_start()
@@ -201,14 +210,7 @@ async def _async_create_entry_data(
         )
     if kind is DeviceKind.CO2_CONTROLLER:
         async_remove_obsolete_co2_entities(hass, entry, address)
-        spec = client.model.spec
-        allow_reconnect = isinstance(spec, Co2ControllerSpec) and spec.replay_on_availability
-        schedule = Co2Schedule(
-            cast(Co2ChihirosClient, client),
-            coordinator,
-            entry.entry_id,
-            periodic_sync=entry_periodic_sync(entry, allow_reconnect=allow_reconnect),
-        )
+        schedule = Co2Schedule(cast(Co2ChihirosClient, client), coordinator, entry.entry_id)
         cleanup.push_async_callback(schedule.async_close)
         await schedule.async_load()
         return Co2ChihirosData(entry.title, client, coordinator, schedule)
@@ -281,6 +283,8 @@ async def _async_close_family_data(chihiros_data: ChihirosData) -> None:
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Discard command history when the device is removed, not on reload."""
+    if started := hass.data.get(f"{DOMAIN}_sync_started"):
+        started.discard(entry.entry_id)
     ir.async_delete_issue(hass, DOMAIN, calibration_issue_id(entry.entry_id))
     await commanded_mode_store(hass, entry.entry_id).async_remove()
     await co2_schedule_store(hass, entry.entry_id).async_remove()
@@ -311,5 +315,9 @@ _FAMILY_SERVICES = (
 def _async_update_services(hass: HomeAssistant) -> None:
     """Register services for the capabilities of configured devices."""
     kinds = {data.device.device_kind for data in hass.data.get(DOMAIN, {}).values()}
+    if kinds:
+        async_register_sync_service(hass)
+    else:
+        async_remove_sync_service(hass)
     for kind, register, remove in _FAMILY_SERVICES:
         (register if kind in kinds else remove)(hass)

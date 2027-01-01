@@ -27,8 +27,8 @@ from .const import (
     CONF_MASTER_ADDRESS,
     CONF_PERIODIC_SYNC,
     DOMAIN,
-    PERIODIC_SYNC_NIGHTLY_OPTIONS,
-    PERIODIC_SYNC_OPTIONS,
+    PERIODIC_SYNC_FLASH_OPTIONS,
+    PERIODIC_SYNC_VOLATILE_OPTIONS,
 )
 from .discovery import ChihirosDiscovery
 from .dosing import CONF_PUMP_COUNT, PUMP_COUNT, is_dosing_capable, normalize_pump_count, pump_count_options
@@ -275,7 +275,7 @@ class ChihirosConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 def _periodic_sync_selector(*, allow_reconnect: bool) -> selector.SelectSelector:
-    options = PERIODIC_SYNC_OPTIONS if allow_reconnect else PERIODIC_SYNC_NIGHTLY_OPTIONS
+    options = PERIODIC_SYNC_VOLATILE_OPTIONS if allow_reconnect else PERIODIC_SYNC_FLASH_OPTIONS
     return selector.SelectSelector(
         selector.SelectSelectorConfig(options=list(options), translation_key="periodic_sync")
     )
@@ -312,6 +312,10 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
             return await self.async_step_periodic_sync(user_input)
         return self.async_abort(reason="no_options")
 
+    async def async_step_periodic_sync_clock(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Configure clock-only periodic sync for flash-backed devices."""
+        return await self.async_step_periodic_sync(user_input)
+
     async def async_step_periodic_sync(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Configure optional periodic re-sync for power-loss recovery."""
         data = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id)
@@ -325,8 +329,9 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
             }
             return self.async_create_entry(title="", data=options)
         current = entry_periodic_sync(self.config_entry, allow_reconnect=allow_reconnect)
+        step_id = "periodic_sync" if allow_reconnect else "periodic_sync_clock"
         return self.async_show_form(
-            step_id="periodic_sync",
+            step_id=step_id,
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_PERIODIC_SYNC, default=current): _periodic_sync_selector(

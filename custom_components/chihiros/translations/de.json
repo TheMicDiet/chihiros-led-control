@@ -65,7 +65,14 @@
         "step": {
             "periodic_sync": {
                 "title": "Regelmäßige Synchronisierung",
-                "description": "Optional Geräteuhren synchronisieren oder bestätigte Home-Assistant-Zeitpläne nach einem Stromausfall erneut senden. Nächtlich wird gegenüber Bei erneuter Verbindung empfohlen, um unnötige Schreibvorgänge durch kurze Bluetooth-Aussetzer zu vermeiden. Nicht-Lite-LEDs und Heizer synchronisieren nur die Uhr, ohne gespeicherte Zeitpläne zu überschreiben. Auslassen, wenn du das Gerät auch in der My-Chihiros-App bearbeitest.",
+                "description": "Optional die Geräteuhr synchronisieren oder bestätigte Home-Assistant-Zeitpläne auf Geräten mit flüchtigem Speicher nach einem Stromausfall erneut senden. Für sofortige Wiederherstellung nach kurzen Ausfällen chihiros.sync_device über eine Steckdosen- oder USV-Automation verwenden. Auslassen, wenn du das Gerät auch in der My-Chihiros-App bearbeitest.",
+                "data": {
+                    "periodic_sync": "Synchronisierung nach Stromausfall"
+                }
+            },
+            "periodic_sync_clock": {
+                "title": "Regelmäßige Synchronisierung",
+                "description": "Optional die Geräteuhr nächtlich (03:17) und nach Ausfällen ab 2 Minuten synchronisieren, ohne gespeicherte Zeitpläne zu überschreiben. Sicher neben der My-Chihiros-App nutzbar.",
                 "data": {
                     "periodic_sync": "Synchronisierung nach Stromausfall"
                 }
@@ -81,7 +88,7 @@
             },
             "init": {
                 "title": "Chihiros-Einstellungen",
-                "description": "Wähle aus, wie viele Kanäle dieses Geräts du verwenden möchtest.",
+                "description": "Konfiguriere Kanäle, optionale Master-Verknüpfung und Uhrensynchronisierung.",
                 "data": {
                     "master_address": "Hauptpumpe",
                     "pump_count": "Pumpenkanäle",
@@ -138,6 +145,20 @@
         }
     },
     "services": {
+        "sync_device": {
+            "name": "Gerät synchronisieren",
+            "description": "Synchronisiert die Uhrzeit eines Chihiros-Geräts oder sendet optional bestätigte Home-Assistant-Zeitpläne und Einstellungen erneut.",
+            "fields": {
+                "device_id": {
+                    "name": "Gerät",
+                    "description": "Chihiros-Gerät."
+                },
+                "scope": {
+                    "name": "Umfang",
+                    "description": "clock für reine Uhrzeitsynchronisierung (sicher mit der My-Chihiros-App) oder full zum erneuten Senden bestätigter Zeitpläne/Einstellungen (nicht für Dosierpumpen)."
+                }
+            }
+        },
         "set_co2_schedule": {
             "name": "CO₂-Zeitplan festlegen",
             "description": "Tägliche CO₂-Zeiträume nur ersetzen, wenn der gespeicherte Zeitplan noch den erwarteten Zeiträumen entspricht.",
@@ -672,9 +693,9 @@
         "periodic_sync": {
             "options": {
                 "off": "Aus (Änderungen aus der App nie überschreiben)",
-                "nightly": "Nächtlich (03:17)",
-                "on_reconnect": "Bei erneuter Verbindung",
-                "both": "Nächtlich (03:17) und bei erneuter Verbindung"
+                "clock": "Nur Uhrzeit (nächtlich & nach ≥2 Min. Ausfall)",
+                "nightly": "Zeitplan nächtlich senden (03:17)",
+                "both": "Zeitplan nächtlich (03:17) & nach ≥2 Min. Ausfall"
             }
         },
         "calibration_pump": {

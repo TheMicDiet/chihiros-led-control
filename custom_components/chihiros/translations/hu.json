@@ -101,6 +101,20 @@
         }
     },
     "services": {
+        "sync_device": {
+            "name": "Eszköz szinkronizálása",
+            "description": "Szinkronizálja egy Chihiros eszköz óráját, vagy opcionálisan újra elküldi a megerősített Home Assistant ütemezéseket és beállításokat.",
+            "fields": {
+                "device_id": {
+                    "name": "Eszköz",
+                    "description": "Chihiros eszköz."
+                },
+                "scope": {
+                    "name": "Hatókör",
+                    "description": "clock a csak óraszinkronhoz (biztonságos a My Chihiros alkalmazás mellett), vagy full a megerősített ütemezések/beállítások újraküldéséhez (adagolópumpáknál nem támogatott)."
+                }
+            }
+        },
         "set_co2_schedule": {
             "name": "CO₂-ütemezés beállítása",
             "description": "A napi CO₂-időszakok cseréje csak akkor, ha a mentett ütemezés még megfelel a vártnak.",
@@ -642,7 +656,14 @@
         "step": {
             "periodic_sync": {
                 "title": "Időszakos szinkronizálás",
-                "description": "Igény szerint szinkronizálja az eszközórákat vagy újra elküldi a megerősített Home Assistant ütemezéseket áramszünet után. Az Éjszaka mód ajánlott az Újracsatlakozáskor helyett, hogy a rövid Bluetooth-kimaradások ne okozzanak felesleges írásokat. A nem Lite LED-ek és fűtők csak az órát szinkronizálják a tárolt ütemezés felülírása nélkül. Hagyd kikapcsolva, ha a My Chihiros alkalmazásban is módosítod az eszközt.",
+                "description": "Igény szerint szinkronizálja az eszközórát vagy újra elküldi a megerősített Home Assistant ütemezéseket a felejtős memóriájú eszközökre áramszünet után. Rövid áramszünetek azonnali helyreállításához használd a chihiros.sync_device szolgáltatást. Hagyd kikapcsolva, ha a My Chihiros alkalmazásban is módosítod az eszközt.",
+                "data": {
+                    "periodic_sync": "Áramszünet utáni szinkronizálás"
+                }
+            },
+            "periodic_sync_clock": {
+                "title": "Időszakos szinkronizálás",
+                "description": "Igény szerint szinkronizálja az eszközórát éjszaka (03:17) és legalább 2 perces kimaradás után a tárolt ütemezések felülírása nélkül. Biztonságosan használható a My Chihiros alkalmazás mellett.",
                 "data": {
                     "periodic_sync": "Áramszünet utáni szinkronizálás"
                 }
@@ -658,7 +679,7 @@
             },
             "init": {
                 "title": "Chihiros beállítások",
-                "description": "Válaszd ki, hány csatornát jelenítsen meg ez az eszköz.",
+                "description": "Állítsd be a csatornákat, az opcionális mester-összekapcsolást és az óraszinkronizálást.",
                 "data": {
                     "master_address": "Vezérlőpumpa",
                     "pump_count": "Pumpacsatornák",
@@ -672,9 +693,9 @@
         "periodic_sync": {
             "options": {
                 "off": "Ki (soha ne írja felül az alkalmazás módosításait)",
-                "nightly": "Éjszaka (03:17)",
-                "on_reconnect": "Újracsatlakozáskor",
-                "both": "Éjszaka (03:17) és újracsatlakozáskor"
+                "clock": "Csak óraszinkron (éjszaka és ≥2 perc kimaradás után)",
+                "nightly": "Ütemezés újraküldése éjszaka (03:17)",
+                "both": "Ütemezés éjszaka (03:17) és ≥2 perc kimaradás után"
             }
         },
         "calibration_pump": {

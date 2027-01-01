@@ -18,23 +18,14 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.event import async_call_later, async_track_point_in_time, async_track_time_change
+from homeassistant.helpers.event import async_call_later, async_track_point_in_time
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.storage import Store
-from homeassistant.util import dt as dt_util
 
-from .const import (
-    DOMAIN,
-    PERIODIC_SYNC_BOTH,
-    PERIODIC_SYNC_NIGHTLY,
-    PERIODIC_SYNC_OFF,
-    PERIODIC_SYNC_ON_RECONNECT,
-    PERIODIC_SYNC_RECONNECT_MIN_OUTAGE,
-)
+from .const import DOMAIN
 from .coordinator import ChihirosDataUpdateCoordinator
 from .entity import ChihirosCoordinatorEntity
 from .lib.chihiros_led_control.exceptions import CharacteristicMissingError
-from .lib.chihiros_led_control.models import Co2ControllerSpec
 from .lib.chihiros_led_control.protocol.co2 import (
     CO2_MAX_WINDOWS,
     Co2Window,
@@ -47,7 +38,6 @@ from .storage import async_write_program
 
 _LOGGER = logging.getLogger(__name__)
 
-CO2_DAILY_RESYNC = datetime.time(3, 17)
 CO2_RESYNC_FIRST_RETRY = datetime.timedelta(minutes=1)
 CO2_RESYNC_RETRY = datetime.timedelta(minutes=15)
 _CO2_WRITE_ERRORS = (*BLEAK_RETRY_EXCEPTIONS, CharacteristicMissingError)
@@ -135,19 +125,9 @@ def _active_windows(rows: Mapping[int, Co2ScheduleRow]) -> tuple[Co2Window, ...]
 class Co2Schedule:
     """Serialize schedule commands and own recovery for one config entry."""
 
-    def __init__(
-        self,
-        client: Co2ChihirosClient,
-        coordinator: ChihirosDataUpdateCoordinator,
-        entry_id: str,
-        *,
-        periodic_sync: str = PERIODIC_SYNC_OFF,
-    ) -> None:
+    def __init__(self, client: Co2ChihirosClient, coordinator: ChihirosDataUpdateCoordinator, entry_id: str) -> None:
         """Initialize an unknown switch and the default editable times."""
         self._client = client
-        spec = client.model.spec
-        self._replay_on_availability = isinstance(spec, Co2ControllerSpec) and spec.replay_on_availability
-        self._periodic_sync = periodic_sync
         self._coordinator = coordinator
         self._hass = coordinator.hass
         self._store = co2_schedule_store(self._hass, entry_id)
@@ -156,11 +136,8 @@ class Co2Schedule:
         self._next_row = _PRIMARY_ROW + 1
         self._pending_clear: tuple[Co2Window, ...] | None = None
         self._interrupted: bool | None = None
-        self._needs_replay = False
         self._closed = False
         self._was_available = False
-        self._seen_available = False
-        self._unavailable_since: datetime.datetime | None = None
         self._resync: asyncio.Task[None] | None = None
         self._cancel_retry: Callable[[], None] | None = None
         self._retry_delay = CO2_RESYNC_FIRST_RETRY
@@ -380,23 +357,32 @@ class Co2Schedule:
 
     @callback
     def async_start(self) -> None:
-        """Start pending-clear recovery and optional schedule replay/nightly sync."""
+        """Start always-on pending-clear recovery for interrupted explicit writes."""
         if not self._client.supports_linked_co2:
             # Always track availability so interrupted explicit writes finish clearing.
             self._unsubscribes.append(self._coordinator.async_add_listener(self._async_availability_changed))
             self._async_availability_changed()
-            if self._periodic_sync in (PERIODIC_SYNC_NIGHTLY, PERIODIC_SYNC_BOTH):
-                resync_time = CO2_DAILY_RESYNC
-                self._unsubscribes.append(
-                    async_track_time_change(
-                        self._hass,
-                        self._async_nightly_resync,
-                        hour=resync_time.hour,
-                        minute=resync_time.minute,
-                        second=0,
-                    )
-                )
         self._schedule_override_expiry()
+
+    async def async_sync_clock(self) -> None:
+        """Sync the controller RTC under the schedule lock; pending clears always win."""
+        async with self._lock:
+            self._check_open()
+            if self._pending_clear is not None:
+                await self._async_write(self._rows, disabled=self._pending_clear)
+                return
+            await self._client.sync_clock()
+
+    async def async_replay_enabled(self) -> None:
+        """Replay enabled windows under the schedule lock; pending clears always win."""
+        async with self._lock:
+            self._check_open()
+            if self._pending_clear is not None:
+                await self._async_write(self._rows, disabled=self._pending_clear)
+            elif self._has_enabled_rows():
+                await self._async_write(self._rows)
+            else:
+                await self._client.sync_clock()
 
     async def async_close(self) -> None:
         """Stop timers and finish in-flight work before the BLE client disconnects."""
@@ -581,7 +567,6 @@ class Co2Schedule:
         self._rows, self._pending_clear = rows, pending
         if next_row is not None:
             self._next_row = next_row
-        self._needs_replay = False
         if pending is None:
             self._async_reset_retry()
         else:
@@ -659,51 +644,14 @@ class Co2Schedule:
     def _async_availability_changed(self) -> None:
         available, was_available = self._available, self._was_available
         self._was_available = available
-        if not available:
-            if was_available:
-                self._unavailable_since = dt_util.utcnow()
-            return
-        if was_available:
-            return
-        if self._pending_clear is not None:
-            self._needs_replay = False
-            self._unavailable_since = None
-            self._async_request_resync()
-            return
-        replay_mode = self._periodic_sync in (PERIODIC_SYNC_ON_RECONNECT, PERIODIC_SYNC_BOTH)
-        if not self._seen_available:
-            self._seen_available = True
-            self._unavailable_since = None
-            if replay_mode and self._replay_on_availability:
-                self._needs_replay = self._has_enabled_rows()
-                self._async_request_resync()
-            return
-        since = self._unavailable_since
-        self._unavailable_since = None
-        if (
-            replay_mode
-            and self._replay_on_availability
-            and since is not None
-            and dt_util.utcnow() - since >= PERIODIC_SYNC_RECONNECT_MIN_OUTAGE
-        ):
-            self._needs_replay = self._has_enabled_rows()
+        if available and not was_available and self._pending_clear is not None:
             self._async_request_resync()
 
     def _has_enabled_rows(self) -> bool:
         return any(row.enabled for row in self._rows.values())
 
     def _should_resync(self) -> bool:
-        if self._closed:
-            return False
-        if self._pending_clear is not None:
-            return True
-        return self._periodic_sync != PERIODIC_SYNC_OFF and self._has_enabled_rows()
-
-    @callback
-    def _async_nightly_resync(self, _now: datetime.datetime) -> None:
-        if self._has_enabled_rows():
-            self._needs_replay = True
-        self._async_request_resync()
+        return not self._closed and self._pending_clear is not None
 
     @callback
     def _async_request_resync(self, _now: datetime.datetime | None = None) -> None:
@@ -711,7 +659,7 @@ class Co2Schedule:
             return
         self._async_cancel_retry()
         self._resync = self._hass.async_create_background_task(
-            self._async_resync(), f"chihiros CO2 resync {self._coordinator.address}", eager_start=False
+            self._async_resync(), f"chihiros CO2 recovery {self._coordinator.address}", eager_start=False
         )
 
     async def _async_resync(self) -> None:
@@ -721,23 +669,16 @@ class Co2Schedule:
                     return
                 await self._async_apply_resync()
         except _CO2_RESYNC_ERRORS as ex:
-            _LOGGER.warning("%s: Could not re-sync the CO2 controller: %s", self._coordinator.address, ex)
+            _LOGGER.warning("%s: Could not finish clearing the CO2 controller: %s", self._coordinator.address, ex)
             self._async_schedule_retry()
             return
         finally:
             self._resync = None
         self._async_reset_retry()
-        # Availability may have returned while a clock-only update was in flight.
-        if self._needs_replay:
-            self._async_request_resync()
 
     async def _async_apply_resync(self) -> None:
-        if self._pending_clear is not None:
-            await self._async_write(self._rows, disabled=self._pending_clear)
-        elif self._needs_replay:
-            await self._async_write(self._rows)
-        else:
-            await self._client.sync_clock()
+        assert self._pending_clear is not None
+        await self._async_write(self._rows, disabled=self._pending_clear)
 
     @callback
     def _async_schedule_retry(self) -> None:

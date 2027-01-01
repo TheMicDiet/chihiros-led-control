@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -78,7 +79,7 @@ async def test_fake_co2_schedule_through_device_picker(tmp_path: Path) -> None:
             os.environ["CHIHIROS_FAKE_DEVICES"] = old_value
 
 
-async def _enable_co2_sync(ha: HomeAssistant, entry, mode: str = "on_reconnect") -> None:
+async def _enable_co2_sync(ha: HomeAssistant, entry, mode: str = "both") -> None:
     ha.config_entries.async_update_entry(entry, options={**entry.options, "periodic_sync": mode})
 
 
@@ -115,13 +116,21 @@ async def _assert_co2_schedule_switch_lifecycle(
     await ha.async_block_till_done(wait_background_tasks=True)
     assert ha.states.is_state(switch, "on")
     assert ha.states.get(switch).attributes["periods"] == [_co2_row(1, "12:30", "18:45", True)]
+    # Reloading an already-started entry does not trigger an unexpected write.
+    assert ble.writes == []
+
+    # A real outage (>= 2 min) replays on volatile controllers and syncs only the clock on DYCO2.
+    proxy.expire(address, f"{prefix}-test")
+    scheduler = ha.data[DOMAIN][entry.entry_id].periodic_sync
+    scheduler._unavailable_since = dt_util.utcnow() - datetime.timedelta(minutes=2)
+    proxy.advertise(address, f"{prefix}-test", ble)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert len(_payloads(ble, 9)) == 1
     if replays:
-        assert len(_payloads(ble, 9)) == 1
         assert _payloads(ble, 5) == ["07 ff ff"] and _payloads(ble, 22) == ["0c 1e 64", "12 2d 00"]
         assert _payloads(ble, 1) == ["0c 1e 12 2d 01"]
     else:
-        # DYCO2 disallows on_reconnect (downgraded to off).
-        assert ble.writes == []
+        assert _payloads(ble, 22) == []
 
     ble.writes.clear()
     await _call(ha, "switch", "toggle", entity_id=switch)
@@ -219,12 +228,12 @@ async def test_co2_manage_multiple_schedule_rows(ha: HomeAssistant, proxy: Perip
     for domain, uid in obsolete:
         assert registry.async_get_entity_id(domain, DOMAIN, uid) is None
     assert ha.states.is_state(switch, "on")
-    assert _payloads(ble, 22) == ["09 00 64", "0b 00 00"]
+    assert ble.writes == []
 
     options_result = await ha.config_entries.options.async_init(entry.entry_id)
     assert options_result["type"] is FlowResultType.FORM
     assert options_result["step_id"] == "periodic_sync"
-    assert options_result["data_schema"]({}) == {"periodic_sync": "on_reconnect"}
+    assert options_result["data_schema"]({}) == {"periodic_sync": "both"}
 
     ble.writes.clear()
     await _replace_co2(
@@ -257,6 +266,8 @@ async def test_co2_manage_multiple_schedule_rows(ha: HomeAssistant, proxy: Perip
     await ha.async_block_till_done(wait_background_tasks=True)
     assert ha.states.is_state(switch, "on")
     assert len(ha.states.get(switch).attributes["periods"]) == 2
+    assert ble.writes == []
+    await _call(ha, DOMAIN, "sync_device", entry_id=entry.entry_id, scope="full")
     assert _payloads(ble, 5) == ["07 ff ff"]
     assert _payloads(ble, 22) == ["09 00 64", "0b 00 00", "0d 00 64", "0e 00 00"]
 
@@ -530,7 +541,7 @@ async def _assert_co2_resync(
         assert ble.writes == []
         # Outage >= 2 min replays enabled windows.
         proxy.expire(address, name)
-        ha.data[DOMAIN][entry.entry_id].co2_schedule._unavailable_since = (
+        ha.data[DOMAIN][entry.entry_id].periodic_sync._unavailable_since = (
             dt_util.utcnow() - PERIODIC_SYNC_RECONNECT_MIN_OUTAGE
         )
         proxy.advertise(address, name, ble)
@@ -538,10 +549,17 @@ async def _assert_co2_resync(
         assert ha.states.is_state(switch, "on") and len(_payloads(ble, 9)) == 1
         assert _payloads(ble, 5) == ["07 ff ff"] and _payloads(ble, 22) == ["09 00 64", "11 00 00"]
     else:
-        # DYCO2 disallows on_reconnect (downgraded to off).
+        # DYCO2 offers only off/clock, so legacy on_reconnect normalizes to clock-only.
         proxy.advertise(address, name, ble)
         await ha.async_block_till_done(wait_background_tasks=True)
         assert ha.states.is_state(switch, "on") and ble.writes == []
+        proxy.expire(address, name)
+        ha.data[DOMAIN][entry.entry_id].periodic_sync._unavailable_since = (
+            dt_util.utcnow() - PERIODIC_SYNC_RECONNECT_MIN_OUTAGE
+        )
+        proxy.advertise(address, name, ble)
+        await ha.async_block_till_done(wait_background_tasks=True)
+        assert len(_payloads(ble, 9)) == 1 and _payloads(ble, 22) == []
 
     ble.writes.clear()
     proxy.advertise(address, name, ble)
@@ -591,13 +609,19 @@ async def test_co2_unload_cancels_inflight_startup_replay(ha: HomeAssistant, pro
     proxy.advertise(CO2, "DYPCO2-test", ble)
     entry = await _add_device(ha, CO2)
     await _enable_co2_sync(ha, entry)
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done(wait_background_tasks=True)
     switch = _entity(ha, entry, "switch", "co2_schedule")
     await _call(ha, "switch", "turn_on", entity_id=switch)
 
     ble.writes.clear()
     pause = proxy.pause_write(CO2, 22)
     try:
-        assert await ha.config_entries.async_reload(entry.entry_id)
+        proxy.expire(CO2, "DYPCO2-test")
+        ha.data[DOMAIN][entry.entry_id].periodic_sync._unavailable_since = (
+            dt_util.utcnow() - PERIODIC_SYNC_RECONNECT_MIN_OUTAGE
+        )
+        proxy.advertise(CO2, "DYPCO2-test", ble)
         await pause.wait(timeout=2)
         assert await asyncio.wait_for(ha.config_entries.async_unload(entry.entry_id), timeout=2)
     finally:
@@ -634,7 +658,8 @@ async def test_co2_interrupted_replay_restores_pending_clear(ha: HomeAssistant, 
 
     ble.expect(90, 22, [21, 15, 0x00], fail=True)
     ble.expect(90, 22, [19, 0, 0x6F], respond=write_empty)
-    assert await ha.config_entries.async_reload(entry.entry_id)
+    with pytest.raises(HomeAssistantError):
+        await _call(ha, DOMAIN, "sync_device", entry_id=entry.entry_id, scope="full")
     await ha.async_block_till_done(wait_background_tasks=True)
     assert ha.states.is_state(switch, "unknown")
     assert ha.states.get(switch).attributes["needs_recovery"] is True
@@ -642,7 +667,8 @@ async def test_co2_interrupted_replay_restores_pending_clear(ha: HomeAssistant, 
 
     clear_available = True
     ble.writes.clear()
-    assert await ha.config_entries.async_reload(entry.entry_id)
+    proxy.expire(CO2, "DYPCO2-test")
+    proxy.advertise(CO2, "DYPCO2-test", ble)
     await ha.async_block_till_done(wait_background_tasks=True)
     assert ha.states.is_state(switch, "off")
     assert ha.states.get(switch).attributes["needs_recovery"] is False
@@ -967,8 +993,7 @@ async def test_co2_failed_clock_write_preserves_enabled_schedule(ha: HomeAssista
 
     failing = False
     ble.writes.clear()
-    assert await ha.config_entries.async_reload(entry.entry_id)
-    await ha.async_block_till_done(wait_background_tasks=True)
+    await _call(ha, DOMAIN, "sync_device", entry_id=entry.entry_id, scope="full")
     assert ha.states.is_state(switch, "on")
     assert ha.states.get(switch).attributes["periods"] == [_co2_row(1, "12:30", "19:00", True)]
     assert len(_payloads(ble, 9)) == 1

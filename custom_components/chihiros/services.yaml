@@ -1,3 +1,26 @@
+sync_device:
+  name: Sync device
+  description: Sync a Chihiros device clock, or optionally re-apply confirmed Home Assistant schedules and settings. Use this from power-restored automations (for example, smart-plug recovery) or periodic enforcement.
+  fields:
+    device_id:
+      name: Device
+      description: Chihiros device. Required only when more than one Chihiros device is configured.
+      selector:
+        device:
+          filter:
+            - integration: chihiros
+    scope:
+      name: Scope
+      description: Use clock to send only the RTC time (safe with the My Chihiros app), or full to also re-apply confirmed schedules/settings (not supported on dosing pumps).
+      default: clock
+      selector:
+        select:
+          options:
+            - label: Clock only (safe with vendor app)
+              value: clock
+            - label: Full (clock and confirmed schedule/settings)
+              value: full
+
 set_co2_schedule:
   name: Set CO2 schedule
   description: Replace daily CO2 periods only if the saved schedule still matches the expected periods.

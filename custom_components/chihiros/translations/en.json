@@ -65,7 +65,14 @@
         "step": {
             "periodic_sync": {
                 "title": "Periodic sync",
-                "description": "Optionally sync device clocks or re-apply confirmed Home Assistant schedules to recover from power loss. Nightly is recommended over On reconnect to avoid extra writes from Bluetooth blips. Non-Lite LEDs and heaters only sync the clock without rewriting stored schedules. Leave off if you also edit this device in the My Chihiros app.",
+                "description": "Optionally keep the device clock synced or re-apply confirmed Home Assistant schedules on volatile-RAM devices after power loss. Use chihiros.sync_device from smart-plug or UPS automations for instant recovery from short outages. Leave off if you also edit this device in the My Chihiros app.",
+                "data": {
+                    "periodic_sync": "Power-loss sync"
+                }
+            },
+            "periodic_sync_clock": {
+                "title": "Periodic sync",
+                "description": "Optionally sync the device clock nightly (03:17) and after outages of at least 2 minutes without rewriting stored schedules. Safe to use alongside the My Chihiros app.",
                 "data": {
                     "periodic_sync": "Power-loss sync"
                 }
@@ -86,7 +93,7 @@
                     "stirrer_channel_count": "Stir channels",
                     "periodic_sync": "Power-loss sync"
                 },
-                "description": "Choose how many channels this device should expose",
+                "description": "Configure exposed channels, optional master linking, and clock sync",
                 "title": "Chihiros options"
             }
         }
@@ -141,9 +148,9 @@
         "periodic_sync": {
             "options": {
                 "off": "Off (never overwrite vendor app changes)",
-                "nightly": "Nightly (03:17)",
-                "on_reconnect": "On reconnect",
-                "both": "Nightly (03:17) and on reconnect"
+                "clock": "Clock sync only (nightly & after ≥2 min outage)",
+                "nightly": "Replay schedule nightly (03:17)",
+                "both": "Replay schedule nightly (03:17) & after ≥2 min outage"
             }
         },
         "calibration_pump": {

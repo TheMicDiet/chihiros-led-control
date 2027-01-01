@@ -15,15 +15,23 @@ CONF_CO2_DELAY_MINUTES = "co2_delay_minutes"
 # Optional per-device background re-sync mode (defaults to off so HA never overrides Vendor app edits).
 CONF_PERIODIC_SYNC = "periodic_sync"
 PERIODIC_SYNC_OFF = "off"
+PERIODIC_SYNC_CLOCK = "clock"
 PERIODIC_SYNC_NIGHTLY = "nightly"
-PERIODIC_SYNC_ON_RECONNECT = "on_reconnect"
 PERIODIC_SYNC_BOTH = "both"
-PERIODIC_SYNC_OPTIONS = (
+# Legacy value from earlier PR revisions; mapped during normalization.
+PERIODIC_SYNC_LEGACY_ON_RECONNECT = "on_reconnect"
+PERIODIC_SYNC_FLASH_OPTIONS = (PERIODIC_SYNC_OFF, PERIODIC_SYNC_CLOCK)
+PERIODIC_SYNC_VOLATILE_OPTIONS = (
     PERIODIC_SYNC_OFF,
+    PERIODIC_SYNC_CLOCK,
     PERIODIC_SYNC_NIGHTLY,
-    PERIODIC_SYNC_ON_RECONNECT,
     PERIODIC_SYNC_BOTH,
 )
-PERIODIC_SYNC_NIGHTLY_OPTIONS = (PERIODIC_SYNC_OFF, PERIODIC_SYNC_NIGHTLY)
-# Require a real outage (not a brief Bluetooth proxy blip) before reconnect replay.
+# Require a real outage (not a brief Bluetooth proxy blip) before reconnect sync.
 PERIODIC_SYNC_RECONNECT_MIN_OUTAGE = datetime.timedelta(minutes=2)
+# Bounded retry backoff when a device is reachable but a background sync fails.
+PERIODIC_SYNC_RETRY_DELAYS = (
+    datetime.timedelta(minutes=1),
+    datetime.timedelta(minutes=5),
+    datetime.timedelta(minutes=15),
+)
