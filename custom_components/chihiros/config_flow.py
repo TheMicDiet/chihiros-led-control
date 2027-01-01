@@ -13,6 +13,7 @@ from homeassistant.components.bluetooth import (
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlowWithReload
 from homeassistant.const import CONF_ADDRESS, CONF_NAME
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import section
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import selector
 
@@ -26,8 +27,14 @@ from .const import (
     CONF_CO2_MASTER_ADDRESS,
     CONF_MASTER_ADDRESS,
     CONF_PERIODIC_SYNC,
+    CONF_PERIODIC_SYNC_DAILY,
+    CONF_PERIODIC_SYNC_MIN_OUTAGE_MINUTES,
+    CONF_PERIODIC_SYNC_ON_OUTAGE,
+    CONF_PERIODIC_SYNC_ON_STARTUP,
+    CONF_PERIODIC_SYNC_TIME,
     DOMAIN,
     PERIODIC_SYNC_FLASH_OPTIONS,
+    PERIODIC_SYNC_MIN_OUTAGE_RANGE,
     PERIODIC_SYNC_VOLATILE_OPTIONS,
 )
 from .discovery import ChihirosDiscovery
@@ -44,7 +51,15 @@ from .models import (
     LedChihirosData,
     StirrerChihirosData,
 )
-from .periodic_sync import entry_periodic_sync, normalize_periodic_sync, supports_reconnect_sync
+from .periodic_sync import (
+    PeriodicSyncConfig,
+    entry_periodic_sync_config,
+    normalize_periodic_sync,
+    parse_min_outage_minutes,
+    parse_periodic_sync_options,
+    parse_sync_time,
+    supports_reconnect_sync,
+)
 from .runtime import ChihirosClient
 from .stirrer import (
     CONF_STIRRER_CHANNEL_COUNT,
@@ -275,10 +290,113 @@ class ChihirosConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(step_id="user", data_schema=data_schema, errors=errors)
 
 
-def _periodic_sync_selector(*, allow_reconnect: bool) -> selector.SelectSelector:
+PERIODIC_SYNC_SECTION = "periodic_sync_settings"
+CONF_PERIODIC_SYNC_TRIGGERS = "periodic_sync_triggers"
+PERIODIC_SYNC_TRIGGER_DAILY = "daily"
+PERIODIC_SYNC_TRIGGER_STARTUP = "startup"
+PERIODIC_SYNC_TRIGGER_OUTAGE = "outage"
+PERIODIC_SYNC_TRIGGER_OPTIONS = (
+    PERIODIC_SYNC_TRIGGER_DAILY,
+    PERIODIC_SYNC_TRIGGER_STARTUP,
+    PERIODIC_SYNC_TRIGGER_OUTAGE,
+)
+
+
+def _triggers_from_config(config: PeriodicSyncConfig) -> list[str]:
+    triggers: list[str] = []
+    if config.daily:
+        triggers.append(PERIODIC_SYNC_TRIGGER_DAILY)
+    if config.on_startup:
+        triggers.append(PERIODIC_SYNC_TRIGGER_STARTUP)
+    if config.on_outage:
+        triggers.append(PERIODIC_SYNC_TRIGGER_OUTAGE)
+    return triggers
+
+
+def _expand_sync_input(values: dict[str, Any]) -> dict[str, Any]:
+    if CONF_PERIODIC_SYNC_TRIGGERS not in values:
+        return values
+    selected = set(values.get(CONF_PERIODIC_SYNC_TRIGGERS) or ())
+    return {
+        **values,
+        CONF_PERIODIC_SYNC_DAILY: PERIODIC_SYNC_TRIGGER_DAILY in selected,
+        CONF_PERIODIC_SYNC_ON_STARTUP: PERIODIC_SYNC_TRIGGER_STARTUP in selected,
+        CONF_PERIODIC_SYNC_ON_OUTAGE: PERIODIC_SYNC_TRIGGER_OUTAGE in selected,
+    }
+
+
+def _periodic_sync_fields(config: PeriodicSyncConfig, *, allow_reconnect: bool) -> dict[Any, Any]:
+    """Return compact schema fields for periodic sync mode, triggers, and timing."""
     options = PERIODIC_SYNC_VOLATILE_OPTIONS if allow_reconnect else PERIODIC_SYNC_FLASH_OPTIONS
-    return selector.SelectSelector(
-        selector.SelectSelectorConfig(options=list(options), translation_key="periodic_sync")
+    return {
+        vol.Required(CONF_PERIODIC_SYNC, default=config.mode): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=list(options),
+                mode=selector.SelectSelectorMode.DROPDOWN,
+                translation_key="periodic_sync",
+            )
+        ),
+        vol.Optional(CONF_PERIODIC_SYNC_TRIGGERS, default=_triggers_from_config(config)): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=list(PERIODIC_SYNC_TRIGGER_OPTIONS),
+                multiple=True,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+                translation_key="periodic_sync_triggers",
+            )
+        ),
+        vol.Optional(CONF_PERIODIC_SYNC_TIME, default=config.time_str): selector.TimeSelector(),
+        vol.Optional(CONF_PERIODIC_SYNC_MIN_OUTAGE_MINUTES, default=config.min_outage_minutes): selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=PERIODIC_SYNC_MIN_OUTAGE_RANGE[0],
+                max=PERIODIC_SYNC_MIN_OUTAGE_RANGE[1],
+                step=1,
+                mode=selector.NumberSelectorMode.BOX,
+                unit_of_measurement="min",
+            )
+        ),
+    }
+
+
+def _periodic_sync_section(config: PeriodicSyncConfig) -> Any:
+    """Wrap clock-only periodic sync fields in a collapsed options section."""
+    return section(vol.Schema(_periodic_sync_fields(config, allow_reconnect=False)), {"collapsed": True})
+
+
+def _parse_sync_input(
+    values: dict[str, Any], *, current: PeriodicSyncConfig, allow_reconnect: bool
+) -> tuple[PeriodicSyncConfig | None, str | None]:
+    """Parse periodic sync form values, returning either a config or an error key."""
+    try:
+        return (
+            parse_periodic_sync_options(_expand_sync_input(values), current=current, allow_reconnect=allow_reconnect),
+            None,
+        )
+    except ValueError as err:
+        return None, str(err)
+
+
+def _preview_sync_config(
+    values: dict[str, Any], *, current: PeriodicSyncConfig, allow_reconnect: bool
+) -> PeriodicSyncConfig:
+    """Keep valid submitted sync fields when re-displaying a form with a validation error."""
+    expanded = _expand_sync_input(values)
+    try:
+        sync_time = parse_sync_time(expanded.get(CONF_PERIODIC_SYNC_TIME, current.time_str))
+    except ValueError:
+        sync_time = current.time
+    try:
+        min_outage = parse_min_outage_minutes(
+            expanded.get(CONF_PERIODIC_SYNC_MIN_OUTAGE_MINUTES, current.min_outage_minutes)
+        )
+    except ValueError:
+        min_outage = current.min_outage_minutes
+    return PeriodicSyncConfig(
+        mode=normalize_periodic_sync(expanded.get(CONF_PERIODIC_SYNC, current.mode), allow_reconnect=allow_reconnect),
+        daily=bool(expanded.get(CONF_PERIODIC_SYNC_DAILY, current.daily)),
+        time=sync_time,
+        on_startup=bool(expanded.get(CONF_PERIODIC_SYNC_ON_STARTUP, current.on_startup)),
+        on_outage=bool(expanded.get(CONF_PERIODIC_SYNC_ON_OUTAGE, current.on_outage)),
+        min_outage_minutes=min_outage,
     )
 
 
@@ -317,29 +435,47 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
         """Configure clock-only periodic sync for flash-backed devices."""
         return await self.async_step_periodic_sync(user_input)
 
+    async def async_step_periodic_sync_clock_heater(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Configure clock-only periodic sync and status refresh for heaters."""
+        return await self.async_step_periodic_sync(user_input)
+
+    async def async_step_dosing(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Configure dosing pump channel count and clock-only periodic sync."""
+        data = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id)
+        if not isinstance(data, DosingChihirosData):
+            return self.async_abort(reason="not_loaded")
+        return self._pump_count_step(data, user_input)
+
+    async def async_step_stirrer(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Configure magnetic stirrer channel count, master link, and clock-only periodic sync."""
+        data = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id)
+        if not isinstance(data, StirrerChihirosData):
+            return self.async_abort(reason="not_loaded")
+        return await self._async_stirrer_step(data, user_input)
+
     async def async_step_periodic_sync(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Configure optional periodic re-sync for power-loss recovery."""
+        """Configure optional periodic sync mode, triggers, and timing."""
         data = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id)
         allow_reconnect = data is not None and supports_reconnect_sync(data)
+        current = entry_periodic_sync_config(self.config_entry, allow_reconnect=allow_reconnect)
+        errors: dict[str, str] = {}
         if user_input is not None:
-            options = {
-                **self.config_entry.options,
-                CONF_PERIODIC_SYNC: normalize_periodic_sync(
-                    user_input.get(CONF_PERIODIC_SYNC), allow_reconnect=allow_reconnect
-                ),
-            }
-            return self.async_create_entry(title="", data=options)
-        current = entry_periodic_sync(self.config_entry, allow_reconnect=allow_reconnect)
-        step_id = "periodic_sync" if allow_reconnect else "periodic_sync_clock"
+            parsed, error_key = _parse_sync_input(user_input, current=current, allow_reconnect=allow_reconnect)
+            if parsed is not None:
+                return self.async_create_entry(title="", data={**self.config_entry.options, **parsed.to_options()})
+            assert error_key is not None
+            errors = {"base": error_key}
+            current = _preview_sync_config(user_input, current=current, allow_reconnect=allow_reconnect)
+        if allow_reconnect:
+            step_id = "periodic_sync"
+        elif isinstance(data, HeaterChihirosData):
+            step_id = "periodic_sync_clock_heater"
+        else:
+            step_id = "periodic_sync_clock"
         return self.async_show_form(
             step_id=step_id,
-            data_schema=vol.Schema(
-                {
-                    vol.Required(CONF_PERIODIC_SYNC, default=current): _periodic_sync_selector(
-                        allow_reconnect=allow_reconnect
-                    )
-                }
-            ),
+            data_schema=vol.Schema(_periodic_sync_fields(current, allow_reconnect=allow_reconnect)),
+            errors=errors,
         )
 
     async def async_step_co2_linked(
@@ -348,8 +484,9 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
         *,
         errors: dict[str, str] | None = None,
         description_placeholders: dict[str, str] | None = None,
+        sync_config: PeriodicSyncConfig | None = None,
     ) -> ConfigFlowResult:
-        """Configure master-light linking and delay offset for DYNCO2 / DYNSCO2."""
+        """Configure master-light linking, delay offset, and clock-only sync for DYNCO2 / DYNSCO2."""
         data = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id)
         if not isinstance(data, Co2ChihirosData):
             return self.async_abort(reason="not_loaded")
@@ -362,7 +499,7 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
         if current_master != UNLINKED_MASTER and current_master not in choices:
             choices[current_master] = current_master
         current_delay = int(self.config_entry.data.get(CONF_CO2_DELAY_MINUTES, 0) or 0)
-        current_sync = entry_periodic_sync(self.config_entry, allow_reconnect=False)
+        current_sync = sync_config or entry_periodic_sync_config(self.config_entry, allow_reconnect=False)
         return self.async_show_form(
             step_id="co2_linked",
             data_schema=vol.Schema(
@@ -371,9 +508,7 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
                     vol.Required("delay_minutes", default=current_delay): vol.All(
                         vol.Coerce(int), vol.Range(min=-720, max=720)
                     ),
-                    vol.Optional(CONF_PERIODIC_SYNC, default=current_sync): _periodic_sync_selector(
-                        allow_reconnect=False
-                    ),
+                    vol.Optional(PERIODIC_SYNC_SECTION): _periodic_sync_section(current_sync),
                 }
             ),
             errors=errors or {},
@@ -381,6 +516,15 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
         )
 
     async def _async_save_co2_linked(self, data: Co2ChihirosData, user_input: dict[str, Any]) -> ConfigFlowResult:
+        current_sync = entry_periodic_sync_config(self.config_entry, allow_reconnect=False)
+        sync_input = user_input.get(PERIODIC_SYNC_SECTION) or {}
+        parsed_sync, error_key = _parse_sync_input(sync_input, current=current_sync, allow_reconnect=False)
+        if parsed_sync is None:
+            assert error_key is not None
+            return await self.async_step_co2_linked(
+                errors={"base": error_key},
+                sync_config=_preview_sync_config(sync_input, current=current_sync, allow_reconnect=False),
+            )
         master = str(user_input["master_address"])
         delay = int(user_input["delay_minutes"])
         current_master = str(self.config_entry.data.get(CONF_CO2_MASTER_ADDRESS) or UNLINKED_MASTER)
@@ -401,38 +545,50 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
                     raise HomeAssistantError("Master light is not loaded")
             except HomeAssistantError as err:
                 return await self.async_step_co2_linked(
-                    errors={"base": "schedule_error"}, description_placeholders={"error": str(err)}
+                    errors={"base": "schedule_error"},
+                    description_placeholders={"error": str(err)},
+                    sync_config=parsed_sync,
                 )
-        options = {
-            **self.config_entry.options,
-            CONF_PERIODIC_SYNC: normalize_periodic_sync(
-                user_input.get(CONF_PERIODIC_SYNC, entry_periodic_sync(self.config_entry, allow_reconnect=False)),
-                allow_reconnect=False,
-            ),
-        }
+        options = {**self.config_entry.options, **parsed_sync.to_options()}
         return self.async_create_entry(title="", data=options)
 
     def _pump_count_step(self, data: DosingChihirosData, user_input: dict[str, Any] | None) -> ConfigFlowResult:
-        """Handle the dosing-pump channel-count form.
+        """Handle the dosing-pump channel-count and clock-only periodic sync form.
 
         The frontend reliably preselects the current value only for string options.
         """
+        current_sync = entry_periodic_sync_config(self.config_entry, allow_reconnect=False)
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(title="", data={CONF_PUMP_COUNT: int(user_input[CONF_PUMP_COUNT])})
+            sync_input = user_input.get(PERIODIC_SYNC_SECTION) or {}
+            parsed_sync, error_key = _parse_sync_input(sync_input, current=current_sync, allow_reconnect=False)
+            if parsed_sync is not None:
+                return self.async_create_entry(
+                    title="",
+                    data={
+                        **self.config_entry.options,
+                        CONF_PUMP_COUNT: int(user_input[CONF_PUMP_COUNT]),
+                        **parsed_sync.to_options(),
+                    },
+                )
+            assert error_key is not None
+            errors = {"base": error_key}
+            current_sync = _preview_sync_config(sync_input, current=current_sync, allow_reconnect=False)
         options = pump_count_options(data.device)
         data_schema = vol.Schema(
             {
                 vol.Required(CONF_PUMP_COUNT, default=str(data.dosing_totals.pump_count)): vol.All(
                     vol.Coerce(str), vol.In({str(option): str(option) for option in options})
-                )
+                ),
+                vol.Optional(PERIODIC_SYNC_SECTION): _periodic_sync_section(current_sync),
             }
         )
-        return self.async_show_form(step_id="init", data_schema=data_schema)
+        return self.async_show_form(step_id="dosing", data_schema=data_schema, errors=errors)
 
     async def _async_stirrer_step(
         self, data: StirrerChihirosData, user_input: dict[str, Any] | None
     ) -> ConfigFlowResult:
-        """Handle the stirrer channel-count + master-pump form."""
+        """Handle the stirrer channel-count + master-pump + clock-only sync form."""
         if user_input is not None:
             return await self._async_apply_stirrer_options(user_input, data)
         return self._async_stirrer_form()
@@ -446,6 +602,15 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
         instead of unlinking it (the select normally submits its default, but a
         partial/automation-driven submission must not drop the link).
         """
+        current_sync = entry_periodic_sync_config(self.config_entry, allow_reconnect=False)
+        sync_input = user_input.get(PERIODIC_SYNC_SECTION) or {}
+        parsed_sync, error_key = _parse_sync_input(sync_input, current=current_sync, allow_reconnect=False)
+        if parsed_sync is None:
+            assert error_key is not None
+            return self._async_stirrer_form(
+                error_key=error_key,
+                sync_config=_preview_sync_config(sync_input, current=current_sync, allow_reconnect=False),
+            )
         selected = user_input.get(CONF_MASTER_ADDRESS, self.config_entry.data.get(CONF_MASTER_ADDRESS))
         master = None if selected in (None, "", UNLINKED_MASTER) else selected
         selected_channel_count = int(user_input[CONF_STIRRER_CHANNEL_COUNT])
@@ -474,7 +639,7 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
                     data.retiring_channel_count = None
                     if not isinstance(err, Exception):
                         raise
-                    return self._async_stirrer_form(error=str(err))
+                    return self._async_stirrer_form(error=str(err), sync_config=parsed_sync)
                 self._update_master_link(master)
                 data.mirror_channel_count = selected_channel_count
                 data.coordinator.async_update_listeners()
@@ -484,19 +649,22 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
         options = {
             **self.config_entry.options,
             CONF_STIRRER_CHANNEL_COUNT: selected_channel_count,
-            CONF_PERIODIC_SYNC: normalize_periodic_sync(
-                user_input.get(CONF_PERIODIC_SYNC, entry_periodic_sync(self.config_entry, allow_reconnect=False)),
-                allow_reconnect=False,
-            ),
+            **parsed_sync.to_options(),
         }
         return self.async_create_entry(title="", data=options)
 
-    def _async_stirrer_form(self, *, error: str | None = None) -> ConfigFlowResult:
+    def _async_stirrer_form(
+        self,
+        *,
+        error: str | None = None,
+        error_key: str | None = None,
+        sync_config: PeriodicSyncConfig | None = None,
+    ) -> ConfigFlowResult:
         """Render the stirrer options form (channel count + master pump + periodic sync)."""
         entry = self.config_entry
         current_count = entry_stirrer_channel_count(entry)
         current_master = str(entry.data.get(CONF_MASTER_ADDRESS, "")) or UNLINKED_MASTER
-        current_sync = entry_periodic_sync(entry, allow_reconnect=False)
+        current_sync = sync_config or entry_periodic_sync_config(entry, allow_reconnect=False)
         data_schema = vol.Schema(
             {
                 vol.Required(CONF_STIRRER_CHANNEL_COUNT, default=str(current_count)): vol.All(
@@ -505,13 +673,19 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
                 vol.Optional(CONF_MASTER_ADDRESS, default=current_master): vol.In(
                     self._master_select_options(current_master)
                 ),
-                vol.Optional(CONF_PERIODIC_SYNC, default=current_sync): _periodic_sync_selector(allow_reconnect=False),
+                vol.Optional(PERIODIC_SYNC_SECTION): _periodic_sync_section(current_sync),
             }
         )
+        if error_key is not None:
+            errors = {"base": error_key}
+        elif error is not None:
+            errors = {"base": "schedule_error"}
+        else:
+            errors = {}
         return self.async_show_form(
-            step_id="init",
+            step_id="stirrer",
             data_schema=data_schema,
-            errors={"base": "schedule_error"} if error else {},
+            errors=errors,
             description_placeholders={"error": error} if error else None,
         )
 

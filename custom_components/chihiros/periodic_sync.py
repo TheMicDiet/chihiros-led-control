@@ -1,11 +1,11 @@
 """Optional per-device periodic sync and explicit ``chihiros.sync_device`` service.
 
 Disabled by default so Home Assistant never overwrites changes made in the
-My Chihiros app without explicit user opt-in. Flash-backed families only offer
-non-destructive clock sync (``off`` / ``clock``); volatile-RAM families
-(``DYPCO2``, ``DYAPRCO2``, and Lite LEDs) additionally offer schedule replay
-(``nightly`` / ``both``). Dosing pumps are excluded from automatic schedule
-replay to avoid overdosing or DYDOSE inhibit issues.
+My Chihiros app without explicit user opt-in. Flash-backed families (including
+dosing pumps) only offer non-destructive clock sync (``off`` / ``clock``);
+volatile-RAM families (``DYPCO2``, ``DYAPRCO2``, and Lite LEDs) additionally
+offer ``full`` schedule/settings replay. Daily time, Home Assistant startup,
+and minimum outage duration are configured independently.
 """
 
 from __future__ import annotations
@@ -14,7 +14,8 @@ import asyncio
 import datetime
 import functools
 import logging
-from collections.abc import Awaitable, Callable
+import re
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -30,15 +31,25 @@ from .const import (
     CONF_CO2_MASTER_ADDRESS,
     CONF_MASTER_ADDRESS,
     CONF_PERIODIC_SYNC,
+    CONF_PERIODIC_SYNC_DAILY,
+    CONF_PERIODIC_SYNC_MIN_OUTAGE_MINUTES,
+    CONF_PERIODIC_SYNC_ON_OUTAGE,
+    CONF_PERIODIC_SYNC_ON_STARTUP,
+    CONF_PERIODIC_SYNC_TIME,
+    DEFAULT_PERIODIC_SYNC_DAILY,
+    DEFAULT_PERIODIC_SYNC_MIN_OUTAGE_MINUTES,
+    DEFAULT_PERIODIC_SYNC_ON_OUTAGE,
+    DEFAULT_PERIODIC_SYNC_ON_STARTUP,
+    DEFAULT_PERIODIC_SYNC_TIME,
     DOMAIN,
-    PERIODIC_SYNC_BOTH,
     PERIODIC_SYNC_CLOCK,
+    PERIODIC_SYNC_FULL,
+    PERIODIC_SYNC_LEGACY_BOTH,
+    PERIODIC_SYNC_LEGACY_NIGHTLY,
     PERIODIC_SYNC_LEGACY_ON_RECONNECT,
-    PERIODIC_SYNC_NIGHTLY,
+    PERIODIC_SYNC_MIN_OUTAGE_RANGE,
     PERIODIC_SYNC_OFF,
-    PERIODIC_SYNC_RECONNECT_MIN_OUTAGE,
     PERIODIC_SYNC_RETRY_DELAYS,
-    PERIODIC_SYNC_VOLATILE_OPTIONS,
 )
 from .coordinator import MODE_AUTO, MODE_MANUAL, ChihirosDataUpdateCoordinator
 from .dosing import deserialize_points
@@ -65,6 +76,7 @@ from .service_utils import (
 from .standalone_fan import FAN_PRESET_AUTO, FAN_PRESET_TIMED, _async_replace_fan_schedule, _schedule_periods
 
 _LOGGER = logging.getLogger(__name__)
+_TIME_RE = re.compile(r"^(\d{2}):(\d{2})(?::(\d{2}))?$")
 PERIODIC_SYNC_TIME = datetime.time(3, 17)
 SYNC_SCOPE_CLOCK = "clock"
 SYNC_SCOPE_FULL = "full"
@@ -73,6 +85,56 @@ SERVICE_SYNC_DEVICE = "sync_device"
 SYNC_DEVICE_SCHEMA = vol.Schema(
     {**DEVICE_SELECTOR_SCHEMA, vol.Optional("scope", default=SYNC_SCOPE_CLOCK): vol.In(SYNC_SCOPE_OPTIONS)}
 )
+_TRIGGER_KEYS = (
+    CONF_PERIODIC_SYNC_DAILY,
+    CONF_PERIODIC_SYNC_TIME,
+    CONF_PERIODIC_SYNC_ON_STARTUP,
+    CONF_PERIODIC_SYNC_ON_OUTAGE,
+    CONF_PERIODIC_SYNC_MIN_OUTAGE_MINUTES,
+)
+
+
+@dataclass(frozen=True)
+class PeriodicSyncConfig:
+    """Resolved per-device periodic sync mode, triggers, and timing."""
+
+    mode: str = PERIODIC_SYNC_OFF
+    daily: bool = DEFAULT_PERIODIC_SYNC_DAILY
+    time: datetime.time = PERIODIC_SYNC_TIME
+    on_startup: bool = DEFAULT_PERIODIC_SYNC_ON_STARTUP
+    on_outage: bool = DEFAULT_PERIODIC_SYNC_ON_OUTAGE
+    min_outage_minutes: int = DEFAULT_PERIODIC_SYNC_MIN_OUTAGE_MINUTES
+
+    @property
+    def enabled(self) -> bool:
+        """Return whether periodic sync has a mode and at least one trigger enabled."""
+        return self.mode != PERIODIC_SYNC_OFF and (self.daily or self.on_startup or self.on_outage)
+
+    @property
+    def scope(self) -> str:
+        """Return the ``sync_device`` scope implied by this mode."""
+        return SYNC_SCOPE_CLOCK if self.mode == PERIODIC_SYNC_CLOCK else SYNC_SCOPE_FULL
+
+    @property
+    def min_outage(self) -> datetime.timedelta:
+        """Return the minimum outage duration before reconnect sync fires."""
+        return datetime.timedelta(minutes=self.min_outage_minutes)
+
+    @property
+    def time_str(self) -> str:
+        """Return the daily sync time formatted as ``HH:MM``."""
+        return self.time.strftime("%H:%M")
+
+    def to_options(self) -> dict[str, Any]:
+        """Serialize this config into flat config-entry option keys."""
+        return {
+            CONF_PERIODIC_SYNC: self.mode,
+            CONF_PERIODIC_SYNC_DAILY: self.daily,
+            CONF_PERIODIC_SYNC_TIME: self.time_str,
+            CONF_PERIODIC_SYNC_ON_STARTUP: self.on_startup,
+            CONF_PERIODIC_SYNC_ON_OUTAGE: self.on_outage,
+            CONF_PERIODIC_SYNC_MIN_OUTAGE_MINUTES: self.min_outage_minutes,
+        }
 
 
 @dataclass
@@ -107,13 +169,64 @@ def supports_reconnect_sync(data: ChihirosData) -> bool:
 def normalize_periodic_sync(value: object, *, allow_reconnect: bool = True) -> str:
     """Return a supported periodic sync mode, normalizing legacy or disallowed values."""
     candidate = str(value).lower() if value is not None else PERIODIC_SYNC_OFF
-    if candidate == PERIODIC_SYNC_LEGACY_ON_RECONNECT:
-        return PERIODIC_SYNC_BOTH if allow_reconnect else PERIODIC_SYNC_CLOCK
-    if candidate not in PERIODIC_SYNC_VOLATILE_OPTIONS:
+    if candidate == PERIODIC_SYNC_OFF:
         return PERIODIC_SYNC_OFF
-    if not allow_reconnect and candidate in (PERIODIC_SYNC_NIGHTLY, PERIODIC_SYNC_BOTH):
+    if candidate == PERIODIC_SYNC_CLOCK:
         return PERIODIC_SYNC_CLOCK
-    return candidate
+    if candidate in (
+        PERIODIC_SYNC_FULL,
+        PERIODIC_SYNC_LEGACY_NIGHTLY,
+        PERIODIC_SYNC_LEGACY_BOTH,
+        PERIODIC_SYNC_LEGACY_ON_RECONNECT,
+    ):
+        return PERIODIC_SYNC_FULL if allow_reconnect else PERIODIC_SYNC_CLOCK
+    return PERIODIC_SYNC_OFF
+
+
+def parse_sync_time(value: object) -> datetime.time:
+    """Parse an ``HH:MM`` or ``HH:MM:SS`` string or ``time`` object into a minute-precision time."""
+    if isinstance(value, datetime.time):
+        return datetime.time(value.hour, value.minute)
+    if not isinstance(value, str) or (match := _TIME_RE.match(value.strip())) is None:
+        raise ValueError("periodic_sync_invalid_time")
+    hour, minute, second = int(match.group(1)), int(match.group(2)), int(match.group(3) or 0)
+    if not (0 <= hour <= 23 and 0 <= minute <= 59 and 0 <= second <= 59):
+        raise ValueError("periodic_sync_invalid_time")
+    return datetime.time(hour, minute)
+
+
+def parse_min_outage_minutes(value: object) -> int:
+    """Parse an integer outage threshold within ``PERIODIC_SYNC_MIN_OUTAGE_RANGE``."""
+    if isinstance(value, bool):
+        raise ValueError("periodic_sync_invalid_outage")
+    if isinstance(value, float):
+        if not value.is_integer():
+            raise ValueError("periodic_sync_invalid_outage")
+        minutes = int(value)
+    elif isinstance(value, int):
+        minutes = value
+    elif isinstance(value, str) and value.strip().isdigit():
+        minutes = int(value.strip())
+    else:
+        raise ValueError("periodic_sync_invalid_outage")
+    low, high = PERIODIC_SYNC_MIN_OUTAGE_RANGE
+    if not low <= minutes <= high:
+        raise ValueError("periodic_sync_invalid_outage")
+    return minutes
+
+
+def _safe_sync_time(value: object) -> datetime.time:
+    try:
+        return parse_sync_time(value)
+    except ValueError:
+        return PERIODIC_SYNC_TIME
+
+
+def _safe_min_outage(value: object) -> int:
+    try:
+        return parse_min_outage_minutes(value)
+    except ValueError:
+        return DEFAULT_PERIODIC_SYNC_MIN_OUTAGE_MINUTES
 
 
 def entry_periodic_sync(entry: ConfigEntry, *, allow_reconnect: bool = True) -> str:
@@ -123,18 +236,64 @@ def entry_periodic_sync(entry: ConfigEntry, *, allow_reconnect: bool = True) -> 
     )
 
 
-def _sync_scope_for_mode(mode: str) -> str:
-    return SYNC_SCOPE_CLOCK if mode == PERIODIC_SYNC_CLOCK else SYNC_SCOPE_FULL
+def entry_periodic_sync_config(entry: ConfigEntry, *, allow_reconnect: bool = True) -> PeriodicSyncConfig:
+    """Read the full periodic sync configuration, migrating legacy PR values cleanly."""
+    options = entry.options
+    raw_mode = options.get(CONF_PERIODIC_SYNC, PERIODIC_SYNC_OFF)
+    mode = normalize_periodic_sync(raw_mode, allow_reconnect=allow_reconnect)
+    legacy_nightly = (
+        isinstance(raw_mode, str)
+        and raw_mode.lower() == PERIODIC_SYNC_LEGACY_NIGHTLY
+        and not any(key in options for key in _TRIGGER_KEYS)
+    )
+    return PeriodicSyncConfig(
+        mode=mode,
+        daily=bool(options.get(CONF_PERIODIC_SYNC_DAILY, DEFAULT_PERIODIC_SYNC_DAILY)),
+        time=_safe_sync_time(options.get(CONF_PERIODIC_SYNC_TIME, DEFAULT_PERIODIC_SYNC_TIME)),
+        on_startup=False
+        if legacy_nightly
+        else bool(options.get(CONF_PERIODIC_SYNC_ON_STARTUP, DEFAULT_PERIODIC_SYNC_ON_STARTUP)),
+        on_outage=False
+        if legacy_nightly
+        else bool(options.get(CONF_PERIODIC_SYNC_ON_OUTAGE, DEFAULT_PERIODIC_SYNC_ON_OUTAGE)),
+        min_outage_minutes=_safe_min_outage(
+            options.get(CONF_PERIODIC_SYNC_MIN_OUTAGE_MINUTES, DEFAULT_PERIODIC_SYNC_MIN_OUTAGE_MINUTES)
+        ),
+    )
+
+
+def parse_periodic_sync_options(
+    values: Mapping[str, Any], *, current: PeriodicSyncConfig, allow_reconnect: bool
+) -> PeriodicSyncConfig:
+    """Validate and resolve submitted periodic sync options against the current config."""
+    mode = normalize_periodic_sync(values.get(CONF_PERIODIC_SYNC, current.mode), allow_reconnect=allow_reconnect)
+    daily = bool(values.get(CONF_PERIODIC_SYNC_DAILY, current.daily))
+    sync_time = parse_sync_time(values.get(CONF_PERIODIC_SYNC_TIME, current.time_str))
+    on_startup = bool(values.get(CONF_PERIODIC_SYNC_ON_STARTUP, current.on_startup))
+    on_outage = bool(values.get(CONF_PERIODIC_SYNC_ON_OUTAGE, current.on_outage))
+    min_outage_minutes = parse_min_outage_minutes(
+        values.get(CONF_PERIODIC_SYNC_MIN_OUTAGE_MINUTES, current.min_outage_minutes)
+    )
+    if mode != PERIODIC_SYNC_OFF and not (daily or on_startup or on_outage):
+        raise ValueError("periodic_sync_no_trigger")
+    return PeriodicSyncConfig(
+        mode=mode,
+        daily=daily,
+        time=sync_time,
+        on_startup=on_startup,
+        on_outage=on_outage,
+        min_outage_minutes=min_outage_minutes,
+    )
 
 
 class PeriodicSyncScheduler:
-    """Run opt-in sync nightly and/or after real outages with availability-aware bounded retry."""
+    """Run opt-in sync daily and/or on startup/outage with availability-aware bounded retry."""
 
     def __init__(
         self,
         hass: HomeAssistant,
         coordinator: ChihirosDataUpdateCoordinator,
-        mode: str,
+        config: PeriodicSyncConfig,
         sync_fn: Callable[[str, bool], Awaitable[None]],
         *,
         label: str,
@@ -144,8 +303,8 @@ class PeriodicSyncScheduler:
         """Initialize the scheduler without arming timers until ``async_start``."""
         self._hass = hass
         self._coordinator = coordinator
-        self._mode = normalize_periodic_sync(mode)
-        self._scope = _sync_scope_for_mode(self._mode)
+        self._config = config
+        self._scope = config.scope
         self._sync_fn = sync_fn
         self._label = label
         self._on_exhausted = on_exhausted
@@ -160,24 +319,30 @@ class PeriodicSyncScheduler:
         self._closed = False
 
     @property
+    def config(self) -> PeriodicSyncConfig:
+        """Return the resolved periodic sync configuration."""
+        return self._config
+
+    @property
     def _is_available(self) -> bool:
         return self._coordinator.always_available or self._coordinator.available
 
     @callback
     def async_start(self) -> None:
-        """Arm the configured triggers; a no-op when mode is off."""
-        if self._mode == PERIODIC_SYNC_OFF or self._closed:
+        """Arm the configured triggers; a no-op when disabled."""
+        if not self._config.enabled or self._closed:
             return
-        self._unsubscribes.append(
-            async_track_time_change(
-                self._hass,
-                self._async_nightly_trigger,
-                hour=PERIODIC_SYNC_TIME.hour,
-                minute=PERIODIC_SYNC_TIME.minute,
-                second=0,
+        if self._config.daily:
+            self._unsubscribes.append(
+                async_track_time_change(
+                    self._hass,
+                    self._async_nightly_trigger,
+                    hour=self._config.time.hour,
+                    minute=self._config.time.minute,
+                    second=0,
+                )
             )
-        )
-        # Nightly-only devices still need a wakeup for a missed overnight run.
+        # Daily-only devices still need a wakeup for a missed scheduled run.
         self._unsubscribes.append(self._coordinator.async_add_listener(self._async_availability_changed))
         self._async_availability_changed()
 
@@ -221,16 +386,15 @@ class PeriodicSyncScheduler:
             self._unavailable_since = None
             self._async_start_task(scope, is_retry=True)
             return
-        if self._mode == PERIODIC_SYNC_NIGHTLY:
-            return
         if not self._seen_available:
             self._seen_available = True
             self._unavailable_since = None
-            self._async_trigger()
+            if self._config.on_startup:
+                self._async_trigger()
             return
         since = self._unavailable_since
         self._unavailable_since = None
-        if since is not None and dt_util.utcnow() - since >= PERIODIC_SYNC_RECONNECT_MIN_OUTAGE:
+        if self._config.on_outage and since is not None and dt_util.utcnow() - since >= self._config.min_outage:
             self._async_trigger()
 
     @callback
@@ -531,11 +695,15 @@ async def _sync_co2(
             await _async_sync_co2_from_light_locked(entry, data, light, force=True)
 
 
+async def _sync_dosing_clock(data: DosingChihirosData, _scope: str, _is_retry: bool) -> None:
+    async with data.coordinator.async_device_command():
+        await data.device.sync_clock()
+
+
 async def _sync_dosing(data: DosingChihirosData, scope: str) -> None:
     if scope != SYNC_SCOPE_CLOCK:
         raise ServiceValidationError("Full schedule sync is not supported on dosing pumps; use scope 'clock'")
-    async with data.coordinator.async_device_command():
-        await data.device.sync_clock()
+    await _sync_dosing_clock(data, scope, False)
 
 
 def _build_sync_handler(
@@ -550,6 +718,8 @@ def _build_sync_handler(
         return functools.partial(_sync_fan, data), None
     if isinstance(data, StirrerChihirosData):
         return functools.partial(_sync_stirrer_clock, data), None
+    if isinstance(data, DosingChihirosData):
+        return functools.partial(_sync_dosing_clock, data), None
     if isinstance(data, Co2ChihirosData):
         return functools.partial(_sync_co2, hass, entry, data), None
     return None, None
@@ -559,8 +729,8 @@ def build_periodic_sync_scheduler(
     hass: HomeAssistant, entry: ConfigEntry, data: ChihirosData, *, run_on_first_available: bool = True
 ) -> PeriodicSyncScheduler | None:
     """Build a scheduler for families that support opt-in periodic sync."""
-    mode = entry_periodic_sync(entry, allow_reconnect=supports_reconnect_sync(data))
-    if mode == PERIODIC_SYNC_OFF:
+    config = entry_periodic_sync_config(entry, allow_reconnect=supports_reconnect_sync(data))
+    if not config.enabled:
         return None
     sync_fn, on_exhausted = _build_sync_handler(hass, entry, data)
     if sync_fn is None:
@@ -568,7 +738,7 @@ def build_periodic_sync_scheduler(
     return PeriodicSyncScheduler(
         hass,
         data.coordinator,
-        mode,
+        config,
         sync_fn,
         label=data.coordinator.address,
         run_on_first_available=run_on_first_available,

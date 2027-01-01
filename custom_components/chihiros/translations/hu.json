@@ -647,7 +647,10 @@
     },
     "options": {
         "error": {
-            "schedule_error": "{error}"
+            "schedule_error": "{error}",
+            "periodic_sync_no_trigger": "Válassz legalább egy indítót, vagy állítsd a szinkronizálási módot Ki értékre.",
+            "periodic_sync_invalid_time": "Adj meg egy érvényes időpontot (ÓÓ:PP).",
+            "periodic_sync_invalid_outage": "Adj meg egy 1 és 1440 perc közötti egész számot."
         },
         "abort": {
             "no_options": "Ennek az eszköznek nincsenek beállítható opciói.",
@@ -655,36 +658,117 @@
         },
         "step": {
             "periodic_sync": {
-                "title": "Időszakos szinkronizálás",
-                "description": "Igény szerint szinkronizálja az eszközórát vagy újra elküldi a megerősített Home Assistant ütemezéseket a felejtős memóriájú eszközökre áramszünet után. Rövid áramszünetek azonnali helyreállításához használd a chihiros.sync_device szolgáltatást. Hagyd kikapcsolva, ha a My Chihiros alkalmazásban is módosítod az eszközt.",
+                "title": "Automatikus szinkronizálás",
+                "description": "Pontosan tartja az órát, vagy kimaradás után újra elküldi a Home Assistant ütemezését. Hagyd kikapcsolva, ha a My Chihiros alkalmazást is használod.",
                 "data": {
-                    "periodic_sync": "Áramszünet utáni szinkronizálás"
+                    "periodic_sync": "Szinkronizálási mód",
+                    "periodic_sync_triggers": "Mikor szinkronizáljon",
+                    "periodic_sync_time": "Napi időpont",
+                    "periodic_sync_min_outage_minutes": "Minimális kimaradás"
+                },
+                "data_description": {
+                    "periodic_sync": "Az „Óra és ütemezés” a legutóbbi Home Assistant beállításokat is újraküldi.",
+                    "periodic_sync_time": "Akkor használatos, ha a Napi ki van választva (a másodperceket figyelmen kívül hagyja).",
+                    "periodic_sync_min_outage_minutes": "Ennyi ideig vár, miután a Home Assistant elérhetetlennek jelöli az eszközt."
                 }
             },
             "periodic_sync_clock": {
-                "title": "Időszakos szinkronizálás",
-                "description": "Igény szerint szinkronizálja az eszközórát éjszaka (03:17) és legalább 2 perces kimaradás után a tárolt ütemezések felülírása nélkül. Biztonságosan használható a My Chihiros alkalmazás mellett.",
+                "title": "Automatikus szinkronizálás",
+                "description": "Pontosan tartja az órát az ütemezések módosítása nélkül. Biztonságosan használható a My Chihiros alkalmazás mellett.",
                 "data": {
-                    "periodic_sync": "Áramszünet utáni szinkronizálás"
+                    "periodic_sync": "Szinkronizálási mód",
+                    "periodic_sync_triggers": "Mikor szinkronizáljon",
+                    "periodic_sync_time": "Napi időpont",
+                    "periodic_sync_min_outage_minutes": "Minimális kimaradás"
+                },
+                "data_description": {
+                    "periodic_sync_time": "Akkor használatos, ha a Napi ki van választva (a másodperceket figyelmen kívül hagyja).",
+                    "periodic_sync_min_outage_minutes": "Ennyi ideig vár, miután a Home Assistant elérhetetlennek jelöli az eszközt."
+                }
+            },
+            "periodic_sync_clock_heater": {
+                "title": "Automatikus szinkronizálás",
+                "description": "Pontosan tartja az órát és frissíti az állapotot az ütemezések módosítása nélkül. Biztonságosan használható a My Chihiros alkalmazás mellett.",
+                "data": {
+                    "periodic_sync": "Szinkronizálási mód",
+                    "periodic_sync_triggers": "Mikor szinkronizáljon",
+                    "periodic_sync_time": "Napi időpont",
+                    "periodic_sync_min_outage_minutes": "Minimális kimaradás"
+                },
+                "data_description": {
+                    "periodic_sync_time": "Akkor használatos, ha a Napi ki van választva (a másodperceket figyelmen kívül hagyja).",
+                    "periodic_sync_min_outage_minutes": "Ennyi ideig vár, miután a Home Assistant elérhetetlennek jelöli az eszközt."
                 }
             },
             "co2_linked": {
                 "title": "Összekapcsolt CO₂-vezérlő",
-                "description": "Egy mester Chihiros lámpa ütemezésének tükrözése erre a CO₂-vezérlőre opcionális eltolással.",
+                "description": "Egy Chihiros lámpa ütemezésének követése opcionális késleltetéssel.",
                 "data": {
                     "master_address": "Mester lámpa",
-                    "delay_minutes": "Jelenet eltolás (perc)",
-                    "periodic_sync": "Áramszünet utáni szinkronizálás"
+                    "delay_minutes": "Késleltetés (perc)"
+                },
+                "sections": {
+                    "periodic_sync_settings": {
+                        "name": "Automatikus szinkronizálás",
+                        "description": "Pontosan tartja az órát az összekapcsolt jelenetek módosítása nélkül. Biztonságosan használható a My Chihiros alkalmazás mellett.",
+                        "data": {
+                            "periodic_sync": "Szinkronizálási mód",
+                            "periodic_sync_triggers": "Mikor szinkronizáljon",
+                            "periodic_sync_time": "Napi időpont",
+                            "periodic_sync_min_outage_minutes": "Minimális kimaradás"
+                        },
+                        "data_description": {
+                            "periodic_sync_time": "Akkor használatos, ha a Napi ki van választva (a másodperceket figyelmen kívül hagyja).",
+                            "periodic_sync_min_outage_minutes": "Ennyi ideig vár, miután a Home Assistant elérhetetlennek jelöli az eszközt."
+                        }
+                    }
                 }
             },
-            "init": {
-                "title": "Chihiros beállítások",
-                "description": "Állítsd be a csatornákat, az opcionális mester-összekapcsolást és az óraszinkronizálást.",
+            "dosing": {
+                "title": "Adagolópumpa",
+                "description": "Válaszd ki, hány pumpacsatorna jelenjen meg.",
+                "data": {
+                    "pump_count": "Pumpacsatornák"
+                },
+                "sections": {
+                    "periodic_sync_settings": {
+                        "name": "Automatikus szinkronizálás",
+                        "description": "Pontosan tartja az órát az adagolási ütemezések módosítása nélkül. Biztonságosan használható a My Chihiros alkalmazás mellett.",
+                        "data": {
+                            "periodic_sync": "Szinkronizálási mód",
+                            "periodic_sync_triggers": "Mikor szinkronizáljon",
+                            "periodic_sync_time": "Napi időpont",
+                            "periodic_sync_min_outage_minutes": "Minimális kimaradás"
+                        },
+                        "data_description": {
+                            "periodic_sync_time": "Akkor használatos, ha a Napi ki van választva (a másodperceket figyelmen kívül hagyja).",
+                            "periodic_sync_min_outage_minutes": "Ennyi ideig vár, miután a Home Assistant elérhetetlennek jelöli az eszközt."
+                        }
+                    }
+                }
+            },
+            "stirrer": {
+                "title": "Mágneses keverő",
+                "description": "Válaszd ki a csatornák számát, és opcionálisan kapcsolj össze egy adagolópumpát.",
                 "data": {
                     "master_address": "Vezérlőpumpa",
-                    "pump_count": "Pumpacsatornák",
-                    "stirrer_channel_count": "Keverőcsatornák",
-                    "periodic_sync": "Áramszünet utáni szinkronizálás"
+                    "stirrer_channel_count": "Keverőcsatornák"
+                },
+                "sections": {
+                    "periodic_sync_settings": {
+                        "name": "Automatikus szinkronizálás",
+                        "description": "Pontosan tartja az órát az ütemezések módosítása vagy a motorok indítása nélkül. Biztonságosan használható a My Chihiros alkalmazás mellett.",
+                        "data": {
+                            "periodic_sync": "Szinkronizálási mód",
+                            "periodic_sync_triggers": "Mikor szinkronizáljon",
+                            "periodic_sync_time": "Napi időpont",
+                            "periodic_sync_min_outage_minutes": "Minimális kimaradás"
+                        },
+                        "data_description": {
+                            "periodic_sync_time": "Akkor használatos, ha a Napi ki van választva (a másodperceket figyelmen kívül hagyja).",
+                            "periodic_sync_min_outage_minutes": "Ennyi ideig vár, miután a Home Assistant elérhetetlennek jelöli az eszközt."
+                        }
+                    }
                 }
             }
         }
@@ -692,10 +776,16 @@
     "selector": {
         "periodic_sync": {
             "options": {
-                "off": "Ki (soha ne írja felül az alkalmazás módosításait)",
-                "clock": "Csak óraszinkron (éjszaka és ≥2 perc kimaradás után)",
-                "nightly": "Ütemezés újraküldése éjszaka (03:17)",
-                "both": "Ütemezés éjszaka (03:17) és ≥2 perc kimaradás után"
+                "off": "Ki",
+                "clock": "Csak óra",
+                "full": "Óra és ütemezés"
+            }
+        },
+        "periodic_sync_triggers": {
+            "options": {
+                "daily": "Napi",
+                "startup": "Induláskor",
+                "outage": "Kapcsolat megszakadása után"
             }
         },
         "calibration_pump": {

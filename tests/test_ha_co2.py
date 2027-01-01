@@ -233,7 +233,12 @@ async def test_co2_manage_multiple_schedule_rows(ha: HomeAssistant, proxy: Perip
     options_result = await ha.config_entries.options.async_init(entry.entry_id)
     assert options_result["type"] is FlowResultType.FORM
     assert options_result["step_id"] == "periodic_sync"
-    assert options_result["data_schema"]({}) == {"periodic_sync": "both"}
+    assert options_result["data_schema"]({}) == {
+        "periodic_sync": "full",
+        "periodic_sync_triggers": ["daily", "startup", "outage"],
+        "periodic_sync_time": "03:17",
+        "periodic_sync_min_outage_minutes": 2,
+    }
 
     ble.writes.clear()
     await _replace_co2(
@@ -1284,7 +1289,7 @@ async def test_dynco2_duplicate_light_names_unloaded_master_and_options_flow(
     assert result["type"] == FlowResultType.FORM
     assert result["step_id"] == "co2_linked"
     defaults = result["data_schema"]({})
-    assert defaults == {"master_address": second_light, "delay_minutes": -15, "periodic_sync": "off"}
+    assert defaults == {"master_address": second_light, "delay_minutes": -15}
 
 
 async def test_dynco2_constant_period_sends_manual_and_leaves_synced_scenes_empty(

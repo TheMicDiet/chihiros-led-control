@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
 
 import pytest
 
@@ -33,18 +34,28 @@ from homeassistant.util import dt as dt_util  # noqa: E402
 
 from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
 from custom_components.chihiros.const import PERIODIC_SYNC_RECONNECT_MIN_OUTAGE  # noqa: E402
-from custom_components.chihiros.periodic_sync import normalize_periodic_sync  # noqa: E402
+from custom_components.chihiros.periodic_sync import (  # noqa: E402
+    entry_periodic_sync_config,
+    normalize_periodic_sync,
+    parse_min_outage_minutes,
+    parse_sync_time,
+)
 
 pytestmark = [pytest.mark.homeassistant, pytest.mark.integration]
 
 
 async def _set_periodic_sync(
-    ha: HomeAssistant, entry_id: str, mode: str, *, expected_step: str = "periodic_sync"
+    ha: HomeAssistant,
+    entry_id: str,
+    mode: str,
+    *,
+    expected_step: str = "periodic_sync",
+    **triggers: object,
 ) -> None:
     result = await ha.config_entries.options.async_init(entry_id)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == expected_step
-    result = await ha.config_entries.options.async_configure(result["flow_id"], {"periodic_sync": mode})
+    result = await ha.config_entries.options.async_configure(result["flow_id"], {"periodic_sync": mode, **triggers})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await ha.async_block_till_done(wait_background_tasks=True)
 
@@ -56,14 +67,55 @@ def _option_values(form: dict, key: str) -> list[str]:
     raise AssertionError(f"Option {key!r} not found in form schema")
 
 
-async def test_dosing_pump_options_exclude_periodic_sync(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """Dosing pumps remain excluded from automatic schedule replay options."""
-    proxy.advertise(PUMP, "DYDOSE-test", ScriptedResponder())
+def _section_option_values(form: dict, section_key: str, key: str) -> list[str]:
+    for field, value in form["data_schema"].schema.items():
+        if str(field) == section_key:
+            for inner_field, inner_value in value.schema.schema.items():
+                if str(inner_field) == key:
+                    return list(inner_value.config["options"])
+    raise AssertionError(f"Option {section_key}.{key!r} not found in form schema")
+
+
+async def test_dosing_pump_options_allow_clock_only_periodic_sync(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Dosing pumps expose opt-in clock-only periodic sync and never replay dosing schedules."""
+    ble = ScriptedResponder()
+    proxy.advertise(PUMP, "DYDOSE-test", ble)
     entry = await _add_device(ha, PUMP, pump_count=2)
-    result = await ha.config_entries.options.async_init(entry.entry_id)
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "init"
-    assert "periodic_sync" not in result["data_schema"]({})
+    form = await ha.config_entries.options.async_init(entry.entry_id)
+    assert form["type"] is FlowResultType.FORM
+    assert form["step_id"] == "dosing"
+    assert _section_option_values(form, "periodic_sync_settings", "periodic_sync") == ["off", "clock"]
+
+    saved = await ha.config_entries.options.async_configure(
+        form["flow_id"],
+        {
+            "pump_count": "2",
+            "periodic_sync_settings": {
+                "periodic_sync": "clock",
+                "periodic_sync_triggers": ["daily", "outage"],
+                "periodic_sync_time": "04:30",
+                "periodic_sync_min_outage_minutes": 5,
+            },
+        },
+    )
+    assert saved["type"] is FlowResultType.CREATE_ENTRY
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert entry.options["periodic_sync"] == "clock"
+    assert entry.options["periodic_sync_time"] == "04:30"
+    assert entry.options["periodic_sync_on_startup"] is False
+    assert entry.options["periodic_sync_min_outage_minutes"] == 5
+
+    ble.writes.clear()
+    ha.data[DOMAIN][entry.entry_id].periodic_sync._async_trigger()
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert len(_payloads(ble, 9)) == 1
+    assert _payloads(ble, 20) == []
+    assert _payloads(ble, 21) == []
+    assert _payloads(ble, 27) == []
+
+    # Even if an entry manually stores "full", dosing pumps normalize strictly to clock-only.
+    ha.config_entries.async_update_entry(entry, options={**entry.options, "periodic_sync": "full"})
+    assert entry_periodic_sync_config(entry, allow_reconnect=False).mode == "clock"
 
 
 async def test_co2_default_off_never_replays_on_reconnect(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
@@ -86,7 +138,7 @@ async def test_co2_default_off_never_replays_on_reconnect(ha: HomeAssistant, pro
 
 
 async def test_options_match_flash_vs_volatile_devices(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """Volatile devices offer off/clock/nightly/both; flash-backed devices offer only off/clock."""
+    """Volatile devices offer off/clock/full; flash-backed devices offer only off/clock."""
     proxy.advertise(CO2, "DYPCO2-test", ScriptedResponder())
     proxy.advertise(LIGHT, "DYNA2-test", ScriptedResponder())
     proxy.advertise("AA:BB:CC:00:00:22", "DYCO2-test", ScriptedResponder())
@@ -94,31 +146,57 @@ async def test_options_match_flash_vs_volatile_devices(ha: HomeAssistant, proxy:
     proxy.advertise(HEATER, "DYHET-test", ScriptedResponder())
     proxy.advertise(STANDALONE_FAN, "DYFAN-test", ScriptedResponder())
     proxy.advertise(STIRRER, "DYMIXR-test", ScriptedResponder())
+    proxy.advertise(PUMP, "DYDOSE-test", ScriptedResponder())
 
     for entry in (await _add_device(ha, CO2), await _add_device(ha, LIGHT)):
         form = await ha.config_entries.options.async_init(entry.entry_id)
         assert form["step_id"] == "periodic_sync"
-        assert _option_values(form, "periodic_sync") == ["off", "clock", "nightly", "both"]
+        assert _option_values(form, "periodic_sync") == ["off", "clock", "full"]
 
-    for entry in (
-        await _add_device(ha, "AA:BB:CC:00:00:22"),
-        await _add_device(ha, "AA:BB:CC:00:00:23"),
-        await _add_device(ha, HEATER),
-        await _add_device(ha, STANDALONE_FAN),
+    for entry, expected_step in (
+        (await _add_device(ha, "AA:BB:CC:00:00:22"), "periodic_sync_clock"),
+        (await _add_device(ha, "AA:BB:CC:00:00:23"), "periodic_sync_clock"),
+        (await _add_device(ha, HEATER), "periodic_sync_clock_heater"),
+        (await _add_device(ha, STANDALONE_FAN), "periodic_sync_clock"),
     ):
         form = await ha.config_entries.options.async_init(entry.entry_id)
-        assert form["step_id"] == "periodic_sync_clock"
+        assert form["step_id"] == expected_step
         assert _option_values(form, "periodic_sync") == ["off", "clock"]
 
     stirrer = await _add_device(ha, STIRRER, stirrer_channel_count=2)
     stir_form = await ha.config_entries.options.async_init(stirrer.entry_id)
-    assert _option_values(stir_form, "periodic_sync") == ["off", "clock"]
+    assert stir_form["step_id"] == "stirrer"
+    assert _section_option_values(stir_form, "periodic_sync_settings", "periodic_sync") == ["off", "clock"]
 
-    # Legacy on_reconnect values normalize cleanly.
-    assert normalize_periodic_sync("on_reconnect", allow_reconnect=True) == "both"
+    pump = await _add_device(ha, PUMP, pump_count=2)
+    pump_form = await ha.config_entries.options.async_init(pump.entry_id)
+    assert pump_form["step_id"] == "dosing"
+    assert _section_option_values(pump_form, "periodic_sync_settings", "periodic_sync") == ["off", "clock"]
+
+    # Legacy values normalize cleanly.
+    assert normalize_periodic_sync("on_reconnect", allow_reconnect=True) == "full"
     assert normalize_periodic_sync("on_reconnect", allow_reconnect=False) == "clock"
+    assert normalize_periodic_sync("nightly", allow_reconnect=True) == "full"
     assert normalize_periodic_sync("nightly", allow_reconnect=False) == "clock"
+    assert normalize_periodic_sync("both", allow_reconnect=True) == "full"
     assert normalize_periodic_sync("both", allow_reconnect=False) == "clock"
+
+    # Legacy "nightly" migrates with startup/outage triggers disabled.
+    ha.config_entries.async_update_entry(pump, options={"periodic_sync": "nightly"})
+    migrated_flash = entry_periodic_sync_config(pump, allow_reconnect=False)
+    assert (migrated_flash.mode, migrated_flash.daily, migrated_flash.on_startup, migrated_flash.on_outage) == (
+        "clock",
+        True,
+        False,
+        False,
+    )
+    migrated_volatile = entry_periodic_sync_config(pump, allow_reconnect=True)
+    assert (
+        migrated_volatile.mode,
+        migrated_volatile.daily,
+        migrated_volatile.on_startup,
+        migrated_volatile.on_outage,
+    ) == ("full", True, False, False)
 
 
 async def test_led_periodic_sync_ignores_reload_and_blips_then_replays_after_outage(
@@ -137,7 +215,7 @@ async def test_led_periodic_sync_ignores_reload_and_blips_then_replays_after_out
     assert ble.writes == []
 
     # Enabling periodic_sync reloads the entry without firing a schedule write (status read on setup is allowed).
-    await _set_periodic_sync(ha, entry.entry_id, "both")
+    await _set_periodic_sync(ha, entry.entry_id, "full")
     assert _payloads(ble, 25) == [] and _payloads(ble, 5) == []
 
     # Short Bluetooth blip (< 2 min) does not trigger a rewrite.
@@ -180,11 +258,13 @@ async def test_clock_mode_only_syncs_clock_on_flash_devices(ha: HomeAssistant, p
     await _call(ha, DOMAIN, "set_fan_thresholds", entry_id=fan.entry_id, stop_c=24, start_c=27)
     await _call(ha, DOMAIN, "set_stirrer_settings", entry_id=stirrer.entry_id, channel=1, pre_seconds=10, speed=15)
 
-    for entry in (co2, led, heater, fan):
+    for entry in (co2, led, fan):
         await _set_periodic_sync(ha, entry.entry_id, "clock", expected_step="periodic_sync_clock")
+    await _set_periodic_sync(ha, heater.entry_id, "clock", expected_step="periodic_sync_clock_heater")
     result = await ha.config_entries.options.async_init(stirrer.entry_id)
     result = await ha.config_entries.options.async_configure(
-        result["flow_id"], {"stirrer_channel_count": "2", "periodic_sync": "clock"}
+        result["flow_id"],
+        {"stirrer_channel_count": "2", "periodic_sync_settings": {"periodic_sync": "clock"}},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await ha.async_block_till_done(wait_background_tasks=True)
@@ -337,7 +417,7 @@ async def test_lite_led_mid_batch_failure_stays_partial_and_recovers_on_retry(
     proxy.advertise(LIGHT, "DYNA2-test", ble)
     entry = await _add_device(ha, LIGHT)
     await _call(ha, DOMAIN, "set_schedule", entry_id=entry.entry_id, periods=[{"start": "09:00", "end": "17:00"}])
-    await _set_periodic_sync(ha, entry.entry_id, "both")
+    await _set_periodic_sync(ha, entry.entry_id, "full")
 
     should_fail = True
 
@@ -565,7 +645,11 @@ async def test_options_flow_periodic_sync_toggle_skips_unchanged_links(
     assert result["step_id"] == "co2_linked"
     result = await ha.config_entries.options.async_configure(
         result["flow_id"],
-        {"master_address": LIGHT, "delay_minutes": 30, "periodic_sync": "clock"},
+        {
+            "master_address": LIGHT,
+            "delay_minutes": 30,
+            "periodic_sync_settings": {"periodic_sync": "clock"},
+        },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await ha.async_block_till_done(wait_background_tasks=True)
@@ -596,7 +680,11 @@ async def test_options_flow_periodic_sync_toggle_skips_unchanged_links(
     assert result["type"] is FlowResultType.FORM
     result = await ha.config_entries.options.async_configure(
         result["flow_id"],
-        {"stirrer_channel_count": "2", "master_address": PUMP, "periodic_sync": "clock"},
+        {
+            "stirrer_channel_count": "2",
+            "master_address": PUMP,
+            "periodic_sync_settings": {"periodic_sync": "clock"},
+        },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await ha.async_block_till_done(wait_background_tasks=True)
@@ -612,7 +700,7 @@ async def test_unload_cancels_in_flight_periodic_sync_before_disconnect(
     proxy.advertise(LIGHT, "DYNA2-test", ble)
     entry = await _add_device(ha, LIGHT)
     await _call(ha, DOMAIN, "set_schedule", entry_id=entry.entry_id, periods=[{"start": "09:00", "end": "17:00"}])
-    await _set_periodic_sync(ha, entry.entry_id, "both")
+    await _set_periodic_sync(ha, entry.entry_id, "full")
     ble.writes.clear()
 
     pause = proxy.pause_write(LIGHT, 25)
@@ -630,14 +718,21 @@ async def test_unload_cancels_in_flight_periodic_sync_before_disconnect(
     assert len(ble.writes) == writes_after_unload
 
 
-@pytest.mark.parametrize("mode", ["both", "nightly"])
-async def test_retry_waits_for_availability_when_offline(ha: HomeAssistant, proxy: PeripheralProxy, mode: str) -> None:
+@pytest.mark.parametrize("on_outage", [True, False])
+async def test_retry_waits_for_availability_when_offline(
+    ha: HomeAssistant, proxy: PeripheralProxy, on_outage: bool
+) -> None:
     """A missed run waits for availability, without enabling ordinary reconnect replay."""
     ble = ScriptedResponder()
     proxy.advertise(LIGHT, "DYNA2-test", ble)
     entry = await _add_device(ha, LIGHT)
     await _call(ha, DOMAIN, "set_schedule", entry_id=entry.entry_id, periods=[{"start": "09:00", "end": "17:00"}])
-    await _set_periodic_sync(ha, entry.entry_id, mode)
+    await _set_periodic_sync(
+        ha,
+        entry.entry_id,
+        "full",
+        periodic_sync_triggers=["daily", "startup", "outage"] if on_outage else ["daily"],
+    )
 
     proxy.expire(LIGHT, "DYNA2-test")
     await ha.data[DOMAIN][entry.entry_id].device.disconnect()
@@ -649,18 +744,113 @@ async def test_retry_waits_for_availability_when_offline(ha: HomeAssistant, prox
     assert scheduler._pending_retry_scope == "full"
     assert scheduler._cancel_retry is None
 
-    # Returning availability fires the pending retry even without waiting 2 minutes.
+    # Returning availability fires the pending retry even without waiting for min outage.
     proxy.advertise(LIGHT, "DYNA2-test", ble)
     await ha.async_block_till_done(wait_background_tasks=True)
     assert len(_payloads(ble, 25)) == 1
     assert scheduler._pending_retry_scope is None
-    if mode == "nightly":
+    if not on_outage:
         ble.writes.clear()
         proxy.expire(LIGHT, "DYNA2-test")
         scheduler._unavailable_since = dt_util.utcnow() - PERIODIC_SYNC_RECONNECT_MIN_OUTAGE
         proxy.advertise(LIGHT, "DYNA2-test", ble)
         await ha.async_block_till_done(wait_background_tasks=True)
         assert ble.writes == []
+
+
+async def test_periodic_sync_custom_outage_threshold_and_validation(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Outage duration is configurable and enabling sync without any trigger is rejected."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYNA2-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    await _call(ha, DOMAIN, "set_schedule", entry_id=entry.entry_id, periods=[{"start": "09:00", "end": "17:00"}])
+
+    # Reject enabling sync with all triggers turned off while preserving edited values.
+    form = await ha.config_entries.options.async_init(entry.entry_id)
+    invalid = await ha.config_entries.options.async_configure(
+        form["flow_id"],
+        {
+            "periodic_sync": "full",
+            "periodic_sync_triggers": [],
+            "periodic_sync_time": "04:45",
+            "periodic_sync_min_outage_minutes": 10,
+        },
+    )
+    assert invalid["type"] is FlowResultType.FORM
+    assert invalid["errors"] == {"base": "periodic_sync_no_trigger"}
+    assert invalid["data_schema"]({})["periodic_sync_time"] == "04:45"
+    assert invalid["data_schema"]({})["periodic_sync_min_outage_minutes"] == 10
+
+    # Save outage-only sync with a 10-minute minimum outage.
+    saved = await ha.config_entries.options.async_configure(
+        invalid["flow_id"],
+        {
+            "periodic_sync": "full",
+            "periodic_sync_triggers": ["outage"],
+            "periodic_sync_time": "04:45",
+            "periodic_sync_min_outage_minutes": 10,
+        },
+    )
+    assert saved["type"] is FlowResultType.CREATE_ENTRY
+    await ha.async_block_till_done(wait_background_tasks=True)
+
+    scheduler = ha.data[DOMAIN][entry.entry_id].periodic_sync
+    assert scheduler.config.daily is False
+    assert scheduler.config.on_startup is False
+    assert scheduler.config.on_outage is True
+    assert scheduler.config.min_outage == timedelta(minutes=10)
+
+    # A 5-minute outage is ignored; a 10-minute outage triggers replay.
+    ble.writes.clear()
+    proxy.expire(LIGHT, "DYNA2-test")
+    scheduler._unavailable_since = dt_util.utcnow() - timedelta(minutes=5)
+    proxy.advertise(LIGHT, "DYNA2-test", ble)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert _payloads(ble, 25) == []
+
+    proxy.expire(LIGHT, "DYNA2-test")
+    scheduler._unavailable_since = dt_util.utcnow() - timedelta(minutes=10)
+    proxy.advertise(LIGHT, "DYNA2-test", ble)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert len(_payloads(ble, 25)) == 1
+
+    # Helper validation rejects malformed time and outage values.
+    assert parse_sync_time("04:45:30").strftime("%H:%M") == "04:45"
+    for bad_time in ("25:00", "4:45", "bad"):
+        with pytest.raises(ValueError, match="periodic_sync_invalid_time"):
+            parse_sync_time(bad_time)
+    for bad_minutes in (True, 0, 1441, 2.5, "abc"):
+        with pytest.raises(ValueError, match="periodic_sync_invalid_outage"):
+            parse_min_outage_minutes(bad_minutes)
+
+
+async def test_co2_linked_validation_rejects_before_ble_write(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Invalid periodic sync settings on linked CO2 reject before modifying master light links."""
+    light_ble = ScriptedResponder()
+    co2_ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYNA2-test", light_ble)
+    proxy.advertise(CO2, "DYNCO2-test", co2_ble)
+    await _add_device(ha, LIGHT)
+    co2 = await _add_device(ha, CO2)
+    co2_ble.writes.clear()
+
+    form = await ha.config_entries.options.async_init(co2.entry_id)
+    assert form["step_id"] == "co2_linked"
+    invalid = await ha.config_entries.options.async_configure(
+        form["flow_id"],
+        {
+            "master_address": LIGHT,
+            "delay_minutes": 15,
+            "periodic_sync_settings": {
+                "periodic_sync": "clock",
+                "periodic_sync_triggers": [],
+            },
+        },
+    )
+    assert invalid["type"] is FlowResultType.FORM
+    assert invalid["errors"] == {"base": "periodic_sync_no_trigger"}
+    assert co2_ble.writes == []
+    assert not co2.data.get("co2_master_address")
 
 
 async def test_retired_stirrer_channel_clears_running_state_on_reset_failure(

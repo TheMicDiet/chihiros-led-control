@@ -56,7 +56,10 @@
     },
     "options": {
         "error": {
-            "schedule_error": "{error}"
+            "schedule_error": "{error}",
+            "periodic_sync_no_trigger": "Wähle mindestens einen Auslöser oder stelle den Synchronisierungsmodus auf Aus.",
+            "periodic_sync_invalid_time": "Gib eine gültige Uhrzeit (HH:MM) ein.",
+            "periodic_sync_invalid_outage": "Gib eine ganze Zahl zwischen 1 und 1440 Minuten ein."
         },
         "abort": {
             "no_options": "Für dieses Gerät gibt es keine weiteren Einstellungen.",
@@ -64,36 +67,117 @@
         },
         "step": {
             "periodic_sync": {
-                "title": "Regelmäßige Synchronisierung",
-                "description": "Optional die Geräteuhr synchronisieren oder bestätigte Home-Assistant-Zeitpläne auf Geräten mit flüchtigem Speicher nach einem Stromausfall erneut senden. Für sofortige Wiederherstellung nach kurzen Ausfällen chihiros.sync_device über eine Steckdosen- oder USV-Automation verwenden. Auslassen, wenn du das Gerät auch in der My-Chihiros-App bearbeitest.",
+                "title": "Automatische Synchronisierung",
+                "description": "Hält die Uhr genau oder sendet den Home-Assistant-Zeitplan nach einem Ausfall erneut. Aus lassen, wenn du auch die My-Chihiros-App nutzt.",
                 "data": {
-                    "periodic_sync": "Synchronisierung nach Stromausfall"
+                    "periodic_sync": "Synchronisierungsmodus",
+                    "periodic_sync_triggers": "Wann synchronisieren",
+                    "periodic_sync_time": "Tägliche Uhrzeit",
+                    "periodic_sync_min_outage_minutes": "Mindestausfalldauer"
+                },
+                "data_description": {
+                    "periodic_sync": "„Uhrzeit und Zeitplan“ sendet auch die letzten Home-Assistant-Einstellungen erneut.",
+                    "periodic_sync_time": "Wird verwendet, wenn „Täglich“ ausgewählt ist (Sekunden ignoriert).",
+                    "periodic_sync_min_outage_minutes": "So lange warten, nachdem Home Assistant das Gerät als nicht verfügbar markiert."
                 }
             },
             "periodic_sync_clock": {
-                "title": "Regelmäßige Synchronisierung",
-                "description": "Optional die Geräteuhr nächtlich (03:17) und nach Ausfällen ab 2 Minuten synchronisieren, ohne gespeicherte Zeitpläne zu überschreiben. Sicher neben der My-Chihiros-App nutzbar.",
+                "title": "Automatische Synchronisierung",
+                "description": "Hält die Uhr genau, ohne Zeitpläne zu ändern. Sicher neben der My-Chihiros-App nutzbar.",
                 "data": {
-                    "periodic_sync": "Synchronisierung nach Stromausfall"
+                    "periodic_sync": "Synchronisierungsmodus",
+                    "periodic_sync_triggers": "Wann synchronisieren",
+                    "periodic_sync_time": "Tägliche Uhrzeit",
+                    "periodic_sync_min_outage_minutes": "Mindestausfalldauer"
+                },
+                "data_description": {
+                    "periodic_sync_time": "Wird verwendet, wenn „Täglich“ ausgewählt ist (Sekunden ignoriert).",
+                    "periodic_sync_min_outage_minutes": "So lange warten, nachdem Home Assistant das Gerät als nicht verfügbar markiert."
+                }
+            },
+            "periodic_sync_clock_heater": {
+                "title": "Automatische Synchronisierung",
+                "description": "Hält die Uhr genau und aktualisiert den Status, ohne Zeitpläne zu ändern. Sicher neben der My-Chihiros-App nutzbar.",
+                "data": {
+                    "periodic_sync": "Synchronisierungsmodus",
+                    "periodic_sync_triggers": "Wann synchronisieren",
+                    "periodic_sync_time": "Tägliche Uhrzeit",
+                    "periodic_sync_min_outage_minutes": "Mindestausfalldauer"
+                },
+                "data_description": {
+                    "periodic_sync_time": "Wird verwendet, wenn „Täglich“ ausgewählt ist (Sekunden ignoriert).",
+                    "periodic_sync_min_outage_minutes": "So lange warten, nachdem Home Assistant das Gerät als nicht verfügbar markiert."
                 }
             },
             "co2_linked": {
                 "title": "Verknüpfte CO₂-Steuerung",
-                "description": "Spiegelt den Zeitplan einer Master-Leuchte mit optionalem Versatz auf diese CO₂-Steuerung.",
+                "description": "Folgt dem Zeitplan einer Chihiros-Leuchte mit optionaler Verzögerung.",
                 "data": {
                     "master_address": "Master-Licht",
-                    "delay_minutes": "Szenen-Versatz (Minuten)",
-                    "periodic_sync": "Synchronisierung nach Stromausfall"
+                    "delay_minutes": "Verzögerung (Minuten)"
+                },
+                "sections": {
+                    "periodic_sync_settings": {
+                        "name": "Automatische Synchronisierung",
+                        "description": "Hält die Uhr genau, ohne verknüpfte Szenen zu ändern. Sicher neben der My-Chihiros-App nutzbar.",
+                        "data": {
+                            "periodic_sync": "Synchronisierungsmodus",
+                            "periodic_sync_triggers": "Wann synchronisieren",
+                            "periodic_sync_time": "Tägliche Uhrzeit",
+                            "periodic_sync_min_outage_minutes": "Mindestausfalldauer"
+                        },
+                        "data_description": {
+                            "periodic_sync_time": "Wird verwendet, wenn „Täglich“ ausgewählt ist (Sekunden ignoriert).",
+                            "periodic_sync_min_outage_minutes": "So lange warten, nachdem Home Assistant das Gerät als nicht verfügbar markiert."
+                        }
+                    }
                 }
             },
-            "init": {
-                "title": "Chihiros-Einstellungen",
-                "description": "Konfiguriere Kanäle, optionale Master-Verknüpfung und Uhrensynchronisierung.",
+            "dosing": {
+                "title": "Dosierpumpe",
+                "description": "Wähle, wie viele Pumpenkanäle angezeigt werden.",
+                "data": {
+                    "pump_count": "Pumpenkanäle"
+                },
+                "sections": {
+                    "periodic_sync_settings": {
+                        "name": "Automatische Synchronisierung",
+                        "description": "Hält die Uhr genau, ohne Dosierzeitpläne zu ändern. Sicher neben der My-Chihiros-App nutzbar.",
+                        "data": {
+                            "periodic_sync": "Synchronisierungsmodus",
+                            "periodic_sync_triggers": "Wann synchronisieren",
+                            "periodic_sync_time": "Tägliche Uhrzeit",
+                            "periodic_sync_min_outage_minutes": "Mindestausfalldauer"
+                        },
+                        "data_description": {
+                            "periodic_sync_time": "Wird verwendet, wenn „Täglich“ ausgewählt ist (Sekunden ignoriert).",
+                            "periodic_sync_min_outage_minutes": "So lange warten, nachdem Home Assistant das Gerät als nicht verfügbar markiert."
+                        }
+                    }
+                }
+            },
+            "stirrer": {
+                "title": "Magnetrührer",
+                "description": "Wähle die Anzahl der Kanäle und verknüpfe optional eine Dosierpumpe.",
                 "data": {
                     "master_address": "Hauptpumpe",
-                    "pump_count": "Pumpenkanäle",
-                    "stirrer_channel_count": "Rührkanäle",
-                    "periodic_sync": "Synchronisierung nach Stromausfall"
+                    "stirrer_channel_count": "Rührkanäle"
+                },
+                "sections": {
+                    "periodic_sync_settings": {
+                        "name": "Automatische Synchronisierung",
+                        "description": "Hält die Uhr genau, ohne Zeitpläne zu ändern oder Motoren zu starten. Sicher neben der My-Chihiros-App nutzbar.",
+                        "data": {
+                            "periodic_sync": "Synchronisierungsmodus",
+                            "periodic_sync_triggers": "Wann synchronisieren",
+                            "periodic_sync_time": "Tägliche Uhrzeit",
+                            "periodic_sync_min_outage_minutes": "Mindestausfalldauer"
+                        },
+                        "data_description": {
+                            "periodic_sync_time": "Wird verwendet, wenn „Täglich“ ausgewählt ist (Sekunden ignoriert).",
+                            "periodic_sync_min_outage_minutes": "So lange warten, nachdem Home Assistant das Gerät als nicht verfügbar markiert."
+                        }
+                    }
                 }
             }
         }
@@ -692,10 +776,16 @@
     "selector": {
         "periodic_sync": {
             "options": {
-                "off": "Aus (Änderungen aus der App nie überschreiben)",
-                "clock": "Nur Uhrzeit (nächtlich & nach ≥2 Min. Ausfall)",
-                "nightly": "Zeitplan nächtlich senden (03:17)",
-                "both": "Zeitplan nächtlich (03:17) & nach ≥2 Min. Ausfall"
+                "off": "Aus",
+                "clock": "Nur Uhrzeit",
+                "full": "Uhrzeit und Zeitplan"
+            }
+        },
+        "periodic_sync_triggers": {
+            "options": {
+                "daily": "Täglich",
+                "startup": "Beim Start",
+                "outage": "Nach Verbindungsabbruch"
             }
         },
         "calibration_pump": {

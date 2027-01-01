@@ -56,7 +56,10 @@
     },
     "options": {
         "error": {
-            "schedule_error": "{error}"
+            "schedule_error": "{error}",
+            "periodic_sync_no_trigger": "Choose at least one trigger, or set sync mode to Off.",
+            "periodic_sync_invalid_time": "Enter a valid time (HH:MM).",
+            "periodic_sync_invalid_outage": "Enter a whole number of minutes between 1 and 1440."
         },
         "abort": {
             "no_options": "This device has no configurable options",
@@ -64,37 +67,118 @@
         },
         "step": {
             "periodic_sync": {
-                "title": "Periodic sync",
-                "description": "Optionally keep the device clock synced or re-apply confirmed Home Assistant schedules on volatile-RAM devices after power loss. Use chihiros.sync_device from smart-plug or UPS automations for instant recovery from short outages. Leave off if you also edit this device in the My Chihiros app.",
+                "title": "Automatic sync",
+                "description": "Keep the clock accurate or re-send Home Assistant's schedule after an outage. Leave off if you also use the My Chihiros app.",
                 "data": {
-                    "periodic_sync": "Power-loss sync"
+                    "periodic_sync": "Sync mode",
+                    "periodic_sync_triggers": "When to sync",
+                    "periodic_sync_time": "Daily time",
+                    "periodic_sync_min_outage_minutes": "Minimum outage"
+                },
+                "data_description": {
+                    "periodic_sync": "Clock and schedule also re-sends your last Home Assistant settings.",
+                    "periodic_sync_time": "Used when Daily is selected (seconds ignored).",
+                    "periodic_sync_min_outage_minutes": "Wait this long after Home Assistant marks the device unavailable."
                 }
             },
             "periodic_sync_clock": {
-                "title": "Periodic sync",
-                "description": "Optionally sync the device clock nightly (03:17) and after outages of at least 2 minutes without rewriting stored schedules. Safe to use alongside the My Chihiros app.",
+                "title": "Automatic sync",
+                "description": "Keep the clock accurate without changing schedules. Safe to use alongside the My Chihiros app.",
                 "data": {
-                    "periodic_sync": "Power-loss sync"
+                    "periodic_sync": "Sync mode",
+                    "periodic_sync_triggers": "When to sync",
+                    "periodic_sync_time": "Daily time",
+                    "periodic_sync_min_outage_minutes": "Minimum outage"
+                },
+                "data_description": {
+                    "periodic_sync_time": "Used when Daily is selected (seconds ignored).",
+                    "periodic_sync_min_outage_minutes": "Wait this long after Home Assistant marks the device unavailable."
+                }
+            },
+            "periodic_sync_clock_heater": {
+                "title": "Automatic sync",
+                "description": "Keep the clock accurate and refresh status without changing schedules. Safe to use alongside the My Chihiros app.",
+                "data": {
+                    "periodic_sync": "Sync mode",
+                    "periodic_sync_triggers": "When to sync",
+                    "periodic_sync_time": "Daily time",
+                    "periodic_sync_min_outage_minutes": "Minimum outage"
+                },
+                "data_description": {
+                    "periodic_sync_time": "Used when Daily is selected (seconds ignored).",
+                    "periodic_sync_min_outage_minutes": "Wait this long after Home Assistant marks the device unavailable."
                 }
             },
             "co2_linked": {
                 "title": "Linked CO2 controller",
-                "description": "Mirror a master Chihiros light's schedule onto this CO2 controller with an optional offset.",
+                "description": "Follow a Chihiros light's schedule with an optional delay.",
                 "data": {
                     "master_address": "Master light",
-                    "delay_minutes": "Scene delay offset (minutes)",
-                    "periodic_sync": "Power-loss sync"
+                    "delay_minutes": "Delay (minutes)"
+                },
+                "sections": {
+                    "periodic_sync_settings": {
+                        "name": "Automatic sync",
+                        "description": "Keep the clock accurate without changing linked scenes. Safe to use alongside the My Chihiros app.",
+                        "data": {
+                            "periodic_sync": "Sync mode",
+                            "periodic_sync_triggers": "When to sync",
+                            "periodic_sync_time": "Daily time",
+                            "periodic_sync_min_outage_minutes": "Minimum outage"
+                        },
+                        "data_description": {
+                            "periodic_sync_time": "Used when Daily is selected (seconds ignored).",
+                            "periodic_sync_min_outage_minutes": "Wait this long after Home Assistant marks the device unavailable."
+                        }
+                    }
                 }
             },
-            "init": {
+            "dosing": {
+                "title": "Dosing pump",
+                "description": "Choose how many pump channels to show.",
+                "data": {
+                    "pump_count": "Pump channels"
+                },
+                "sections": {
+                    "periodic_sync_settings": {
+                        "name": "Automatic sync",
+                        "description": "Keep the clock accurate without changing dosing schedules. Safe to use alongside the My Chihiros app.",
+                        "data": {
+                            "periodic_sync": "Sync mode",
+                            "periodic_sync_triggers": "When to sync",
+                            "periodic_sync_time": "Daily time",
+                            "periodic_sync_min_outage_minutes": "Minimum outage"
+                        },
+                        "data_description": {
+                            "periodic_sync_time": "Used when Daily is selected (seconds ignored).",
+                            "periodic_sync_min_outage_minutes": "Wait this long after Home Assistant marks the device unavailable."
+                        }
+                    }
+                }
+            },
+            "stirrer": {
+                "title": "Magnetic stirrer",
+                "description": "Choose how many channels to show and optionally link a dosing pump.",
                 "data": {
                     "master_address": "Master pump",
-                    "pump_count": "Pump channels",
-                    "stirrer_channel_count": "Stir channels",
-                    "periodic_sync": "Power-loss sync"
+                    "stirrer_channel_count": "Stir channels"
                 },
-                "description": "Configure exposed channels, optional master linking, and clock sync",
-                "title": "Chihiros options"
+                "sections": {
+                    "periodic_sync_settings": {
+                        "name": "Automatic sync",
+                        "description": "Keep the clock accurate without changing schedules or starting motors. Safe to use alongside the My Chihiros app.",
+                        "data": {
+                            "periodic_sync": "Sync mode",
+                            "periodic_sync_triggers": "When to sync",
+                            "periodic_sync_time": "Daily time",
+                            "periodic_sync_min_outage_minutes": "Minimum outage"
+                        },
+                        "data_description": {
+                            "periodic_sync_time": "Used when Daily is selected (seconds ignored).",
+                            "periodic_sync_min_outage_minutes": "Wait this long after Home Assistant marks the device unavailable."
+                        }
+                    }
+                }
             }
         }
     },
@@ -147,10 +231,16 @@
     "selector": {
         "periodic_sync": {
             "options": {
-                "off": "Off (never overwrite vendor app changes)",
-                "clock": "Clock sync only (nightly & after ≥2 min outage)",
-                "nightly": "Replay schedule nightly (03:17)",
-                "both": "Replay schedule nightly (03:17) & after ≥2 min outage"
+                "off": "Off",
+                "clock": "Clock only",
+                "full": "Clock and schedule"
+            }
+        },
+        "periodic_sync_triggers": {
+            "options": {
+                "daily": "Daily",
+                "startup": "On startup",
+                "outage": "After disconnect"
             }
         },
         "calibration_pump": {
