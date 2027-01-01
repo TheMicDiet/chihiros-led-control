@@ -59,8 +59,6 @@ async def test_calibrated_name_selects_only_supported_channels() -> None:
 
     await lamp.set_brightness([10, 20, 30])
     assert [frame[6:8] for frame in ble.writes if frame[5] == 7] == [
-        b"\x01\x00",
-        b"\x02\x00",
         b"\x00\x0a",
         b"\x01\x14",
         b"\x02\x1e",
@@ -189,8 +187,8 @@ async def test_partial_writes_share_one_budget() -> None:
 
 @pytest.mark.component
 @pytest.mark.parametrize("transition", ["cold", "warm", "reconnect", "after_query", "retry"])
-async def test_manual_writes_keep_one_channel_and_switch_once_per_attempt(transition: str) -> None:
-    """Only unknown blends need staging; never clear all channels or switch twice."""
+async def test_manual_writes_never_blank_channels(transition: str) -> None:
+    """A daylight step sends only the requested levels and one mode switch per attempt."""
     lamp, ble = _device("DYU1500-test")
     if transition != "cold":
         await lamp.set_brightness([30, 30, 30, 30])
@@ -211,14 +209,32 @@ async def test_manual_writes_keep_one_channel_and_switch_once_per_attempt(transi
 
     await lamp.set_brightness([31, 31, 31, 31])
     writes = [frame[6:8] for frame in ble.writes if frame[5] == 7]
-    staged = [] if transition == "warm" else [bytes([ch, 0]) for ch in range(1, 4)]
+    expected = [bytes([ch, 31]) for ch in range(4)]
     if transition == "retry":
-        assert writes[:4] == [*staged, bytes([0, 31])]
-        writes = writes[4:]
-    assert writes == [*staged, *(bytes([ch, 31]) for ch in range(4))]
+        expected.insert(0, bytes([0, 31]))
+    assert writes == expected
     assert sum(frame[5:7] == bytes([5, 11]) for frame in ble.writes) == (2 if transition == "retry" else 1)
     assert lamp.channel_levels == {"red": 31, "green": 31, "blue": 31, "white": 31}
     await lamp.disconnect()
+
+
+@pytest.mark.component
+async def test_daylight_step_after_idle_timeout() -> None:
+    """A DYU1500 reconnect must not pulse any channel off between one-percent steps."""
+    ble = ScriptedTransport(realtime=False, name="DYU1500-test", idle_disconnect_delay=0.005)
+    lamp = ChihirosDevice(ScriptedBLEDevice(ble.name, ble.address), transport=ble)
+    hold = ble.pause("disconnect")
+    try:
+        await lamp.set_brightness([39] * 4)
+        await asyncio.wait_for(hold.wait(), 5)
+        ble.writes.clear()
+        hold.release.set()
+        await lamp.set_brightness([40] * 4)
+        assert ble.connections == 2
+        assert [frame[6:8] for frame in ble.writes if frame[5] == 7] == [bytes([ch, 40]) for ch in range(4)]
+    finally:
+        hold.release.set()
+        await lamp.disconnect()
 
 
 @pytest.mark.component

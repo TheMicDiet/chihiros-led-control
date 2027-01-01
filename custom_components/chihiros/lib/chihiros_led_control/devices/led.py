@@ -416,6 +416,8 @@ class ChihirosDevice(BaseChihirosDevice):
             self._channel_levels.clear()
 
         def prepare_unknown() -> list[bytes]:
+            if not self._needs_blend_staging(levels):
+                return [switch]
             # The first nonzero target can overwrite its old level directly once
             # every other channel is down. Zero targets already lead the batch.
             nonzero = [ch for ch, level in levels if level]
@@ -441,6 +443,22 @@ class ChihirosDevice(BaseChihirosDevice):
         else:
             boundary = WriteBoundary(0, mark_submitted, reconnect, attempt_prefix=start_attempt)
         await self._send_command(frames, 3, boundary=boundary)
+
+    def _needs_blend_staging(self, levels: list[tuple[int, int]]) -> bool:
+        """Reserve staging for overdrive and blends with little power headroom."""
+        profile = self._power_profile
+        assert profile is not None  # nosec
+        # Leave room for any one channel still at its hardware maximum.
+        # This is not readback: an external controller can change multiple levels.
+        requested = headroom = 0.0
+        for channel, level in levels:
+            if level > 100:
+                return True
+            curve = profile.channels[channel]
+            watts = curve.power_at(level)
+            requested += watts
+            headroom = max(headroom, curve.power_at(curve.max_level) - watts)
+        return requested + headroom > profile.max_led_power()
 
     def _manual_write_boundary(
         self,
