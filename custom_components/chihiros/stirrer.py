@@ -309,7 +309,13 @@ class ChihirosStirSwitch(
             self._state.running = False
             try:
                 await client.stir(self._channel, on)
+            except asyncio.CancelledError:
+                self._attr_is_on = None
+                self.async_write_ha_state()
+                raise
             except Exception as ex:
+                self._attr_is_on = None
+                self.async_write_ha_state()
                 raise HomeAssistantError(f"Failed to {'start' if on else 'stop'} {self.name}") from ex
             self._state.running = on
             self._attr_is_on = on

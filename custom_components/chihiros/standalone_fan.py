@@ -194,7 +194,7 @@ class FanScheduleStore:
             # Older stores did not distinguish migrated pairs from successful writes.
             complete = low is not None and high is not None
             self.temp_pair_confirmed = complete and confirmed is True
-            self.temp_pair_legacy = confirmed is not True if complete else confirmed is False
+            self.temp_pair_legacy = self.has_temp_pair and confirmed is not True
 
     @staticmethod
     def _legacy_thresholds(hass: HomeAssistant, address: str) -> dict[str, int]:
@@ -507,7 +507,7 @@ async def _async_store_temp_pair(data: FanChihirosData, low: int, high: int) -> 
 async def _async_apply_temp_pair(data: FanChihirosData, threshold: str, value: int) -> None:
     async def apply() -> None:
         store = data.fan_store
-        if store.temp_pair_legacy:
+        if not store.temp_pair_confirmed:
             raise ServiceValidationError("Set both fan thresholds using chihiros.set_fan_thresholds")
         pair = store.temp_pair
         low = value if threshold == "low" else pair["low"]

@@ -889,10 +889,11 @@ async def test_fan_partial_stored_thresholds_remain_partial(ha: HomeAssistant, p
             await _call(ha, "number", "set_value", entity_id=known, value=27)
         with pytest.raises(ServiceValidationError, match="set_fan_thresholds"):
             await _call(ha, "fan", "set_preset_mode", entity_id=fan, preset_mode="Auto")
+        with pytest.raises(ServiceValidationError, match="set_fan_thresholds"):
+            await _call(ha, "number", "set_value", entity_id=missing, value=27)
         assert not [frame for frame in ble.writes if frame[5] == 33]
-        await _call(ha, "number", "set_value", entity_id=missing, value=27)
-        expected = (24, 27) if missing == high else (27, 30)
-        assert [frame[6:8] for frame in ble.writes if frame[5] == 33] == [bytes(expected)]
+        await _call(ha, DOMAIN, "set_fan_thresholds", entry_id=entry.entry_id, stop_c=24, start_c=27)
+        assert [frame[6:8] for frame in ble.writes if frame[5] == 33] == [bytes((24, 27))]
 
 
 async def test_fan_threshold_pair_survives_disabled_peer(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
@@ -1194,3 +1195,25 @@ async def test_heater_target_and_protector_dynamic_bounds(ha: HomeAssistant, pro
     assert ha.states.get(target).attributes["max"] == 28.0
     assert ha.states.get(protector).attributes["min"] == 29.5
     assert _payloads(ble, 47) == []
+
+
+async def test_heater_protector_flush_failure_updates_state_and_ceiling(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """A storage flush failure after an accepted protector write still updates HA state and ceiling."""
+    from pathlib import Path
+
+    ble = ScriptedResponder()
+    proxy.advertise(HEATER, "DYHET-test", ble)
+    entry = await _add_device(ha, HEATER)
+    target = _entity(ha, entry, "number", "heater_temperature")
+    protector = _entity(ha, entry, "number", "heater_protector_temperature")
+    store_path = Path(ha.config.path(".storage", f"chihiros_heater_schedule_{HEATER.lower().replace(':', '_')}"))
+    store_path.mkdir()
+    try:
+        with pytest.raises(HomeAssistantError, match="saving failed"):
+            await _call(ha, "number", "set_value", entity_id=protector, value=30.0)
+        assert float(ha.states.get(protector).state) == 30.0
+        assert ha.states.get(target).attributes["max"] == 28.0
+    finally:
+        store_path.rmdir()

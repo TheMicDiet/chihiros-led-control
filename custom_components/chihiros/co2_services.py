@@ -127,7 +127,8 @@ async def _async_co2_override(call: ServiceCall) -> None:
     data = _require_apro_co2(resolve_service_device(call.hass, call.data))
     await async_require_device_control(call, data, [("switch", "co2_schedule")])
     mode = call.data["mode"]
-    async with data.co2_schedule._lock:
+    async with data.co2_schedule.lock:
+        data.co2_schedule.check_open()
         if mode == "cancel":
             try:
                 await data.device.cancel_temporary_override()

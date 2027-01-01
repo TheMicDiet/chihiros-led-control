@@ -189,7 +189,7 @@ async def async_set_co2_master(
                 new_data = {**entry.data, CONF_CO2_MASTER_ADDRESS: master.device.address, CONF_CO2_DELAY_MINUTES: delay}
                 if sync_now:
                     await _async_sync_locked(data, master, delay, force=True)
-                elif old_master and old_master.upper() != master.device.address.upper():
+                elif old_master.upper() != master.device.address.upper():
                     await _async_cancel_synced_scenes_locked(data)
             hass.config_entries.async_update_entry(entry, data=new_data)
         except _LINK_ERRORS as ex:
@@ -245,7 +245,7 @@ async def _async_cancel_synced_scenes_locked(co2_data: Co2ChihirosData, *, clear
             [item.as_dict() for item in remaining],
             delay_minutes=delay if remaining else 0,
             pending=bool(remaining),
-            rotated=rotated,
+            rotated=rotated and bool(remaining),
         )
     if clear_manual and schedule.synced_manual_on:
         await co2_data.device.set_linked_manual(on=False)
@@ -335,6 +335,12 @@ async def _async_sync_co2_from_light_locked(
         or find_light_data_by_address(hass, light_data.device.address) is not light_data
     ):
         return False
+    store = light_data.light_schedule
+    if store.saved_kind in ("partial", "writing"):
+        raise HomeAssistantError(
+            f"Master light {light_data.title or light_data.device.name} schedule is {store.saved_kind}; "
+            "save a complete light schedule before syncing CO2"
+        )
     delay_minutes = (
         int(co2_entry.data.get(CONF_CO2_DELAY_MINUTES, 0) or 0) if delay_override is None else delay_override
     )

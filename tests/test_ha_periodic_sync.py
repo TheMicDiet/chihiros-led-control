@@ -876,3 +876,44 @@ async def test_retired_stirrer_channel_clears_running_state_on_reset_failure(
     assert result["errors"] == {"base": "schedule_error"}
     assert _payloads(ble, 20) == ["ff ff ff ff 00 ff ff ff ff ff"]
     assert ha.data[DOMAIN][entry.entry_id].stirrer_states[2].running is False
+
+
+async def test_scheduler_offline_daily_retry_marks_device_seen_for_later_outage(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """A pending daily sync fulfilled on first connect still arms subsequent outage recovery."""
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.chihiros.periodic_sync import PeriodicSyncConfig, PeriodicSyncScheduler
+
+    ble = ScriptedResponder()
+    proxy.advertise(CO2, "DYCO2-test", ble)
+    entry = await _add_device(ha, CO2)
+    data = ha.data[DOMAIN][entry.entry_id]
+    calls: list[tuple[str, bool]] = []
+
+    async def _record(scope: str, is_retry: bool) -> None:
+        calls.append((scope, is_retry))
+
+    proxy.expire(CO2, "DYCO2-test")
+    scheduler = PeriodicSyncScheduler(
+        ha,
+        data.coordinator,
+        PeriodicSyncConfig(mode="clock", daily=True, on_startup=False, on_outage=True, min_outage_minutes=2),
+        _record,
+        label=CO2,
+    )
+    try:
+        scheduler.async_start()
+        scheduler._async_nightly_trigger(dt_util.utcnow())
+        proxy.advertise(CO2, "DYCO2-test", ble)
+        await ha.async_block_till_done(wait_background_tasks=True)
+        assert calls == [("clock", True)]
+
+        proxy.expire(CO2, "DYCO2-test")
+        scheduler._unavailable_since = dt_util.utcnow() - timedelta(minutes=5)
+        proxy.advertise(CO2, "DYCO2-test", ble)
+        await ha.async_block_till_done(wait_background_tasks=True)
+        assert calls == [("clock", True), ("clock", False)]
+    finally:
+        await scheduler.async_close()

@@ -428,11 +428,8 @@ class ChihirosDevice(BaseChihirosDevice):
         return WriteBoundary(0, invalidate, prelude)
 
     def _manual_write_boundary(self, before_write: Callable[[], None]) -> WriteBoundary | None:
-        """Observe a manual-mode write; Lite reconnects must not replay the auto schedule first."""
-        replay = self._auto_mode and self._should_replay_owned_schedule()
-        return self._mode_write_boundary(
-            before_write, prelude=self._connection_prelude_without_replay if replay else None
-        )
+        """Observe a manual-mode write without adding an unnecessary reconnect prelude."""
+        return self._mode_write_boundary(before_write)
 
     def _primary_schedule_color(self) -> str:
         """Return the single channel used by plain auto schedules."""

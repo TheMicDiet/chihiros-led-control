@@ -7,9 +7,45 @@ from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
+from operator import itemgetter
 from types import MappingProxyType
 
 from .led_timing import curve_level
+
+
+def _segment_level(prev: tuple[int, int], nxt: tuple[int, int], minute: int) -> int:
+    start, low = prev
+    end, high = nxt
+    if end < start:
+        end += 1440
+    if minute < start:
+        minute += 1440
+    span = end - start
+    numerator = low * span + (high - low) * (minute - start)
+    return (numerator + span // 2) // span
+
+
+def _affected_segment_values(curve: list[tuple[int, int]], idx: int) -> list[tuple[int, int]]:
+    n = len(curve)
+    if n == 1:
+        level = curve[0][1]
+        return [(minute, level) for minute in range(1440)]
+    if n == 2:
+        return [(minute, curve_level(curve, minute)) for minute in range(1440)]
+    prev = curve[idx - 1]
+    cur = curve[idx]
+    nxt = curve[(idx + 1) % n]
+    left_span = (cur[0] - prev[0]) % 1440
+    right_span = (nxt[0] - cur[0]) % 1440
+    updates = [
+        ((prev[0] + offset) % 1440, _segment_level(prev, cur, (prev[0] + offset) % 1440))
+        for offset in range(1, left_span + 1)
+    ]
+    updates.extend(
+        ((cur[0] + offset) % 1440, _segment_level(cur, nxt, (cur[0] + offset) % 1440))
+        for offset in range(1, right_span)
+    )
+    return updates
 
 
 @dataclass(frozen=True)
@@ -179,14 +215,90 @@ class LedPowerProfile:
 
         return False
 
+    def _prefix_minute_exceeds(
+        self,
+        minute: int,
+        levels_by_ch: Mapping[int, list[int]],
+        watts_by_ch: Mapping[int, list[float]],
+        total: float,
+    ) -> bool:
+        remaining = self.max_led_power() - total
+        if remaining >= 0:
+            return False
+        for ch, curve in self.channels.items():
+            if curve.linear or ch not in levels_by_ch:
+                continue
+            if 0 < levels_by_ch[ch][minute] <= curve.max_level_for_budget(remaining + watts_by_ch[ch][minute]):
+                return False
+        return True
+
+    def _seed_prefix_state(
+        self, curves: Mapping[int, list[tuple[int, int]]]
+    ) -> tuple[dict[int, list[int]], dict[int, list[float]], list[float]]:
+        levels_by_ch: dict[int, list[int]] = {}
+        watts_by_ch: dict[int, list[float]] = {}
+        total_watts = [0.0] * 1440
+        for ch, curve in curves.items():
+            if ch not in self.channels:
+                continue
+            channel_curve = self.channels[ch]
+            levels = [curve_level(curve, minute) for minute in range(1440)]
+            watts = [channel_curve.power_at(level) for level in levels]
+            levels_by_ch[ch] = levels
+            watts_by_ch[ch] = watts
+            for minute in range(1440):
+                total_watts[minute] += watts[minute]
+        return levels_by_ch, watts_by_ch, total_watts
+
+    def _apply_curve_updates(
+        self,
+        ch: int,
+        curve: list[tuple[int, int]],
+        idx: int,
+        levels_by_ch: dict[int, list[int]],
+        watts_by_ch: dict[int, list[float]],
+        total_watts: list[float],
+    ) -> bool:
+        if ch not in self.channels:
+            return False
+        channel_curve = self.channels[ch]
+        levels = levels_by_ch.setdefault(ch, [0] * 1440)
+        watts = watts_by_ch.setdefault(ch, [0.0] * 1440)
+        max_led = self.max_led_power()
+        for minute, new_level in _affected_segment_values(curve, idx):
+            if new_level == levels[minute]:
+                continue
+            new_watts = channel_curve.power_at(new_level)
+            total_watts[minute] += new_watts - watts[minute]
+            levels[minute] = new_level
+            watts[minute] = new_watts
+            if total_watts[minute] > max_led and self._prefix_minute_exceeds(
+                minute, levels_by_ch, watts_by_ch, total_watts[minute]
+            ):
+                return True
+        return False
+
     def safe_curve_upload(self, points: Sequence[tuple[int, int, int]]) -> Sequence[tuple[int, int, int]]:
         """Keep caller order unless an interrupted upload could exceed the budget."""
         if self._validate_curve(points):
             return points
-        for end in range(1, len(points)):
-            try:
-                self._validate_curve(points[:end])
-            except ValueError:
+        curves: dict[int, list[tuple[int, int]]] = {}
+        peaks: dict[int, int] = {}
+        seeded: tuple[dict[int, list[int]], dict[int, list[float]], list[float]] | None = None
+        for channel, raw_minute, level in points[:-1]:
+            minute = raw_minute % 1440
+            curve = curves.setdefault(channel, [])
+            idx = bisect_right(curve, minute, key=itemgetter(0))
+            curve.insert(idx, (minute, level))
+            peaks[channel] = max(peaks.get(channel, 0), level)
+            if seeded is None:
+                if not self.exceeds_limit(peaks):
+                    continue
+                seeded = self._seed_prefix_state(curves)
+                levels_by_ch, watts_by_ch, total_watts = seeded
+                if any(self._prefix_minute_exceeds(m, levels_by_ch, watts_by_ch, total_watts[m]) for m in range(1440)):
+                    return sorted(points, key=lambda point: point[2])
+            elif self._apply_curve_updates(channel, curve, idx, *seeded):
                 # Adding a point at or above both adjacent levels can only raise
                 # interpolation. Each low-to-high prefix is bounded by the final curve.
                 return sorted(points, key=lambda point: point[2])

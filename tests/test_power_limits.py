@@ -417,3 +417,29 @@ async def test_enable_auto_mode_preserves_levels_before_submission() -> None:
     assert lamp.channel_levels == expected_levels
     assert lamp.power_estimate.display_watts == expected_watts
     await lamp.disconnect()
+
+
+@pytest.mark.unit
+def test_safe_curve_upload_incremental_matches_prefix_safety_and_is_fast() -> None:
+    """Dense overdrive curves preserve safe caller order quickly and reorder unsafe prefixes."""
+    import time
+
+    from chihiros_led_control.power_profiles import get_power_profile
+
+    profile = get_power_profile("DYWPR120-test")
+    assert profile is not None
+    # Valid dense overdrive curve: channel 0 fills every minute at 0 except minute 0 at 140;
+    # channel 1 has 100 at minute 720, so simultaneous peaks exceed the budget while every prefix is safe.
+    safe_points = [(0, m, 140 if m == 0 else 0) for m in range(1440)] + [(1, 720, 100)]
+    start = time.monotonic()
+    result = profile.safe_curve_upload(safe_points)
+    elapsed = time.monotonic() - start
+    assert result == safe_points
+    assert elapsed < 0.5
+
+    # Prefix [(0, 0, 140), (1, 720, 140), (2, 720, 140)] keeps all three channels high simultaneously.
+    unsafe_points = [(0, 0, 140), (1, 720, 140), (2, 720, 140), (0, 720, 0), (1, 0, 0), (2, 0, 0)]
+    assert not profile.exceeds_limit({0: 140, 1: 0, 2: 0})
+    assert not profile.exceeds_limit({0: 0, 1: 140, 2: 140})
+    assert profile.exceeds_limit({0: 140, 1: 140, 2: 140})
+    assert profile.safe_curve_upload(unsafe_points) == sorted(unsafe_points, key=lambda point: point[2])

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 from collections.abc import Sequence
 
 from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
+from bleak.exc import BleakDBusError
 from bleak_retry_connector import BLEAK_RETRY_EXCEPTIONS
 
 from ..models import DeviceModel
@@ -18,7 +20,7 @@ from ..protocol.notifications import (
     ParsedNotification,
 )
 from ..registry import HEATER
-from ..transport import BATCH_WRITE_DELAY, ChihirosTransport, WriteBoundary
+from ..transport import BATCH_WRITE_DELAY, BLEAK_BACKOFF_TIME, ChihirosTransport, WriteBoundary
 from .base import COMMAND_NOTIFICATION_WAIT, DEFAULT_ATTEMPTS, STATUS_NOTIFICATION_WAIT, BaseChihirosDevice, DeviceClock
 
 # The app waits 300 ms after deleting the scenes before writing new ones.
@@ -147,6 +149,11 @@ class ChihirosHeater(BaseChihirosDevice):
         """Return the names of the alarms in the last status frame."""
         notification = self.last_heater_status_notification
         return commands.heater_alarm_names(notification.alarms) if notification else ()
+
+    async def sync_clock(self, timestamp: datetime.datetime | None = None) -> None:
+        """Synchronize the heater RTC without racing an active heater command."""
+        async with self._state_lock:
+            await super().sync_clock(timestamp)
 
     async def set_temperature(self, temperature_c: float) -> None:
         """Switch to manual mode and set the target temperature.
@@ -283,9 +290,11 @@ class ChihirosHeater(BaseChihirosDevice):
                 ]
                 await self._send_command(frames, 1)
                 return
-            except BLEAK_RETRY_EXCEPTIONS:
+            except BLEAK_RETRY_EXCEPTIONS as ex:
                 if attempt == DEFAULT_ATTEMPTS:
                     raise
+                if isinstance(ex, BleakDBusError):
+                    await self._wait(BLEAK_BACKOFF_TIME)
 
     async def set_automatic_power(self, enabled: bool) -> None:
         """Enable or disable automatic power escalation without switching mode."""

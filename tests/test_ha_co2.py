@@ -1126,11 +1126,13 @@ async def test_dynco2_master_linking_eager_sync_delay_reset_and_unlink(
 
     await _call(ha, DOMAIN, "set_co2_master", entry_id=co2_entry.entry_id, master_address=LIGHT, delay_minutes=-60)
     attrs = ha.states.get(master).attributes
-    assert attrs["linked_master"] == LIGHT
-    assert attrs["linked_master_name"] == "DYNA2-test"
+    assert "linked_master" not in attrs
+    assert "linked_master_name" not in attrs
+    assert "available_lights" not in attrs
+    assert ha.states.get(master).state == "DYNA2-test"
     assert attrs["linked_delay_minutes"] == -60
     assert attrs["synced_scenes"] == []
-    assert attrs["available_lights"] == [{"address": LIGHT, "name": "DYNA2-test"}]
+    assert co2_entry.data["co2_master_address"] == LIGHT
 
     co2_ble.writes.clear()
     await _call(ha, DOMAIN, "set_schedule", entry_id=light_entry.entry_id, periods=[{"start": "09:00", "end": "17:00"}])
@@ -1164,7 +1166,8 @@ async def test_dynco2_master_linking_eager_sync_delay_reset_and_unlink(
     await _call(ha, "select", "select_option", entity_id=master, option="None")
     assert _co2_frames(co2_ble, 0x26) == [(0xA5, 0x26, [8, 30, 16, 30, 0x7F, 0xFF])]
     assert float(ha.states.get(delay).state) == 0
-    assert ha.states.get(master).attributes["linked_master"] is None
+    assert ha.states.get(master).state == "None"
+    assert "co2_master_address" not in co2_entry.data
 
 
 async def test_dynco2_ambiguous_write_is_cancelled_after_reload(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
@@ -1277,7 +1280,7 @@ async def test_dynco2_duplicate_light_names_unloaded_master_and_options_flow(
     options = ha.states.get(master).attributes["options"]
     assert options == ["None", "DYNA2-test (00:02)", "DYNA2-test (00:03)"]
     await _call(ha, "select", "select_option", entity_id=master, option="DYNA2-test (00:03)")
-    assert ha.states.get(master).attributes["linked_master"] == second_light
+    assert co2_entry.data["co2_master_address"] == second_light
     await _call(ha, "number", "set_value", entity_id=delay, value=-15)
 
     assert await ha.config_entries.async_unload(light2_entry.entry_id)
@@ -1324,7 +1327,8 @@ async def test_dynco2_constant_period_sends_manual_and_leaves_synced_scenes_empt
             _co2_frames(co2_ble, 0x27) == [(0x5A, 0x27, [expected_byte])] and co2_data.co2_schedule.synced_scenes == []
         )
         await _call(ha, "select", "select_option", entity_id=master, option="None")
-        assert ha.states.get(master).attributes["linked_master"] is None
+        assert ha.states.get(master).state == "None"
+        assert "co2_master_address" not in co2_entry.data
 
 
 async def test_clearing_constant_light_after_scene_stops_synced_co2(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
@@ -1456,7 +1460,7 @@ async def test_co2_options_unlink_failure_and_master_removal_keep_link(
     light_data.light_schedule.saved_kind = "scene"
     light_data.light_schedule.managed_periods = [{"start": "09:00", "end": "17:00", "brightness": 50}]
 
-    master = _entity(ha, co2_entry, "select", "co2_master_light")
+    _entity(ha, co2_entry, "select", "co2_master_light")
     delay = _entity(ha, co2_entry, "number", "co2_delay_minutes")
     await _call(ha, DOMAIN, "set_co2_master", entry_id=co2_entry.entry_id, master_address=LIGHT, delay_minutes=30)
     failed_once = False
@@ -1476,17 +1480,17 @@ async def test_co2_options_unlink_failure_and_master_removal_keep_link(
     )
     assert failed["type"] == FlowResultType.FORM
     assert failed["errors"] == {"base": "schedule_error"}
-    assert ha.states.get(master).attributes["linked_master"] == LIGHT
+    assert co2_entry.data["co2_master_address"] == LIGHT
     assert float(ha.states.get(delay).state) == 30
 
     await _call(ha, DOMAIN, "set_co2_master", entry_id=co2_entry.entry_id, master_address=LIGHT, delay_minutes=15)
     assert await ha.config_entries.async_remove(light_entry.entry_id)
     await ha.async_block_till_done()
-    assert ha.states.get(master).attributes["linked_master"] == LIGHT
+    assert co2_entry.data["co2_master_address"] == LIGHT
     assert float(ha.states.get(delay).state) == 15
 
     co2_ble.writes.clear()
     await _call(ha, DOMAIN, "set_co2_master", entry_id=co2_entry.entry_id)
     assert _co2_frames(co2_ble, 0x26) == [(0xA5, 0x26, [9, 15, 17, 15, 0x7F, 0xFF])]
-    assert ha.states.get(master).attributes["linked_master"] is None
+    assert "co2_master_address" not in co2_entry.data
     assert float(ha.states.get(delay).state) == 0

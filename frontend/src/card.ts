@@ -1235,6 +1235,7 @@ class ChihirosCard extends LitElement implements View {
     edit.submitted = true;
     const status: ActionStatus = { pending: true };
     this.actions.set(id, status);
+    this.requestUpdate();
     void this.call(domain, service, id, data, { status, failure: this.t.settingFailed }).then((ok) => {
       status.pending = false;
       status.failed = !ok;

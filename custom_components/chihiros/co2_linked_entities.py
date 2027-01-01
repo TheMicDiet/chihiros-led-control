@@ -10,7 +10,7 @@ from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfTime
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, Unauthorized, UnknownUser
 from homeassistant.helpers.entity import EntityCategory
 
 from .co2_linking import (
@@ -94,8 +94,13 @@ class ChihirosCo2MasterSelect(_Co2LinkedConfigEntity, SelectEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Expose live linked-CO2 metadata for the dashboard card and automations."""
-        return self._card_state()
+        """Expose non-admin-safe linked-CO2 sync metadata (choices live on the filtered WS payload)."""
+        state = self._card_state()
+        return {
+            "linked_delay_minutes": state["linked_delay_minutes"],
+            "synced_scenes": state["synced_scenes"],
+            "synced_delay_minutes": state["synced_delay_minutes"],
+        }
 
     def _resolve_selected_address(self, option: str) -> str | None:
         addr = next((a for a, name in self._light_choices() if name == option), None)
@@ -106,8 +111,18 @@ class ChihirosCo2MasterSelect(_Co2LinkedConfigEntity, SelectEntity):
             return None
         raise HomeAssistantError(f"Light {option!r} is not available")
 
+    async def _async_require_admin(self) -> None:
+        if self._context is None or (user_id := self._context.user_id) is None:
+            return
+        user = await self.hass.auth.async_get_user(user_id)
+        if user is None:
+            raise UnknownUser(context=self._context, user_id=user_id)
+        if not user.is_admin:
+            raise Unauthorized(context=self._context, user_id=user_id)
+
     async def async_select_option(self, option: str) -> None:
-        """Persist the master light choice and sync or cancel scenes."""
+        """Persist the master light choice and sync or cancel scenes (admin only)."""
+        await self._async_require_admin()
         entry = self._current_entry()
         if option == _UNLINKED_LABEL:
             await async_set_co2_master(self.hass, entry, self._data, None, delay=0)

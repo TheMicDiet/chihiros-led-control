@@ -246,13 +246,12 @@ def _latest_stored_confirmed_thresholds(own_stored: Any, partner_stored: Any) ->
 class _FanThresholdStoredData(ExtraStoredData):
     """Persist confirmed VIVID III fan thresholds across offline restarts."""
 
-    value: int | None
     confirmed_thresholds: list[int] | None
     updated: float | None = None
 
     def as_dict(self) -> dict[str, Any]:
         """Serialize threshold state."""
-        return {"value": self.value, "confirmed_thresholds": self.confirmed_thresholds, "updated": self.updated}
+        return {"confirmed_thresholds": self.confirmed_thresholds, "updated": self.updated}
 
 
 class ChihirosFanTempNumberBase(ChihirosCoordinatorEntity, NumberEntity, RestoreEntity):
@@ -306,7 +305,6 @@ class ChihirosFanTempNumberBase(ChihirosCoordinatorEntity, NumberEntity, Restore
     def extra_restore_state_data(self) -> _FanThresholdStoredData:
         """Keep confirmed thresholds across restarts while the lamp is unavailable."""
         return _FanThresholdStoredData(
-            self._pair.values[0 if self._is_start else 1],
             list(self._pair.values) if self._pair.trusted and all(v is not None for v in self._pair.values) else None,
             getattr(self._pair, "updated_at", None) if self._pair.trusted else None,
         )

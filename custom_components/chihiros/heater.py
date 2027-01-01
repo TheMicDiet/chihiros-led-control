@@ -21,6 +21,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.util.file import WriteError
 from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .coordinator import (
@@ -175,7 +176,7 @@ class ChihirosHeaterNumber(ChihirosHeaterEntity, RestoreNumber):
                 await self._async_write_value(value)
             except HeaterSettingsUnknownError as ex:
                 raise ServiceValidationError(HEATER_SETTINGS_UNKNOWN_MESSAGE) from ex
-            except ServiceValidationError:
+            except (ServiceValidationError, HomeAssistantError):
                 raise
             except Exception as ex:
                 raise HomeAssistantError(f"Failed to set {self.name}") from ex
@@ -304,17 +305,27 @@ class ChihirosHeaterProtectorNumber(ChihirosHeaterNumber):
 
     async def _async_write_value(self, value: float) -> None:
         """Set the overheat protection temperature."""
-        async with self.coordinator.async_device_command():
-            minimum = min_heater_protector_temperature(
-                self._client.setting_temperature_celsius, self._schedule.saved_scenes
-            )
-            if value < minimum:
-                raise ServiceValidationError(f"Heater protection temperature must be at least {minimum:.1f} °C")
-            await self._client.set_protector_temperature(value)
-            self._schedule.protector_temperature = self._client.protector_temperature_celsius
-            self._schedule.async_save()
-            await self._schedule.async_flush()
-        self.coordinator.async_update_listeners()
+        wrote = False
+        try:
+            async with self.coordinator.async_device_command():
+                minimum = min_heater_protector_temperature(
+                    self._client.setting_temperature_celsius, self._schedule.saved_scenes
+                )
+                if value < minimum:
+                    raise ServiceValidationError(f"Heater protection temperature must be at least {minimum:.1f} °C")
+                await self._client.set_protector_temperature(value)
+                wrote = True
+                self._schedule.protector_temperature = self._client.protector_temperature_celsius
+                self._schedule.async_save()
+                try:
+                    await self._schedule.async_flush()
+                except WriteError as ex:
+                    raise HomeAssistantError(
+                        f"Heater protection temperature set to {value:.1f} °C, but saving failed: {ex}"
+                    ) from ex
+        finally:
+            if wrote:
+                self.coordinator.async_update_listeners()
 
 
 class ChihirosHeaterCalibrationNumber(ChihirosHeaterNumber):

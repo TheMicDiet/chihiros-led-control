@@ -178,7 +178,7 @@ function renderManualPower(view: View, p: HeaterLayout['parts']): TemplateResult
   const id = p.heater_power;
   const configured = view.numberValue(id);
   const available = view.available(id);
-  const busy = view.actionState(id) === 'pending' || view.actionState('heater_power_preset') === 'pending';
+  const busy = view.actionState(id) === 'pending';
   const level = Math.max(0, Math.min(100, (configured ?? 0) / 20));
   return html`<div class="settings-section">
     <details class="disclosure">
@@ -194,13 +194,12 @@ function renderManualPower(view: View, p: HeaterLayout['parts']): TemplateResult
           return html`<button type="button" class="opt ${current ? 'sel' : ''}" aria-pressed=${current}
             ?disabled=${!available || busy}
             @click=${() => {
-              if (!current) view.run(id, 'number.set_value', { value: watts }, { feedbackKey: 'heater_power_preset' });
+              if (!current) view.run(id, 'number.set_value', { value: watts }, { feedbackKey: id });
             }}>${watts} W</button>`;
         })}
       </div>
     </details>
     ${view.feedback(id)}
-    ${view.feedback('heater_power_preset')}
   </div>`;
 }
 

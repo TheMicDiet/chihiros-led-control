@@ -968,8 +968,8 @@ async def test_interrupted_stirrer_command_requires_new_start(
         else:
             await _call(ha, DOMAIN, "set_stirrer_settings", address=STIRRER, channel=1, pre_seconds=3, speed=11)
     failing = False
+    assert ha.states.is_state(switch, "unknown")
     if interrupted != "stop":
-        assert ha.states.is_state(switch, "unknown")
         expected = {"restart_stop": [20], "restart_start": [20, 42, 20]}.get(interrupted, [20, 42])
         assert [frame[5] for frame in ble.writes if frame[5] in (20, 42)] == expected
     ble.writes.clear()

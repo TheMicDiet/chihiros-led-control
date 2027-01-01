@@ -111,14 +111,16 @@ class ChihirosAutoManualSwitch(ChihirosCoordinatorEntity, SwitchEntity):
                 if mode == MODE_AUTO:
                     spec = self._device.model.spec
                     firmware = self._device.firmware_version
-                    default_mode = (
-                        LedControllerMode.CUSTOM_CURVE
-                        if not isinstance(spec, LedSpec)
-                        or spec.scene_min_firmware is None
-                        or (firmware is not None and firmware < spec.scene_min_firmware)
-                        else self._device.controller_mode
+                    supports_scenes = (
+                        isinstance(spec, LedSpec)
+                        and spec.scene_min_firmware is not None
+                        and (firmware is None or firmware >= spec.scene_min_firmware)
                     )
-                    controller = self._data.light_schedule.auto_controller or default_mode
+                    controller = (
+                        (self._data.light_schedule.auto_controller or self._device.controller_mode)
+                        if supports_scenes
+                        else LedControllerMode.CUSTOM_CURVE
+                    )
                     await self._device.enable_auto_mode(dt_util.now(), controller_mode=controller)
                     self._data.light_schedule.auto_controller = controller
                 else:

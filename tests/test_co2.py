@@ -486,6 +486,11 @@ async def test_co2_linked_commands_and_classic_schedule_guards() -> None:
             ]
             # Linked scene writes must prepend a clock sync frame (0x5A/0x09).
             assert any(f[0] == 0x5A and f[5] == 0x09 for f in ble.writes)
+            # sync_clock matches BaseChihirosDevice.sync_clock(timestamp=...).
+            # encode_timestamp writes (year % 100, month, isoweekday, hour, minute, second).
+            ble.writes.clear()
+            await ctrl.sync_clock(datetime.datetime(2026, 12, 31, 8, 15, 0))
+            assert [(f[0], f[5], list(f[6:-1])) for f in ble.writes] == [(0x5A, 0x09, [26, 12, 4, 8, 15, 0])]
         finally:
             await ctrl.disconnect()
 

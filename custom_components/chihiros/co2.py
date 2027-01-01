@@ -235,8 +235,10 @@ class Co2Schedule:
         self._override_until = None
         self._override_on = None
         self._cancel_override_timer()
-        await self._async_save_state(self._stored_state(self._rows, self._pending_clear))
-        self._coordinator.async_update_listeners()
+        try:
+            await self._async_save_state(self._stored_state(self._rows, self._pending_clear))
+        finally:
+            self._coordinator.async_update_listeners()
 
     @property
     def manual_on(self) -> bool | None:
@@ -249,8 +251,10 @@ class Co2Schedule:
             self._check_open()
             self._manual_on = on
             self.synced_manual_on = from_sync and on
-            await self._async_save_state(self._stored_state(self._rows, self._pending_clear))
-        self._coordinator.async_update_listeners()
+            try:
+                await self._async_save_state(self._stored_state(self._rows, self._pending_clear))
+            finally:
+                self._coordinator.async_update_listeners()
 
     @property
     def synced_scenes(self) -> list[dict[str, Any]]:
@@ -396,6 +400,15 @@ class Co2Schedule:
             async with self._lock:
                 for unsubscribe in self._unsubscribes:
                     unsubscribe()
+
+    @property
+    def lock(self) -> asyncio.Lock:
+        """Return the schedule lock serializing override and classic schedule commands."""
+        return self._lock
+
+    def check_open(self) -> None:
+        """Raise if the device is unloading."""
+        self._check_open()
 
     def _check_open(self) -> None:
         if self._closed:
@@ -828,6 +841,7 @@ class ChihirosCo2ManualSwitch(ChihirosCoordinatorEntity, SwitchEntity, RestoreEn
 
     async def _async_set_manual(self, *, on: bool) -> None:
         async with self._schedule.linking_lock:
+            self._schedule.check_open()
             try:
                 await self._device.set_linked_manual(on=on)
             except (ValueError, *_CO2_WRITE_ERRORS) as ex:

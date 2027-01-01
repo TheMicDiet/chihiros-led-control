@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 from collections.abc import Callable, Sequence
 from functools import partial
 
@@ -87,6 +88,11 @@ class ChihirosDosingPump(BaseChihirosDevice):
                 self.name,
                 parsed.dose_use_in_day_ul,
             )
+
+    async def sync_clock(self, timestamp: datetime.datetime | None = None) -> None:
+        """Synchronize the pump RTC without racing a dosing mutation."""
+        async with self._mutation_lock:
+            await super().sync_clock(timestamp)
 
     async def query_status(self) -> None:
         """Request counters and, on legacy pumps, a fresh schedule mode snapshot."""

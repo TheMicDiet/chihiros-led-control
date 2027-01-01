@@ -383,6 +383,7 @@ class PeriodicSyncScheduler:
             return
         if self._pending_retry_scope is not None:
             scope = self._pending_retry_scope
+            self._seen_available = True
             self._unavailable_since = None
             self._async_start_task(scope, is_retry=True)
             return
@@ -682,6 +683,7 @@ async def _sync_co2(
             await data.co2_schedule.async_replay_enabled()
         return
     async with data.co2_schedule.linking_lock:
+        data.co2_schedule.check_open()
         await data.device.sync_clock()
         if scope == SYNC_SCOPE_CLOCK:
             return

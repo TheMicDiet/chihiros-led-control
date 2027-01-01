@@ -783,7 +783,8 @@ test('DYNCO2 linked-light card manages linking, offset validation, live sync, an
     device_id: devices.fan.id,
     periods: [{ start: '09:00', end: '18:00', brightness: 70 }],
   });
-  const masterLight = (await state(masterEntity)).attributes.available_lights
+  const layout = await ws({ type: 'chihiros/device_entities', device_id: devices.newCo2.id });
+  const masterLight = layout.available_lights
     .find((light) => light.address === 'FA:CE:C0:00:00:05');
   expect(masterLight).toBeTruthy();
 
@@ -843,7 +844,7 @@ test('DYNCO2 linked-light card manages linking, offset validation, live sync, an
   await expect(select).toHaveValue('');
   await expect(syncNow).toHaveCount(0);
   await expect(unlink).toHaveCount(0);
-  await expect.poll(async () => (await state(masterEntity)).attributes.linked_master).toBeNull();
+  await expect.poll(async () => (await state(masterEntity)).state).toBe('None');
 
   await back.click();
   await expect(co2.getByText('Not linked to a light yet. Open Settings to link a master light.')).toBeVisible();
