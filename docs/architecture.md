@@ -58,8 +58,8 @@ Lights restore previous on/off, brightness, and color even though schedules run 
 
 ## State ownership and recovery
 
-- **LEDs:** Mode changes and full replacements share a device lock. Only explicit `enable_auto_mode()` retains in-memory replay authority; reconnects never replay schedules automatically (use the opt-in `periodic_sync` option).
-- **CO₂:** Periods live per config entry on `switch.*_co2_schedule`, locked with recovery. HA records pending clears before writing; automatic replay, recovery retries, and nightly `03:17` sync only run when opted in via the `periodic_sync` option (default `off`).
+- **LEDs:** Mode changes and full replacements share a device lock. Only explicit `enable_auto_mode()` retains in-memory replay authority; reconnects never replay schedules automatically. Opt-in `periodic_sync` syncs only the clock on flash-backed non-Lite LEDs and replays confirmed state on Lite LEDs (preserving `last_sent` history if interrupted).
+- **CO₂:** Periods live per config entry on `switch.*_co2_schedule`, locked with recovery. HA records pending clears before writing and always finishes interrupted pending clears when availability returns; automatic schedule replay and nightly `03:17` sync only run when opted in via the `periodic_sync` option (default `off`).
 - **Heaters & stirrers:** Commit local setpoints after successful writes; start/stop and paired settings share a channel lock.
 - **Fans:** Start/stop temperature controls share one locked pair. Only confirmed VIVID III pairs may seed later writes; older displayed temperatures are not proof that the user chose them. Last nonzero manual speed persists while off.
 - **Dosing & midnight rollover:** Channel lock wraps programming, recording, and mirroring. Persistence failures after a pump write still attempt slave updates. Midnight callbacks keep doses recorded after lazy rollover. Dosing pumps are excluded from opt-in `periodic_sync` schedule replay.

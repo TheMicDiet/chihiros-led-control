@@ -642,7 +642,7 @@
         "step": {
             "periodic_sync": {
                 "title": "Időszakos szinkronizálás",
-                "description": "Igény szerint újra elküldi a megerősített Home Assistant beállításokat és ütemezéseket áramszünet utáni helyreállításhoz. Hagyd kikapcsolva, ha a My Chihiros alkalmazásban is módosítod az eszközt.",
+                "description": "Igény szerint szinkronizálja az eszközórákat vagy újra elküldi a megerősített Home Assistant ütemezéseket áramszünet után. Az Éjszaka mód ajánlott az Újracsatlakozáskor helyett, hogy a rövid Bluetooth-kimaradások ne okozzanak felesleges írásokat. A nem Lite LED-ek és fűtők csak az órát szinkronizálják a tárolt ütemezés felülírása nélkül. Hagyd kikapcsolva, ha a My Chihiros alkalmazásban is módosítod az eszközt.",
                 "data": {
                     "periodic_sync": "Áramszünet utáni szinkronizálás"
                 }

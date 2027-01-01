@@ -65,7 +65,7 @@
         "step": {
             "periodic_sync": {
                 "title": "Regelmäßige Synchronisierung",
-                "description": "Optional bestätigte Home-Assistant-Einstellungen und Zeitpläne erneut senden, um nach einem Stromausfall wiederherzustellen. Auslassen, wenn du das Gerät auch in der My-Chihiros-App bearbeitest.",
+                "description": "Optional Geräteuhren synchronisieren oder bestätigte Home-Assistant-Zeitpläne nach einem Stromausfall erneut senden. Nächtlich wird gegenüber Bei erneuter Verbindung empfohlen, um unnötige Schreibvorgänge durch kurze Bluetooth-Aussetzer zu vermeiden. Nicht-Lite-LEDs und Heizer synchronisieren nur die Uhr, ohne gespeicherte Zeitpläne zu überschreiben. Auslassen, wenn du das Gerät auch in der My-Chihiros-App bearbeitest.",
                 "data": {
                     "periodic_sync": "Synchronisierung nach Stromausfall"
                 }

@@ -702,6 +702,11 @@ class ChihirosDevice(BaseChihirosDevice):
             raise ValueError(f"Minutes must be between 0 and {commands.AUTO_POINT_MAX_MINUTES}")
         self.model.spec.validate_level(channel, level)
 
+    async def sync_clock(self, timestamp: datetime | None = None) -> None:
+        """Synchronize the lamp clock without modifying its mode or stored schedule."""
+        cmd = commands.create_set_time_command(self.get_next_msg_id(), timestamp or self._device_time())
+        await self._send_command(cmd, 3)
+
     async def enable_auto_mode(
         self,
         timestamp: datetime | None = None,

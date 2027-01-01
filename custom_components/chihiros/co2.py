@@ -376,11 +376,11 @@ class Co2Schedule:
 
     @callback
     def async_start(self) -> None:
-        """Start optional schedule recovery and nightly clock sync after platforms are set up."""
+        """Start pending-clear recovery and optional schedule replay/nightly sync."""
         if not self._client.supports_linked_co2:
-            if self._periodic_sync in (PERIODIC_SYNC_ON_RECONNECT, PERIODIC_SYNC_BOTH):
-                self._unsubscribes.append(self._coordinator.async_add_listener(self._async_availability_changed))
-                self._async_availability_changed()
+            # Always track availability so interrupted explicit writes finish clearing.
+            self._unsubscribes.append(self._coordinator.async_add_listener(self._async_availability_changed))
+            self._async_availability_changed()
             if self._periodic_sync in (PERIODIC_SYNC_NIGHTLY, PERIODIC_SYNC_BOTH):
                 resync_time = CO2_DAILY_RESYNC
                 self._unsubscribes.append(
@@ -656,20 +656,23 @@ class Co2Schedule:
         available, was_available = self._available, self._was_available
         self._was_available = available
         if available and not was_available:
-            # Availability is not a reboot signal. Replay only on profiles
-            # known to lose their slots on reboot.
-            self._needs_replay = self._replay_on_availability and self._has_enabled_rows()
+            # Availability is not a reboot signal. Replay only when opted in on profiles
+            # known to lose their slots on reboot; always finish pending clears.
+            replay_mode = self._periodic_sync in (PERIODIC_SYNC_ON_RECONNECT, PERIODIC_SYNC_BOTH)
+            if not replay_mode and self._pending_clear is None:
+                return
+            self._needs_replay = replay_mode and self._replay_on_availability and self._has_enabled_rows()
             self._async_request_resync()
 
     def _has_enabled_rows(self) -> bool:
         return any(row.enabled for row in self._rows.values())
 
     def _should_resync(self) -> bool:
-        return (
-            self._periodic_sync != PERIODIC_SYNC_OFF
-            and not self._closed
-            and (self._pending_clear is not None or self._has_enabled_rows())
-        )
+        if self._closed:
+            return False
+        if self._pending_clear is not None:
+            return True
+        return self._periodic_sync != PERIODIC_SYNC_OFF and self._has_enabled_rows()
 
     @callback
     def _async_nightly_resync(self, _now: datetime.datetime) -> None:

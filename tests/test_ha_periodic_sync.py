@@ -8,6 +8,7 @@ import pytest
 
 pytest.importorskip("homeassistant")
 
+from bleak.exc import BleakError  # noqa: E402
 from ha_harness import (  # noqa: E402
     CO2,
     DOMAIN,
@@ -152,9 +153,11 @@ async def test_heater_fan_stirrer_opt_in_on_reconnect(ha: HomeAssistant, proxy: 
     assert _payloads(stir_ble, 20) == []
     assert _payloads(stir_ble, 42) == ["00 00 0a 0f"]
     assert _payloads(stir_ble, 21) == ["00 03 08 00 00 3c"]
-    # Heater writes protection temperature (mode 47) before manual state (mode 43).
-    heater_modes = [frame[5] for frame in heater_ble.writes if frame[0] == 0x5A and frame[5] in (43, 47)]
-    assert heater_modes == [47, 43]
+    # Heater runs non-destructive clock/status sync without rewriting flash schedules.
+    heater_writes = [(frame[0], frame[5]) for frame in heater_ble.writes]
+    assert all(mode not in (25, 43, 47) for _cmd, mode in heater_writes)
+    assert (0x5A, 9) in heater_writes
+    assert (0x5A, 10) in heater_writes or (0x5A, 4) in heater_writes
     assert heater.options["periodic_sync"] == "both"
     assert fan.options["periodic_sync"] == "nightly"
     assert stirrer.options["periodic_sync"] == "on_reconnect"
@@ -270,8 +273,10 @@ async def test_led_manual_mode_periodic_sync_without_saved_schedule(ha: HomeAssi
     assert _payloads(ble, 7) == ["00 28"]
 
 
-async def test_led_and_heater_periodic_sync_journal_uncertainty(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """Mid-batch periodic sync failures mark LED and heater saved schedules uncertain."""
+async def test_lite_led_periodic_sync_journals_uncertainty_and_preserves_last_sent(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Mid-batch periodic sync failure marks Lite LED partial while retaining last_sent history."""
     light_ble = ScriptedResponder()
     heater_ble = ScriptedResponder()
     proxy.advertise(LIGHT, "DYNA2-test", light_ble)
@@ -297,7 +302,55 @@ async def test_led_and_heater_periodic_sync_journal_uncertainty(ha: HomeAssistan
     store = ha.data[DOMAIN][light.entry_id].light_schedule
     assert store.saved_kind == "partial"
     assert store.managed_periods is None
-    assert ha.data[DOMAIN][heater.entry_id].heater_schedule.saved_scenes is None
+    assert store.last_sent is not None
+    assert store.last_sent.attributes["periods"][0]["start"] == "09:00"
+    # Heater periodic sync is clock/status only, so it never triggers destructive scene replacement.
+    assert ha.data[DOMAIN][heater.entry_id].heater_schedule.saved_scenes is not None
+
+
+async def test_non_lite_led_periodic_sync_only_syncs_clock(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Flash-backed non-Lite LEDs only sync the clock during periodic sync."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYRGBV-test", ble)
+    entry = await _add_device(ha, LIGHT)
+    await _call(ha, DOMAIN, "set_schedule", entry_id=entry.entry_id, periods=[{"start": "09:00", "end": "17:00"}])
+    ble.writes.clear()
+
+    await _set_periodic_sync(ha, entry.entry_id, "on_reconnect")
+    assert _payloads(ble, 25) == []
+    assert _payloads(ble, 5) == []
+    assert _payloads(ble, 7) == []
+    assert len(_payloads(ble, 9)) >= 1
+
+
+async def test_co2_pending_clear_recovers_even_when_periodic_sync_is_off(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Interrupted explicit CO2 writes finish clearing on reconnect even with periodic_sync off."""
+    ble = ScriptedResponder()
+    proxy.advertise(CO2, "DYPCO2-test", ble)
+    entry = await _add_device(ha, CO2)
+    switch = _entity(ha, entry, "switch", "co2_schedule")
+    clear_available = False
+
+    def clear_reply(_frame: bytes) -> list[bytes]:
+        if not clear_available:
+            raise BleakError("cleanup unavailable")
+        return []
+
+    ble.expect(90, 22, [17, 0, 0x00], fail=True)
+    ble.expect(90, 22, [9, 0, 0x6F], respond=clear_reply)
+    with pytest.raises(Exception):  # noqa: B017 — explicit write fails mid-batch
+        await _call(ha, "switch", "turn_on", entity_id=switch)
+    assert ha.states.get(switch).attributes["needs_recovery"] is True
+
+    ble.writes.clear()
+    clear_available = True
+    proxy.expire(CO2, "DYPCO2-test")
+    proxy.advertise(CO2, "DYPCO2-test", ble)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert ha.states.get(switch).attributes["needs_recovery"] is False
+    assert _payloads(ble, 22) == ["09 00 6f", "11 00 6f"]
 
 
 async def test_options_flow_periodic_sync_toggle_skips_unchanged_links(

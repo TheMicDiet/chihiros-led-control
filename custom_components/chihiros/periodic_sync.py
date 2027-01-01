@@ -17,7 +17,6 @@ from typing import Any, cast
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_change
 
 from .co2_linking import async_sync_co2_from_master
@@ -34,8 +33,7 @@ from .const import (
 )
 from .coordinator import MODE_AUTO, MODE_MANUAL, ChihirosDataUpdateCoordinator
 from .dosing import deserialize_points
-from .heater_schedule import _replace_heater_scenes
-from .lib.chihiros_led_control.models import LedSpec
+from .lib.chihiros_led_control.models import LedSpec, replay_auto_on_reconnect
 from .lib.chihiros_led_control.protocol.stirrer import validate_stirrer_work_points
 from .master_slave_services import async_mirror_pump_to_stirrer
 from .models import (
@@ -146,10 +144,17 @@ class PeriodicSyncScheduler:
             self._task = None
 
 
+def _is_lite_led(data: LedChihirosData) -> bool:
+    return data.device.model.replay_auto_on_reconnect or replay_auto_on_reconnect(data.device.name)
+
+
 async def _sync_led(data: LedChihirosData) -> None:
-    """Re-apply confirmed HA lamp state without touching active timers or unknown programs."""
+    """Sync the lamp clock on flash-backed LEDs, or replay confirmed state on Lite LEDs."""
     store = data.light_schedule
     async with data.coordinator.async_device_command():
+        if not _is_lite_led(data):
+            await data.device.sync_clock()
+            return
         if store.temporary.active or store.acclimation.active:
             return
         mode = data.coordinator.commanded_mode
@@ -220,42 +225,16 @@ def _finalize_led_sync(data: LedChihirosData, *, previous: str, revision: int, c
         store.saved_kind = "partial"
         store.managed_periods = None
         store.auto_controller = None
+        _LOGGER.warning(
+            "%s: Lite LED schedule sync was interrupted; saved program retained in last_sent history",
+            data.coordinator.address,
+        )
 
 
 async def _sync_heater(data: HeaterChihirosData) -> None:
-    """Re-apply only explicitly confirmed heater settings and scenes."""
-    client = data.device
-    store = data.heater_schedule
+    """Sync the heater clock and refresh status without rewriting flash schedules."""
     async with data.coordinator.async_device_command():
-        if (protector := client.protector_temperature_celsius) is not None:
-            await client.set_protector_temperature(protector)
-        await _sync_heater_mode(data)
-        if (backlight := store.backlight_schedule) is not None:
-            await client.set_backlight_schedule(
-                backlight.start_hour,
-                backlight.start_minute,
-                backlight.end_hour,
-                backlight.end_minute,
-                weekdays=backlight.weekdays,
-            )
-
-
-async def _sync_heater_mode(data: HeaterChihirosData) -> None:
-    client = data.device
-    store = data.heater_schedule
-    temp = client.setting_temperature_celsius
-    power = client.power_watts
-    if temp is None or power is None:
-        return
-    mode = data.coordinator.commanded_mode
-    if mode == MODE_AUTO and store.saved_scenes is not None:
-        try:
-            await _replace_heater_scenes(data.coordinator, client, store, store.saved_scenes)
-        finally:
-            async_dispatcher_send(data.coordinator.hass, store.signal)
-    elif mode == MODE_MANUAL:
-        await client.set_manual_state(temp, power)
-        data.coordinator.async_record_mode(MODE_MANUAL)
+        await data.device.query_status()
 
 
 async def _sync_fan(data: FanChihirosData) -> None:

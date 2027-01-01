@@ -65,7 +65,7 @@
         "step": {
             "periodic_sync": {
                 "title": "Periodic sync",
-                "description": "Optionally re-apply confirmed Home Assistant settings and schedules to recover from power loss. Leave off if you also edit this device in the My Chihiros app.",
+                "description": "Optionally sync device clocks or re-apply confirmed Home Assistant schedules to recover from power loss. Nightly is recommended over On reconnect to avoid extra writes from Bluetooth blips. Non-Lite LEDs and heaters only sync the clock without rewriting stored schedules. Leave off if you also edit this device in the My Chihiros app.",
                 "data": {
                     "periodic_sync": "Power-loss sync"
                 }
