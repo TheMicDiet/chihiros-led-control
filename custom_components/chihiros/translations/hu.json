@@ -111,7 +111,7 @@
                 },
                 "scope": {
                     "name": "Hatókör",
-                    "description": "clock a csak óraszinkronhoz (biztonságos a My Chihiros alkalmazás mellett), vagy full a megerősített ütemezések/beállítások újraküldéséhez. A full adagolópumpáknál nem támogatott, kapcsolt mágneses keverőknél rendszergazdai jogosultságot igényel."
+                    "description": "Mindkét mód szinkronizálja az órát. A full a Lite lámpák, CO₂-vezérlők, önálló ventilátorok és mágneses keverők megerősített beállításait is újraküldi, ha vannak ilyenek. Más lámpáknál csak az óra szinkronizálódik. A fűtők állapota is frissül. Az adagolópumpák csak a clock módot támogatják. Kapcsolt keverőknél a full rendszergazdai jogosultságot igényel."
                 }
             }
         },

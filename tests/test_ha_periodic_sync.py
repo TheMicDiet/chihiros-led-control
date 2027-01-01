@@ -28,7 +28,7 @@ from ha_peripheral import PeripheralProxy  # noqa: E402
 from homeassistant.auth.const import GROUP_ID_READ_ONLY, GROUP_ID_USER  # noqa: E402
 from homeassistant.core import Context, HomeAssistant  # noqa: E402
 from homeassistant.data_entry_flow import FlowResultType  # noqa: E402
-from homeassistant.exceptions import ServiceValidationError, Unauthorized  # noqa: E402
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized  # noqa: E402
 from homeassistant.util import dt as dt_util  # noqa: E402
 
 from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
@@ -208,6 +208,14 @@ async def test_clock_mode_only_syncs_clock_on_flash_devices(ha: HomeAssistant, p
     assert _payloads(stir_ble, 21) == []
     assert _payloads(stir_ble, 20) == []
 
+    for entry, ble in ((led, led_ble), (heater, heater_ble), (fan, fan_ble)):
+        ble.writes.clear()
+        await _call(ha, DOMAIN, "sync_device", entry_id=entry.entry_id, scope="full")
+        assert _payloads(ble, 9)
+    assert not _payloads(led_ble, 25)
+    assert not _payloads(heater_ble, 25)
+    assert _payloads(fan_ble, 33) == ["18 1b ff"]
+
 
 async def test_sync_device_service_full_and_clock_and_auth(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
     """chihiros.sync_device supports clock everywhere, full on non-pumps, and enforces POLICY_CONTROL."""
@@ -257,8 +265,10 @@ async def test_sync_device_service_full_and_clock_and_auth(ha: HomeAssistant, pr
 
     # Fan and stirrer replay confirmed settings on explicit full sync without starting motors.
     await _call(ha, DOMAIN, "sync_device", entry_id=fan.entry_id, scope="full")
+    assert _payloads(fan_ble, 9)
     assert len(_payloads(fan_ble, 25)) == 1
     await _call(ha, DOMAIN, "sync_device", entry_id=stirrer.entry_id, scope="full")
+    assert _payloads(stir_ble, 9)
     assert _payloads(stir_ble, 20) == []
     assert _payloads(stir_ble, 42) == ["00 00 0a 0f"]
     assert _payloads(stir_ble, 21) == ["00 03 08 00 00 3c"]
@@ -289,13 +299,31 @@ async def test_linked_co2_full_sync_skips_unknown_or_curve_master(ha: HomeAssist
     await _call(ha, DOMAIN, "set_co2_master", entry_id=co2.entry_id, master_address=LIGHT, delay_minutes=0)
     assert len(ha.data[DOMAIN][co2.entry_id].co2_schedule.synced_scenes) == 1
 
-    # Simulate unknown/partial/curve master light state.
     store = ha.data[DOMAIN][light.entry_id].light_schedule
+    schedule = ha.data[DOMAIN][co2.entry_id].co2_schedule
+    co2_ble.writes.clear()
+    async with schedule.linking_lock:
+        sync = asyncio.create_task(_call(ha, DOMAIN, "sync_device", entry_id=co2.entry_id, scope="full"))
+        await asyncio.sleep(0)
+        assert not sync.done()
+        light_ble.expect(0xA5, 25, fail=True)
+        with pytest.raises(HomeAssistantError, match="Failed to replace the schedule"):
+            await _call(
+                ha, DOMAIN, "set_schedule", entry_id=light.entry_id, periods=[{"start": "08:00", "end": "16:00"}]
+            )
+        assert store.saved_kind == "partial"
+    await sync
+    assert _payloads(co2_ble, 9)
+    assert not _payloads(co2_ble, 38)
+    assert len(schedule.synced_scenes) == 1
+
+    # Simulate unknown/partial/curve master light state.
     for bad_kind in ("unknown", "partial", "writing", "curve"):
         store.saved_kind = bad_kind
         store.managed_periods = None
         co2_ble.writes.clear()
         await _call(ha, DOMAIN, "sync_device", entry_id=co2.entry_id, scope="full")
+        assert _payloads(co2_ble, 9)
         assert _payloads(co2_ble, 38) == []
         assert len(ha.data[DOMAIN][co2.entry_id].co2_schedule.synced_scenes) == 1
 
@@ -357,6 +385,7 @@ async def test_led_scaled_curve_full_sync_uses_model_units(ha: HomeAssistant, pr
 
     ble.writes.clear()
     await _call(ha, DOMAIN, "sync_device", entry_id=entry.entry_id, scope="full")
+    assert _payloads(ble, 9)
     assert _payloads(ble, 6) == ["00 08 00 64"]
 
 
@@ -370,6 +399,7 @@ async def test_led_manual_mode_full_sync_without_saved_schedule(ha: HomeAssistan
     ble.writes.clear()
 
     await _call(ha, DOMAIN, "sync_device", entry_id=entry.entry_id, scope="full")
+    assert _payloads(ble, 9)
     assert _payloads(ble, 7) == ["00 28"]
 
 
@@ -478,6 +508,12 @@ async def test_fan_full_sync_journals_uncertainty_on_failed_schedule_write(
     fan_ble.expect(0xA5, 25, fail=True)
     with pytest.raises(Exception):  # noqa: B017
         await _call(ha, DOMAIN, "sync_device", entry_id=fan.entry_id, scope="full")
+    assert ha.states.get(fan_entity).attributes["fan_schedule_uncertain"] is True
+
+    fan_ble.writes.clear()
+    await _call(ha, DOMAIN, "sync_device", entry_id=fan.entry_id, scope="full")
+    # The failed batch disconnected: expect only connection setup and the explicit RTC write.
+    assert [frame[5] for frame in fan_ble.writes] == [4, 9, 9]
     assert ha.states.get(fan_entity).attributes["fan_schedule_uncertain"] is True
 
 

@@ -403,12 +403,13 @@ class ChihirosDevice(BaseChihirosDevice):
         channel, level = item
         if self._power_profile is None or level == 0:
             return (0, 0, channel)
-        # Apply known decreases before increases. Within each group, reduce the
-        # worst-case remaining load first, including if BLE reconnects mid-batch.
-        # The lamp has no manual level readback, so this is not a measured load.
         curve = self._power_profile.channels[channel]
-        priority = 1 if level <= self._channel_levels.get(channel, 0) else 2
-        return (priority, curve.power_at(level) - curve.power_at(curve.max_level), channel)
+        previous = self._channel_levels.get(channel, 0)
+        if level <= previous:
+            return (1, curve.power_at(level) - curve.power_at(previous), channel)
+        # No readback: resolve the largest potential loads first. This is only
+        # a hint if another controller changed the blend between connections.
+        return (2, -curve.power_at(curve.max_level), channel)
 
     def _brightness_boundary(self, before_write: Callable[[], None], *, partial: bool) -> WriteBoundary | None:
         if self._power_profile is None:

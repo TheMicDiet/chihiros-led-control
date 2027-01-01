@@ -295,6 +295,7 @@ async def test_reconnect_invalidates_manual_baseline(reconnect: str) -> None:
     [
         ("DYWPR120-test", [68, 120, 100, 100], [100] * 4),
         ("DYVVD3-test", [0, 130, 145, 0], [130, 0, 145, 0]),
+        ("DYVVD3-test", [130, 130, 0, 0], [95] * 4),
     ],
 )
 @pytest.mark.parametrize("transition", ["cold", "warm", "reconnect", "retry"])

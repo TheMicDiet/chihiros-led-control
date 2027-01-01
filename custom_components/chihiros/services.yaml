@@ -11,14 +11,14 @@ sync_device:
             - integration: chihiros
     scope:
       name: Scope
-      description: Use clock to send only the RTC time (safe with the My Chihiros app), or full to also re-apply confirmed schedules/settings. Full sync is unavailable on dosing pumps and requires administrator access on linked stirrers.
+      description: Both scopes sync the clock. Full also replays confirmed settings when available on Lite lights, CO₂ controllers, standalone fans and stirrers. Other lights only sync the clock. Heaters also refresh status. Dosing pumps only support clock. Linked stirrers require administrator access for full sync.
       default: clock
       selector:
         select:
           options:
             - label: Clock only (safe with vendor app)
               value: clock
-            - label: Full (clock and confirmed schedule/settings)
+            - label: Full (clock and supported settings)
               value: full
 
 set_co2_schedule:

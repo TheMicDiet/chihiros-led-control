@@ -25,7 +25,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError,
 from homeassistant.helpers.event import async_call_later, async_track_time_change
 from homeassistant.util import dt as dt_util
 
-from .co2_linking import async_sync_co2_from_master, find_light_data_by_address
+from .co2_linking import _async_sync_co2_from_light_locked, find_light_data_by_address
 from .const import (
     CONF_CO2_MASTER_ADDRESS,
     CONF_MASTER_ADDRESS,
@@ -308,6 +308,7 @@ async def _sync_led(data: LedChihirosData, scope: str, is_retry: bool, retry_sta
             return
         if store.temporary.active or store.acclimation.active:
             retry_state.clear()
+            await data.device.sync_clock()
             return
         if is_retry and retry_state.pending is not None:
             if retry_state.revision != (data.coordinator.mode_revision, data.device.schedule_revision):
@@ -318,18 +319,19 @@ async def _sync_led(data: LedChihirosData, scope: str, is_retry: bool, retry_sta
         mode = data.coordinator.commanded_mode
         if mode == MODE_AUTO:
             await _sync_led_auto_mode(data, retry_state)
-        elif mode == MODE_MANUAL and data.valid_manual_levels(store.manual_levels):
-            retry_state.clear()
+            return
+        retry_state.clear()
+        await data.device.sync_clock()
+        if mode == MODE_MANUAL and data.valid_manual_levels(store.manual_levels):
             await data.device.set_brightness(store.manual_levels)
             data.coordinator.async_record_mode(MODE_MANUAL)
-        elif not is_retry:
-            retry_state.clear()
 
 
 async def _sync_led_auto_mode(data: LedChihirosData, retry_state: _LedSyncState) -> None:
     periods, points = _led_auto_payload(data)
     if periods is None and points is None:
         retry_state.clear()
+        await data.device.sync_clock()
         return
     await _sync_led_auto(data, _LedRetryPayload(data.light_schedule.saved_kind, periods, points), retry_state)
 
@@ -353,6 +355,9 @@ def _led_auto_payload(data: LedChihirosData) -> tuple[list[dict[str, Any]] | Non
 
 async def _sync_led_auto(data: LedChihirosData, payload: _LedRetryPayload, retry_state: _LedSyncState) -> None:
     store = data.light_schedule
+    # Scene replacement already includes the RTC frame; curve uploads do not.
+    if payload.points is not None:
+        await data.device.sync_clock()
     previous = store.saved_kind
     revision = data.device.schedule_revision
     retry_state.pending = payload
@@ -421,17 +426,16 @@ async def _sync_fan(data: FanChihirosData, scope: str, _is_retry: bool) -> None:
         return
     store = data.fan_store
     async with store.lock:
-        if store.schedule_uncertain:
-            return
         async with data.coordinator.async_device_command():
+            await data.device.sync_clock()
+            if store.schedule_uncertain:
+                return
             if store.mode == FAN_PRESET_TIMED and store.periods:
                 await _async_replace_fan_schedule(data, _schedule_periods(store.periods), store.periods)
             elif store.mode == FAN_PRESET_AUTO and store.temp_pair_confirmed:
                 low, high = store.temp_pair["low"], store.temp_pair["high"]
                 if low is not None and high is not None:
                     await data.device.set_temperature_range(low, high)
-            else:
-                await data.device.sync_clock()
 
 
 def _find_master_pump(hass: HomeAssistant, master_address: str) -> DosingChihirosData | None:
@@ -455,6 +459,7 @@ async def _sync_stirrer_full(call: ServiceCall, entry: ConfigEntry, data: Stirre
             user = await call.hass.auth.async_get_user(user_id)
             if user is None or not user.is_admin:
                 raise Unauthorized(context=call.context)
+        await _sync_stirrer_clock(data, SYNC_SCOPE_CLOCK, False)
         for channel in range(data.active_channel_count):
             async with data.dosing_programming.channel_lock(channel):
                 try:
@@ -512,25 +517,18 @@ async def _sync_co2(
         else:
             await data.co2_schedule.async_replay_enabled()
         return
-    if scope == SYNC_SCOPE_CLOCK:
-        async with data.co2_schedule.linking_lock:
-            await data.device.sync_clock()
-        return
-    master_address = str(entry.data.get(CONF_CO2_MASTER_ADDRESS, "") or "")
-    if not master_address:
-        return
-    light = find_light_data_by_address(hass, master_address)
-    if light is None:
-        return
-    if light.light_schedule.saved_kind not in ("scene", "cleared"):
-        _LOGGER.debug(
-            "%s: Skipping linked CO2 sync because master light %s schedule state is %r",
-            data.coordinator.address,
-            master_address,
-            light.light_schedule.saved_kind,
-        )
-        return
-    await async_sync_co2_from_master(hass, entry, data)
+    async with data.co2_schedule.linking_lock:
+        await data.device.sync_clock()
+        if scope == SYNC_SCOPE_CLOCK:
+            return
+        master_address = entry.data.get(CONF_CO2_MASTER_ADDRESS)
+        if not master_address or (light := find_light_data_by_address(hass, master_address)) is None:
+            return
+        # Check after the last await: a queued sync must not interpret a failed
+        # master write as an explicit request to clear installed scenes.
+        store = light.light_schedule
+        if store.saved_kind == "cleared" or (store.saved_kind == "scene" and store.managed_periods):
+            await _async_sync_co2_from_light_locked(entry, data, light, force=True)
 
 
 async def _sync_dosing(data: DosingChihirosData, scope: str) -> None:
