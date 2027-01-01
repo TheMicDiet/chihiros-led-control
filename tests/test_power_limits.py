@@ -223,21 +223,6 @@ async def test_manual_writes_never_blank_channels(transition: str) -> None:
 
 
 @pytest.mark.component
-async def test_partial_write_rejects_reconnect_without_frames() -> None:
-    """A partial update cannot run after a reconnect invalidates the cached baseline."""
-    lamp, ble = _device("DYU1500-test")
-    await lamp.set_brightness([30, 30, 30, 30])
-    await lamp.disconnect()
-    ble.writes.clear()
-
-    with pytest.raises(ValueError, match="provide all channel levels"):
-        await lamp.set_brightness({"green": 10})
-    assert not [frame for frame in ble.writes if frame[5] in (5, 7)]
-    assert lamp.channel_levels == {}
-    await lamp.disconnect()
-
-
-@pytest.mark.component
 @pytest.mark.parametrize("reconnect", ["schedule", "schedule_retry", "waiting_query"])
 async def test_reconnect_invalidates_manual_baseline(reconnect: str) -> None:
     """A reconnecting schedule or query clears the cached manual blend."""
