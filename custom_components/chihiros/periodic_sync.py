@@ -21,7 +21,7 @@ from typing import Any, cast
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
 from homeassistant.helpers.event import async_call_later, async_track_time_change
 from homeassistant.util import dt as dt_util
 
@@ -87,9 +87,11 @@ class _LedRetryPayload:
 @dataclass
 class _LedSyncState:
     pending: _LedRetryPayload | None = None
+    revision: tuple[int, int] | None = None
 
     def clear(self) -> None:
         self.pending = None
+        self.revision = None
 
 
 def supports_reconnect_sync(data: ChihirosData) -> bool:
@@ -166,19 +168,18 @@ class PeriodicSyncScheduler:
         """Arm the configured triggers; a no-op when mode is off."""
         if self._mode == PERIODIC_SYNC_OFF or self._closed:
             return
-        if self._mode in (PERIODIC_SYNC_CLOCK, PERIODIC_SYNC_NIGHTLY, PERIODIC_SYNC_BOTH):
-            self._unsubscribes.append(
-                async_track_time_change(
-                    self._hass,
-                    self._async_nightly_trigger,
-                    hour=PERIODIC_SYNC_TIME.hour,
-                    minute=PERIODIC_SYNC_TIME.minute,
-                    second=0,
-                )
+        self._unsubscribes.append(
+            async_track_time_change(
+                self._hass,
+                self._async_nightly_trigger,
+                hour=PERIODIC_SYNC_TIME.hour,
+                minute=PERIODIC_SYNC_TIME.minute,
+                second=0,
             )
-        if self._mode in (PERIODIC_SYNC_CLOCK, PERIODIC_SYNC_BOTH):
-            self._unsubscribes.append(self._coordinator.async_add_listener(self._async_availability_changed))
-            self._async_availability_changed()
+        )
+        # Nightly-only devices still need a wakeup for a missed overnight run.
+        self._unsubscribes.append(self._coordinator.async_add_listener(self._async_availability_changed))
+        self._async_availability_changed()
 
     async def async_close(self) -> None:
         """Unsubscribe triggers, cancel retries, and stop any in-flight sync task."""
@@ -220,6 +221,8 @@ class PeriodicSyncScheduler:
             self._unavailable_since = None
             self._async_start_task(scope, is_retry=True)
             return
+        if self._mode == PERIODIC_SYNC_NIGHTLY:
+            return
         if not self._seen_available:
             self._seen_available = True
             self._unavailable_since = None
@@ -242,6 +245,9 @@ class PeriodicSyncScheduler:
     @callback
     def _async_start_task(self, scope: str, *, is_retry: bool) -> None:
         if self._closed or self._task is not None:
+            return
+        if not self._is_available:
+            self._pending_retry_scope = scope
             return
         self._task = self._hass.async_create_background_task(
             self._async_run(scope, is_retry=is_retry),
@@ -303,12 +309,15 @@ async def _sync_led(data: LedChihirosData, scope: str, is_retry: bool, retry_sta
         if store.temporary.active or store.acclimation.active:
             retry_state.clear()
             return
-        if is_retry and store.saved_kind == "partial" and retry_state.pending is not None:
+        if is_retry and retry_state.pending is not None:
+            if retry_state.revision != (data.coordinator.mode_revision, data.device.schedule_revision):
+                retry_state.clear()
+                return
             await _sync_led_auto(data, retry_state.pending, retry_state)
             return
         mode = data.coordinator.commanded_mode
         if mode == MODE_AUTO:
-            await _sync_led_auto_mode(data, is_retry=is_retry, retry_state=retry_state)
+            await _sync_led_auto_mode(data, retry_state)
         elif mode == MODE_MANUAL and data.valid_manual_levels(store.manual_levels):
             retry_state.clear()
             await data.device.set_brightness(store.manual_levels)
@@ -317,20 +326,12 @@ async def _sync_led(data: LedChihirosData, scope: str, is_retry: bool, retry_sta
             retry_state.clear()
 
 
-async def _sync_led_auto_mode(data: LedChihirosData, *, is_retry: bool, retry_state: _LedSyncState) -> None:
-    store = data.light_schedule
-    if store.saved_kind not in ("unknown", "partial", "writing"):
-        periods, points = _led_auto_payload(data)
-        if periods is None and points is None:
-            retry_state.clear()
-            return
-        payload = _LedRetryPayload(store.saved_kind, periods, points)
-        retry_state.pending = payload
-    else:
-        if not is_retry:
-            retry_state.clear()
+async def _sync_led_auto_mode(data: LedChihirosData, retry_state: _LedSyncState) -> None:
+    periods, points = _led_auto_payload(data)
+    if periods is None and points is None:
+        retry_state.clear()
         return
-    await _sync_led_auto(data, payload, retry_state)
+    await _sync_led_auto(data, _LedRetryPayload(data.light_schedule.saved_kind, periods, points), retry_state)
 
 
 def _led_auto_payload(data: LedChihirosData) -> tuple[list[dict[str, Any]] | None, list[tuple[int, int, int]] | None]:
@@ -354,6 +355,8 @@ async def _sync_led_auto(data: LedChihirosData, payload: _LedRetryPayload, retry
     store = data.light_schedule
     previous = store.saved_kind
     revision = data.device.schedule_revision
+    retry_state.pending = payload
+    retry_state.revision = (data.coordinator.mode_revision, revision)
     completed = False
     store.saved_kind = "writing"
     store.async_changed()
@@ -374,6 +377,8 @@ async def _sync_led_auto(data: LedChihirosData, payload: _LedRetryPayload, retry
         _finalize_led_sync(data, previous=previous, payload=payload, revision=revision, completed=completed)
         if completed:
             retry_state.clear()
+        else:
+            retry_state.revision = (data.coordinator.mode_revision, data.device.schedule_revision)
         store.async_changed()
         data.coordinator.async_update_listeners()
         await store.async_flush()
@@ -437,21 +442,23 @@ def _find_master_pump(hass: HomeAssistant, master_address: str) -> DosingChihiro
     return None
 
 
-async def _sync_stirrer(
-    hass: HomeAssistant, entry: ConfigEntry, data: StirrerChihirosData, scope: str, _is_retry: bool
-) -> None:
-    """Sync the stirrer clock, or re-apply confirmed settings/schedules without running motors."""
-    if scope == SYNC_SCOPE_CLOCK:
-        async with data.coordinator.async_device_command():
-            await data.device.sync_clock()
-        return
-    master_address = str(entry.data.get(CONF_MASTER_ADDRESS, "") or "")
-    linked = bool(master_address)
+async def _sync_stirrer_clock(data: StirrerChihirosData, _scope: str, _is_retry: bool) -> None:
+    async with data.coordinator.async_device_command():
+        await data.device.sync_clock()
+
+
+async def _sync_stirrer_full(call: ServiceCall, entry: ConfigEntry, data: StirrerChihirosData) -> None:
+    """Authorize and replay the current owner's program without running motors."""
     async with data.dosing_programming.channel_lock(-1):
-        for channel in range(len(data.stirrer_states)):
+        master_address = str(entry.data.get(CONF_MASTER_ADDRESS, "") or "")
+        if master_address and (user_id := call.context.user_id) is not None:
+            user = await call.hass.auth.async_get_user(user_id)
+            if user is None or not user.is_admin:
+                raise Unauthorized(context=call.context)
+        for channel in range(data.active_channel_count):
             async with data.dosing_programming.channel_lock(channel):
                 try:
-                    await _sync_stirrer_channel(data, channel, linked=linked)
+                    await _sync_stirrer_channel(data, channel, linked=bool(master_address))
                 except (ValueError, KeyError, TypeError, ServiceValidationError) as ex:
                     _LOGGER.warning(
                         "%s: Skipping stirrer channel %d during sync: %s",
@@ -459,8 +466,8 @@ async def _sync_stirrer(
                         channel + 1,
                         ex,
                     )
-        if linked:
-            await _sync_linked_stirrer(hass, data, master_address)
+        if master_address:
+            await _sync_linked_stirrer(call.hass, data, master_address)
 
 
 async def _sync_linked_stirrer(hass: HomeAssistant, data: StirrerChihirosData, master_address: str) -> None:
@@ -468,7 +475,7 @@ async def _sync_linked_stirrer(hass: HomeAssistant, data: StirrerChihirosData, m
     if master is None or not master.dosing_programming.channels:
         return
     try:
-        await async_mirror_pump_to_stirrer(master, data, allow_empty=True)
+        await async_mirror_pump_to_stirrer(master, data, channel_count=data.active_channel_count)
     except ServiceValidationError as ex:
         _LOGGER.debug("%s: Skipping linked stirrer sync: %s", data.coordinator.address, ex)
 
@@ -544,7 +551,7 @@ def _build_sync_handler(
     if isinstance(data, FanChihirosData):
         return functools.partial(_sync_fan, data), None
     if isinstance(data, StirrerChihirosData):
-        return functools.partial(_sync_stirrer, hass, entry, data), None
+        return functools.partial(_sync_stirrer_clock, data), None
     if isinstance(data, Co2ChihirosData):
         return functools.partial(_sync_co2, hass, entry, data), None
     return None, None
@@ -606,6 +613,9 @@ async def _handle_sync_device(call: ServiceCall) -> None:
     entry = _find_entry_for_data(call.hass, data)
     if entry is None:
         raise HomeAssistantError(f"{data.device.name} is not loaded")
+    if isinstance(data, StirrerChihirosData) and scope == SYNC_SCOPE_FULL:
+        await _sync_stirrer_full(call, entry, data)
+        return
     sync_fn, _ = _build_sync_handler(call.hass, entry, data)
     if sync_fn is None:
         raise HomeAssistantError(f"Sync is not supported for {data.device.name}")

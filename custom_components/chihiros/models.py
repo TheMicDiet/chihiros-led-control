@@ -92,6 +92,16 @@ class StirrerChihirosData(ChihirosData):
     stirrer_states: list[StirrerChannelState]
     dosing_programming: DosingProgrammingTracker
     mirror_channel_count: int | None = None
+    retiring_channel_count: int | None = None
+
+    @property
+    def active_channel_count(self) -> int:
+        """Return the channels currently safe for ordinary writes."""
+        return min(
+            count
+            for count in (len(self.stirrer_states), self.mirror_channel_count, self.retiring_channel_count)
+            if count is not None
+        )
 
 
 @dataclass

@@ -50,10 +50,11 @@ function linkedState(view: View, layout: Co2Layout) {
     : (layout.linked_master_name ?? null);
   const delay = attrs?.linked_delay_minutes ?? layout.linked_delay_minutes ?? 0;
   const syncedScenes = attrs?.synced_scenes ?? layout.synced_scenes ?? [];
+  const syncedDelay = attrs?.synced_delay_minutes ?? layout.synced_delay_minutes ?? delay;
   const lights = attrs?.available_lights?.length ? attrs.available_lights : layout.available_lights ?? [];
   const availabilityEntity = layout.parts.co2_master_light ?? layout.parts.co2_sync_master ?? layout.parts.co2_manual;
   const available = availabilityEntity ? view.available(availabilityEntity) : true;
-  return { linkedMaster, linkedMasterName, delay, syncedScenes, lights, available };
+  return { linkedMaster, linkedMasterName, delay, syncedScenes, syncedDelay, lights, available };
 }
 
 function validTime(value: string): boolean {
@@ -248,7 +249,7 @@ export class Co2Editor {
   }
 
   private renderLinked(view: View, layout: Co2Layout, settings: boolean): TemplateResult {
-    const { linkedMaster, linkedMasterName, delay, syncedScenes, available } = linkedState(view, layout);
+    const { linkedMaster, linkedMasterName, delay, syncedScenes, syncedDelay, available } = linkedState(view, layout);
     const linkedName = linkedMasterName || linkedMaster;
     const subtitle = linkedName
       ? view.t.co2LinkedStatus(linkedName, delay)
@@ -258,20 +259,20 @@ export class Co2Editor {
     }
     const hasSchedule = available && !!linkedName;
     return html`${view.head(subtitle, available)}
-      ${hasSchedule ? this.linkedSummary(view, syncedScenes, delay) : this.valveNotice(view)}
+      ${hasSchedule ? this.linkedSummary(view, syncedScenes, syncedDelay) : this.valveNotice(view)}
       ${layout.parts.co2_manual ? view.switchControl(view.t.co2Manual, layout.parts.co2_manual, view.t.co2ManualHint) : nothing}`;
   }
 
   private linkedSummary(
     view: View,
-    scenes: readonly { readonly start: string; readonly end: string; readonly weekdays: number }[],
+    scenes: NonNullable<Co2Layout['synced_scenes']>,
     delay: number,
   ): TemplateResult {
     const { t, minuteOfDay: now } = view;
     const shifted = scenes.map((s) => {
       const start = ((minutes(s.start) + delay) % 1440 + 1440) % 1440;
       const end = ((minutes(s.end) + delay) % 1440 + 1440) % 1440;
-      return { start, end, mask: s.weekdays, startStr: clock(start), endStr: clock(end) };
+      return { start, end, mask: s.installed_weekdays ?? s.weekdays, startStr: clock(start), endStr: clock(end) };
     }).sort((a, b) => a.start - b.start);
     const todayBit = 0x40 >> view.weekdayIndex;
     const segments = shifted.flatMap((w) => daySegments(w.start, w.end, w.mask, view.weekdayIndex,

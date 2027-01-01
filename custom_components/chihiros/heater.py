@@ -37,6 +37,7 @@ from .heater_schedule import (
     SCENE_MIN_TEMPERATURE_C,
     max_heater_target_temperature,
     min_heater_protector_temperature,
+    validate_heater_target_against_protector,
 )
 from .lib.chihiros_led_control.devices.heater import HeaterSettingsUnknownError
 from .lib.chihiros_led_control.protocol.heater import (
@@ -174,6 +175,8 @@ class ChihirosHeaterNumber(ChihirosHeaterEntity, RestoreNumber):
                 await self._async_write_value(value)
             except HeaterSettingsUnknownError as ex:
                 raise ServiceValidationError(HEATER_SETTINGS_UNKNOWN_MESSAGE) from ex
+            except ServiceValidationError:
+                raise
             except Exception as ex:
                 raise HomeAssistantError(f"Failed to set {self.name}") from ex
             self._restored_value = value
@@ -219,6 +222,7 @@ class ChihirosHeaterTemperatureNumber(ChihirosHeaterNumber):
     async def _async_write_value(self, value: float) -> None:
         """Set the target temperature (the client switches to manual mode)."""
         async with self.coordinator.async_mode_command(MODE_MANUAL):
+            validate_heater_target_against_protector(self._client.protector_temperature_celsius, value)
             await self._client.set_temperature(value)
         self.coordinator.async_update_listeners()
 
@@ -295,15 +299,21 @@ class ChihirosHeaterProtectorNumber(ChihirosHeaterNumber):
             self.coordinator.async_update_listeners()
 
     def _fallback_value(self) -> float | None:
-        """Return the restored protection temperature, or the client's tracked value."""
-        if self._restored_value is not None:
-            return self._restored_value
+        """Return the latest confirmed protection temperature."""
         return self._client.protector_temperature_celsius
 
     async def _async_write_value(self, value: float) -> None:
         """Set the overheat protection temperature."""
         async with self.coordinator.async_device_command():
+            minimum = min_heater_protector_temperature(
+                self._client.setting_temperature_celsius, self._schedule.saved_scenes
+            )
+            if value < minimum:
+                raise ServiceValidationError(f"Heater protection temperature must be at least {minimum:.1f} °C")
             await self._client.set_protector_temperature(value)
+            self._schedule.protector_temperature = self._client.protector_temperature_celsius
+            self._schedule.async_save()
+            await self._schedule.async_flush()
         self.coordinator.async_update_listeners()
 
 

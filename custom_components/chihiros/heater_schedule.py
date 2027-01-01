@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import datetime
+import math
 from typing import Any
 
 import voluptuous as vol
+from homeassistant.components.number import NumberExtraStoredData
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.restore_state import async_get as async_get_restore_state
 from homeassistant.helpers.storage import Store
 from homeassistant.util.file import WriteError
 
@@ -236,6 +239,7 @@ class HeaterScheduleStore:
         """Create the store; call ``async_load`` before use."""
         self.saved_scenes: tuple[HeaterScene, ...] | None = None
         self.backlight_schedule: HeaterBacklightSchedule | None = None
+        self.protector_temperature: float | None = None
         self._state = DeferredProgramStore(hass, heater_schedule_store(hass, address), self._data, 1)
         self.signal = f"{STORAGE_KEY}_{address.lower()}"
 
@@ -246,6 +250,41 @@ class HeaterScheduleStore:
             return
         self.saved_scenes = _load_saved_scenes(data.get("saved_scenes"))
         self.backlight_schedule = _load_backlight_schedule(data.get("backlight_schedule"))
+        value = data.get("protector_temperature")
+        if (
+            isinstance(value, int | float)
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+            and SCENE_MIN_TEMPERATURE_C + HEATER_PROTECTOR_GAP_C <= value <= HEATER_PROTECTOR_MAX_TEMPERATURE_C
+        ):
+            self.protector_temperature = float(value)
+
+    async def async_restore_protector(self, hass: HomeAssistant, address: str, client: HeaterChihirosClient) -> None:
+        """Restore confirmed protection independently of the number entity."""
+        if self.protector_temperature is None:
+            registry = er.async_get(hass)
+            entity_id = registry.async_get_entity_id(
+                "number", DOMAIN, chihiros_unique_id(address, "heater_protector_temperature")
+            )
+            restore = async_get_restore_state(hass)
+            lookup = getattr(restore, "async_get_stored_state", None) or restore.last_states.get
+            stored = lookup(entity_id) if entity_id is not None else None
+            if stored is not None and stored.extra_data is not None:
+                extra = stored.extra_data.as_dict()
+                number = NumberExtraStoredData.from_dict(extra)
+                value = number.native_value if number is not None else None
+                if (
+                    extra.get("protection_confirmed") is True
+                    and isinstance(value, int | float)
+                    and not isinstance(value, bool)
+                    and math.isfinite(value)
+                    and SCENE_MIN_TEMPERATURE_C + HEATER_PROTECTOR_GAP_C <= value <= HEATER_PROTECTOR_MAX_TEMPERATURE_C
+                ):
+                    self.protector_temperature = float(value)
+                    self.async_save()
+                    await self.async_flush()
+        if self.protector_temperature is not None and client.protector_temperature_celsius is None:
+            client.restore_protector_temperature(self.protector_temperature)
 
     def saved_program(self) -> list[dict[str, str | float]] | None:
         """Serialize the last daily program sent by HA, distinct from device readback."""
@@ -275,6 +314,7 @@ class HeaterScheduleStore:
         return {
             "saved_scenes": self.saved_program(),
             "backlight_schedule": self.saved_backlight_schedule(),
+            "protector_temperature": self.protector_temperature,
         }
 
     @callback

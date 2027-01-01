@@ -111,7 +111,7 @@
                 },
                 "scope": {
                     "name": "Hatókör",
-                    "description": "clock a csak óraszinkronhoz (biztonságos a My Chihiros alkalmazás mellett), vagy full a megerősített ütemezések/beállítások újraküldéséhez (adagolópumpáknál nem támogatott)."
+                    "description": "clock a csak óraszinkronhoz (biztonságos a My Chihiros alkalmazás mellett), vagy full a megerősített ütemezések/beállítások újraküldéséhez. A full adagolópumpáknál nem támogatott, kapcsolt mágneses keverőknél rendszergazdai jogosultságot igényel."
                 }
             }
         },

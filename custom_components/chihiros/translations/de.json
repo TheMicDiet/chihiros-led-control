@@ -155,7 +155,7 @@
                 },
                 "scope": {
                     "name": "Umfang",
-                    "description": "clock für reine Uhrzeitsynchronisierung (sicher mit der My-Chihiros-App) oder full zum erneuten Senden bestätigter Zeitpläne/Einstellungen (nicht für Dosierpumpen)."
+                    "description": "clock für reine Uhrzeitsynchronisierung (sicher mit der My-Chihiros-App) oder full zum erneuten Senden bestätigter Zeitpläne/Einstellungen. full ist für Dosierpumpen nicht verfügbar und erfordert bei verknüpften Magnetrührern Administratorrechte."
                 }
             }
         },

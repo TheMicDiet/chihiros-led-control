@@ -50,6 +50,7 @@ from .stirrer import (
     CONF_STIRRER_CHANNEL_COUNT,
     STIRRER_CHANNEL_COUNT_OPTIONS,
     STIRRER_CHANNEL_MAX,
+    async_stop_retiring_channel,
     entry_stirrer_channel_count,
     is_stirrer_capable,
     normalize_stirrer_channel_count,
@@ -387,7 +388,10 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
         link_changed = master.upper() != current_master.upper() or (
             master != UNLINKED_MASTER and delay != current_delay
         )
-        if link_changed:
+        needs_unlink_recovery = master == UNLINKED_MASTER and (
+            data.co2_schedule.recoverable_scenes or data.co2_schedule.synced_manual_on
+        )
+        if link_changed or needs_unlink_recovery:
             try:
                 if master == UNLINKED_MASTER:
                     await async_set_co2_master(self.hass, self.config_entry, data, None, delay=0)
@@ -453,6 +457,8 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
             master_changed = (master or "").upper() != str(old_master or "").upper()
             count_changed = selected_channel_count != old_count
             if master_changed or count_changed:
+                if selected_channel_count < old_count:
+                    data.retiring_channel_count = selected_channel_count
                 try:
                     if master is not None:
                         await self._async_mirror_new_master(
@@ -464,7 +470,10 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
                         )
                     elif selected_channel_count < old_count:
                         await self._async_clear_retired_stirrer_channels(data, selected_channel_count, old_count)
-                except Exception as err:  # noqa: BLE001 — device failures must leave the form retryable
+                except BaseException as err:
+                    data.retiring_channel_count = None
+                    if not isinstance(err, Exception):
+                        raise
                     return self._async_stirrer_form(error=str(err))
                 self._update_master_link(master)
                 data.mirror_channel_count = selected_channel_count
@@ -561,12 +570,9 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
         """Stop and reset standalone stirrer channels before removing their controls."""
         for channel in range(new_count, old_count):
             async with stirrer_data.dosing_programming.channel_lock(channel):
-                state = stirrer_data.stirrer_states[channel]
-                async with state.lock:
-                    await stirrer_data.device.stir(channel, False)
-                    state.running = False
-                    await stirrer_data.device.reset_channel(channel)
-                    await stirrer_data.dosing_programming.async_clear_channel(channel)
+                await async_stop_retiring_channel(stirrer_data, channel)
+                await stirrer_data.device.reset_channel(channel)
+                await stirrer_data.dosing_programming.async_clear_channel(channel)
 
     def _find_master(self, master_address: str) -> DosingChihirosData | None:
         """Return the loaded device data for a master address, if any."""

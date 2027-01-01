@@ -45,6 +45,7 @@ async def test_heater_protection_requires_a_confirmed_setting(ha: HomeAssistant,
     assert ha.states.is_state(entity, "unknown")
     assert await ha.config_entries.async_unload(entry.entry_id)
     legacy = StoredState(State(entity, "37"), NumberExtraStoredData(40, 0, 0.1, "°C", 37), dt_util.utcnow()).as_dict()
+    del legacy["entity_registry_id"]
     legacy["extra_data"]["heater_setting_known"] = True
     restore = async_get_restore_state(ha)
     await restore.store.async_save([legacy])
@@ -60,6 +61,142 @@ async def test_heater_protection_requires_a_confirmed_setting(ha: HomeAssistant,
     await ha.async_block_till_done()
     assert float(ha.states.get(entity).state) == 37
     assert ha.states.get(entity).attributes["assumed_state"] is True
+    assert not _payloads(ble, 47)
+
+
+async def test_heater_protector_survives_disabled_number_reload(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """A disabled protector retains its confirmed limit and never writes on reload."""
+    ble = ScriptedResponder()
+    proxy.advertise(HEATER, "DYHET-test", ble)
+    entry = await _add_device(ha, HEATER)
+    protector = _entity(ha, entry, "number", "heater_protector_temperature")
+    await _call(ha, DOMAIN, "set_heater_auto_defaults", entry_id=entry.entry_id, temperature_c=25, power_watts=200)
+    await _call(ha, "number", "set_value", entity_id=protector, value=30)
+    er.async_get(ha).async_update_entity(protector, disabled_by=er.RegistryEntryDisabler.USER)
+    await ha.async_block_till_done()
+    ble.writes.clear()
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert not _payloads(ble, 47)
+    with pytest.raises(ServiceValidationError, match="28.0"):
+        await _call(ha, DOMAIN, "set_heater_auto_defaults", entry_id=entry.entry_id, temperature_c=29)
+    with pytest.raises(ServiceValidationError, match="28.0"):
+        await _call(
+            ha,
+            DOMAIN,
+            "set_heater_schedule",
+            entry_id=entry.entry_id,
+            periods=[{"start": "08:00", "end": "18:00", "temperature_c": 29}],
+        )
+    assert not _payloads(ble, 43)
+
+
+async def test_heater_legacy_confirmed_protector_migrates_when_disabled(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Confirmed legacy native data is migrated even when its entity is disabled."""
+    ble = ScriptedResponder()
+    proxy.advertise(HEATER, "DYHET-test", ble)
+    entry = await _add_device(ha, HEATER)
+    protector = _entity(ha, entry, "number", "heater_protector_temperature")
+    assert await ha.config_entries.async_unload(entry.entry_id)
+    legacy = StoredState(
+        State(protector, "30"), NumberExtraStoredData(37, 12, 0.1, "°C", 30), dt_util.utcnow()
+    ).as_dict()
+    del legacy["entity_registry_id"]
+    legacy["extra_data"]["protection_confirmed"] = True
+    restore = async_get_restore_state(ha)
+    await restore.store.async_save([legacy])
+    await restore.async_load()
+    er.async_get(ha).async_update_entity(protector, disabled_by=er.RegistryEntryDisabler.USER)
+    assert await ha.config_entries.async_setup(entry.entry_id)
+    await ha.async_block_till_done()
+    ble.writes.clear()
+    with pytest.raises(ServiceValidationError, match="28.0"):
+        await _call(ha, DOMAIN, "set_heater_auto_defaults", entry_id=entry.entry_id, temperature_c=29, power_watts=200)
+    assert not _payloads(ble, 43)
+    assert not _payloads(ble, 47)
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    with pytest.raises(ServiceValidationError, match="28.0"):
+        await _call(ha, DOMAIN, "set_heater_auto_defaults", entry_id=entry.entry_id, temperature_c=29, power_watts=200)
+
+
+async def test_heater_disabled_unconfirmed_legacy_protector_is_not_authoritative(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """An old implicit default does not acquire authority through migration."""
+    ble = ScriptedResponder()
+    proxy.advertise(HEATER, "DYHET-test", ble)
+    entry = await _add_device(ha, HEATER)
+    protector = _entity(ha, entry, "number", "heater_protector_temperature")
+    assert await ha.config_entries.async_unload(entry.entry_id)
+    legacy = StoredState(
+        State(protector, "30"), NumberExtraStoredData(37, 12, 0.1, "°C", 30), dt_util.utcnow()
+    ).as_dict()
+    del legacy["entity_registry_id"]
+    legacy["extra_data"]["heater_setting_known"] = True
+    restore = async_get_restore_state(ha)
+    await restore.store.async_save([legacy])
+    await restore.async_load()
+    er.async_get(ha).async_update_entity(protector, disabled_by=er.RegistryEntryDisabler.USER)
+    assert await ha.config_entries.async_setup(entry.entry_id)
+    await ha.async_block_till_done()
+    await _call(ha, DOMAIN, "set_heater_auto_defaults", entry_id=entry.entry_id, temperature_c=29, power_watts=200)
+    assert _payloads(ble, 43) == ["01 1d 00 14"]
+    assert not _payloads(ble, 47)
+
+
+async def test_heater_queued_bounds_rechecked_after_protector_write(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """A target queued during a protector write cannot use its stale UI ceiling."""
+    ble = ScriptedResponder()
+    proxy.advertise(HEATER, "DYHET-test", ble)
+    entry = await _add_device(ha, HEATER)
+    protector = _entity(ha, entry, "number", "heater_protector_temperature")
+    target = _entity(ha, entry, "number", "heater_temperature")
+    await _call(ha, DOMAIN, "set_heater_auto_defaults", entry_id=entry.entry_id, temperature_c=25, power_watts=200)
+    pause = proxy.pause_write(HEATER, 47)
+    first = asyncio.create_task(
+        ha.services.async_call("number", "set_value", {"entity_id": protector, "value": 30}, blocking=True)
+    )
+    await pause.wait()
+    second = asyncio.create_task(
+        ha.services.async_call("number", "set_value", {"entity_id": target, "value": 29}, blocking=True)
+    )
+    await asyncio.sleep(0)
+    pause.release.set()
+    await first
+    with pytest.raises(ServiceValidationError, match="28.0"):
+        await second
+    assert _payloads(ble, 47) == ["1e 00"]
+    assert len(_payloads(ble, 43)) == 1
+
+
+async def test_heater_queued_protector_checks_new_scene(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """A scene saved while a protector command waits raises its minimum before BLE."""
+    ble = ScriptedResponder()
+    proxy.advertise(HEATER, "DYHET-test", ble)
+    entry = await _add_device(ha, HEATER)
+    protector = _entity(ha, entry, "number", "heater_protector_temperature")
+    await _call(ha, DOMAIN, "set_heater_auto_defaults", entry_id=entry.entry_id, temperature_c=25, power_watts=200)
+    pause = proxy.pause_write(HEATER, 43)
+    first = asyncio.create_task(
+        ha.services.async_call(
+            DOMAIN,
+            "set_heater_schedule",
+            {"entry_id": entry.entry_id, "periods": [{"start": "08:00", "end": "18:00", "temperature_c": 30}]},
+            blocking=True,
+        )
+    )
+    await pause.wait()
+    second = asyncio.create_task(
+        ha.services.async_call("number", "set_value", {"entity_id": protector, "value": 30}, blocking=True)
+    )
+    await asyncio.sleep(0)
+    pause.release.set()
+    await first
+    with pytest.raises(ServiceValidationError, match="32.0"):
+        await second
     assert not _payloads(ble, 47)
 
 
@@ -834,8 +971,10 @@ async def _assert_fan_legacy_threshold_restore(
         with pytest.raises(ServiceValidationError, match="set_fan_thresholds"):
             await _call(ha, "number", "set_value", entity_id=low, value=21)
         assert not [frame for frame in ble.writes if frame[5] == 33]
+        assert ha.states.get(fan).attributes["fan_thresholds_confirmed"] is False
         await _call(ha, DOMAIN, "set_fan_thresholds", entry_id=entry.entry_id, stop_c=20, start_c=restored_high)
         assert ble.writes[-1][5:8] == bytes((33, 20, restored_high))
+        assert ha.states.get(fan).attributes["fan_thresholds_confirmed"] is True
 
 
 async def test_fan_legacy_thresholds_restore_with_disabled_peer(ha: HomeAssistant, proxy: PeripheralProxy) -> None:

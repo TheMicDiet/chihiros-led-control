@@ -424,6 +424,28 @@ async def test_co2_temporary_override_apro_only() -> None:
 
 
 @pytest.mark.component
+async def test_linked_scene_with_plain_transport_sends_clock_before_scene() -> None:
+    """The basic transport contract supports both warm scene updates and cancellation."""
+
+    class PlainTransport(ScriptedTransport):
+        async def send(self, frames, *, attempts: int, notification_wait: float) -> None:
+            await super().send(frames, attempts=attempts, notification_wait=notification_wait)
+
+    ble = PlainTransport(name="DYNCO2-test", realtime=False)
+    ctrl = ChihirosCo2Controller(ScriptedBLEDevice(ble.name, ble.address), transport=ble)
+    try:
+        await ctrl.set_linked_manual(on=True)
+        ble.writes.clear()
+        await ctrl.set_linked_scene(datetime.time(9), datetime.time(17))
+        await ctrl.set_linked_scene(datetime.time(9), datetime.time(17), cancel=True)
+        assert [frame[5] for frame in ble.writes] == [9, 0x26, 0x26]
+        assert list(ble.writes[1][6:-1]) == [9, 0, 17, 0, 127, 100]
+        assert list(ble.writes[2][6:-1]) == [9, 0, 17, 0, 127, 255]
+    finally:
+        await ctrl.disconnect()
+
+
+@pytest.mark.component
 async def test_linked_scene_weekday_rollover_and_midnight_wrap() -> None:
     """Offsets wrap across midnight without rotating weekdays, matching My Chihiros."""
     ble = ScriptedTransport(name="DYNCO2-test", realtime=False)

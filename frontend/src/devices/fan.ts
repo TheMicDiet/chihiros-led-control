@@ -226,7 +226,7 @@ export function renderThresholds(
       : nothing}
     <div class="actions draft-actions">
       ${draft ? html`<button @click=${() => view.setFanThresholdDraft(undefined)}>${t.discardDraft}</button>` : nothing}
-      <button class="primary" ?disabled=${!draft || !valid || conflict || !changed}
+      <button class="primary" ?disabled=${!valid || conflict || (!setupAuto && (!draft || !changed))}
         @click=${apply}>${pending ? t.updating : t.fanThresholdsApply}</button>
     </div>
     ${view.feedback('fan_thresholds')}
@@ -260,7 +260,9 @@ export function renderFan(view: View, layout: FanLayout, page: 'overview' | 'sch
   const uncertain = state?.attributes.fan_schedule_uncertain;
   const setupTimed = (uncertain || !saved.length) && !timed && presets.includes('Timed');
   const thresholds = state?.attributes.fan_thresholds;
-  const setupAuto = presets.includes('Auto') && (thresholds?.low == null || thresholds.high == null);
+  const setupAuto = presets.includes('Auto') && (
+    thresholds?.low == null || thresholds.high == null || state?.attributes.fan_thresholds_confirmed === false
+  );
   const unitLabel = (label: string, entity: EntityId) => withUnit(view, label, entity);
   const fahrenheit = unit === '°F';
   if (page === 'schedule') {

@@ -283,6 +283,7 @@ def _filter_card_response(result: dict[str, Any], user: Any) -> dict[str, Any] |
         filtered["linked_master_name"] = None
     if "co2_master_light" not in parts:
         filtered.pop("synced_scenes", None)
+        filtered.pop("synced_delay_minutes", None)
         filtered.pop("linked_delay_minutes", None)
     if "channels" in filtered:
         filtered["channels"] = [

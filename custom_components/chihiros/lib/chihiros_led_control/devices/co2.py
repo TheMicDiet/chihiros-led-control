@@ -13,7 +13,7 @@ from ..models import Co2ControllerSpec, DeviceModel
 from ..protocol import co2 as commands
 from ..protocol.frame import create_command_encoding
 from ..registry import CO2_CONTROLLER
-from ..transport import ChihirosTransport, WriteBoundary, finish_shielded_cleanup
+from ..transport import ChihirosTransport, UnsupportedWriteBoundary, WriteBoundary, finish_shielded_cleanup
 from .base import BaseChihirosDevice, DeviceClock
 
 # The reference implementation paces CO2 frames 200 ms apart.
@@ -153,13 +153,18 @@ class ChihirosCo2Controller(BaseChihirosDevice):
             frame = commands.create_linked_scene_command(
                 self.get_next_msg_id(), start, end, weekdays, cancel=cancel, offset_minutes=offset_minutes
             )
-            boundary: WriteBoundary | None = None
-            if not cancel:
-                clock_id = self.get_next_msg_id()
-                boundary = WriteBoundary(
-                    0, lambda: None, self._connection_prelude, CO2_FRAME_DELAY, lambda: self._clock_frame(clock_id)
-                )
-            await self._send_command([bytes(frame)], 1, notification_wait=0, boundary=boundary)
+            if cancel:
+                await self._send_command([bytes(frame)], 1, notification_wait=0)
+                return
+            clock_id = self.get_next_msg_id()
+            boundary = WriteBoundary(
+                0, lambda: None, self._connection_prelude, CO2_FRAME_DELAY, lambda: self._clock_frame(clock_id)
+            )
+            try:
+                await self._send_command([bytes(frame)], 1, notification_wait=0, boundary=boundary)
+            except UnsupportedWriteBoundary:
+                # The basic transport contract still supports a clock and scene batch.
+                await self._send_command([self._clock_frame(clock_id), bytes(frame)], 1, notification_wait=0)
 
     def _schedule_frames(self, windows: Sequence[commands.Co2Window], *, enabled: bool) -> Iterator[bytearray]:
         start_value, end_value = (

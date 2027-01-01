@@ -59,6 +59,8 @@ async def test_calibrated_name_selects_only_supported_channels() -> None:
 
     await lamp.set_brightness([10, 20, 30])
     assert [frame[6:8] for frame in ble.writes if frame[5] == 7] == [
+        b"\x01\x00",
+        b"\x02\x00",
         b"\x00\x0a",
         b"\x01\x14",
         b"\x02\x1e",
@@ -181,14 +183,14 @@ async def test_partial_writes_share_one_budget() -> None:
         await second
     assert lamp.channel_levels == {"red": 140, "green": 0, "blue": 0, "white": 0}
     writes = [frame[6:-1] for frame in ble.writes if frame[5] == 7]
-    assert writes == [b"\x00\x8c", b"\x01\x00", b"\x02\x00", b"\x03\x00"]
+    assert writes == [b"\x01\x00", b"\x02\x00", b"\x03\x00", b"\x00\x8c"]
     await lamp.disconnect()
 
 
 @pytest.mark.component
 @pytest.mark.parametrize("transition", ["cold", "warm", "reconnect", "after_query", "retry"])
-async def test_manual_writes_never_blank_channels(transition: str) -> None:
-    """Manual writes send ascending channel frames without zeroing or duplicate mode switches."""
+async def test_manual_writes_keep_one_channel_and_switch_once_per_attempt(transition: str) -> None:
+    """Only unknown blends need staging; never clear all channels or switch twice."""
     lamp, ble = _device("DYU1500-test")
     if transition != "cold":
         await lamp.set_brightness([30, 30, 30, 30])
@@ -208,16 +210,13 @@ async def test_manual_writes_never_blank_channels(transition: str) -> None:
     ble.writes.clear()
 
     await lamp.set_brightness([31, 31, 31, 31])
+    writes = [frame[6:8] for frame in ble.writes if frame[5] == 7]
+    staged = [] if transition == "warm" else [bytes([ch, 0]) for ch in range(1, 4)]
     if transition == "retry":
-        # Only the target frames from the failed attempt + retried attempt appear (never 0%).
-        assert [frame[6:8] for frame in ble.writes if frame[5] == 7] == [
-            bytes([0, 31]),
-            *(bytes([ch, 31]) for ch in range(4)),
-        ]
-        assert sum(frame[5:7] == bytes([5, 11]) for frame in ble.writes) == 2
-    else:
-        assert [frame[6:8] for frame in ble.writes if frame[5] == 7] == [bytes([ch, 31]) for ch in range(4)]
-        assert sum(frame[5:7] == bytes([5, 11]) for frame in ble.writes) == 1
+        assert writes[:4] == [*staged, bytes([0, 31])]
+        writes = writes[4:]
+    assert writes == [*staged, *(bytes([ch, 31]) for ch in range(4))]
+    assert sum(frame[5:7] == bytes([5, 11]) for frame in ble.writes) == (2 if transition == "retry" else 1)
     assert lamp.channel_levels == {"red": 31, "green": 31, "blue": 31, "white": 31}
     await lamp.disconnect()
 
@@ -243,7 +242,10 @@ async def test_reconnect_invalidates_manual_baseline(reconnect: str) -> None:
         assert lamp.channel_levels == {}
         ble.writes.clear()
         await lamp.set_brightness([100] * 4)
-        assert [frame[6:8] for frame in ble.writes if frame[5] == 7] == [bytes([ch, 100]) for ch in range(4)]
+        assert [frame[6:8] for frame in ble.writes if frame[5] == 7] == [
+            *(bytes([ch, 0]) for ch in range(1, 4)),
+            *(bytes([ch, 100]) for ch in range(4)),
+        ]
     else:
         if reconnect == "schedule_retry":
 
@@ -257,9 +259,72 @@ async def test_reconnect_invalidates_manual_baseline(reconnect: str) -> None:
         assert lamp.channel_levels == {}
         ble.writes.clear()
         await lamp.set_brightness([100] * 4)
-        assert [frame[6:8] for frame in ble.writes if frame[5] == 7] == [bytes([ch, 100]) for ch in range(4)]
+        assert [frame[6:8] for frame in ble.writes if frame[5] == 7] == [
+            *(bytes([ch, 0]) for ch in range(1, 4)),
+            *(bytes([ch, 100]) for ch in range(4)),
+        ]
 
     assert lamp.channel_levels == {"red": 100, "green": 100, "blue": 100, "white": 100}
+    await lamp.disconnect()
+
+
+@pytest.mark.component
+@pytest.mark.parametrize(
+    ("name", "old", "target"),
+    [
+        ("DYWPR120-test", [68, 120, 100, 100], [100] * 4),
+        ("DYVVD3-test", [0, 130, 145, 0], [130, 0, 145, 0]),
+    ],
+)
+@pytest.mark.parametrize("transition", ["cold", "warm", "reconnect", "retry"])
+async def test_manual_frames_remain_power_safe(name: str, old: list[int], target: list[int], transition: str) -> None:
+    """Every emitted channel update is safe, including after an interrupted attempt."""
+    lamp, ble = _device(name)
+    if transition != "cold":
+        await lamp.set_brightness(old if transition == "warm" else [0] * 4)
+    if transition == "reconnect":
+        await lamp.disconnect()
+    if transition == "retry":
+
+        def fail_once(_frame: bytes) -> list[bytes]:
+            if ble.connections == 1:
+                raise BleakError("connection lost")
+            return []
+
+        ble.expect(90, 7, respond=fail_once)
+    ble.writes.clear()
+    await lamp.set_brightness(target)
+    levels = dict(enumerate(old if transition != "retry" else [0] * 4))
+    for frame in ble.writes:
+        if frame[5] == 9 and transition == "retry":
+            # A different controller changed the blend before the second connection.
+            levels.update(enumerate(old))
+        if frame[5] == 7:
+            levels[frame[6]] = frame[7]
+            lamp.power_profile.validate_levels(levels)
+    assert levels == dict(enumerate(target))
+    if transition == "warm":
+        assert sum(frame[5] == 7 for frame in ble.writes) == 4
+    await lamp.disconnect()
+
+
+@pytest.mark.component
+async def test_clock_reconnect_invalidates_queued_partial_blend() -> None:
+    """A partial update queued behind a reconnect cannot use a previous connection's levels."""
+    lamp, ble = _device("DYWPR120-test")
+    await lamp.turn_off()
+    await lamp.disconnect()
+    ble.writes.clear()
+    hold = ble.pause("subscribe")
+    clock = asyncio.create_task(lamp.sync_clock())
+    await hold.wait()
+    manual = asyncio.create_task(lamp.set_brightness({"red": 10}))
+    await asyncio.sleep(0)
+    hold.release.set()
+    await clock
+    with pytest.raises(ValueError, match="provide all channel levels"):
+        await manual
+    assert not any(frame[5] == 7 for frame in ble.writes)
     await lamp.disconnect()
 
 

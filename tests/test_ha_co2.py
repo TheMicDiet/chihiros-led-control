@@ -1244,6 +1244,12 @@ async def test_dynco2_legacy_scene_cancel_preserves_original_weekdays(
     await schedule.async_set_synced_scenes(
         [{"start": "23:00", "end": "23:30", "weekdays": 64}], delay_minutes=120, rotated=True
     )
+    assert await ha.config_entries.async_reload(entry.entry_id)
+    select = _entity(ha, entry, "select", "co2_master_light")
+    attrs = ha.states.get(select).attributes
+    assert attrs["synced_delay_minutes"] == 120
+    assert attrs["synced_scenes"][0]["installed_weekdays"] == 32
+    assert attrs["synced_scenes"][0]["weekdays"] == 64
     co2_ble.writes.clear()
     await _call(ha, DOMAIN, "set_co2_master", entry_id=entry.entry_id)
     assert _co2_frames(co2_ble, 0x26) == [(0xA5, 0x26, [1, 0, 1, 30, 32, 0xFF])]
@@ -1371,6 +1377,65 @@ async def test_set_co2_master_requires_admin_while_sync_allows_non_admin(
         blocking=True,
         context=user_ctx,
     )
+
+
+async def test_co2_options_unlinked_recovers_failed_initial_link(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """An ambiguous first scene write remains cancellable despite an unchanged empty master."""
+    ble = ScriptedResponder()
+    proxy.advertise(LIGHT, "DYNA2-test", ScriptedResponder())
+    proxy.advertise(CO2, "DYNCO2-test", ble)
+    light = await _add_device(ha, LIGHT)
+    co2 = await _add_device(ha, CO2)
+    light_data = ha.data[DOMAIN][light.entry_id]
+    light_data.light_schedule.saved_kind = "scene"
+    light_data.light_schedule.managed_periods = [{"start": "09:00", "end": "17:00", "brightness": 50}]
+
+    def fail_scene(_frame: bytes) -> list[bytes]:
+        raise BleakError("response lost")
+
+    ble.expect(0xA5, 0x26, [9, 0, 17, 0, 127, 100], respond=fail_scene)
+    options = await ha.config_entries.options.async_init(co2.entry_id)
+    failed = await ha.config_entries.options.async_configure(
+        options["flow_id"], {"master_address": LIGHT, "delay_minutes": 0}
+    )
+    assert failed["type"] is FlowResultType.FORM
+    assert failed["errors"] == {"base": "schedule_error"}
+    assert not co2.data.get("co2_master_address")
+    ble.writes.clear()
+    result = await ha.config_entries.options.async_configure(
+        options["flow_id"], {"master_address": "none", "delay_minutes": 0}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert _co2_frames(ble, 0x26) == [(0xA5, 0x26, [9, 0, 17, 0, 127, 255])]
+    await ha.async_block_till_done()
+
+    ble.writes.clear()
+    options = await ha.config_entries.options.async_init(co2.entry_id)
+    result = await ha.config_entries.options.async_configure(
+        options["flow_id"], {"master_address": "none", "delay_minutes": 0}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert ble.writes == []
+
+
+async def test_co2_options_unlinked_clears_recoverable_manual_sync(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """A synced manual ON without a committed master is switched off on explicit unlink."""
+    ble = ScriptedResponder()
+    proxy.advertise(CO2, "DYNCO2-test", ble)
+    co2 = await _add_device(ha, CO2)
+    data = ha.data[DOMAIN][co2.entry_id]
+    await data.device.set_linked_manual(on=True)
+    await data.co2_schedule.async_set_manual_state(True, from_sync=True)
+    ble.writes.clear()
+
+    options = await ha.config_entries.options.async_init(co2.entry_id)
+    result = await ha.config_entries.options.async_configure(
+        options["flow_id"], {"master_address": "none", "delay_minutes": 0}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert _co2_frames(ble, 0x27) == [(0x5A, 0x27, [0])]
+    await ha.async_block_till_done()
+    assert ha.states.is_state(_entity(ha, co2, "switch", "co2_manual"), "off")
 
 
 async def test_co2_options_unlink_failure_and_master_removal_keep_link(

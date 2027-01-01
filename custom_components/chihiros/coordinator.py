@@ -88,6 +88,7 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
         self.data: dict[str, Any] = {}
         self.dosing_counter_observer: Callable[[Sequence[int] | None], None] | None = None
         self.commanded_mode: str | None = None
+        self.mode_revision = 0
         self._mode_state: DeferredProgramStore[str | None] | None = None
         self._command_lock = asyncio.Lock()
         self._remove_mode_callback: Callable[[], None] | None = None
@@ -143,6 +144,8 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
     @callback
     def async_record_mode(self, mode: str | None, *, notify: bool = True) -> None:
         """Record a completed mode change or uncertainty under the command lock."""
+        # Even another command for the same mode supersedes an interrupted replay.
+        self.mode_revision += 1
         if self.commanded_mode == mode:
             return
         self.commanded_mode = mode

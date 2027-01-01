@@ -368,6 +368,7 @@ class ChihirosStandaloneFanEntity(_StandaloneFanBase, FanEntity, RestoreEntity):
         return {
             "saved_fan_schedule": list(store.periods),
             "fan_thresholds": dict(store.temp_pair),
+            "fan_thresholds_confirmed": store.temp_pair_confirmed,
             "fan_schedule_uncertain": store.schedule_uncertain,
         }
 

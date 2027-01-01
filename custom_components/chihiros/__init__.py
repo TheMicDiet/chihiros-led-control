@@ -219,6 +219,7 @@ async def _async_create_entry_data(
         heater_store = HeaterScheduleStore(hass, address)
         cleanup.push_async_callback(heater_store.async_close)
         await heater_store.async_load()
+        await heater_store.async_restore_protector(hass, address, cast(HeaterChihirosClient, client))
         return HeaterChihirosData(entry.title, cast(HeaterChihirosClient, client), coordinator, heater_store)
     if kind is DeviceKind.FAN:
         fan_store = FanScheduleStore(hass, address)

@@ -154,6 +154,11 @@ class LedPowerProfile:
         Times and levels use the same daily interpolation as the power sensor.
         Individual channel, time and level limits are validated by the driver.
         """
+        self._validate_curve(points)
+        return points
+
+    def _validate_curve(self, points: Sequence[tuple[int, int, int]]) -> bool:
+        """Validate a curve and report whether even simultaneous peaks fit."""
         by_channel: dict[int, dict[int, int]] = {}
         for channel, minute, level in points:
             channel_points = by_channel.setdefault(channel, {})
@@ -165,14 +170,26 @@ class LedPowerProfile:
         # Most curves fit even if every channel peaks at once.
         peaks = {channel: max(values.values()) for channel, values in by_channel.items()}
         if not self.exceeds_limit(peaks):
-            return points
+            return True
 
         curves = {channel: sorted(channel_points.items()) for channel, channel_points in by_channel.items()}
         for minute in range(1440):
             levels = {channel: curve_level(curve, minute) for channel, curve in curves.items()}
             self.validate_levels(levels)
 
-        # Match My Chihiros: keep the supplied point order rather than sorting by level.
+        return False
+
+    def safe_curve_upload(self, points: Sequence[tuple[int, int, int]]) -> Sequence[tuple[int, int, int]]:
+        """Keep caller order unless an interrupted upload could exceed the budget."""
+        if self._validate_curve(points):
+            return points
+        for end in range(1, len(points)):
+            try:
+                self._validate_curve(points[:end])
+            except ValueError:
+                # Adding a point at or above both adjacent levels can only raise
+                # interpolation. Each low-to-high prefix is bounded by the final curve.
+                return sorted(points, key=lambda point: point[2])
         return points
 
     def validate_levels(self, levels: Mapping[int, int]) -> None:

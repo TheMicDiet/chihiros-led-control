@@ -32,7 +32,13 @@ from .service_utils import (
     pump_channel,
     resolve_service_device,
 )
-from .stirrer import STIRRER_CHANNEL_MAX, async_write_stirrer_settings, require_pre_run, stirrer_client
+from .stirrer import (
+    STIRRER_CHANNEL_MAX,
+    async_write_stirrer_settings,
+    require_pre_run,
+    require_stirrer_channel,
+    stirrer_client,
+)
 
 SERVICE_SET_STIR_SCHEDULE = "set_stir_schedule"
 SERVICE_RESET_STIR_CHANNEL = "reset_stir_channel"
@@ -83,9 +89,7 @@ RESET_STIR_CHANNEL_SCHEMA = vol.Schema(
 
 def _validate_channel(data: StirrerChihirosData, channel: int) -> None:
     """Reject channels the configured stirrer does not expose."""
-    configured = len(data.stirrer_states)
-    if channel >= configured:
-        raise HomeAssistantError(f"{data.device.name} has {configured} stir channels configured")
+    require_stirrer_channel(data, channel)
 
 
 def validate_stir_points(points: list[dict[str, Any]], *, pre_seconds: int = 0) -> list[DosingWorkPoint]:
@@ -134,6 +138,7 @@ async def _async_set_stirrer_settings(hass: HomeAssistant, call: ServiceCall) ->
     await async_require_device_control(call, data, [("switch", f"stir_channel_{channel + 1}")])
     seconds, speed = call.data["pre_seconds"], call.data["speed"]
     async with data.dosing_programming.channel_lock(-1):
+        require_stirrer_channel(data, channel)
         async with data.dosing_programming.channel_lock(channel):
             linked = any(
                 str(entry.data.get(CONF_ADDRESS, "")).upper() == data.device.address.upper()
@@ -163,6 +168,7 @@ async def _async_set_stir_schedule(hass: HomeAssistant, call: ServiceCall) -> No
     frequency = frequency_from_service_data(call.data)
     active = bool(call.data[ATTR_ACTIVE])
     async with data.dosing_programming.channel_lock(-1):
+        require_stirrer_channel(data, channel)
         _require_standalone_stirrer(hass, data)
         async with data.dosing_programming.channel_lock(channel):
             seconds = require_pre_run(data.stirrer_states[channel].pre_seconds, channel)
@@ -199,6 +205,7 @@ async def _async_reset_stir_channel(hass: HomeAssistant, call: ServiceCall) -> N
     _validate_channel(data, channel)
     await async_require_device_control(call, data, [("switch", f"stir_channel_{channel + 1}")])
     async with data.dosing_programming.channel_lock(-1):
+        require_stirrer_channel(data, channel)
         _require_standalone_stirrer(hass, data)
         async with data.dosing_programming.channel_lock(channel):
             try:

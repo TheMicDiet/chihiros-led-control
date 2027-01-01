@@ -382,27 +382,74 @@ class ChihirosDevice(BaseChihirosDevice):
                     raise ValueError(_COMPLETE_BLEND_REQUIRED)
                 blend = self._channel_levels | brightness_by_channel
             self._validate_power_limit(blend)
-            commands_to_send = [commands.create_switch_to_manual_mode_command(self.get_next_msg_id())]
-            for channel, level in sorted(brightness_by_channel.items()):
-                commands_to_send.append(
-                    commands.create_set_brightness_command(
-                        self.get_next_msg_id(), channel, self.model.spec.to_wire_level(channel, level)
-                    )
-                )
+            levels = sorted(brightness_by_channel.items())
+            if self._power_profile is not None:
+                # Off targets also form the first part of a safe reconnect batch.
+                levels.sort(key=lambda item: (item[1] != 0, item[1] > self._channel_levels.get(item[0], 0)))
+            switch = bytes(commands.create_switch_to_manual_mode_command(self.get_next_msg_id()))
             with self._observe_mode_write() as mark_submitted:
-                await self._send_command(
-                    commands_to_send,
-                    1 if partial else 3,
-                    boundary=self._manual_write_boundary(mark_submitted, changing_levels=True, partial=partial),
-                )
+                if self._power_profile is not None and not partial:
+                    await self._send_full_blend(switch, levels, mark_submitted)
+                else:
+                    frames = [switch, *(self._level_frame(ch, level) for ch, level in levels)]
+                    boundary = self._manual_write_boundary(mark_submitted, partial=partial)
+                    await self._send_command(frames, 1 if partial else 3, boundary=boundary)
             self._auto_mode = False
             self._channel_levels.update(blend)
 
+    def _level_frame(self, channel: int, level: int) -> bytes:
+        return bytes(
+            commands.create_set_brightness_command(
+                self.get_next_msg_id(), channel, self.model.spec.to_wire_level(channel, level)
+            )
+        )
+
+    async def _send_full_blend(
+        self, switch: bytes, levels: list[tuple[int, int]], mark_submitted: Callable[[], None]
+    ) -> None:
+        """Use the warm ordering only while its validated starting blend survives."""
+        frames = [self._level_frame(ch, level) for ch, level in levels]
+        prefix = switch
+
+        def invalidate() -> None:
+            mark_submitted()
+            self._channel_levels.clear()
+
+        def prepare_unknown() -> list[bytes]:
+            # The first nonzero target can overwrite its old level directly once
+            # every other channel is down. Zero targets already lead the batch.
+            nonzero = [ch for ch, level in levels if level]
+            return [switch, *(self._level_frame(ch, 0) for ch in nonzero[1:])]
+
+        async def reconnect() -> Sequence[bytes]:
+            nonlocal prefix
+            prelude = list(await self._connection_prelude_without_replay())
+            invalidate()
+            # The transport emits one attempt prefix after the connection prelude.
+            # Keep the switch exactly once even when a warm batch reconnects.
+            setup = prepare_unknown()
+            prefix = setup.pop()
+            return [*prelude, *setup]
+
+        def start_attempt() -> bytes:
+            invalidate()
+            return prefix
+
+        if not self._channel_levels:
+            frames = [*prepare_unknown(), *frames]
+            boundary = WriteBoundary(0, invalidate, self._connection_prelude_without_replay)
+        else:
+            boundary = WriteBoundary(0, mark_submitted, reconnect, attempt_prefix=start_attempt)
+        await self._send_command(frames, 3, boundary=boundary)
+
     def _manual_write_boundary(
-        self, before_write: Callable[[], None], *, changing_levels: bool = False, partial: bool = False
+        self,
+        before_write: Callable[[], None],
+        *,
+        partial: bool = False,
     ) -> WriteBoundary | None:
         """Observe a manual-mode write; Lite reconnects must not replay the auto schedule first."""
-        if changing_levels and self._power_profile is not None:
+        if partial:
 
             def invalidate() -> None:
                 before_write()
@@ -413,8 +460,7 @@ class ChihirosDevice(BaseChihirosDevice):
                 self._channel_levels.clear()
                 raise ValueError(_COMPLETE_BLEND_REQUIRED)
 
-            prelude = reject_partial_reconnect if partial else self._connection_prelude_without_replay
-            return WriteBoundary(0, invalidate, prelude)
+            return WriteBoundary(0, invalidate, reject_partial_reconnect)
         replay = self._auto_mode and self._should_replay_owned_schedule()
         return self._mode_write_boundary(
             before_write, prelude=self._connection_prelude_without_replay if replay else None
@@ -453,6 +499,11 @@ class ChihirosDevice(BaseChihirosDevice):
         """Prevent accessory/status reconnects between blend validation and transmission."""
         async with self._schedule_lock:
             await self._send_command(cmd, 3, notification_wait=notification_wait)
+
+    async def sync_clock(self, timestamp: datetime | None = None) -> None:
+        """Synchronize the clock without racing an LED transaction."""
+        async with self._schedule_lock:
+            await super().sync_clock(timestamp)
 
     async def query_status(self) -> None:
         """Ask the device to send its runtime/status notification snapshot."""
@@ -672,7 +723,7 @@ class ChihirosDevice(BaseChihirosDevice):
                 raise ValueError(f"Auto curve channel {channel} supports at most 1440 points")
         async with self._schedule_lock:
             if self._power_profile is not None:
-                points = self._power_profile.validate_curve(points)
+                points = self._power_profile.safe_curve_upload(points)
             commands_to_send = [
                 *self._schedule_setup(LedControllerMode.CUSTOM_CURVE),
                 *(

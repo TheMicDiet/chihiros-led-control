@@ -11,7 +11,7 @@ sync_device:
             - integration: chihiros
     scope:
       name: Scope
-      description: Use clock to send only the RTC time (safe with the My Chihiros app), or full to also re-apply confirmed schedules/settings (not supported on dosing pumps).
+      description: Use clock to send only the RTC time (safe with the My Chihiros app), or full to also re-apply confirmed schedules/settings. Full sync is unavailable on dosing pumps and requires administrator access on linked stirrers.
       default: clock
       selector:
         select:

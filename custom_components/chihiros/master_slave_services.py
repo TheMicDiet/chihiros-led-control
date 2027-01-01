@@ -66,6 +66,7 @@ from .service_utils import (
 )
 from .stirrer import (
     STIRRER_CHANNEL_MAX,
+    async_stop_retiring_channel,
     require_pre_run,
     set_stirrer_pre_run_entities_enabled,
     stirrer_client,
@@ -397,6 +398,8 @@ async def _replay_recorded_channels(
     channels = master_data.dosing_programming.channels
     replay_count = min(configured_channels, master_data.dosing_totals.pump_count)
     _validate_replay(channels, replay_count, legacy_pump=legacy_pump)
+    for channel in range(configured_channels, clear_count or 0):
+        await async_stop_retiring_channel(stirrer_data, channel)
     client = stirrer_data.device
     standalone_count = min(STIRRER_CHANNEL_MAX, max(stirrer_data.dosing_programming.channels, default=-1) + 1)
     for channel in range(max(configured_channels, clear_count or 0, standalone_count)):
@@ -1143,6 +1146,8 @@ async def async_restore_standalone_stirrer(
     """Restore retained timers and clear retired channels before hiding their controls."""
     programs = _standalone_programs(data, channel_count)
     old_count = data.mirror_channel_count or len(data.stirrer_states)
+    for channel in range(channel_count, old_count):
+        await async_stop_retiring_channel(data, channel)
     for channel in range(max(old_count, channel_count)):
         try:
             await _restore_stirrer_channel(data.device, channel, programs.get(channel))

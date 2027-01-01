@@ -59,6 +59,12 @@ class Co2LinkedScene:
         """Return ``end`` parsed as a wall-clock time."""
         return datetime.time.fromisoformat(self.end)
 
+    def legacy_weekdays(self, delay: int) -> int:
+        """Return the weekday mask installed by pre-upgrade weekday rotation."""
+        start = self.start_time
+        days = ((start.hour * 60 + start.minute + delay) // 1440) % 7
+        return ((self.weekdays >> days) | (self.weekdays << (7 - days))) & 0x7F
+
     def as_dict(self) -> dict[str, Any]:
         """Serialize for Home Assistant Store persistence."""
         return {"start": self.start, "end": self.end, "weekdays": self.weekdays}
@@ -230,8 +236,7 @@ async def _async_cancel_synced_scenes_locked(co2_data: Co2ChihirosData, *, clear
         offset = delay
         if rotated:
             # Snapshots written by releases that rotated weekdays cancel their exact rotated wire frame.
-            days = ((start.hour * 60 + start.minute + delay) // 1440) % 7
-            weekdays = ((weekdays >> days) | (weekdays << (7 - days))) & 0x7F
+            weekdays = scene.legacy_weekdays(delay)
             start, end = shift_window_minutes(start, end, delay)
             offset = 0
         await co2_data.device.set_linked_scene(start, end, weekdays, cancel=True, offset_minutes=offset)
@@ -378,11 +383,19 @@ def co2_linked_card_state(hass: HomeAssistant, entry: ConfigEntry | None, data: 
     delay = int(entry.data.get(CONF_CO2_DELAY_MINUTES, 0) or 0) if entry else 0
     target = str(master_addr or "").upper()
     master_name = next((item["name"] for item in lights if item["address"].upper() == target), None)
+    schedule = data.co2_schedule
+    scenes = schedule.synced_scenes
+    if schedule.synced_rotated:
+        scenes = [
+            {**raw, "installed_weekdays": Co2LinkedScene.from_dict(raw).legacy_weekdays(schedule.synced_delay_minutes)}
+            for raw in scenes
+        ]
     return {
         "linked_master": master_addr,
         "linked_master_name": master_name,
         "linked_delay_minutes": delay,
-        "synced_scenes": data.co2_schedule.synced_scenes,
+        "synced_scenes": scenes,
+        "synced_delay_minutes": schedule.synced_delay_minutes,
         "available_lights": lights,
     }
 

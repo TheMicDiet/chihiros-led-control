@@ -451,6 +451,86 @@ async def test_stirrer_options_count_serializes_pump_write(ha: HomeAssistant, pr
         await _assert_stirrer_count_serializes(ha, proxy, pump_addr, stirrer_addr, old_count, new_count)
 
 
+async def test_stirrer_retirement_blocks_all_writes_during_later_cleanup(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """A cleaned channel cannot be restarted while the next channel is being retired."""
+    ble = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", ble)
+    entry = await _add_device(ha, STIRRER, stirrer_channel_count=4)
+    third = _entity(ha, entry, "switch", "stir_channel_3")
+    fourth = _entity(ha, entry, "switch", "stir_channel_4")
+    await _call(ha, DOMAIN, "set_stirrer_settings", address=STIRRER, channel=3, pre_seconds=0, speed=12)
+    await _call(ha, "switch", "turn_on", entity_id=third)
+    reset = asyncio.Event()
+    ble.expect(165, 5, [27], respond=lambda _frame: (reset.set(), [])[1])
+    options = ha.config_entries.options
+    form = await options.async_init(entry.entry_id)
+    data = ha.data[DOMAIN][entry.entry_id]
+    await data.stirrer_states[3].lock.acquire()
+    change = asyncio.create_task(
+        options.async_configure(form["flow_id"], {"stirrer_channel_count": "2", "master_address": "none"})
+    )
+    queued = None
+    try:
+        await asyncio.wait_for(reset.wait(), 2)
+        queued = asyncio.create_task(_call(ha, "switch", "turn_on", entity_id=fourth))
+        await asyncio.sleep(0)
+        assert ha.states.is_state(third, "off")
+        before = list(ble.writes)
+        with pytest.raises(HomeAssistantError, match="2 stir channels"):
+            await _call(ha, "switch", "turn_on", entity_id=third)
+        with pytest.raises(HomeAssistantError, match="2 stir channels"):
+            await _call(
+                ha,
+                DOMAIN,
+                "set_stir_schedule",
+                address=STIRRER,
+                channel=3,
+                points=[{"start": "08:00", "seconds": 5}],
+            )
+        assert ble.writes == before
+    finally:
+        data.stirrer_states[3].lock.release()
+    result = await change
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert queued is not None
+    with pytest.raises(HomeAssistantError, match="2 stir channels"):
+        await queued
+    assert not any(payload.startswith("ff ff ff ff ff 01") for payload in _payloads(ble, 20))
+
+
+@pytest.mark.parametrize("failure", ["stop", "reset"])
+async def test_stirrer_retirement_failure_publishes_motor_state_and_releases_channel(
+    ha: HomeAssistant, proxy: PeripheralProxy, failure: str
+) -> None:
+    """A failed retirement keeps controls usable and reports the stop outcome."""
+    ble = ScriptedResponder()
+    proxy.advertise(STIRRER, "DYMIXR-test", ble)
+    entry = await _add_device(ha, STIRRER, stirrer_channel_count=4)
+    switch = _entity(ha, entry, "switch", "stir_channel_3")
+    await _call(ha, "switch", "turn_on", entity_id=switch)
+    failing = True
+
+    def reply(_frame: bytes) -> list[bytes]:
+        if failing:
+            raise BleakError("retirement failed")
+        return []
+
+    if failure == "stop":
+        ble.expect(165, 20, [255, 255, 255, 255, 0], respond=reply)
+    else:
+        ble.expect(165, 5, [27], respond=reply)
+    options = ha.config_entries.options
+    form = await options.async_init(entry.entry_id)
+    result = await options.async_configure(form["flow_id"], {"stirrer_channel_count": "2", "master_address": "none"})
+    assert result["type"] == FlowResultType.FORM
+    assert ha.states.is_state(switch, "unknown" if failure == "stop" else "off")
+    failing = False
+    await _call(ha, "switch", "turn_on", entity_id=switch)
+    assert ha.states.is_state(switch, "on")
+
+
 async def test_stirrer_reduction_requires_retired_slot_cleanup(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
     """A rejected replay must leave channel three reachable through reload and a retry."""
     _pump(proxy)
@@ -488,6 +568,7 @@ async def test_stirrer_reduction_requires_retired_slot_cleanup(ha: HomeAssistant
     result = await options.async_configure(form["flow_id"], change)
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert _payloads(stirrer, 5)[-2:] == ["1b ff ff", "1c ff ff"]
+    assert _payloads(stirrer, 20)[-2:] == ["ff ff ff ff 00 ff ff ff ff ff", "ff ff ff ff ff 00 ff ff ff ff"]
     assert entry.options["stirrer_channel_count"] == 2
 
 

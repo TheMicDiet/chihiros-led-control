@@ -25,7 +25,7 @@ from ha_harness import (  # noqa: E402
 from ha_harness import ha as ha  # noqa: E402
 from ha_harness import proxy as proxy  # noqa: E402
 from ha_peripheral import PeripheralProxy  # noqa: E402
-from homeassistant.auth.const import GROUP_ID_READ_ONLY  # noqa: E402
+from homeassistant.auth.const import GROUP_ID_READ_ONLY, GROUP_ID_USER  # noqa: E402
 from homeassistant.core import Context, HomeAssistant  # noqa: E402
 from homeassistant.data_entry_flow import FlowResultType  # noqa: E402
 from homeassistant.exceptions import ServiceValidationError, Unauthorized  # noqa: E402
@@ -300,8 +300,9 @@ async def test_linked_co2_full_sync_skips_unknown_or_curve_master(ha: HomeAssist
         assert len(ha.data[DOMAIN][co2.entry_id].co2_schedule.synced_scenes) == 1
 
 
+@pytest.mark.parametrize("manual_off", [False, True])
 async def test_lite_led_mid_batch_failure_stays_partial_and_recovers_on_retry(
-    ha: HomeAssistant, proxy: PeripheralProxy
+    ha: HomeAssistant, proxy: PeripheralProxy, manual_off: bool
 ) -> None:
     """A mid-batch failure marks the Lite LED partial while bounded retry recovers when BLE clears."""
     ble = ScriptedResponder()
@@ -328,10 +329,19 @@ async def test_lite_led_mid_batch_failure_stays_partial_and_recovers_on_retry(
     assert store.last_sent is not None
     assert scheduler._pending_retry_scope == "full"
 
-    # Now BLE recovers and retry fires.
     should_fail = False
-    scheduler._async_retry_fired(dt_util.utcnow())
+    if manual_off:
+        await _call(ha, "light", "turn_off", entity_id=_entity(ha, entry, "light", "white"))
+        assert _payloads(ble, 7)[-1] == "00 00"
+    ble.writes.clear()
+    proxy.expire(LIGHT, "DYNA2-test")
+    proxy.advertise(LIGHT, "DYNA2-test", ble)
     await ha.async_block_till_done(wait_background_tasks=True)
+    if manual_off:
+        assert ble.writes == []
+        assert store.saved_kind == "partial"
+        return
+    assert len(_payloads(ble, 25)) == 1
     assert store.saved_kind == "scene"
     assert store.managed_periods is not None
     assert scheduler._pending_retry_scope is None
@@ -413,12 +423,39 @@ async def test_linked_stirrer_full_sync_mirrors_master_without_running_motors(
     )
     await _call(ha, DOMAIN, "set_dose_delay", entry_id=pump.entry_id, enabled=True)
     await _call(ha, DOMAIN, "set_stirrer_master", entry_id=stirrer.entry_id, master_address=PUMP, mirror=False)
+    await ha.auth.async_create_user("owner")
+    operator = await ha.auth.async_create_user("operator", group_ids=[GROUP_ID_USER])
+    context = Context(user_id=operator.id)
+    target = {"entry_id": stirrer.entry_id}
     stir_ble.writes.clear()
+    await ha.services.async_call(DOMAIN, "sync_device", target, blocking=True, context=context)
+    assert _payloads(stir_ble, 9)
+    stir_ble.writes.clear()
+    with pytest.raises(Unauthorized):
+        await ha.services.async_call(DOMAIN, "sync_device", {**target, "scope": "full"}, blocking=True, context=context)
+    assert stir_ble.writes == []
 
     await _call(ha, DOMAIN, "sync_device", entry_id=stirrer.entry_id, scope="full")
     assert _payloads(stir_ble, 20) == []
     assert _payloads(stir_ble, 21) == ["00 03 08 00 00 14"]
     assert _payloads(stir_ble, 31) == ["01"]
+
+    # A full sync queued during unlink must see standalone ownership, not replay the old pump.
+    stir_ble.writes.clear()
+    pause = proxy.pause_write(STIRRER, 32)
+    unlink = asyncio.create_task(ha.services.async_call(DOMAIN, "set_stirrer_master", target, blocking=True))
+    try:
+        await pause.wait(timeout=2)
+        sync = asyncio.create_task(
+            ha.services.async_call(DOMAIN, "sync_device", {**target, "scope": "full"}, blocking=True)
+        )
+        await asyncio.sleep(0)
+        assert not sync.done()
+    finally:
+        pause.release.set()
+    await asyncio.gather(unlink, sync)
+    assert _payloads(stir_ble, 21) == []
+    assert _payloads(stir_ble, 31) == []
 
 
 async def test_fan_full_sync_journals_uncertainty_on_failed_schedule_write(
@@ -557,13 +594,14 @@ async def test_unload_cancels_in_flight_periodic_sync_before_disconnect(
     assert len(ble.writes) == writes_after_unload
 
 
-async def test_retry_waits_for_availability_when_offline(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """When a background sync fails while offline, retry waits until availability returns."""
+@pytest.mark.parametrize("mode", ["both", "nightly"])
+async def test_retry_waits_for_availability_when_offline(ha: HomeAssistant, proxy: PeripheralProxy, mode: str) -> None:
+    """A missed run waits for availability, without enabling ordinary reconnect replay."""
     ble = ScriptedResponder()
     proxy.advertise(LIGHT, "DYNA2-test", ble)
     entry = await _add_device(ha, LIGHT)
     await _call(ha, DOMAIN, "set_schedule", entry_id=entry.entry_id, periods=[{"start": "09:00", "end": "17:00"}])
-    await _set_periodic_sync(ha, entry.entry_id, "both")
+    await _set_periodic_sync(ha, entry.entry_id, mode)
 
     proxy.expire(LIGHT, "DYNA2-test")
     await ha.data[DOMAIN][entry.entry_id].device.disconnect()
@@ -571,6 +609,7 @@ async def test_retry_waits_for_availability_when_offline(ha: HomeAssistant, prox
     scheduler = ha.data[DOMAIN][entry.entry_id].periodic_sync
     scheduler._async_trigger()
     await ha.async_block_till_done(wait_background_tasks=True)
+    assert ble.writes == []
     assert scheduler._pending_retry_scope == "full"
     assert scheduler._cancel_retry is None
 
@@ -579,6 +618,13 @@ async def test_retry_waits_for_availability_when_offline(ha: HomeAssistant, prox
     await ha.async_block_till_done(wait_background_tasks=True)
     assert len(_payloads(ble, 25)) == 1
     assert scheduler._pending_retry_scope is None
+    if mode == "nightly":
+        ble.writes.clear()
+        proxy.expire(LIGHT, "DYNA2-test")
+        scheduler._unavailable_since = dt_util.utcnow() - PERIODIC_SYNC_RECONNECT_MIN_OUTAGE
+        proxy.advertise(LIGHT, "DYNA2-test", ble)
+        await ha.async_block_till_done(wait_background_tasks=True)
+        assert ble.writes == []
 
 
 async def test_retired_stirrer_channel_clears_running_state_on_reset_failure(
