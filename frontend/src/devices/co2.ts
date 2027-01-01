@@ -269,13 +269,9 @@ export class Co2Editor {
   ): TemplateResult {
     const { t, minuteOfDay: now } = view;
     const shifted = scenes.map((s) => {
-      const rawStart = minutes(s.start) + delay;
-      const dayShift = Math.floor(rawStart / 1440);
-      const start = ((rawStart % 1440) + 1440) % 1440;
+      const start = ((minutes(s.start) + delay) % 1440 + 1440) % 1440;
       const end = ((minutes(s.end) + delay) % 1440 + 1440) % 1440;
-      const mask = ((s.weekdays >> ((dayShift % 7 + 7) % 7)) |
-        (s.weekdays << (7 - (dayShift % 7 + 7) % 7))) & 127;
-      return { start, end, mask, startStr: clock(start), endStr: clock(end) };
+      return { start, end, mask: s.weekdays, startStr: clock(start), endStr: clock(end) };
     }).sort((a, b) => a.start - b.start);
     const todayBit = 0x40 >> view.weekdayIndex;
     const segments = shifted.flatMap((w) => daySegments(w.start, w.end, w.mask, view.weekdayIndex,

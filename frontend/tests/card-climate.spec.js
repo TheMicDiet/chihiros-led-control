@@ -859,19 +859,20 @@ test('linked CO₂ counts down across midnight and skips unscheduled days', asyn
     device_id: devices.wrgb.id,
     periods: [{ ...monday, start: '21:00', end: '23:30' }],
   });
-  await expect(service('chihiros', 'set_co2_master', link)).rejects.toThrow(/overnight CO2 scene/);
+  // Offsets wrap across midnight without rotating weekdays, matching My Chihiros.
+  await service('chihiros', 'set_co2_master', link);
+  await expect(co2.getByText('Scheduled on until 00:30', { exact: true })).toBeVisible();
+  await expect(co2.getByText('15 min left', { exact: true })).toBeVisible();
 
-  // Shift the whole Monday period to Tuesday rather than straddling midnight.
   await service('chihiros', 'set_schedule', {
     device_id: devices.wrgb.id,
     periods: [{ ...monday, start: '23:00', end: '23:30' }],
   });
-  await service('chihiros', 'set_co2_master', link);
-  await expect(co2.getByText('Scheduled on until 00:30', { exact: true })).toBeVisible();
-  await expect(co2.getByText('15 min left', { exact: true })).toBeVisible();
+  await expect.poll(async () => (await state(devices.newCo2.layout.parts.co2_master_light))
+    .attributes.synced_scenes[0]?.start).toBe('23:00');
   await page.clock.setFixedTime(new Date('2026-12-26T21:30:00Z')); // Saturday UTC
   await page.reload();
-  await expect(co2.getByText('Next start: Tuesday at 00:00 · in 50 h 30 min', { exact: true })).toBeVisible();
+  await expect(co2.getByText('Next start: Monday at 00:00 · in 26 h 30 min', { exact: true })).toBeVisible();
 });
 
 test('heater exposes manual power presets, auto defaults, and scheduled backlight', async ({ page }) => {

@@ -374,6 +374,7 @@ test('confirmation fits a narrow screen and doses the displayed amount even if a
   await service('number', 'set_value', { entity_id: channel.dose_volume, value: 2.5 });
   await expect(pump.getByRole('button', { name: /Dose now · 2.5 mL/ })).toBeVisible();
   const before = await state(channel.dosed_today);
+  const beforeTotal = await state(channel.total_dosed);
   expect(before.attributes.unit_of_measurement).toBe('fl. oz.');
   await pump.getByRole('button', { name: /Dose now · 2.5 mL/ }).click();
   const dialog = pump.getByRole('dialog', { name: 'Dose now · 2.5 mL' });
@@ -389,9 +390,11 @@ test('confirmation fits a narrow screen and doses the displayed amount even if a
   await dialog.locator('.actions button').nth(1).click();
   await expect(dialog).toBeHidden();
   const mlPerFluidOunce = 29.5735295625;
-  await expect.poll(async () => (Number((await state(channel.dosed_today)).state) - Number(before.state)) * mlPerFluidOunce)
+  // Manual doses send subtype 0x00 (matching My Chihiros), which increments lifetime only on DYDOSE-8.
+  await expect.poll(async () => (Number((await state(channel.total_dosed)).state) - Number(beforeTotal.state)) * mlPerFluidOunce)
     .toBeCloseTo(2.5, 1);
-  await expect(pump.getByText('Today: 0.0845 fl. oz.')).toBeVisible();
+  expect(Number((await state(channel.dosed_today)).state)).toBe(Number(before.state));
+  await expect(pump.getByText('Today: 0 fl. oz.')).toBeVisible();
 });
 
 test('a lost dose acknowledgement tells the operator to check the pump without resending', async ({ page }) => {
