@@ -25,6 +25,7 @@ export interface LightPeriod {
 }
 
 export interface LinkedCo2State {
+  readonly linked?: boolean;
   readonly linked_master?: string | null;
   readonly linked_master_name?: string | null;
   readonly linked_delay_minutes?: number;

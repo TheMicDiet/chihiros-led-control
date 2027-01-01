@@ -188,6 +188,20 @@ async def test_co2_master_select_requires_admin_and_hides_cross_device_metadata(
     assert "co2_master_address" not in co2.data
     assert co2_ble.writes == []
 
+    from homeassistant.helpers import entity_registry as er
+
+    from custom_components.chihiros import frontend
+
+    await _call(ha, DOMAIN, "set_co2_master", entry_id=co2.entry_id, master_address=LIGHT, sync_now=False)
+    co2_entity = er.async_get(ha).async_get(select)
+    assert co2_entity is not None and co2_entity.device_id is not None
+    filtered = frontend._filter_card_response(frontend.device_entities(ha, co2_entity.device_id), user)
+    assert filtered is not None
+    assert filtered["linked"] is True
+    assert "linked_master" not in filtered
+    assert filtered["linked_master_name"] is None
+    assert "available_lights" not in filtered
+
 
 async def test_co2_direct_sync_and_delay_reject_partial_or_writing_master(
     ha: HomeAssistant, proxy: PeripheralProxy

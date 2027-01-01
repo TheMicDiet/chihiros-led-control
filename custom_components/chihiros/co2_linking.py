@@ -397,6 +397,7 @@ def co2_linked_card_state(hass: HomeAssistant, entry: ConfigEntry | None, data: 
             for raw in scenes
         ]
     return {
+        "linked": bool(master_addr),
         "linked_master": master_addr,
         "linked_master_name": master_name,
         "linked_delay_minutes": delay,
