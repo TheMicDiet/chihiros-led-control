@@ -12,11 +12,12 @@ import datetime
 import functools
 import logging
 from collections.abc import Awaitable, Callable
-from typing import cast
+from typing import Any, cast
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_change
 
 from .co2_linking import async_sync_co2_from_master
@@ -33,6 +34,7 @@ from .const import (
 )
 from .coordinator import MODE_AUTO, MODE_MANUAL, ChihirosDataUpdateCoordinator
 from .dosing import deserialize_points
+from .heater_schedule import _replace_heater_scenes
 from .lib.chihiros_led_control.models import LedSpec
 from .lib.chihiros_led_control.protocol.stirrer import validate_stirrer_work_points
 from .master_slave_services import async_mirror_pump_to_stirrer
@@ -147,24 +149,23 @@ class PeriodicSyncScheduler:
 async def _sync_led(data: LedChihirosData) -> None:
     """Re-apply confirmed HA lamp state without touching active timers or unknown programs."""
     store = data.light_schedule
-    if store.temporary.active or store.acclimation.active:
-        return
-    if store.saved_kind in ("unknown", "partial", "writing"):
-        return
-    mode = data.coordinator.commanded_mode
-    if mode == MODE_AUTO:
-        async with data.coordinator.async_mode_command(MODE_AUTO):
-            await _sync_led_auto(data)
-    elif mode == MODE_MANUAL and data.valid_manual_levels(store.manual_levels):
-        async with data.coordinator.async_mode_command(MODE_MANUAL):
+    async with data.coordinator.async_device_command():
+        if store.temporary.active or store.acclimation.active:
+            return
+        mode = data.coordinator.commanded_mode
+        if mode == MODE_AUTO:
+            if store.saved_kind not in ("unknown", "partial", "writing"):
+                await _sync_led_auto(data)
+        elif mode == MODE_MANUAL and data.valid_manual_levels(store.manual_levels):
             await data.device.set_brightness(store.manual_levels)
+            data.coordinator.async_record_mode(MODE_MANUAL)
 
 
-async def _sync_led_auto(data: LedChihirosData) -> None:
+def _led_auto_payload(data: LedChihirosData) -> tuple[list[dict[str, Any]] | None, list[tuple[int, int, int]] | None]:
     store = data.light_schedule
     if store.saved_kind == "scene" and store.managed_periods:
-        await _async_replace_schedule(data, store.managed_periods)
-    elif store.saved_kind == "curve" and (curve := store.saved_curve):
+        return store.managed_periods, None
+    if store.saved_kind == "curve" and (curve := store.saved_curve):
         spec = cast(LedSpec, data.device.model.spec)
         power_limited = data.device.power_profile is not None
         points = [
@@ -173,28 +174,63 @@ async def _sync_led_auto(data: LedChihirosData) -> None:
             for minute, level in raw_points
         ]
         if points:
+            return None, points
+    return None, None
+
+
+async def _sync_led_auto(data: LedChihirosData) -> None:
+    periods, points = _led_auto_payload(data)
+    if periods is None and points is None:
+        return
+    store = data.light_schedule
+    previous = store.saved_kind
+    revision = data.device.schedule_revision
+    completed = False
+    store.saved_kind = "writing"
+    store.async_changed()
+    try:
+        await store.async_flush()
+    except BaseException:
+        store.saved_kind = previous
+        store.async_changed()
+        raise
+    try:
+        if periods is not None:
+            await _async_replace_schedule(data, periods)
+        else:
+            assert points is not None
             await data.device.set_auto_curve(points)
+        completed = True
+    finally:
+        _finalize_led_sync(data, previous=previous, revision=revision, completed=completed)
+        store.async_changed()
+        data.coordinator.async_update_listeners()
+        await store.async_flush()
+
+
+def _finalize_led_sync(data: LedChihirosData, *, previous: str, revision: int, completed: bool) -> None:
+    store = data.light_schedule
+    if data.device.schedule_revision == revision:
+        store.saved_kind = previous
+    elif completed:
+        store.saved_kind = previous
+        store.auto_controller = data.device.controller_mode
+        data.coordinator.async_record_mode(MODE_AUTO)
+    else:
+        store.saved_kind = "partial"
+        store.managed_periods = None
+        store.auto_controller = None
 
 
 async def _sync_heater(data: HeaterChihirosData) -> None:
     """Re-apply only explicitly confirmed heater settings and scenes."""
     client = data.device
     store = data.heater_schedule
-    if (protector := client.protector_temperature_celsius) is not None:
-        async with data.coordinator.async_device_command():
+    async with data.coordinator.async_device_command():
+        if (protector := client.protector_temperature_celsius) is not None:
             await client.set_protector_temperature(protector)
-    mode = data.coordinator.commanded_mode
-    temp = client.setting_temperature_celsius
-    power = client.power_watts
-    if temp is not None and power is not None:
-        if mode == MODE_AUTO and store.saved_scenes is not None:
-            async with data.coordinator.async_mode_command(MODE_AUTO):
-                await client.replace_scenes(store.saved_scenes)
-        elif mode == MODE_MANUAL:
-            async with data.coordinator.async_mode_command(MODE_MANUAL):
-                await client.set_manual_state(temp, power)
-    if (backlight := store.backlight_schedule) is not None:
-        async with data.coordinator.async_device_command():
+        await _sync_heater_mode(data)
+        if (backlight := store.backlight_schedule) is not None:
             await client.set_backlight_schedule(
                 backlight.start_hour,
                 backlight.start_minute,
@@ -202,6 +238,24 @@ async def _sync_heater(data: HeaterChihirosData) -> None:
                 backlight.end_minute,
                 weekdays=backlight.weekdays,
             )
+
+
+async def _sync_heater_mode(data: HeaterChihirosData) -> None:
+    client = data.device
+    store = data.heater_schedule
+    temp = client.setting_temperature_celsius
+    power = client.power_watts
+    if temp is None or power is None:
+        return
+    mode = data.coordinator.commanded_mode
+    if mode == MODE_AUTO and store.saved_scenes is not None:
+        try:
+            await _replace_heater_scenes(data.coordinator, client, store, store.saved_scenes)
+        finally:
+            async_dispatcher_send(data.coordinator.hass, store.signal)
+    elif mode == MODE_MANUAL:
+        await client.set_manual_state(temp, power)
+        data.coordinator.async_record_mode(MODE_MANUAL)
 
 
 async def _sync_fan(data: FanChihirosData) -> None:

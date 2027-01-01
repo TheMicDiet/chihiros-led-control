@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from .lib.chihiros_led_control.models import LedSpec
     from .light import ChihirosRGBLightEntity
     from .number import FanTemperaturePair
+    from .periodic_sync import PeriodicSyncScheduler
     from .standalone_fan import FanScheduleStore
 
 
@@ -53,6 +54,7 @@ class ChihirosData:
     title: str
     device: BaseChihirosClient
     coordinator: ChihirosDataUpdateCoordinator
+    periodic_sync: PeriodicSyncScheduler | None = field(default=None, init=False, repr=False)
 
 
 @dataclass

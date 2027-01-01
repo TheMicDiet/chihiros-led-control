@@ -339,7 +339,12 @@ async def async_write_heater_schedule(
         raise HomeAssistantError(str(ex)) from ex
     try:
         async with coordinator.async_mode_command(MODE_AUTO):
+            validate_heater_target_against_protector(
+                client.protector_temperature_celsius, *(scene.temperature_c for scene in scenes)
+            )
             await _replace_heater_scenes(coordinator, client, store, scenes)
+    except ServiceValidationError:
+        raise
     except HeaterSettingsUnknownError as ex:
         raise ServiceValidationError(HEATER_SETTINGS_UNKNOWN_MESSAGE) from ex
     except Exception as ex:
@@ -370,20 +375,20 @@ async def _handle_set_heater_schedule(call: ServiceCall) -> None:
         )
     except ValueError as ex:
         raise HomeAssistantError(str(ex)) from ex
-    validate_heater_target_against_protector(
-        data.device.protector_temperature_celsius, *(scene.temperature_c for scene in scenes)
-    )
     await async_write_heater_schedule(data.coordinator, data.device, data.heater_schedule, scenes)
 
 
 async def _handle_set_heater_auto_defaults(call: ServiceCall) -> None:
     data = _resolve_heater(call.hass, call.data)
     await async_require_device_control(call, data, [("select", "heater_mode")])
-    if (temperature_c := call.data.get("temperature_c")) is not None:
-        validate_heater_target_against_protector(data.device.protector_temperature_celsius, temperature_c)
+    temperature_c = call.data.get("temperature_c")
     try:
         async with data.coordinator.async_device_command():
+            if temperature_c is not None:
+                validate_heater_target_against_protector(data.device.protector_temperature_celsius, temperature_c)
             await data.device.set_state(temperature_c, call.data.get("power_watts"))
+    except ServiceValidationError:
+        raise
     except HeaterSettingsUnknownError as ex:
         raise ServiceValidationError(HEATER_SETTINGS_UNKNOWN_MESSAGE) from ex
     except Exception as ex:

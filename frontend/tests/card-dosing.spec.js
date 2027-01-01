@@ -394,7 +394,7 @@ test('confirmation fits a narrow screen and doses the displayed amount even if a
   await expect.poll(async () => (Number((await state(channel.total_dosed)).state) - Number(beforeTotal.state)) * mlPerFluidOunce)
     .toBeCloseTo(2.5, 1);
   expect(Number((await state(channel.dosed_today)).state)).toBe(Number(before.state));
-  await expect(pump.getByText('Today: 0 fl. oz.')).toBeVisible();
+  await expect(pump.locator('article').first().getByText('Today: 0 fl. oz.')).toBeVisible();
 });
 
 test('a lost dose acknowledgement tells the operator to check the pump without resending', async ({ page }) => {

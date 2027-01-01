@@ -126,14 +126,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _async_update_services(hass)
         cleanup.push_async_callback(hass.config_entries.async_unload_platforms, entry, PLATFORMS)
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-        _async_start_family_data(hass, entry, data)
+        _async_start_family_data(hass, entry, data, cleanup)
         if cancel_simulation := async_start_fake_simulation(hass, data):
             entry.async_on_unload(cancel_simulation)
         cleanup.pop_all()
     return True
 
 
-def _async_start_family_data(hass: HomeAssistant, entry: ConfigEntry, data: ChihirosData) -> None:
+def _async_start_family_data(
+    hass: HomeAssistant, entry: ConfigEntry, data: ChihirosData, cleanup: AsyncExitStack
+) -> None:
     """Arm timers and status polling only after all platforms have loaded."""
     if isinstance(data, DosingChihirosData):
         data.coordinator.async_start_status_refresh()
@@ -162,8 +164,9 @@ def _async_start_family_data(hass: HomeAssistant, entry: ConfigEntry, data: Chih
     elif isinstance(data, Co2ChihirosData):
         data.co2_schedule.async_start()
     if (scheduler := build_periodic_sync_scheduler(hass, entry, data)) is not None:
+        data.periodic_sync = scheduler
+        cleanup.push_async_callback(scheduler.async_close)
         scheduler.async_start()
-        entry.async_on_unload(scheduler.async_close)
 
 
 async def _async_create_entry_data(
@@ -246,6 +249,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             stack.push_async_callback(chihiros_data.coordinator.async_close)
             if isinstance(chihiros_data, Co2ChihirosData):
                 stack.push_async_callback(chihiros_data.co2_schedule.async_close)
+            if chihiros_data.periodic_sync is not None:
+                stack.push_async_callback(chihiros_data.periodic_sync.async_close)
     return unload_ok
 
 
