@@ -38,8 +38,10 @@ from homeassistant.helpers import entity_registry as er  # noqa: E402
 from homeassistant.helpers.event import async_track_state_change_event  # noqa: E402
 from homeassistant.helpers.storage import Store  # noqa: E402
 from homeassistant.setup import async_setup_component  # noqa: E402
+from homeassistant.util import dt as dt_util  # noqa: E402
 
 from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
+from custom_components.chihiros.const import PERIODIC_SYNC_RECONNECT_MIN_OUTAGE  # noqa: E402
 
 pytestmark = [pytest.mark.homeassistant, pytest.mark.integration]
 
@@ -113,12 +115,13 @@ async def _assert_co2_schedule_switch_lifecycle(
     await ha.async_block_till_done(wait_background_tasks=True)
     assert ha.states.is_state(switch, "on")
     assert ha.states.get(switch).attributes["periods"] == [_co2_row(1, "12:30", "18:45", True)]
-    assert len(_payloads(ble, 9)) == 1
     if replays:
+        assert len(_payloads(ble, 9)) == 1
         assert _payloads(ble, 5) == ["07 ff ff"] and _payloads(ble, 22) == ["0c 1e 64", "12 2d 00"]
         assert _payloads(ble, 1) == ["0c 1e 12 2d 01"]
     else:
-        assert [frame[5] for frame in ble.writes] == [4, 9]
+        # DYCO2 disallows on_reconnect (downgraded to off).
+        assert ble.writes == []
 
     ble.writes.clear()
     await _call(ha, "switch", "toggle", entity_id=switch)
@@ -520,13 +523,25 @@ async def _assert_co2_resync(
     ble.writes.clear()
     proxy.expire(address, name)
     assert ha.states.is_state(switch, "unavailable")
-    proxy.advertise(address, name, ble)
-    await ha.async_block_till_done(wait_background_tasks=True)
-    assert ha.states.is_state(switch, "on") and len(_payloads(ble, 9)) == 1
     if replays:
+        # Short Bluetooth blip (< 2 min) does not replay.
+        proxy.advertise(address, name, ble)
+        await ha.async_block_till_done(wait_background_tasks=True)
+        assert ble.writes == []
+        # Outage >= 2 min replays enabled windows.
+        proxy.expire(address, name)
+        ha.data[DOMAIN][entry.entry_id].co2_schedule._unavailable_since = (
+            dt_util.utcnow() - PERIODIC_SYNC_RECONNECT_MIN_OUTAGE
+        )
+        proxy.advertise(address, name, ble)
+        await ha.async_block_till_done(wait_background_tasks=True)
+        assert ha.states.is_state(switch, "on") and len(_payloads(ble, 9)) == 1
         assert _payloads(ble, 5) == ["07 ff ff"] and _payloads(ble, 22) == ["09 00 64", "11 00 00"]
     else:
-        assert [frame[5] for frame in ble.writes if frame[5] != 4] == [9]
+        # DYCO2 disallows on_reconnect (downgraded to off).
+        proxy.advertise(address, name, ble)
+        await ha.async_block_till_done(wait_background_tasks=True)
+        assert ha.states.is_state(switch, "on") and ble.writes == []
 
     ble.writes.clear()
     proxy.advertise(address, name, ble)

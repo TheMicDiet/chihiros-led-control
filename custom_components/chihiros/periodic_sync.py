@@ -18,6 +18,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.event import async_track_time_change
+from homeassistant.util import dt as dt_util
 
 from .co2_linking import async_sync_co2_from_master
 from .const import (
@@ -30,10 +31,11 @@ from .const import (
     PERIODIC_SYNC_OFF,
     PERIODIC_SYNC_ON_RECONNECT,
     PERIODIC_SYNC_OPTIONS,
+    PERIODIC_SYNC_RECONNECT_MIN_OUTAGE,
 )
 from .coordinator import MODE_AUTO, MODE_MANUAL, ChihirosDataUpdateCoordinator
 from .dosing import deserialize_points
-from .lib.chihiros_led_control.models import LedSpec, replay_auto_on_reconnect
+from .lib.chihiros_led_control.models import Co2ControllerSpec, LedSpec, replay_auto_on_reconnect
 from .lib.chihiros_led_control.protocol.stirrer import validate_stirrer_work_points
 from .master_slave_services import async_mirror_pump_to_stirrer
 from .models import (
@@ -53,15 +55,34 @@ _LOGGER = logging.getLogger(__name__)
 PERIODIC_SYNC_TIME = datetime.time(3, 17)
 
 
-def normalize_periodic_sync(value: object) -> str:
-    """Return a supported periodic sync mode, defaulting safely to off."""
+def supports_reconnect_sync(data: ChihirosData) -> bool:
+    """Return whether this device family can lose volatile schedules on power loss."""
+    if isinstance(data, Co2ChihirosData):
+        spec = data.device.model.spec
+        return isinstance(spec, Co2ControllerSpec) and spec.replay_on_availability
+    if isinstance(data, LedChihirosData):
+        return _is_lite_led(data)
+    return False
+
+
+def normalize_periodic_sync(value: object, *, allow_reconnect: bool = True) -> str:
+    """Return a supported periodic sync mode, downgrading reconnect modes when disallowed."""
     candidate = str(value).lower() if value is not None else PERIODIC_SYNC_OFF
-    return candidate if candidate in PERIODIC_SYNC_OPTIONS else PERIODIC_SYNC_OFF
+    if candidate not in PERIODIC_SYNC_OPTIONS:
+        return PERIODIC_SYNC_OFF
+    if not allow_reconnect:
+        if candidate == PERIODIC_SYNC_BOTH:
+            return PERIODIC_SYNC_NIGHTLY
+        if candidate == PERIODIC_SYNC_ON_RECONNECT:
+            return PERIODIC_SYNC_OFF
+    return candidate
 
 
-def entry_periodic_sync(entry: ConfigEntry) -> str:
+def entry_periodic_sync(entry: ConfigEntry, *, allow_reconnect: bool = True) -> str:
     """Read the configured periodic sync mode for one config entry."""
-    return normalize_periodic_sync(entry.options.get(CONF_PERIODIC_SYNC, PERIODIC_SYNC_OFF))
+    return normalize_periodic_sync(
+        entry.options.get(CONF_PERIODIC_SYNC, PERIODIC_SYNC_OFF), allow_reconnect=allow_reconnect
+    )
 
 
 class PeriodicSyncScheduler:
@@ -85,6 +106,8 @@ class PeriodicSyncScheduler:
         self._unsubscribes: list[Callable[[], None]] = []
         self._task: asyncio.Task[None] | None = None
         self._was_available = False
+        self._seen_available = False
+        self._unavailable_since: datetime.datetime | None = None
         self._closed = False
 
     @callback
@@ -122,7 +145,20 @@ class PeriodicSyncScheduler:
         available = self._coordinator.always_available or self._coordinator.available
         was_available = self._was_available
         self._was_available = available
-        if available and not was_available:
+        if not available:
+            if was_available:
+                self._unavailable_since = dt_util.utcnow()
+            return
+        if was_available:
+            return
+        if not self._seen_available:
+            self._seen_available = True
+            self._unavailable_since = None
+            self._async_trigger()
+            return
+        since = self._unavailable_since
+        self._unavailable_since = None
+        if since is not None and dt_util.utcnow() - since >= PERIODIC_SYNC_RECONNECT_MIN_OUTAGE:
             self._async_trigger()
 
     @callback
@@ -313,7 +349,7 @@ def build_periodic_sync_scheduler(
     hass: HomeAssistant, entry: ConfigEntry, data: ChihirosData
 ) -> PeriodicSyncScheduler | None:
     """Build a scheduler for families that support opt-in periodic sync."""
-    mode = entry_periodic_sync(entry)
+    mode = entry_periodic_sync(entry, allow_reconnect=supports_reconnect_sync(data))
     if mode == PERIODIC_SYNC_OFF:
         return None
     sync_fn: Callable[[], Awaitable[None]] | None = None

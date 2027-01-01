@@ -30,6 +30,8 @@ from homeassistant.data_entry_flow import FlowResultType  # noqa: E402
 from homeassistant.util import dt as dt_util  # noqa: E402
 
 from chihiros_led_control.testing import ScriptedResponder  # noqa: E402
+from custom_components.chihiros.const import PERIODIC_SYNC_RECONNECT_MIN_OUTAGE  # noqa: E402
+from custom_components.chihiros.periodic_sync import normalize_periodic_sync  # noqa: E402
 
 pytestmark = [pytest.mark.homeassistant, pytest.mark.integration]
 
@@ -72,8 +74,45 @@ async def test_co2_default_off_never_replays_on_reconnect(ha: HomeAssistant, pro
     assert ble.writes == []
 
 
+def _option_values(form: dict, key: str) -> list[str]:
+    for field, value in form["data_schema"].schema.items():
+        if str(field) == key:
+            return list(value.config["options"])
+    raise AssertionError(f"Option {key!r} not found in form schema")
+
+
+async def test_reconnect_options_only_offered_for_volatile_devices(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Only DYPCO2/DYAPRCO2 and Lite LEDs expose on_reconnect/both; others offer off/nightly."""
+    proxy.advertise(CO2, "DYPCO2-test", ScriptedResponder())
+    proxy.advertise(LIGHT, "DYNA2-test", ScriptedResponder())
+    proxy.advertise("AA:BB:CC:00:00:22", "DYCO2-test", ScriptedResponder())
+    proxy.advertise("AA:BB:CC:00:00:23", "DYRGBV-test", ScriptedResponder())
+    proxy.advertise(HEATER, "DYHET-test", ScriptedResponder())
+    proxy.advertise(STANDALONE_FAN, "DYFAN-test", ScriptedResponder())
+    proxy.advertise(STIRRER, "DYMIXR-test", ScriptedResponder())
+
+    volatile_entries = [await _add_device(ha, CO2), await _add_device(ha, LIGHT)]
+    for entry in volatile_entries:
+        form = await ha.config_entries.options.async_init(entry.entry_id)
+        assert _option_values(form, "periodic_sync") == ["off", "nightly", "on_reconnect", "both"]
+
+    flash_entries = [
+        await _add_device(ha, "AA:BB:CC:00:00:22"),
+        await _add_device(ha, "AA:BB:CC:00:00:23"),
+        await _add_device(ha, HEATER),
+        await _add_device(ha, STANDALONE_FAN),
+        await _add_device(ha, STIRRER, stirrer_channel_count=2),
+    ]
+    for entry in flash_entries:
+        form = await ha.config_entries.options.async_init(entry.entry_id)
+        assert _option_values(form, "periodic_sync") == ["off", "nightly"]
+
+    assert normalize_periodic_sync("on_reconnect", allow_reconnect=False) == "off"
+    assert normalize_periodic_sync("both", allow_reconnect=False) == "nightly"
+
+
 async def test_led_periodic_sync_opt_in_replays_saved_scene(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """LEDs stay silent by default and replay confirmed scenes only when opted in."""
+    """Lite LEDs stay silent by default, ignore short blips, and replay after a real outage."""
     ble = ScriptedResponder()
     proxy.advertise(LIGHT, "DYNA2-test", ble)
     entry = await _add_device(ha, LIGHT)
@@ -88,15 +127,24 @@ async def test_led_periodic_sync_opt_in_replays_saved_scene(ha: HomeAssistant, p
     await _set_periodic_sync(ha, entry.entry_id, "on_reconnect")
     assert len(_payloads(ble, 25)) == 1
 
+    # Short Bluetooth blip (< 2 min) does not trigger a rewrite.
     ble.writes.clear()
     proxy.expire(LIGHT, "DYNA2-test")
+    proxy.advertise(LIGHT, "DYNA2-test", ble)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert ble.writes == []
+
+    # Outage >= 2 min triggers replay.
+    proxy.expire(LIGHT, "DYNA2-test")
+    scheduler = ha.data[DOMAIN][entry.entry_id].periodic_sync
+    scheduler._unavailable_since = dt_util.utcnow() - PERIODIC_SYNC_RECONNECT_MIN_OUTAGE
     proxy.advertise(LIGHT, "DYNA2-test", ble)
     await ha.async_block_till_done(wait_background_tasks=True)
     assert len(_payloads(ble, 25)) == 1
 
 
-async def test_heater_fan_stirrer_opt_in_on_reconnect(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
-    """Confirmed heater, standalone fan, and stirrer settings replay only when opted in."""
+async def test_heater_fan_stirrer_opt_in_nightly(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Confirmed heater, standalone fan, and stirrer settings sync nightly only when opted in."""
     heater_ble = ScriptedResponder()
     fan_ble = ScriptedResponder()
     stir_ble = ScriptedResponder()
@@ -138,15 +186,19 @@ async def test_heater_fan_stirrer_opt_in_on_reconnect(ha: HomeAssistant, proxy: 
     await ha.async_block_till_done(wait_background_tasks=True)
     assert heater_ble.writes == [] and fan_ble.writes == [] and stir_ble.writes == []
 
-    # Opt in for heater, fan, and stirrer.
-    await _set_periodic_sync(ha, heater.entry_id, "both")
+    # Opt in for heater, fan, and stirrer (nightly).
+    await _set_periodic_sync(ha, heater.entry_id, "nightly")
     await _set_periodic_sync(ha, fan.entry_id, "nightly")
     result = await ha.config_entries.options.async_init(stirrer.entry_id)
     assert result["type"] is FlowResultType.FORM
     result = await ha.config_entries.options.async_configure(
-        result["flow_id"], {"stirrer_channel_count": "2", "periodic_sync": "on_reconnect"}
+        result["flow_id"], {"stirrer_channel_count": "2", "periodic_sync": "nightly"}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    await ha.async_block_till_done(wait_background_tasks=True)
+
+    for entry in (heater, fan, stirrer):
+        ha.data[DOMAIN][entry.entry_id].periodic_sync._async_trigger()
     await ha.async_block_till_done(wait_background_tasks=True)
 
     # Stirrer never sends a manual stir(True) (mode 20) during sync.
@@ -158,9 +210,9 @@ async def test_heater_fan_stirrer_opt_in_on_reconnect(ha: HomeAssistant, proxy: 
     assert all(mode not in (25, 43, 47) for _cmd, mode in heater_writes)
     assert (0x5A, 9) in heater_writes
     assert (0x5A, 10) in heater_writes or (0x5A, 4) in heater_writes
-    assert heater.options["periodic_sync"] == "both"
+    assert heater.options["periodic_sync"] == "nightly"
     assert fan.options["periodic_sync"] == "nightly"
-    assert stirrer.options["periodic_sync"] == "on_reconnect"
+    assert stirrer.options["periodic_sync"] == "nightly"
 
 
 async def test_led_scaled_curve_periodic_sync_uses_model_units(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
@@ -223,14 +275,13 @@ async def test_linked_stirrer_periodic_sync_mirrors_master_without_running_motor
     assert result["type"] is FlowResultType.FORM
     result = await ha.config_entries.options.async_configure(
         result["flow_id"],
-        {"stirrer_channel_count": "2", "master_address": PUMP, "periodic_sync": "on_reconnect"},
+        {"stirrer_channel_count": "2", "master_address": PUMP, "periodic_sync": "nightly"},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await ha.async_block_till_done(wait_background_tasks=True)
 
     stir_ble.writes.clear()
-    proxy.expire(STIRRER, "DYMIXR-test")
-    proxy.advertise(STIRRER, "DYMIXR-test", stir_ble)
+    ha.data[DOMAIN][stirrer.entry_id].periodic_sync._async_trigger()
     await ha.async_block_till_done(wait_background_tasks=True)
 
     assert _payloads(stir_ble, 20) == []
@@ -256,7 +307,9 @@ async def test_fan_periodic_sync_journals_uncertainty_on_failed_schedule_write(
     assert ha.states.get(fan_entity).attributes["fan_schedule_uncertain"] is False
 
     fan_ble.expect(0xA5, 25, fail=True)
-    await _set_periodic_sync(ha, fan.entry_id, "on_reconnect")
+    await _set_periodic_sync(ha, fan.entry_id, "nightly")
+    ha.data[DOMAIN][fan.entry_id].periodic_sync._async_trigger()
+    await ha.async_block_till_done(wait_background_tasks=True)
     assert ha.states.get(fan_entity).attributes["fan_schedule_uncertain"] is True
 
 
@@ -297,7 +350,9 @@ async def test_lite_led_periodic_sync_journals_uncertainty_and_preserves_last_se
     heater_ble.expect(0xA5, 25, fail=True)
 
     await _set_periodic_sync(ha, light.entry_id, "on_reconnect")
-    await _set_periodic_sync(ha, heater.entry_id, "on_reconnect")
+    await _set_periodic_sync(ha, heater.entry_id, "nightly")
+    ha.data[DOMAIN][heater.entry_id].periodic_sync._async_trigger()
+    await ha.async_block_till_done(wait_background_tasks=True)
 
     store = ha.data[DOMAIN][light.entry_id].light_schedule
     assert store.saved_kind == "partial"
@@ -316,7 +371,9 @@ async def test_non_lite_led_periodic_sync_only_syncs_clock(ha: HomeAssistant, pr
     await _call(ha, DOMAIN, "set_schedule", entry_id=entry.entry_id, periods=[{"start": "09:00", "end": "17:00"}])
     ble.writes.clear()
 
-    await _set_periodic_sync(ha, entry.entry_id, "on_reconnect")
+    await _set_periodic_sync(ha, entry.entry_id, "nightly")
+    ha.data[DOMAIN][entry.entry_id].periodic_sync._async_trigger()
+    await ha.async_block_till_done(wait_background_tasks=True)
     assert _payloads(ble, 25) == []
     assert _payloads(ble, 5) == []
     assert _payloads(ble, 7) == []
@@ -423,6 +480,9 @@ async def test_unload_cancels_in_flight_periodic_sync_before_disconnect(
 
     pause = proxy.pause_write(LIGHT, 25)
     proxy.expire(LIGHT, "DYNA2-test")
+    ha.data[DOMAIN][entry.entry_id].periodic_sync._unavailable_since = (
+        dt_util.utcnow() - PERIODIC_SYNC_RECONNECT_MIN_OUTAGE
+    )
     proxy.advertise(LIGHT, "DYNA2-test", ble)
     await pause.wait(timeout=2)
 

@@ -46,7 +46,7 @@ from .heater_schedule import (
 )
 from .led_controls import LightScheduleStore, light_schedule_store
 from .led_schedule import async_remove_obsolete_light_entities
-from .lib.chihiros_led_control.models import DeviceKind, LedFeature
+from .lib.chihiros_led_control.models import Co2ControllerSpec, DeviceKind, LedFeature
 from .light import async_register_level_service, async_remove_level_service
 from .master_slave_services import (
     async_register_pump_services,
@@ -201,8 +201,13 @@ async def _async_create_entry_data(
         )
     if kind is DeviceKind.CO2_CONTROLLER:
         async_remove_obsolete_co2_entities(hass, entry, address)
+        spec = client.model.spec
+        allow_reconnect = isinstance(spec, Co2ControllerSpec) and spec.replay_on_availability
         schedule = Co2Schedule(
-            cast(Co2ChihirosClient, client), coordinator, entry.entry_id, periodic_sync=entry_periodic_sync(entry)
+            cast(Co2ChihirosClient, client),
+            coordinator,
+            entry.entry_id,
+            periodic_sync=entry_periodic_sync(entry, allow_reconnect=allow_reconnect),
         )
         cleanup.push_async_callback(schedule.async_close)
         await schedule.async_load()

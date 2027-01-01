@@ -21,6 +21,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_call_later, async_track_point_in_time, async_track_time_change
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 from .const import (
     DOMAIN,
@@ -28,6 +29,7 @@ from .const import (
     PERIODIC_SYNC_NIGHTLY,
     PERIODIC_SYNC_OFF,
     PERIODIC_SYNC_ON_RECONNECT,
+    PERIODIC_SYNC_RECONNECT_MIN_OUTAGE,
 )
 from .coordinator import ChihirosDataUpdateCoordinator
 from .entity import ChihirosCoordinatorEntity
@@ -157,6 +159,8 @@ class Co2Schedule:
         self._needs_replay = False
         self._closed = False
         self._was_available = False
+        self._seen_available = False
+        self._unavailable_since: datetime.datetime | None = None
         self._resync: asyncio.Task[None] | None = None
         self._cancel_retry: Callable[[], None] | None = None
         self._retry_delay = CO2_RESYNC_FIRST_RETRY
@@ -655,13 +659,34 @@ class Co2Schedule:
     def _async_availability_changed(self) -> None:
         available, was_available = self._available, self._was_available
         self._was_available = available
-        if available and not was_available:
-            # Availability is not a reboot signal. Replay only when opted in on profiles
-            # known to lose their slots on reboot; always finish pending clears.
-            replay_mode = self._periodic_sync in (PERIODIC_SYNC_ON_RECONNECT, PERIODIC_SYNC_BOTH)
-            if not replay_mode and self._pending_clear is None:
-                return
-            self._needs_replay = replay_mode and self._replay_on_availability and self._has_enabled_rows()
+        if not available:
+            if was_available:
+                self._unavailable_since = dt_util.utcnow()
+            return
+        if was_available:
+            return
+        if self._pending_clear is not None:
+            self._needs_replay = False
+            self._unavailable_since = None
+            self._async_request_resync()
+            return
+        replay_mode = self._periodic_sync in (PERIODIC_SYNC_ON_RECONNECT, PERIODIC_SYNC_BOTH)
+        if not self._seen_available:
+            self._seen_available = True
+            self._unavailable_since = None
+            if replay_mode and self._replay_on_availability:
+                self._needs_replay = self._has_enabled_rows()
+                self._async_request_resync()
+            return
+        since = self._unavailable_since
+        self._unavailable_since = None
+        if (
+            replay_mode
+            and self._replay_on_availability
+            and since is not None
+            and dt_util.utcnow() - since >= PERIODIC_SYNC_RECONNECT_MIN_OUTAGE
+        ):
+            self._needs_replay = self._has_enabled_rows()
             self._async_request_resync()
 
     def _has_enabled_rows(self) -> bool:

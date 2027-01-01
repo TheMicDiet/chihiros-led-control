@@ -1,5 +1,7 @@
 """Constants for the chihiros integration."""
 
+import datetime
+
 MANUFACTURER = "Chihiros"
 DOMAIN = "chihiros"
 
@@ -22,3 +24,6 @@ PERIODIC_SYNC_OPTIONS = (
     PERIODIC_SYNC_ON_RECONNECT,
     PERIODIC_SYNC_BOTH,
 )
+PERIODIC_SYNC_NIGHTLY_OPTIONS = (PERIODIC_SYNC_OFF, PERIODIC_SYNC_NIGHTLY)
+# Require a real outage (not a brief Bluetooth proxy blip) before reconnect replay.
+PERIODIC_SYNC_RECONNECT_MIN_OUTAGE = datetime.timedelta(minutes=2)

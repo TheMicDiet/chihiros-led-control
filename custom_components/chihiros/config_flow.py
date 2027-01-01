@@ -27,6 +27,7 @@ from .const import (
     CONF_MASTER_ADDRESS,
     CONF_PERIODIC_SYNC,
     DOMAIN,
+    PERIODIC_SYNC_NIGHTLY_OPTIONS,
     PERIODIC_SYNC_OPTIONS,
 )
 from .discovery import ChihirosDiscovery
@@ -43,7 +44,7 @@ from .models import (
     LedChihirosData,
     StirrerChihirosData,
 )
-from .periodic_sync import entry_periodic_sync, normalize_periodic_sync
+from .periodic_sync import entry_periodic_sync, normalize_periodic_sync, supports_reconnect_sync
 from .runtime import ChihirosClient
 from .stirrer import (
     CONF_STIRRER_CHANNEL_COUNT,
@@ -273,9 +274,10 @@ class ChihirosConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(step_id="user", data_schema=data_schema, errors=errors)
 
 
-def _periodic_sync_selector() -> selector.SelectSelector:
+def _periodic_sync_selector(*, allow_reconnect: bool) -> selector.SelectSelector:
+    options = PERIODIC_SYNC_OPTIONS if allow_reconnect else PERIODIC_SYNC_NIGHTLY_OPTIONS
     return selector.SelectSelector(
-        selector.SelectSelectorConfig(options=list(PERIODIC_SYNC_OPTIONS), translation_key="periodic_sync")
+        selector.SelectSelectorConfig(options=list(options), translation_key="periodic_sync")
     )
 
 
@@ -312,16 +314,26 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
 
     async def async_step_periodic_sync(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Configure optional periodic re-sync for power-loss recovery."""
+        data = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id)
+        allow_reconnect = data is not None and supports_reconnect_sync(data)
         if user_input is not None:
             options = {
                 **self.config_entry.options,
-                CONF_PERIODIC_SYNC: normalize_periodic_sync(user_input.get(CONF_PERIODIC_SYNC)),
+                CONF_PERIODIC_SYNC: normalize_periodic_sync(
+                    user_input.get(CONF_PERIODIC_SYNC), allow_reconnect=allow_reconnect
+                ),
             }
             return self.async_create_entry(title="", data=options)
-        current = entry_periodic_sync(self.config_entry)
+        current = entry_periodic_sync(self.config_entry, allow_reconnect=allow_reconnect)
         return self.async_show_form(
             step_id="periodic_sync",
-            data_schema=vol.Schema({vol.Required(CONF_PERIODIC_SYNC, default=current): _periodic_sync_selector()}),
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_PERIODIC_SYNC, default=current): _periodic_sync_selector(
+                        allow_reconnect=allow_reconnect
+                    )
+                }
+            ),
         )
 
     async def async_step_co2_linked(
@@ -344,7 +356,7 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
         if current_master != UNLINKED_MASTER and current_master not in choices:
             choices[current_master] = current_master
         current_delay = int(self.config_entry.data.get(CONF_CO2_DELAY_MINUTES, 0) or 0)
-        current_sync = entry_periodic_sync(self.config_entry)
+        current_sync = entry_periodic_sync(self.config_entry, allow_reconnect=False)
         return self.async_show_form(
             step_id="co2_linked",
             data_schema=vol.Schema(
@@ -353,7 +365,9 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
                     vol.Required("delay_minutes", default=current_delay): vol.All(
                         vol.Coerce(int), vol.Range(min=-720, max=720)
                     ),
-                    vol.Optional(CONF_PERIODIC_SYNC, default=current_sync): _periodic_sync_selector(),
+                    vol.Optional(CONF_PERIODIC_SYNC, default=current_sync): _periodic_sync_selector(
+                        allow_reconnect=False
+                    ),
                 }
             ),
             errors=errors or {},
@@ -383,7 +397,8 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
         options = {
             **self.config_entry.options,
             CONF_PERIODIC_SYNC: normalize_periodic_sync(
-                user_input.get(CONF_PERIODIC_SYNC, entry_periodic_sync(self.config_entry))
+                user_input.get(CONF_PERIODIC_SYNC, entry_periodic_sync(self.config_entry, allow_reconnect=False)),
+                allow_reconnect=False,
             ),
         }
         return self.async_create_entry(title="", data=options)
@@ -456,7 +471,8 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
             **self.config_entry.options,
             CONF_STIRRER_CHANNEL_COUNT: selected_channel_count,
             CONF_PERIODIC_SYNC: normalize_periodic_sync(
-                user_input.get(CONF_PERIODIC_SYNC, entry_periodic_sync(self.config_entry))
+                user_input.get(CONF_PERIODIC_SYNC, entry_periodic_sync(self.config_entry, allow_reconnect=False)),
+                allow_reconnect=False,
             ),
         }
         return self.async_create_entry(title="", data=options)
@@ -466,7 +482,7 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
         entry = self.config_entry
         current_count = entry_stirrer_channel_count(entry)
         current_master = str(entry.data.get(CONF_MASTER_ADDRESS, "")) or UNLINKED_MASTER
-        current_sync = entry_periodic_sync(entry)
+        current_sync = entry_periodic_sync(entry, allow_reconnect=False)
         data_schema = vol.Schema(
             {
                 vol.Required(CONF_STIRRER_CHANNEL_COUNT, default=str(current_count)): vol.All(
@@ -475,7 +491,7 @@ class ChihirosOptionsFlow(OptionsFlowWithReload):
                 vol.Optional(CONF_MASTER_ADDRESS, default=current_master): vol.In(
                     self._master_select_options(current_master)
                 ),
-                vol.Optional(CONF_PERIODIC_SYNC, default=current_sync): _periodic_sync_selector(),
+                vol.Optional(CONF_PERIODIC_SYNC, default=current_sync): _periodic_sync_selector(allow_reconnect=False),
             }
         )
         return self.async_show_form(
