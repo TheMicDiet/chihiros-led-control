@@ -11,6 +11,7 @@ from bleak_retry_connector import BleakError
 from chihiros_led_control.devices import ChihirosDevice
 from chihiros_led_control.devices.led import LedSchedule
 from chihiros_led_control.models import LedControllerMode
+from chihiros_led_control.power import ChannelPowerCurve, LedPowerProfile
 from chihiros_led_control.power_profiles import POWER_PROFILES
 from chihiros_led_control.registry import FALLBACK, detect_model
 from chihiros_led_control.testing import ScriptedBLEDevice, ScriptedTransport
@@ -443,6 +444,22 @@ def test_safe_curve_upload_incremental_matches_prefix_safety_and_is_fast() -> No
     assert not profile.exceeds_limit({0: 0, 1: 140, 2: 140})
     assert profile.exceeds_limit({0: 140, 1: 140, 2: 140})
     assert profile.safe_curve_upload(unsafe_points) == sorted(unsafe_points, key=lambda point: point[2])
+
+
+@pytest.mark.unit
+def test_linear_budget_rounding_matches_estimate_for_blends_and_uploads() -> None:
+    """A rounded-down running total must not admit an unsafe blend or upload prefix."""
+    curve = ChannelPowerCurve(10, 10, 10, 1, 1, 100, linear=True)
+    profile = LedPowerProfile(10, 10, 0, 0, dict.fromkeys(range(4), curve))
+    levels = {0: 97, 1: 1, 2: 1, 3: 1}
+    points = [(ch, 0 if ch == 0 else 720, level) for ch, level in levels.items()]
+    assert profile.estimate_power(levels).exceeds_limit
+    with pytest.raises(ValueError, match="exceed power limit"):
+        profile.validate_levels(levels)
+    with pytest.raises(ValueError, match="exceed power limit"):
+        profile.validate_curve(points)
+    staggered = [*points, (0, 720, 0), (1, 0, 0)]
+    assert profile.safe_curve_upload(staggered) == sorted(staggered, key=lambda point: point[2])
 
 
 @pytest.mark.unit

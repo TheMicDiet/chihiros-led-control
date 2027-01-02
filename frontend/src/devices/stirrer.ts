@@ -359,7 +359,8 @@ export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview
     </section>`;
     return html`${view.settingsHead()}
       ${linked ? masterSection(view, layout, linked, master, masterName) : nothing}
-      ${pending.length ? html`${preRunSection}${nameSection}` : html`${nameSection}${preRunSection}`}
+      ${preRunSection}
+      ${nameSection}
       ${linked ? nothing : masterSection(view, layout, linked, master, masterName)}`;
   }
   return html`${view.head(linked && master ? t.master(masterName ?? master) : t.stirChannels(channels.length),

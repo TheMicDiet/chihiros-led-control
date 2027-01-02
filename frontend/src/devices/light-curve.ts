@@ -104,8 +104,6 @@ type GraphSeries = {
   previewing: boolean;
 };
 
-const dragBoxes = new WeakMap<SVGSVGElement, DOMRect>();
-
 function graph(view: View, layout: LightLayout, series: readonly GraphSeries[], minute: number, step: number,
   times: readonly number[], playing: boolean, showPending: boolean, previous?: number, nextPoint?: number,
   cachedMaximum?: number, cachedPolylines?: readonly string[]) {
@@ -118,7 +116,6 @@ function graph(view: View, layout: LightLayout, series: readonly GraphSeries[], 
     if (ev.type === 'pointerdown') {
       if (ev.button !== 0 || !ev.isPrimary) return;
       plot.setPointerCapture(ev.pointerId);
-      dragBoxes.set(plot, plot.getBoundingClientRect());
       // A vertical swipe cancels the pointer. Commit touch selection only on release.
       if (ev.pointerType === 'touch') return;
       const marker = (ev.target as Element).getAttribute('data-minute');
@@ -128,17 +125,9 @@ function graph(view: View, layout: LightLayout, series: readonly GraphSeries[], 
       }
     } else {
       if (!plot.hasPointerCapture(ev.pointerId)) return;
-      if (ev.type === 'pointerup' || ev.type === 'pointercancel') {
-        const box = dragBoxes.get(plot) ?? plot.getBoundingClientRect();
-        dragBoxes.delete(plot);
-        if (ev.pointerType !== 'touch' || ev.type !== 'pointerup') return;
-        const proportion = ((ev.clientX - box.left) * WIDTH / box.width - LEFT) / (RIGHT - LEFT);
-        view.chooseCurveMinute(Math.max(0, Math.min(end, Math.round(proportion * end / step) * step)));
-        return;
-      }
-      if (ev.pointerType === 'touch' || ev.type !== 'pointermove') return;
+      if (ev.pointerType === 'touch' ? ev.type !== 'pointerup' : ev.type !== 'pointermove') return;
     }
-    const box = dragBoxes.get(plot) ?? plot.getBoundingClientRect();
+    const box = plot.getBoundingClientRect();
     const proportion = ((ev.clientX - box.left) * WIDTH / box.width - LEFT) / (RIGHT - LEFT);
     view.chooseCurveMinute(Math.max(0, Math.min(end, Math.round(proportion * end / step) * step)));
   };
@@ -158,7 +147,7 @@ function graph(view: View, layout: LightLayout, series: readonly GraphSeries[], 
     ?data-previewing=${playing}
     aria-label=${view.t.curveGraph} aria-describedby="curve-keyboard-help"
     aria-valuemin="0" aria-valuemax=${end} aria-valuenow=${minute} aria-valuetext=${clock(minute)}
-    @pointerdown=${readPointer} @pointermove=${readPointer} @pointerup=${readPointer} @pointercancel=${readPointer} @keydown=${onKeyDown}>
+    @pointerdown=${readPointer} @pointermove=${readPointer} @pointerup=${readPointer} @keydown=${onKeyDown}>
     ${grid}
     ${series.map(({ name, points, displayPoints, level, liveMinute, has, previewing }, idx) => svg`<g class="curve-series" data-channel=${name}>
       <polyline points=${cachedPolylines?.[idx] ?? (layout.power_profile ? dailyPoints(displayPoints, end) : displayPoints).map(([time, value]) => `${x(time)},${y(value)}`).join(' ')} />

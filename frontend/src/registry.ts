@@ -38,13 +38,11 @@ function createRegistry(initialHome: HomeAssistant): Registry {
     }
     const existing = registry.home.entities?.[id];
     const deviceChanged = changes !== undefined && "device_id" in changes;
-    if (existing && !old && !deviceChanged) {
-      if (existing.platform && existing.platform !== "chihiros") {
-        pending.delete(id);
-        return;
-      }
-      if (existing.device_id !== undefined) {
-        pending.delete(id);
+    if (action === "update" && !old && !deviceChanged) {
+      // A metadata event may arrive before hass.entities reflects a move or rename.
+      if (pending.has(id)) return;
+      if (existing?.platform && existing.platform !== "chihiros") return;
+      if (existing?.device_id !== undefined) {
         if (existing.device_id) for (const listener of listeners) listener(data, existing.device_id);
         return;
       }

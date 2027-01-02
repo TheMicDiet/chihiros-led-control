@@ -715,6 +715,27 @@ test('manual and scene editors accept a vendor-reachable over-budget blend', asy
   await expect(lamp.getByRole('button', { name: 'Save and enable schedule' })).toBeEnabled();
 });
 
+test('curve drag follows the resized graph during pointer capture', async ({ page }) => {
+  await page.setViewportSize({ width: 460, height: 900 });
+  const lamp = await card(page, 'Test fan');
+  await service('chihiros', 'set_auto_curve', { device_id: devices.fan.id, curve: { 0: [[540, 50]] } });
+  await lamp.getByRole('button', { name: 'Edit schedule', exact: true }).click();
+  const plot = lamp.getByRole('slider', { name: 'Draft curve: time and brightness' });
+  await plot.scrollIntoViewIfNeeded();
+  const before = await plot.boundingBox();
+  await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+  await page.mouse.down();
+  try {
+    await page.setViewportSize({ width: 340, height: 900 });
+    await expect.poll(async () => (await plot.boundingBox()).width).toBeLessThan(before.width - 40);
+    const after = await plot.boundingBox();
+    await page.mouse.move(after.x + after.width - 1, after.y + after.height / 2);
+    await expect(plot).toHaveAttribute('aria-valuenow', '1440');
+  } finally {
+    await page.mouse.up();
+  }
+});
+
 test('lamp curve slider preserves sibling schedules and Add point fills missing channels', async ({ page }) => {
   const { id, layout } = devices.fan;
   const curve = {

@@ -66,20 +66,6 @@ def _channel_watts(curve: ChannelPowerCurve, levels: list[int]) -> list[float]:
     return [curve.power_at(level) for level in levels]
 
 
-def _accumulate_channel_watts(curve: ChannelPowerCurve, levels: list[int], total_watts: list[float]) -> None:
-    """Add one channel's per-minute watts into ``total_watts``."""
-    pt = curve._power_table
-    max_lvl = curve.max_level
-    if min(levels) >= 0 and max(levels) <= max_lvl:
-        for minute, level in enumerate(levels):
-            if level > 0:
-                total_watts[minute] += pt[level]
-        return
-    for minute, level in enumerate(levels):
-        if level > 0:
-            total_watts[minute] += curve.power_at(level)
-
-
 def _block_maxima(values: list[float]) -> list[float]:
     """Return 30-minute block maxima over a 1440-element array."""
     return [max(values[offset : offset + _BLOCK_SIZE]) for offset in range(0, 1440, _BLOCK_SIZE)]
@@ -177,7 +163,6 @@ class _PrefixState:
 
     levels_by_ch: dict[int, list[int]]
     watts_by_ch: dict[int, list[float]]
-    total_watts: list[float]
     active_ch: int | None = None
     other_watts: list[float] | None = None
     other_block_max: list[float] | None = None
@@ -201,7 +186,6 @@ class LedPowerProfile:
         items = tuple(channels.items())
         object.__setattr__(self, "channels", channels)
         object.__setattr__(self, "_channel_items", items)
-        object.__setattr__(self, "_non_linear_channels", tuple((ch, c) for ch, c in items if not c.linear))
         object.__setattr__(self, "_max_led_power", self.max_power / (1.0 + self.power_constant) - self.power_loss)
 
     def active_limits(self, *, fan_present: bool | None = None) -> tuple[int, int]:
@@ -219,11 +203,7 @@ class LedPowerProfile:
         channel_items: tuple[tuple[int, ChannelPowerCurve], ...] = self._channel_items  # type: ignore[attr-defined]
         max_led: float = self._max_led_power  # type: ignore[attr-defined]
         if not sliders:
-            total = 0.0
-            for ch, curve in channel_items:
-                level = levels.get(ch, 0)
-                if level > 0:
-                    total += curve.power_at(level)
+            total = sum(curve.power_at(levels.get(ch, 0)) for ch, curve in channel_items)
             if total <= max_led:
                 return total, False, {}
         watts = {ch: curve.power_at(levels.get(ch, 0)) for ch, curve in channel_items}
@@ -291,47 +271,28 @@ class LedPowerProfile:
             return True
 
         levels_by_ch: dict[int, list[int]] = {}
-        total_watts = [0.0] * 1440
+        watts_by_ch = []
         for channel, channel_points in by_channel.items():
             levels = _rasterize_curve(sorted(channel_points.items()))
             levels_by_ch[channel] = levels
             if (curve := self.channels.get(channel)) is not None:
-                _accumulate_channel_watts(curve, levels, total_watts)
+                watts_by_ch.append(_channel_watts(curve, levels))
 
         max_led: float = self._max_led_power  # type: ignore[attr-defined]
-        for minute, total in enumerate(total_watts):
+        for minute, total in enumerate(map(sum, zip(*watts_by_ch, strict=True))):
             if total > max_led:
                 self.validate_levels({ch: ch_levels[minute] for ch, ch_levels in levels_by_ch.items()})
 
         return False
 
-    def _prefix_minute_exceeds(
-        self,
-        minute: int,
-        levels_by_ch: Mapping[int, list[int]],
-        watts_by_ch: Mapping[int, list[float]],
-        total: float,
-        override: tuple[int, int, float] | None = None,
-    ) -> bool:
-        remaining = self._max_led_power - total  # type: ignore[attr-defined]
-        if remaining >= 0:
-            return False
-        non_linear: tuple[tuple[int, ChannelPowerCurve], ...] = self._non_linear_channels  # type: ignore[attr-defined]
-        for ch, curve in non_linear:
-            if override is not None and ch == override[0]:
-                level, ch_watts = override[1], override[2]
-            elif ch in levels_by_ch:
-                level, ch_watts = levels_by_ch[ch][minute], watts_by_ch[ch][minute]
-            else:
-                continue
-            if 0 < level <= curve.max_level_for_budget(remaining + ch_watts):
-                return False
-        return True
+    def _prefix_minute_exceeds(self, state: _PrefixState, minute: int, ch: int, level: int) -> bool:
+        levels = {key: values[minute] for key, values in state.levels_by_ch.items()}
+        levels[ch] = level
+        return self.exceeds_limit(levels)
 
     def _seed_prefix_state(self, curves: Mapping[int, list[tuple[int, int]]]) -> _PrefixState:
         levels_by_ch: dict[int, list[int]] = {}
         watts_by_ch: dict[int, list[float]] = {}
-        total_watts = [0.0] * 1440
         for ch, curve in curves.items():
             if (channel_curve := self.channels.get(ch)) is None:
                 continue
@@ -339,32 +300,23 @@ class LedPowerProfile:
             watts = _channel_watts(channel_curve, levels)
             levels_by_ch[ch] = levels
             watts_by_ch[ch] = watts
-            for minute, w in enumerate(watts):
-                if w:
-                    total_watts[minute] += w
-        return _PrefixState(levels_by_ch, watts_by_ch, total_watts)
+        return _PrefixState(levels_by_ch, watts_by_ch)
 
     def _materialize_active(self, state: _PrefixState, curves: Mapping[int, list[tuple[int, int]]]) -> None:
         ch = state.active_ch
         if ch is None:
             return
-        other = state.other_watts
-        assert other is not None
         levels = _rasterize_curve(curves[ch])
         watts = _channel_watts(self.channels[ch], levels)
         state.levels_by_ch[ch] = levels
         state.watts_by_ch[ch] = watts
-        state.total_watts = [o + w for o, w in zip(other, watts, strict=True)]
         state.active_ch = None
         state.other_watts = None
         state.other_block_max = None
 
     def _activate_lazy_channel(self, state: _PrefixState, ch: int) -> None:
-        old_watts = state.watts_by_ch.get(ch)
-        if old_watts is not None:
-            other = [t - w for t, w in zip(state.total_watts, old_watts, strict=True)]
-        else:
-            other = state.total_watts.copy()
+        siblings = [watts for key, watts in state.watts_by_ch.items() if key != ch]
+        other = list(map(sum, zip(*siblings, strict=True))) if siblings else [0.0] * 1440
         state.active_ch = ch
         state.other_watts = other
         state.other_block_max = _block_maxima(other)
@@ -390,7 +342,8 @@ class LedPowerProfile:
         w_low = pt[low] if in_table else channel_curve.power_at(low)
         w_high = pt[high] if in_table else channel_curve.power_at(high)
         seg_max_w = w_low if w_low >= w_high else w_high
-        if _range_block_max(block_max, start + offset_start, start + offset_end) + seg_max_w <= max_led:
+        # The sibling subtotal is rounded separately. Recheck borderline blends in profile order.
+        if _range_block_max(block_max, start + offset_start, start + offset_end) + seg_max_w < max_led:
             return False
         span = end - start
         delta = high - low
@@ -401,9 +354,7 @@ class LedPowerProfile:
             num += delta
             w = pt[level] if in_table else channel_curve.power_at(level)
             total = other[minute] + w
-            if total > max_led and self._prefix_minute_exceeds(
-                minute, state.levels_by_ch, state.watts_by_ch, total, (ch, level, w)
-            ):
+            if total >= max_led and self._prefix_minute_exceeds(state, minute, ch, level):
                 return True
         return False
 
@@ -417,12 +368,10 @@ class LedPowerProfile:
             block_max = state.other_block_max
             assert other is not None and block_max is not None
             max_led: float = self._max_led_power  # type: ignore[attr-defined]
-            if max(block_max) + w <= max_led:
+            if max(block_max) + w < max_led:
                 return False
             return any(
-                other[m] + w > max_led
-                and self._prefix_minute_exceeds(m, state.levels_by_ch, state.watts_by_ch, other[m] + w, (ch, level, w))
-                for m in range(1440)
+                other[m] + w >= max_led and self._prefix_minute_exceeds(state, m, ch, level) for m in range(1440)
             )
         prev_m, prev_l = curve[idx - 1]
         cur_m, cur_l = curve[idx]
@@ -453,7 +402,7 @@ class LedPowerProfile:
     ) -> bool:
         levels = state.levels_by_ch[ch]
         watts = state.watts_by_ch[ch]
-        total_watts = state.total_watts
+        channels = state.watts_by_ch.values()
         max_led: float = self._max_led_power  # type: ignore[attr-defined]
         pt = channel_curve._power_table
         in_table = 0 <= low <= channel_curve.max_level and 0 <= high <= channel_curve.max_level
@@ -467,11 +416,10 @@ class LedPowerProfile:
             if new_level == levels[minute]:
                 continue
             new_watts = pt[new_level] if in_table else channel_curve.power_at(new_level)
-            total = total_watts[minute] + new_watts - watts[minute]
-            total_watts[minute] = total
             levels[minute] = new_level
             watts[minute] = new_watts
-            if total > max_led and self._prefix_minute_exceeds(minute, state.levels_by_ch, state.watts_by_ch, total):
+            total = sum(map(itemgetter(minute), channels))
+            if total > max_led and self._prefix_minute_exceeds(state, minute, ch, new_level):
                 return True
         return False
 
@@ -525,7 +473,6 @@ class LedPowerProfile:
             return points
         curves: dict[int, list[tuple[int, int]]] = {}
         peaks: dict[int, int] = {}
-        peak_watts = 0.0
         max_led: float = self._max_led_power  # type: ignore[attr-defined]
         state: _PrefixState | None = None
         last_idx = len(points) - 1
@@ -540,18 +487,16 @@ class LedPowerProfile:
                 idx = bisect_right(curve, minute, key=_FIRST)
                 curve.insert(idx, (minute, level))
             if state is None:
-                prev_peak = peaks.get(channel, 0)
-                if level > prev_peak:
-                    peaks[channel] = level
-                    if (ch_curve := self.channels.get(channel)) is not None:
-                        peak_watts += ch_curve.power_at(level) - ch_curve.power_at(prev_peak)
-                if peak_watts <= max_led or not self.exceeds_limit(peaks):
+                if level <= peaks.get(channel, 0):
+                    continue
+                peaks[channel] = level
+                if not self.exceeds_limit(peaks):
                     continue
                 state = self._seed_prefix_state(curves)
                 if any(
-                    state.total_watts[m] > max_led
-                    and self._prefix_minute_exceeds(m, state.levels_by_ch, state.watts_by_ch, state.total_watts[m])
-                    for m in range(1440)
+                    sum(values) > max_led
+                    and self.exceeds_limit({ch: levels[m] for ch, levels in state.levels_by_ch.items()})
+                    for m, values in enumerate(zip(*state.watts_by_ch.values(), strict=True))
                 ):
                     return sorted(points, key=lambda point: point[2])
             else:
