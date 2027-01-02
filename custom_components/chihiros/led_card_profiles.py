@@ -7,6 +7,7 @@ SceneSetting.extraScene. The card uses them as mixes, not brightness targets.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from functools import lru_cache
 
 from .lib.chihiros_led_control.models import DeviceModel, LedSpec
 from .lib.chihiros_led_control.power_profiles import get_power_profile
@@ -153,22 +154,37 @@ _CCT_RGB = (
 )
 
 
-def lamp_card_options(name: str, model: DeviceModel, channels: Mapping[str, int]) -> dict[str, object]:
-    """Return optional card metadata for a positively identified lamp.
+_RGB_CCT_ANCHORS: tuple[dict[str, object], ...] = tuple(
+    {
+        "kelvin": 3000 + index * 100,
+        "levels": {
+            "red": (rgb[0] * 100 + 127) // 255,
+            "green": (rgb[1] * 100 + 127) // 255,
+            "blue": (rgb[2] * 100 + 127) // 255,
+        },
+    }
+    for index, rgb in enumerate(_CCT_RGB)
+)
 
-    ``color_presets`` maps app IDs to mixes with the strongest channel at 100%.
-    RGB CCT anchors describe app-generated channel levels, not lamp telemetry.
-    """
-    if not isinstance(model.spec, LedSpec) or not model.advertised_codes:
-        return {}
-    code = next((code for code in sorted(model.advertised_codes, key=len, reverse=True) if name.startswith(code)), None)
+
+@lru_cache(maxsize=64)
+def _cached_lamp_card_options(
+    name: str,
+    advertised_codes: tuple[str, ...],
+    maxima_items: tuple[tuple[int, int], ...],
+    channel_items: tuple[tuple[str, int], ...],
+) -> dict[str, object]:
+    """Compute and cache static color presets and CCT anchors for a lamp identity."""
+    code = next((code for code in sorted(advertised_codes, key=len, reverse=True) if name.startswith(code)), None)
     if code is None:
         return {}
+    channels = dict(channel_items)
+    maxima = dict(maxima_items)
     ordered = sorted(channels, key=channels.__getitem__)
     power_limited = get_power_profile(name) is not None
 
     def _native_max(channel_id: int) -> int:
-        maximum = model.spec.max_level(channel_id)
+        maximum = maxima.get(channel_id, 100)
         return min(maximum, 100) if power_limited else maximum
 
     options: dict[str, object] = {}
@@ -183,14 +199,22 @@ def lamp_card_options(name: str, model: DeviceModel, channels: Mapping[str, int]
                 channel: round(100 * fraction / peak) for channel, fraction in zip(ordered, fractions, strict=True)
             }
         options["color_presets"] = mixes
-    if dict(channels) == {"red": 0, "green": 1, "blue": 2} and all(
-        _native_max(index) == 100 for index in channels.values()
-    ):
-        options["cct_anchors"] = [
-            {
-                "kelvin": 3000 + index * 100,
-                "levels": dict(zip(ordered, ((value * 100 + 127) // 255 for value in rgb), strict=True)),
-            }
-            for index, rgb in enumerate(_CCT_RGB)
-        ]
+    if channels == {"red": 0, "green": 1, "blue": 2} and all(_native_max(index) == 100 for index in channels.values()):
+        options["cct_anchors"] = _RGB_CCT_ANCHORS
     return options
+
+
+def lamp_card_options(name: str, model: DeviceModel, channels: Mapping[str, int]) -> dict[str, object]:
+    """Return optional card metadata for a positively identified lamp.
+
+    ``color_presets`` maps app IDs to mixes with the strongest channel at 100%.
+    RGB CCT anchors describe app-generated channel levels, not lamp telemetry.
+    """
+    if not isinstance(model.spec, LedSpec) or not model.advertised_codes:
+        return {}
+    return _cached_lamp_card_options(
+        name,
+        model.advertised_codes,
+        tuple(model.spec.channel_maxima.items()),
+        tuple(channels.items()),
+    )

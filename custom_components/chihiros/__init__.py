@@ -106,7 +106,7 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register the optional Chihiros dashboard card."""
-    async_register_card(hass)
+    await async_register_card(hass)
     return True
 
 

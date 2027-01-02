@@ -61,6 +61,19 @@ from .heater import ChihirosHeaterAlarmSensor
 from .lib.chihiros_led_control.models import LedFeature
 from .lib.chihiros_led_control.power import PowerEstimate
 from .lib.chihiros_led_control.protocol.dosing import DYDOSE_REPORTED_MODES
+from .lib.chihiros_led_control.protocol.notifications import (
+    DosingDailyNotification,
+    DosingModesNotification,
+    DosingTotalsNotification,
+    FanStatusNotification,
+    FanTemperatureNotification,
+    HeaterPowerNotification,
+    HeaterStatusNotification,
+    HeaterTemperatureNotification,
+    ParsedNotification,
+    RuntimeNotification,
+    ScheduleSnapshotNotification,
+)
 from .models import (
     ChihirosData,
     Co2ChihirosData,
@@ -370,6 +383,7 @@ class ChihirosLedPowerSensor(ChihirosCoordinatorEntity, SensorEntity):
     _attr_native_unit_of_measurement = UnitOfPower.WATT
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_suggested_display_precision = 0
+    _notification_types: tuple[type[ParsedNotification], ...] | None = (FanStatusNotification,)
 
     def __init__(self, data: LedChihirosData) -> None:
         """Initialize the estimated power sensor."""
@@ -378,6 +392,9 @@ class ChihirosLedPowerSensor(ChihirosCoordinatorEntity, SensorEntity):
         self._device = data.device
         self._store = data.light_schedule
         self._scheduled: PowerEstimate | None = None
+        self._last_schedule_key: tuple[Any, ...] | None = None
+        self._cached_manual_key: tuple[Any, ...] | None = None
+        self._cached_manual_estimate: PowerEstimate | None = None
 
     async def async_added_to_hass(self) -> None:
         """Follow program edits and lamp-local minute boundaries without polling BLE."""
@@ -396,20 +413,35 @@ class ChihirosLedPowerSensor(ChihirosCoordinatorEntity, SensorEntity):
 
     @callback
     def _handle_coordinator_update(self) -> None:
+        if self.coordinator.active_notification is not None and not isinstance(
+            self.coordinator.active_notification, FanStatusNotification
+        ):
+            return
         self._update_schedule(dt_util.now())
         super()._handle_coordinator_update()
 
     def _update_schedule(self, now: datetime) -> None:
-        self._scheduled = None
         if self.coordinator.commanded_mode != MODE_AUTO or self._store.saved_kind not in ("scene", "curve"):
+            self._scheduled = None
+            self._last_schedule_key = None
             return
         if (write := self._store.last_sent) is None:
+            self._scheduled = None
+            self._last_schedule_key = None
             return
-        levels = write.levels_at(now, self._device.colors)
-        if levels is not None:
-            profile = self._device.power_profile
-            assert profile is not None
-            self._scheduled = profile.estimate_power(levels, fan_present=self._device.fan_present)
+        levels = write.levels_at(now, self._device.model.color_channels)
+        if levels is None:
+            self._scheduled = None
+            self._last_schedule_key = None
+            return
+        fan_present = self._device.fan_present
+        schedule_key = (tuple(levels.items()), fan_present)
+        if schedule_key == self._last_schedule_key:
+            return
+        profile = self._device.power_profile
+        assert profile is not None
+        self._scheduled = profile.estimate_power(levels, fan_present=fan_present)
+        self._last_schedule_key = schedule_key
 
     @property
     def _estimate(self) -> PowerEstimate | None:
@@ -419,12 +451,24 @@ class ChihirosLedPowerSensor(ChihirosCoordinatorEntity, SensorEntity):
             return None
         if (estimate := self._device.power_estimate) is not None:
             return estimate
-        if self._store.temporary.active or not self._data.valid_manual_levels(self._store.manual_levels):
+        manual_levels = self._store.manual_levels
+        if self._store.temporary.active or not manual_levels:
+            return None
+        fan_present = self._device.fan_present
+        cache_key = (tuple(manual_levels.items()), fan_present)
+        if cache_key == self._cached_manual_key:
+            return self._cached_manual_estimate
+        if not self._data.valid_manual_levels(manual_levels):
+            self._cached_manual_key = cache_key
+            self._cached_manual_estimate = None
             return None
         profile = self._device.power_profile
         assert profile is not None
-        levels = {ch: self._store.manual_levels[name] for name, ch in self._device.colors.items()}
-        return profile.estimate_power(levels, fan_present=self._device.fan_present)
+        levels = {ch: manual_levels[name] for name, ch in self._device.model.color_channels.items()}
+        estimate = profile.estimate_power(levels, fan_present=fan_present)
+        self._cached_manual_key = cache_key
+        self._cached_manual_estimate = estimate
+        return estimate
 
     @property
     def native_value(self) -> int | None:
@@ -499,6 +543,21 @@ class ChihirosLastScheduleWriteSensor(ChihirosCoordinatorEntity, SensorEntity):
         return None if last_sent is None else last_sent.attributes
 
 
+_SENSOR_NOTIFICATION_TYPES: dict[str, tuple[type[ParsedNotification], ...] | None] = {
+    ATTR_FIRMWARE_VERSION: (RuntimeNotification, FanStatusNotification, ScheduleSnapshotNotification),
+    ATTR_SCHEDULE_POINTS: (ScheduleSnapshotNotification,),
+    ATTR_LAST_NOTIFICATION: None,
+    ATTR_FAN_RPM: (FanStatusNotification,),
+    ATTR_FAN_TEMPERATURE_CELSIUS: (FanStatusNotification, FanTemperatureNotification),
+    ATTR_FAN_AMBIENT_TEMPERATURE_CELSIUS: (FanTemperatureNotification,),
+    ATTR_FAN_HUMIDITY_PERCENT: (FanTemperatureNotification,),
+    ATTR_HEATER_CURRENT_TEMPERATURE_CELSIUS: (HeaterTemperatureNotification,),
+    ATTR_HEATER_MEASURED_POWER_WATTS: (HeaterTemperatureNotification,),
+    ATTR_HEATER_POWER_WATTS: (HeaterPowerNotification,),
+    ATTR_HEATER_WORK_TIME_HOURS: (HeaterStatusNotification,),
+}
+
+
 class ChihirosNotificationSensor(ChihirosCoordinatorEntity, SensorEntity):
     """Sensor backed by parsed Chihiros notification data."""
 
@@ -517,6 +576,23 @@ class ChihirosNotificationSensor(ChihirosCoordinatorEntity, SensorEntity):
         self.entity_description = description
         self._device = data.device
         self._attr_entity_category = entity_category
+        self._notification_types = _SENSOR_NOTIFICATION_TYPES.get(description.key)
+        self._last_sensor_state: tuple[bool, Any, Any] | None = None
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Skip state writes when the relevant notification value is unchanged."""
+        notification = self.coordinator.active_notification
+        if notification is not None:
+            types = self._notification_types
+            if types is not None and not isinstance(notification, types):
+                return
+        key = self.entity_description.key
+        state = (self.available, self.coordinator.data.get(key))
+        if state == self._last_sensor_state:
+            return
+        self._last_sensor_state = state
+        self.async_write_ha_state()
 
     @property
     def available(self) -> bool:
@@ -563,6 +639,8 @@ class ChihirosNotificationSensor(ChihirosCoordinatorEntity, SensorEntity):
 class ChihirosDosingLocalSensor(ChihirosCoordinatorEntity, SensorEntity):
     """A locally tracked dosing value for one channel."""
 
+    _notification_types = (DosingDailyNotification, DosingTotalsNotification)
+
     def __init__(self, data: DosingChihirosData, pump_idx: int, description: SensorEntityDescription) -> None:
         """Initialize one local counter or calibration sensor."""
         super().__init__(data, f"dosing_pump_{pump_idx + 1}_{description.key}")
@@ -575,6 +653,9 @@ class ChihirosDosingLocalSensor(ChihirosCoordinatorEntity, SensorEntity):
 
     def _handle_coordinator_update(self) -> None:
         """Only device counter changes affect local sensor attributes."""
+        notification = self.coordinator.active_notification
+        if notification is not None and not isinstance(notification, self._notification_types):
+            return
         attributes = self.extra_state_attributes
         if attributes != self._last_device_attributes:
             self._last_device_attributes = attributes
@@ -583,8 +664,11 @@ class ChihirosDosingLocalSensor(ChihirosCoordinatorEntity, SensorEntity):
     async def async_added_to_hass(self) -> None:
         """Subscribe to updates from the relevant local tracker."""
         await super().async_added_to_hass()
-        tracker = self._calibration if self.entity_description.key == "last_calibration" else self._totals
-        self.async_on_remove(async_dispatcher_connect(self.hass, tracker.address_signal, self.async_write_ha_state))
+        if self.entity_description.key == "last_calibration":
+            signal = self._calibration.address_signal
+        else:
+            signal = self._totals.channel_signal(self._pump_idx)
+        self.async_on_remove(async_dispatcher_connect(self.hass, signal, self.async_write_ha_state))
 
     @property
     def available(self) -> bool:
@@ -624,6 +708,8 @@ class ChihirosDosingLocalSensor(ChihirosCoordinatorEntity, SensorEntity):
 class ChihirosDosingDeviceSensor(ChihirosCoordinatorEntity, SensorEntity):
     """Per-channel value reported by the pump, with an HA fallback for today's volume."""
 
+    _notification_types = (DosingDailyNotification, DosingTotalsNotification, DosingModesNotification)
+
     def __init__(
         self,
         data: DosingChihirosData,
@@ -644,6 +730,9 @@ class ChihirosDosingDeviceSensor(ChihirosCoordinatorEntity, SensorEntity):
         return self.available, self.native_value, self.extra_state_attributes
 
     def _handle_coordinator_update(self) -> None:
+        notification = self.coordinator.active_notification
+        if notification is not None and not isinstance(notification, self._notification_types):
+            return
         state = self._sensor_state()
         if state != self._last_sensor_state:
             self._last_sensor_state = state
@@ -654,7 +743,9 @@ class ChihirosDosingDeviceSensor(ChihirosCoordinatorEntity, SensorEntity):
         await super().async_added_to_hass()
         if self._totals is not None:
             self.async_on_remove(
-                async_dispatcher_connect(self.hass, self._totals.address_signal, self._handle_totals_update)
+                async_dispatcher_connect(
+                    self.hass, self._totals.channel_signal(self._pump_idx), self._handle_totals_update
+                )
             )
 
     @callback

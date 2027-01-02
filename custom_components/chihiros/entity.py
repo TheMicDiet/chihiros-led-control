@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from homeassistant.components.bluetooth.passive_update_coordinator import PassiveBluetoothCoordinatorEntity
+from homeassistant.core import callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 
@@ -13,6 +14,7 @@ from .coordinator import ChihirosDataUpdateCoordinator
 from .runtime import BaseChihirosClient
 
 if TYPE_CHECKING:
+    from .lib.chihiros_led_control.protocol.notifications import ParsedNotification
     from .models import ChihirosData
 
 
@@ -21,6 +23,7 @@ class ChihirosCoordinatorEntity(PassiveBluetoothCoordinatorEntity[ChihirosDataUp
 
     _attr_has_entity_name = True
     _attr_should_poll = False
+    _notification_types: tuple[type[ParsedNotification], ...] | None = ()
 
     def __init__(self, data: ChihirosData, suffix: str) -> None:
         """Register the entity's coordinator and device identity."""
@@ -28,6 +31,16 @@ class ChihirosCoordinatorEntity(PassiveBluetoothCoordinatorEntity[ChihirosDataUp
         address = data.coordinator.address
         self._attr_device_info = chihiros_device_info(data.device, address)
         self._attr_unique_id = chihiros_unique_id(address, suffix)
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Skip state writes for passive BLE notifications this entity does not consume."""
+        notification = self.coordinator.active_notification
+        if notification is not None:
+            types = self._notification_types
+            if types is not None and not isinstance(notification, types):
+                return
+        super()._handle_coordinator_update()
 
     @property
     def available(self) -> bool:

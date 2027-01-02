@@ -9,7 +9,7 @@ from typing import Any, cast
 
 from homeassistant.components.fan import FanEntity, FanEntityFeature
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, State
+from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
@@ -18,6 +18,7 @@ from .const import DOMAIN
 from .coordinator import ATTR_FAN_RPM
 from .entity import ChihirosCoordinatorEntity
 from .lib.chihiros_led_control.models import LedFeature
+from .lib.chihiros_led_control.protocol.notifications import FanStatusNotification
 from .models import ChihirosData
 from .runtime import LedChihirosClient, has_led_feature
 from .standalone_fan import standalone_fan_entities
@@ -74,6 +75,7 @@ class ChihirosFanEntity(
         FanEntityFeature.SET_SPEED | FanEntityFeature.PRESET_MODE | FanEntityFeature.TURN_ON | FanEntityFeature.TURN_OFF
     )
     _attr_preset_modes = ["Auto", "Manual"]
+    _notification_types = (FanStatusNotification,)
 
     def __init__(
         self,
@@ -88,6 +90,20 @@ class ChihirosFanEntity(
         self._attr_preset_mode = "Manual"
         self._command_lock = asyncio.Lock()
         self._command_revision = 0
+        self._last_reported_rpm: int | None = None
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Skip state writes for fan status frames with unchanged RPM."""
+        notification = self.coordinator.active_notification
+        if notification is not None:
+            if not isinstance(notification, FanStatusNotification):
+                return
+            rpm = self.coordinator.data.get(ATTR_FAN_RPM)
+            if rpm == self._last_reported_rpm:
+                return
+            self._last_reported_rpm = rpm
+        super()._handle_coordinator_update()
 
     async def async_added_to_hass(self) -> None:
         """Handle entity about to be added to hass event."""

@@ -17,6 +17,7 @@ from homeassistant.components.select import SelectEntity
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_OFF, STATE_ON, UnitOfTemperature
+from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import EntityCategory
@@ -46,6 +47,10 @@ from .lib.chihiros_led_control.protocol.heater import (
     HEATER_MAX_TEMPERATURE_C,
     HEATER_PROTECTOR_GAP_C,
     HEATER_PROTECTOR_MAX_TEMPERATURE_C,
+)
+from .lib.chihiros_led_control.protocol.notifications import (
+    HeaterPowerNotification,
+    HeaterStatusNotification,
 )
 from .models import HeaterChihirosData
 
@@ -235,10 +240,25 @@ class ChihirosHeaterPowerNumber(ChihirosHeaterNumber):
     _attr_native_max_value = HEATER_MAX_POWER_WATTS
     _attr_native_step = HEATER_POWER_STEP_WATTS
     _attr_native_unit_of_measurement = "W"
+    _notification_types = (HeaterPowerNotification,)
 
     def __init__(self, data: HeaterChihirosData) -> None:
         """Initialize the power number."""
         super().__init__(data, "heater_power", "heater_power")
+        self._last_reported_power: int | None = None
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Skip state writes for repeated identical heater power notifications."""
+        notification = self.coordinator.active_notification
+        if notification is not None:
+            if not isinstance(notification, HeaterPowerNotification):
+                return
+            power = self._client.power_watts
+            if power == self._last_reported_power:
+                return
+            self._last_reported_power = power
+        super()._handle_coordinator_update()
 
     @property
     def extra_state_attributes(self) -> dict[str, bool]:
@@ -550,10 +570,24 @@ class ChihirosHeaterAlarmSensor(ChihirosHeaterEntity, SensorEntity):
 
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_icon = "mdi:alert-outline"
+    _notification_types = (HeaterStatusNotification,)
 
     def __init__(self, data: HeaterChihirosData) -> None:
         """Initialize the alarm sensor."""
         super().__init__(data, "heater_alarms", "heater_alarms")
+        self._last_alarm_state: tuple[bool, Any] | None = None
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Skip state writes when alarm state is unchanged."""
+        notification = self.coordinator.active_notification
+        if notification is not None and not isinstance(notification, HeaterStatusNotification):
+            return
+        state = (self.available, self.coordinator.data.get(ATTR_HEATER_ALARM_BITS))
+        if state == self._last_alarm_state:
+            return
+        self._last_alarm_state = state
+        self.async_write_ha_state()
 
     @property
     def native_value(self) -> str | None:

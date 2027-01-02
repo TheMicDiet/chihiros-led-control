@@ -92,6 +92,7 @@ class DoseHistory:
     channels: dict[int, dict[str, Any]] = field(default_factory=dict)
     _started: dict[int, float] = field(default_factory=dict)
     _closed: list[DosingSchedulePeriod] = field(default_factory=list)
+    _compiled_cache: dict[int, tuple[dict[str, Any], Any]] = field(default_factory=dict, repr=False, compare=False)
 
     def accepted(self, setup: dict[str, Any]) -> dict[str, Any]:
         """Stamp the legacy latch once at acceptance, never on a storage retry."""
@@ -117,6 +118,7 @@ class DoseHistory:
         self._started = _load_started(stored.get("schedule_started", {}))
         migrate = self.legacy_pump and "schedule_started" not in stored
         self.channels.clear()
+        self._compiled_cache.clear()
         changed = self._load_channels(stored.get("channels", {}), migrate=migrate, now=now)
         for channel in self._started.keys() - self.channels.keys():
             del self._started[channel]
@@ -160,10 +162,12 @@ class DoseHistory:
         previous = self.channels.get(channel, {})
         if setup is None:
             self.channels.pop(channel, None)
+            self._compiled_cache.pop(channel, None)
             self._close(channel, previous, dt_util.utcnow().timestamp())
             return
         record = {**previous, **setup}
         self.channels[channel] = record
+        self._compiled_cache.pop(channel, None)
         program = _program_key(record)
         if _program_key(previous) != program:
             now = dt_util.utcnow().timestamp()
@@ -177,14 +181,24 @@ class DoseHistory:
         cutoff = now - MAX_DOSE_CATCH_UP.total_seconds()
         self._closed = [period for period in self._closed if period.end > cutoff]
 
-    def _periods(self, end: float) -> Iterator[DosingSchedulePeriod]:
-        yield from self._closed
+    def prune_closed(self, now: float) -> None:
+        """Drop closed periods older than the maximum restart catch-up window."""
+        if not self._closed:
+            return
+        cutoff = now - MAX_DOSE_CATCH_UP.total_seconds()
+        if any(period.end <= cutoff for period in self._closed):
+            self._closed = [period for period in self._closed if period.end > cutoff]
+
+    def _periods(self, start: float, end: float) -> Iterator[DosingSchedulePeriod]:
+        for period in self._closed:
+            if period.end > start:
+                yield period
         for channel, at in self._started.items():
             yield DosingSchedulePeriod(channel, at, end, self.channels[channel])
 
     def runnable(self, start: float, end: float) -> Iterator[DosingSchedulePeriod]:
         """Clip each program to the requested interval and exclude inhibited slots."""
-        for period in self._periods(end):
+        for period in self._periods(start, end):
             since = max(start, period.start, period.record.get(_INHIBITED_THROUGH) or start)
             until = min(end, period.end)
             if since < until:

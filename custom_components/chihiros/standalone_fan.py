@@ -424,13 +424,16 @@ class ChihirosStandaloneFanEntity(_StandaloneFanBase, FanEntity, RestoreEntity):
 
         async def apply() -> None:
             await self._apply_preset_command(preset_mode)
+            if preset_mode == FAN_PRESET_TIMED:
+                return
             store = self._fan_data.fan_store
             store.mode = preset_mode
             store.schedule_uncertain = False
             await store.async_save()
 
         await _async_fan_write(self._fan_data, apply, f"set fan mode to {preset_mode}")
-        self._fan_data.coordinator.async_update_listeners()
+        if preset_mode != FAN_PRESET_TIMED:
+            self._fan_data.coordinator.async_update_listeners()
 
     async def async_set_percentage(self, percentage: int) -> None:
         clamped = max(0, min(100, int(percentage)))
@@ -682,7 +685,6 @@ async def _async_set_fan_schedule(hass: HomeAssistant, call: ServiceCall) -> Non
         await _async_replace_fan_schedule(data, periods, saved)
 
     await _async_fan_write(data, apply, "update fan schedule")
-    data.coordinator.async_update_listeners()
 
 
 def async_register_fan_service(hass: HomeAssistant) -> None:

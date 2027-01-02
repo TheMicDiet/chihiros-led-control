@@ -53,26 +53,43 @@ class LightScheduleWrite:
             for channel, points in self.attributes["curve"].items()
         }
 
+    @cached_property
+    def _parsed_periods(self) -> tuple[tuple[frozenset[str] | None, int, int, int, Any], ...]:
+        """Pre-parse scene periods once so minute ticks avoid reparsing ISO times."""
+        periods = self.attributes.get("periods")
+        if not periods:
+            return ()
+        parsed: list[tuple[frozenset[str] | None, int, int, int, Any]] = []
+        for period in periods:
+            days = period.get("weekdays")
+            day_set = None if (not days or "everyday" in days) else frozenset(days)
+            start = datetime.time.fromisoformat(period["start"])
+            end = datetime.time.fromisoformat(period["end"])
+            parsed.append(
+                (
+                    day_set,
+                    start.hour * 60 + start.minute,
+                    end.hour * 60 + end.minute or 1439,
+                    period["ramp_up_minutes"],
+                    period["brightness"],
+                )
+            )
+        return tuple(parsed)
+
     def levels_at(self, now: datetime.datetime, channels: dict[str, int]) -> dict[int, int] | None:
         """Resolve the actual HA write, including any acclimatization scaling, in app units."""
         minute = now.hour * 60 + now.minute
         if self.attributes.get("curve"):
             return {ch: curve_level(points, minute) for ch, points in self._daily_points.items()}
-        if not (periods := self.attributes.get("periods")):
+        if not (periods := self._parsed_periods):
             return None
         weekday = SCHEDULE_WEEKDAYS[now.weekday()]
-        for period in periods:
-            days = period.get("weekdays")
-            if days and "everyday" not in days and weekday not in days:
+        for day_set, start_min, end_min, ramp, levels in periods:
+            if day_set is not None and weekday not in day_set:
                 continue
-            start = datetime.time.fromisoformat(period["start"])
-            end = datetime.time.fromisoformat(period["end"])
-            factor = scene_factor(
-                minute, start.hour * 60 + start.minute, end.hour * 60 + end.minute or 1439, period["ramp_up_minutes"]
-            )
+            factor = scene_factor(minute, start_min, end_min, ramp)
             if not factor:
                 continue
-            levels = period["brightness"]
             if isinstance(levels, int):
                 primary = channels["white"] if "white" in channels else min(channels.values())
                 return {primary: round(levels * factor)}
@@ -244,7 +261,14 @@ class LightSceneEntity(Entity):
         await super().async_added_to_hass()
         self.async_on_remove(async_dispatcher_connect(self.hass, self._store._signal, self.async_write_ha_state))
         if not self._offline_draft:
-            self.async_on_remove(self.coordinator.async_add_listener(self.async_write_ha_state))
+            self.async_on_remove(self.coordinator.async_add_listener(self._handle_coordinator_update))
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Ignore passive BLE telemetry frames that cannot change timed-lighting controls."""
+        if self.coordinator.active_notification is not None:
+            return
+        self.async_write_ha_state()
 
     @property
     def available(self) -> bool:

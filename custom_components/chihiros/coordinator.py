@@ -66,6 +66,7 @@ MODE_SAVE_DELAY = 1.0
 MODE_MANUAL = "manual"
 MODE_AUTO = "auto"
 MODES = (MODE_MANUAL, MODE_AUTO)
+_LAST_NOTIFICATION_ONLY = object()
 
 
 def commanded_mode_store(hass: HomeAssistant, entry_id: str) -> Store[str | None]:
@@ -87,6 +88,10 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
         self.api: BaseChihirosClient = client
         self.data: dict[str, Any] = {}
         self.dosing_counter_observer: Callable[[Sequence[int] | None], None] | None = None
+        self.active_notification: object | None = None
+        self._last_notification: ParsedNotification | None = None
+        self._last_notification_raw: bytes | None = None
+        self._last_by_type: dict[type, tuple[ParsedNotification, bytes, dict[str, Any]]] = {}
         self.commanded_mode: str | None = None
         self.mode_revision = 0
         self._mode_state: DeferredProgramStore[str | None] | None = None
@@ -220,10 +225,32 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
         """Store parsed notification data and update entities."""
         if self._closed:
             return
-        apply_notification = _NOTIFICATION_APPLIERS.get(type(notification))
-        if apply_notification is not None:
+        if notification == self._last_notification and notification.raw == self._last_notification_raw:
+            if isinstance(notification, DosingTotalsNotification) and self.dosing_counter_observer is not None:
+                self.dosing_counter_observer(notification.total_dosed_ul)
+            return
+        notif_type = type(notification)
+        apply_notification = _NOTIFICATION_APPLIERS.get(notif_type)
+        if apply_notification is None:
+            return
+        self._last_notification = notification
+        self._last_notification_raw = notification.raw
+        previous = self._last_by_type.get(notif_type)
+        if previous is not None and previous[0] == notification and previous[1] == notification.raw:
+            if isinstance(notification, DosingTotalsNotification) and self.dosing_counter_observer is not None:
+                self.dosing_counter_observer(notification.total_dosed_ul)
+            self.data[ATTR_LAST_NOTIFICATION] = previous[2]
+            if self.api.device_kind is DeviceKind.DOSING_PUMP:
+                return
+            self.active_notification = _LAST_NOTIFICATION_ONLY
+        else:
             apply_notification(self, notification)
+            self._last_by_type[notif_type] = (notification, notification.raw, self.data[ATTR_LAST_NOTIFICATION])
+            self.active_notification = notification
+        try:
             self.async_update_listeners()
+        finally:
+            self.active_notification = None
 
     @callback
     def _async_handle_bluetooth_event(
@@ -270,8 +297,6 @@ def _apply_runtime_notification(coordinator: ChihirosDataUpdateCoordinator, noti
     """Store runtime/status notification data."""
     coordinator.data[ATTR_FIRMWARE_VERSION] = notification.firmware_version
     coordinator.data[ATTR_RUNTIME_MINUTES] = notification.runtime_minutes
-    coordinator.data[ATTR_RUNTIME_NOTIFICATION] = notification.raw.hex(" ")
-    coordinator.data[ATTR_RUNTIME_NOTIFICATION_PAYLOAD] = notification.raw[6:].hex(" ")
     coordinator.data[ATTR_LAST_NOTIFICATION] = _notification_to_debug_dict(notification, "runtime")
 
 

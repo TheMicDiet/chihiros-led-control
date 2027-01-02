@@ -131,6 +131,16 @@ class DosingDailyTotals:
         """Return the dispatcher signal for this device's dosing totals."""
         return f"{SIGNAL_DOSING_TOTALS_UPDATED}_{self.address.lower()}"
 
+    def channel_signal(self, pump_idx: int) -> str:
+        """Return the dispatcher signal for one channel's dosing totals."""
+        return f"{self.address_signal}_{pump_idx}"
+
+    @callback
+    def _notify_channels(self, channels: Iterable[int]) -> None:
+        """Dispatch totals updates only to the affected pump channels."""
+        for pump_idx in channels:
+            async_dispatcher_send(self.hass, self.channel_signal(pump_idx))
+
     async def async_load(self) -> None:
         """Load today's totals from Home Assistant storage."""
         self._closed = False
@@ -184,22 +194,23 @@ class DosingDailyTotals:
     async def async_add_scheduled(self, doses: Iterable[ScheduledDose], until: datetime) -> bool:
         """Commit releases and their checkpoint together; skip idle ticks."""
         self._ensure_today_sync()
-        counted = False
+        changed_channels: set[int] = set()
         for pump_idx, at, volume_ml in doses:
             channel = self._channels[pump_idx]
             if at.date().isoformat() == self._date:
                 channel.scheduled_ml += volume_ml
             channel.scheduled_lifetime_ml += volume_ml
             self.containers.count_dose(pump_idx, at, volume_ml)
-            counted = True
+            changed_channels.add(pump_idx)
+        counted = bool(changed_channels)
         self._checked_until = until
         try:
             if counted or self._estimated_until is None:
                 self._estimated_until = until.isoformat()
                 await self.async_save()
         finally:
-            if counted:
-                async_dispatcher_send(self.hass, self.address_signal)
+            if changed_channels:
+                self._notify_channels(changed_channels)
         return counted
 
     async def async_add_dose(self, pump_idx: int, volume_ml: float) -> bool:
@@ -214,7 +225,7 @@ class DosingDailyTotals:
         try:
             await self.async_save()
         finally:
-            async_dispatcher_send(self.hass, self.address_signal)
+            async_dispatcher_send(self.hass, self.channel_signal(pump_idx))
         return changed
 
     def _reset_today(self) -> None:
@@ -270,7 +281,7 @@ class DosingDailyTotals:
         try:
             await self.async_save()
         finally:
-            async_dispatcher_send(self.hass, self.address_signal)
+            self._notify_channels(range(self.pump_count))
             self._schedule_midnight_reset()
 
     def _validate_pump_idx(self, pump_idx: int) -> None:
