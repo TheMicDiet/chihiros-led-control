@@ -289,13 +289,10 @@ function masterSection(view: View, layout: StirrerLayout, linked: boolean, maste
   </details>`;
 }
 
-function channelSettings(view: View, ch: StirrerLayout['channels'][number]) {
+function channelPairForm(view: View, ch: StirrerLayout['channels'][number]) {
   const { t } = view;
-  const { speed, pre_run } = ch.entities;
+  const { pre_run } = ch.entities;
   const context = t.channel(ch.channel);
-  if (view.value(speed) !== null && view.value(pre_run) !== null) {
-    return view.field(`${context} · ${t.preRun}`, pre_run, 'number');
-  }
   const key = `stir_settings_${ch.channel}`;
   const submit = (event: SubmitEvent) => {
     event.preventDefault();
@@ -304,12 +301,14 @@ function channelSettings(view: View, ch: StirrerLayout['channels'][number]) {
       channel: ch.channel, speed: Number(fields.get('speed')), pre_seconds: Number(fields.get('pre_seconds')),
     });
   };
-  return html`<form @submit=${submit}>
-    <fieldset class="stack" ?disabled=${!view.available(pre_run) || view.actionState(key) === 'pending'}>
+  return html`<form class="stir-pair" @submit=${submit}>
+    <fieldset class="stir-pair-fields" ?disabled=${!view.available(pre_run) || view.actionState(key) === 'pending'}>
       <legend>${context}</legend>
-      <label>${t.speed}<input name="speed" type="number" min="0" max="20" required></label>
-      <label>${t.preRun}<input name="pre_seconds" type="number" min="0" max="999" required></label>
-      <button class="primary" type="submit">${t.applyStirSettings}</button>
+      <div class="stir-pair-row">
+        <label>${t.speed}<input name="speed" type="number" min="0" max="20" placeholder="0–20" required></label>
+        <label>${t.preRun}<input name="pre_seconds" type="number" min="0" max="999" placeholder="0–999" required></label>
+        <button class="stir-pair-apply" type="submit">${t.applyStirSettings}</button>
+      </div>
       ${view.feedback(key)}
     </fieldset>
   </form>`;
@@ -336,29 +335,45 @@ export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview
   if (page === 'settings') {
     const preRunChannels = channels.filter((ch) => view.state(ch.entities.pre_run));
     const nameChannels = channels.filter((ch) => view.state(ch.entities.name));
+    const ready = preRunChannels.filter((ch) => view.value(ch.entities.speed) !== null && view.value(ch.entities.pre_run) !== null);
+    const pending = preRunChannels.filter((ch) => view.value(ch.entities.speed) === null || view.value(ch.entities.pre_run) === null);
+    const nameSection = nameChannels.length ? html`<section class="settings-section">
+      <h3>${t.stirChannelName}</h3>
+      <p class="hint">${t.immediateHint}</p>
+      <div class="grid2">${repeat(nameChannels, (ch) => ch.channel, (ch) => {
+        const context = t.channel(ch.channel);
+        return view.field(`${context} · ${t.stirChannelName}`, ch.entities.name, 'text', {
+          placeholder: inheritedName(ch),
+        });
+      })}</div>
+    </section>` : nothing;
+    const preRunSection = html`<section class="settings-section">
+      <h3>${t.beforeDose}</h3>
+      <p class="hint">${t.preRunHint}</p>
+      ${ready.length ? html`<div class="grid2">${repeat(ready, (ch) => ch.channel, (ch) =>
+        view.field(`${t.channel(ch.channel)} · ${t.preRun}`, ch.entities.pre_run, 'number'))}</div>` : nothing}
+      ${pending.length ? html`<div class="stir-pairs">${repeat(pending, (ch) => ch.channel, (ch) =>
+        channelPairForm(view, ch))}</div>` : nothing}
+      ${channels.some((ch) => !view.state(ch.entities.pre_run))
+        ? html`<p class="hint">${t.enablePreRun}</p>` : nothing}
+    </section>`;
     return html`${view.settingsHead()}
       ${linked ? masterSection(view, layout, linked, master, masterName) : nothing}
-      ${nameChannels.length ? html`<section class="settings-section">
-        <h3>${t.stirChannelName}</h3>
-        <p class="hint">${t.immediateHint}</p>
-        <div class="grid2">${repeat(nameChannels, (ch) => ch.channel, (ch) => {
-          const context = t.channel(ch.channel);
-          return view.field(`${context} · ${t.stirChannelName}`, ch.entities.name, 'text', {
-            placeholder: inheritedName(ch),
-          });
-        })}</div>
-      </section>` : nothing}
-      <section class="settings-section">
-        <h3>${t.beforeDose}</h3>
-        <p class="hint">${t.preRunHint}</p>
-        <div class="grid2">${repeat(preRunChannels, (ch) => ch.channel, (ch) => channelSettings(view, ch))}</div>
-        ${channels.some((ch) => !view.state(ch.entities.pre_run))
-          ? html`<p class="hint">${t.enablePreRun}</p>` : nothing}
-      </section>
+      ${pending.length ? html`${preRunSection}${nameSection}` : html`${nameSection}${preRunSection}`}
       ${linked ? nothing : masterSection(view, layout, linked, master, masterName)}`;
   }
+  const anyNeedsSetup = channels.some((ch) => {
+    const speedVal = view.numberValue(ch.entities.speed);
+    const preRunMissing = view.state(ch.entities.pre_run) !== undefined && view.value(ch.entities.pre_run) === null;
+    return speedVal === null || preRunMissing;
+  });
   return html`${view.head(linked && master ? t.master(masterName ?? master) : t.stirChannels(channels.length),
     channels.some((ch) => view.available(ch.entities.switch ?? ch.entities.speed)))}
+    ${anyNeedsSetup ? html`<div class="note stir-setup-note">
+      <p>${t.stirSetupRequired}</p>
+      <button type="button" class="text-action" data-settings-trigger="stir-setup"
+        @click=${() => view.open(undefined, 'stir-setup')}>${t.stirOpenSetup}</button>
+    </div>` : nothing}
     ${repeat(channels, (ch) => ch.channel, (ch) => {
       const id = ch.entities.speed;
       const speedObj = view.state(id);
@@ -393,16 +408,16 @@ export function renderStirrer(view: View, layout: StirrerLayout, page: 'overview
       return html`<article class="stir-channel">
         ${ch.entities.switch ? view.switchControl(title, ch.entities.switch, status)
           : html`<div class="switchrow"><div class="grow"><strong>${title}</strong><span>${status}</span></div></div>`}
-        <div class="stir-speed">
-          ${speedObj && speed !== null ? html`<input id=${`${id}-speed`} type="range"
+        ${speedObj && speed !== null ? html`<div class="stir-speed">
+          <input id=${`${id}-speed`} type="range"
             min=${min} max=${max} style=${`--level:${max > min ? 100 * (speed - min) / (max - min) : 0}%`}
             step=${speedObj.attributes.step ?? 1} .value=${live(String(speed))}
             ?disabled=${!view.available(id) || !view.available(ch.entities.switch ?? ch.entities.speed)}
             aria-label=${`${title} ${label}`} title=${label}
             @input=${(event: Event) => view.previewNumber(id, Number((event.currentTarget as HTMLInputElement).value))}
-            @change=${() => view.commitNumber(id)}>` : html`<span></span>`}
-          <output for=${`${id}-speed`}>${speed === null ? '—' : view.fmt(speed, 0)}<small> / ${max}</small></output>
-        </div>
+            @change=${() => view.commitNumber(id)}>
+          <output for=${`${id}-speed`}>${view.fmt(speed, 0)}<small> / ${max}</small></output>
+        </div>` : nothing}
         ${next ? html`<strong class="next-event">${next}</strong>` : nothing}
         ${!view.compact && timelineSegments.length ? view.timeline(timelineSegments) : nothing}
         ${view.feedback(id)}
