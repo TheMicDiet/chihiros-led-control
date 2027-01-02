@@ -243,10 +243,14 @@ def _parse_fan_notification(data: bytes | bytearray, firmware_version: int):
     return FanStatusNotification(firmware_version, (data[6] << 8) | data[7], data[8], bytes(data), present)
 
 
-def _decode_schedule_levels(spec: LedSpec, level: int) -> dict[str, int]:
+def _decode_schedule_levels(
+    spec: LedSpec,
+    level: int,
+    ordered_channels: tuple[tuple[str, int], ...],
+) -> dict[str, int]:
     """Decode a shared wire level only for channels whose model limits allow it."""
     levels = {}
-    for color, channel in sorted(spec.channels.items(), key=lambda item: item[1]):
+    for color, channel in ordered_channels:
         try:
             levels[color] = spec.from_wire_level(channel, level)
         except ValueError:
@@ -260,6 +264,7 @@ def _parse_schedule_notification(
     spec: LedSpec,
 ):
     """Parse the points in a schedule snapshot notification."""
+    ordered_channels = tuple(sorted(spec.channels.items(), key=lambda item: item[1]))
     points = []
     for index in range(SCHEDULE_SNAPSHOT_POINTS_START, len(data), SCHEDULE_POINT_SIZE):
         point = data[index : index + SCHEDULE_POINT_SIZE]
@@ -268,7 +273,7 @@ def _parse_schedule_notification(
         hour, minute, level = point
         if hour > 23 or minute > 59 or (hour == 0 and minute == 0 and level == 0):
             continue
-        levels = _decode_schedule_levels(spec, level)
+        levels = _decode_schedule_levels(spec, level, ordered_channels)
         if not levels:
             continue
         points.append(SchedulePoint(hour, minute, levels))

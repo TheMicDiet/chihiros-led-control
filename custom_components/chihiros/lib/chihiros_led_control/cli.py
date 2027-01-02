@@ -2,29 +2,14 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, time
-from typing import Annotated, cast
+from typing import TYPE_CHECKING, Annotated, cast
 
 import typer
-from bleak import BleakScanner
-from bleak.backends.device import BLEDevice
-from rich import print
-from rich.markup import escape
-from rich.table import Table
 
-from .devices import (
-    ChihirosCo2Controller,
-    ChihirosDevice,
-    ChihirosDosingPump,
-    ChihirosFan,
-    ChihirosHeater,
-    ChihirosMagStirrer,
-)
-from .factory import detect_model, get_device_from_address
 from .models import DeviceKind, LedControllerMode
 from .power_profiles import get_power_profile
 from .protocol.co2 import CO2_MAX_WINDOWS, Co2Window, validate_schedule_window, validate_schedule_windows
@@ -43,7 +28,50 @@ from .protocol.stirrer import (
     stirrer_dosage_for_seconds,
     validate_stirrer_work_points,
 )
+from .registry import detect_model
 from .weekday_encoding import WeekdaySelect, encode_selected_weekdays
+
+if TYPE_CHECKING:
+    from bleak.backends.device import BLEDevice
+
+    from .devices import (
+        ChihirosCo2Controller,
+        ChihirosDevice,
+        ChihirosDosingPump,
+        ChihirosFan,
+        ChihirosHeater,
+        ChihirosMagStirrer,
+    )
+
+    CliDevice = (
+        ChihirosDevice | ChihirosDosingPump | ChihirosFan | ChihirosMagStirrer | ChihirosHeater | ChihirosCo2Controller
+    )
+
+
+def __getattr__(name: str) -> object:
+    """Resolve the ``CliDevice`` type alias lazily so CLI startup avoids importing BLE drivers."""
+    if name == "CliDevice":
+        from .devices import (
+            ChihirosCo2Controller,
+            ChihirosDevice,
+            ChihirosDosingPump,
+            ChihirosFan,
+            ChihirosHeater,
+            ChihirosMagStirrer,
+        )
+
+        alias = (
+            ChihirosDevice
+            | ChihirosDosingPump
+            | ChihirosFan
+            | ChihirosMagStirrer
+            | ChihirosHeater
+            | ChihirosCo2Controller
+        )
+        globals()["CliDevice"] = alias
+        return alias
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 app = typer.Typer()
 dosing_app = typer.Typer(help="Control a Chihiros dosing pump (DYDOSE).")
@@ -57,9 +85,6 @@ app.add_typer(heater_app, name="heater", rich_help_panel="Heater")
 app.add_typer(co2_app, name="co2", rich_help_panel="CO2")
 app.add_typer(fan_app, name="fan", rich_help_panel="Fan")
 
-CliDevice = (
-    ChihirosDevice | ChihirosDosingPump | ChihirosFan | ChihirosMagStirrer | ChihirosHeater | ChihirosCo2Controller
-)
 ChannelArg = Annotated[int, typer.Argument(min=1, max=DOSING_CHANNEL_MAX)]
 EnableOpt = Annotated[bool, typer.Option("--enable/--disable")]
 TemperatureArg = Annotated[float, typer.Argument(min=0, max=HEATER_MAX_TEMPERATURE_C)]
@@ -75,12 +100,26 @@ _DEVICE_NOUNS: dict[DeviceKind, str] = {
 }
 
 
+async def _default_connect(device_address: str) -> CliDevice:
+    """Lazily resolve a BLE device through the factory module."""
+    from .factory import get_device_from_address
+
+    return await get_device_from_address(device_address)
+
+
+async def _default_discover(timeout: int) -> Sequence[BLEDevice]:
+    """Lazily scan for BLE devices through BleakScanner."""
+    from bleak import BleakScanner
+
+    return await BleakScanner.discover(timeout)
+
+
 @dataclass(frozen=True)
 class BluetoothAccess:
     """Bluetooth discovery and connection provider for an embedded CLI invocation."""
 
-    connect: Callable[[str], Awaitable[CliDevice]] = get_device_from_address
-    discover: Callable[[int], Awaitable[Sequence[BLEDevice]]] = BleakScanner.discover
+    connect: Callable[[str], Awaitable[CliDevice]] = _default_connect
+    discover: Callable[[int], Awaitable[Sequence[BLEDevice]]] = _default_discover
 
 
 _current_bluetooth_access: ContextVar[BluetoothAccess | None] = ContextVar("chihiros_bluetooth_access", default=None)
@@ -106,6 +145,8 @@ def _safe_error_name(name: str | None) -> str:
 
 def _safe_terminal_name(value: str | None) -> str:
     """Strip control characters and escape Rich markup in peer-supplied BLE names."""
+    from rich.markup import escape
+
     return escape("".join(ch for ch in (value or "") if ch.isprintable()))
 
 
@@ -123,6 +164,8 @@ def _run[D](device_address: str, kind: DeviceKind, command: Callable[[D], Awaita
                 raise typer.BadParameter(str(ex)) from ex
         finally:
             await dev.disconnect()
+
+    import asyncio
 
     asyncio.run(_async_func())
 
@@ -202,24 +245,32 @@ def _print_dosing_volumes(dev: ChihirosDosingPump, heading: str, column: str, va
     """Print per-channel dosing volumes from a pump notification, or fail if absent."""
     if values is None:
         raise typer.BadParameter(f"{_safe_error_name(dev.name)} did not report {heading.lower()}")
+    from rich import print as rich_print
+    from rich.table import Table
+
     table = Table("Channel", f"{column} (mL)")
     for channel, micro_liters in enumerate(values, start=1):
         table.add_row(str(channel), f"{micro_liters / 1000:.1f}")
-    print(f"{heading} for {_safe_terminal_name(dev.name)}:")
-    print(table)
+    rich_print(f"{heading} for {_safe_terminal_name(dev.name)}:")
+    rich_print(table)
 
 
 @app.command()
 def list_devices(timeout: Annotated[int, typer.Option()] = 5) -> None:
     """List all bluetooth devices."""
+    import asyncio
+
+    from rich import print as rich_print
+    from rich.table import Table
+
     table = Table("Name", "Address", "Model")
     discovered_devices = asyncio.run(_bluetooth_access().discover(timeout))
     for device in discovered_devices:
         model = detect_model(device.name)
         model_name = "???" if model.fallback else model.name
         table.add_row(_safe_terminal_name(device.name), device.address, model_name)
-    print("Discovered the following devices:")
-    print(table)
+    rich_print("Discovered the following devices:")
+    rich_print(table)
 
 
 @app.command()
@@ -822,6 +873,9 @@ def heater_status(device_address: str) -> None:
         temperature = dev.last_heater_temperature_notification
         status = dev.last_heater_status_notification
         power = dev.last_heater_power_notification
+        from rich import print as rich_print
+        from rich.table import Table
+
         table = Table("Field", "Value")
         table.add_row(
             "Current temperature",
@@ -836,13 +890,15 @@ def heater_status(device_address: str) -> None:
         table.add_row("Runtime", f"{status.work_time_hours} h" if status is not None else "unknown")
         alarms = dev.heater_alarms
         table.add_row("Alarms", ", ".join(alarms) if alarms else ("none" if status is not None else "unknown"))
-        print(f"Status for {_safe_terminal_name(dev.name)}:")
-        print(table)
+        rich_print(f"Status for {_safe_terminal_name(dev.name)}:")
+        rich_print(table)
 
     _run(device_address, DeviceKind.HEATER, command)
 
 
 if __name__ == "__main__":
+    import asyncio
+
     try:
         app()
     except asyncio.CancelledError:

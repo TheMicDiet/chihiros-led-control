@@ -5,9 +5,8 @@ from __future__ import annotations
 import asyncio
 import datetime
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
-from bleak.backends.device import BLEDevice
-from bleak.backends.scanner import AdvertisementData
 from bleak.exc import BleakDBusError
 from bleak_retry_connector import BLEAK_RETRY_EXCEPTIONS
 
@@ -22,6 +21,10 @@ from ..protocol.notifications import (
 from ..registry import HEATER
 from ..transport import BATCH_WRITE_DELAY, BLEAK_BACKOFF_TIME, ChihirosTransport, WriteBoundary
 from .base import COMMAND_NOTIFICATION_WAIT, DEFAULT_ATTEMPTS, STATUS_NOTIFICATION_WAIT, BaseChihirosDevice, DeviceClock
+
+if TYPE_CHECKING:
+    from bleak.backends.device import BLEDevice
+    from bleak.backends.scanner import AdvertisementData
 
 # The app waits 300 ms after deleting the scenes before writing new ones.
 HEATER_SCENE_RESET_DELAY = 0.3

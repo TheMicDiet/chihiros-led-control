@@ -27,7 +27,7 @@ class DosingMode(IntEnum):
     TIMER = 3
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DosingWorkPoint:
     """One schedule work point (app's ``DosingWorkPoint``).
 

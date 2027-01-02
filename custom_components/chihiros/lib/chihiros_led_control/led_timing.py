@@ -4,6 +4,8 @@ from bisect import bisect_right
 from collections.abc import Sequence
 from operator import itemgetter
 
+_FIRST = itemgetter(0)
+
 
 def scene_factor(minute: int, start: int, end: int, ramp: int) -> float:
     """Return the fraction of peak brightness during a scene's symmetric fades."""
@@ -18,9 +20,11 @@ def curve_level(points: Sequence[tuple[int, int]], minute: int) -> int:
         return 0
     if len(points) == 1:
         return points[0][1]
-    index = bisect_right(points, minute, key=itemgetter(0))
+    index = bisect_right(points, minute, key=_FIRST)
     start, low = points[index - 1]
     end, high = points[index % len(points)]
+    if low == high:
+        return low
     if index == 0:
         start -= 1440
     elif index == len(points):

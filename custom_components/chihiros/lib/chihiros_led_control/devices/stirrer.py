@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-
-from bleak.backends.device import BLEDevice
-from bleak.backends.scanner import AdvertisementData
+from typing import TYPE_CHECKING
 
 from ..models import DeviceModel
 from ..protocol import dosing, stirrer
 from ..registry import MAG_STIRRER
 from ..transport import ChihirosTransport
 from .base import BaseChihirosDevice, DeviceClock
+
+if TYPE_CHECKING:
+    from bleak.backends.device import BLEDevice
+    from bleak.backends.scanner import AdvertisementData
 
 
 class ChihirosMagStirrer(BaseChihirosDevice):

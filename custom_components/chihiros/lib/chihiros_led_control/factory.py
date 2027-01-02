@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-from bleak import BleakScanner
-from bleak.backends.device import BLEDevice
-from bleak.backends.scanner import AdvertisementData
+from typing import TYPE_CHECKING
 
-from .devices.base import DeviceClock
 from .devices.co2 import ChihirosCo2Controller
 from .devices.dosing import ChihirosDosingPump
 from .devices.fan import ChihirosFan
@@ -20,7 +17,13 @@ from .registry import (
     detect_model,
     is_known_unsupported_device,
 )
-from .transport import ChihirosTransport
+
+if TYPE_CHECKING:
+    from bleak.backends.device import BLEDevice
+    from bleak.backends.scanner import AdvertisementData
+
+    from .devices.base import DeviceClock
+    from .transport import ChihirosTransport
 
 _DEVICE_DRIVERS = {
     DosingPumpSpec: ChihirosDosingPump,
@@ -72,6 +75,8 @@ def create_device(
 
 async def get_device_from_address(device_address: str, device_type: str | None = None):
     """Get a device client from a BLE address."""
+    from bleak import BleakScanner
+
     ble_dev = await BleakScanner.find_device_by_address(device_address)
     if ble_dev:
         return create_device(ble_dev, device_type=device_type)

@@ -5,9 +5,7 @@ from __future__ import annotations
 import asyncio
 import datetime
 from collections.abc import Callable, Iterator, Sequence
-
-from bleak.backends.device import BLEDevice
-from bleak.backends.scanner import AdvertisementData
+from typing import TYPE_CHECKING
 
 from ..models import Co2ControllerSpec, DeviceModel
 from ..protocol import co2 as commands
@@ -15,6 +13,10 @@ from ..protocol.frame import create_command_encoding, encode_timestamp
 from ..registry import CO2_CONTROLLER
 from ..transport import ChihirosTransport, UnsupportedWriteBoundary, WriteBoundary, finish_shielded_cleanup
 from .base import BaseChihirosDevice, DeviceClock
+
+if TYPE_CHECKING:
+    from bleak.backends.device import BLEDevice
+    from bleak.backends.scanner import AdvertisementData
 
 # The reference implementation paces CO2 frames 200 ms apart.
 CO2_FRAME_DELAY = 0.2

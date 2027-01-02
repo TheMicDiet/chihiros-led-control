@@ -6,9 +6,8 @@ import asyncio
 import datetime
 from collections.abc import Callable, Sequence
 from functools import partial
+from typing import TYPE_CHECKING
 
-from bleak.backends.device import BLEDevice
-from bleak.backends.scanner import AdvertisementData
 from bleak.exc import BleakError
 from bleak_retry_connector import BLEAK_RETRY_EXCEPTIONS
 
@@ -19,6 +18,10 @@ from ..protocol.notifications import DosingDailyNotification, DosingTotalsNotifi
 from ..registry import DOSING_PUMP, detect_model
 from ..transport import ChihirosTransport, UnsupportedWriteBoundary, WriteBoundary
 from .base import STATUS_NOTIFICATION_WAIT, BaseChihirosDevice, DeviceClock
+
+if TYPE_CHECKING:
+    from bleak.backends.device import BLEDevice
+    from bleak.backends.scanner import AdvertisementData
 
 _TEMPLATE_MSG_ID = (0, 0)  # Validate frames before assigning IDs in send order.
 _APP_COUNTER_WAIT = 0.7  # My Chihiros 2.8.59 pump confirmModify, 0xa5fe3c and 0xa6aee4.

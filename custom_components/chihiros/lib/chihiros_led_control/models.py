@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
-from typing import Mapping, TypeAlias
+from typing import Any, Mapping, TypeAlias
+
+_EMPTY_MAPPING: Mapping[Any, Any] = MappingProxyType({})
 
 
 class DeviceKind(StrEnum):
@@ -87,7 +89,7 @@ class LedSpec:
     protocol: LedProtocol = LedProtocol.BLE_LED
     features: frozenset[LedFeature] = frozenset()
     min_fan_speed: int = 0
-    channel_maxima: Mapping[int, int] = field(default_factory=lambda: MappingProxyType({}))
+    channel_maxima: Mapping[int, int] = _EMPTY_MAPPING
     level_scale: LedLevelScale = LedLevelScale.RAW
     scene_min_firmware: int | None = 20
 
@@ -101,7 +103,7 @@ class LedSpec:
             for maximum in maxima.values()
         ):
             raise ValueError("Channel maxima must be between 1 and 254 (255 means inactive)")
-        object.__setattr__(self, "channel_maxima", MappingProxyType(maxima))
+        object.__setattr__(self, "channel_maxima", MappingProxyType(maxima) if maxima else _EMPTY_MAPPING)
 
     def max_level(self, channel: int) -> int:
         """Return the raw model-unit maximum, defaulting to 100."""
@@ -183,6 +185,10 @@ _KIND_BY_SPEC: tuple[tuple[type[object], DeviceKind], ...] = (
 )
 
 
+_KIND_BY_SPEC_MAP: dict[type[object], DeviceKind] = dict(_KIND_BY_SPEC)
+_SPEC_TYPES: tuple[type[object], ...] = tuple(spec for spec, _ in _KIND_BY_SPEC)
+
+
 @dataclass(frozen=True)
 class DeviceModel:
     """Static product identity and discriminated device specification."""
@@ -195,7 +201,7 @@ class DeviceModel:
 
     def __post_init__(self) -> None:
         """Reject untyped metadata at the profile boundary."""
-        if not isinstance(self.spec, tuple(spec for spec, _ in _KIND_BY_SPEC)):
+        if not isinstance(self.spec, _SPEC_TYPES):
             raise TypeError(
                 "spec must be a LedSpec, DosingPumpSpec, MagStirrerSpec, HeaterSpec, Co2ControllerSpec, or FanSpec"
             )
@@ -203,12 +209,14 @@ class DeviceModel:
     @property
     def device_kind(self) -> DeviceKind:
         """Return the family discriminator derived from the specification."""
+        if (kind := _KIND_BY_SPEC_MAP.get(type(self.spec))) is not None:
+            return kind
         return next(kind for spec_type, kind in _KIND_BY_SPEC if isinstance(self.spec, spec_type))
 
     @property
     def color_channels(self) -> Mapping[str, int]:
         """Return LED channels, or an empty mapping for non-LED devices."""
-        return self.spec.channels if isinstance(self.spec, LedSpec) else MappingProxyType({})
+        return self.spec.channels if isinstance(self.spec, LedSpec) else _EMPTY_MAPPING
 
     @property
     def min_fan_speed(self) -> int:

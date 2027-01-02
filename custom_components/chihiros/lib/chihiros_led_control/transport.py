@@ -11,9 +11,6 @@ from inspect import isawaitable
 from typing import TYPE_CHECKING, Any, Protocol
 
 import bleak_retry_connector
-from bleak.backends.device import BLEDevice
-from bleak.backends.scanner import AdvertisementData
-from bleak.backends.service import BleakGATTCharacteristic, BleakGATTServiceCollection
 from bleak.exc import BleakDBusError
 from bleak_retry_connector import BLEAK_RETRY_EXCEPTIONS as BLEAK_EXCEPTIONS
 from bleak_retry_connector import (
@@ -26,6 +23,9 @@ from .const import HM10_RX_CHAR_UUID, UART_RX_CHAR_UUID, UART_TX_CHAR_UUID
 from .exceptions import CharacteristicMissingError
 
 if TYPE_CHECKING:
+    from bleak.backends.device import BLEDevice
+    from bleak.backends.scanner import AdvertisementData
+    from bleak.backends.service import BleakGATTCharacteristic, BleakGATTServiceCollection
     from bleak_retry_connector import BleakClientWithServiceCache
 
 BLEAK_BACKOFF_TIME = 0.25
@@ -37,7 +37,7 @@ PreludeResult = Sequence[bytes] | Awaitable[Sequence[bytes]]
 PreludeCallback = Callable[[], PreludeResult]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class WriteBoundary:
     """Configure connection setup and the write boundary for one batch.
 
@@ -150,6 +150,7 @@ class BleTransport:
         self._client: BleakClientWithServiceCache | None = None
         self._read_char: BleakGATTCharacteristic | None = None
         self._write_char: BleakGATTCharacteristic | None = None
+        self._write_with_response = False
         self._connect_lock = asyncio.Lock()
         self._operation_lock = asyncio.Lock()
         self._unexpected_disconnect = asyncio.Event()
@@ -381,6 +382,7 @@ class BleTransport:
         self._write_char = services.get_characteristic(HM10_RX_CHAR_UUID) or services.get_characteristic(
             UART_RX_CHAR_UUID
         )
+        self._write_with_response = self._write_char is not None and "write" in self._write_char.properties
         self._read_char = pair_notify_characteristic(services, self._write_char)
         return self._write_char is not None
 
@@ -453,7 +455,7 @@ class BleTransport:
         frame: bytes,
     ) -> None:
         """Await acknowledged writes when supported, preserving legacy no-response endpoints."""
-        await client.write_gatt_char(write_char, frame, response="write" in write_char.properties)
+        await client.write_gatt_char(write_char, frame, response=self._write_with_response)
         if self._unexpected_disconnect.is_set():
             raise BleakError("Device unexpectedly disconnected during command batch")
 

@@ -7,10 +7,7 @@ import datetime
 import logging
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from typing import cast
-
-from bleak.backends.device import BLEDevice
-from bleak.backends.scanner import AdvertisementData
+from typing import TYPE_CHECKING, cast
 
 from ..models import DeviceKind, DeviceModel
 from ..protocol.frame import create_command_encoding, encode_timestamp, next_message_id
@@ -24,6 +21,10 @@ from ..transport import (
     UnsupportedWriteBoundary,
     WriteBoundary,
 )
+
+if TYPE_CHECKING:
+    from bleak.backends.device import BLEDevice
+    from bleak.backends.scanner import AdvertisementData
 
 DEFAULT_ATTEMPTS = 3
 COMMAND_NOTIFICATION_WAIT = 0.5

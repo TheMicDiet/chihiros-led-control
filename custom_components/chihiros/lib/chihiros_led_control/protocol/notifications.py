@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RuntimeNotification:
     """Parsed LED runtime/status notification."""
 
@@ -15,7 +15,7 @@ class RuntimeNotification:
     raw: bytes = field(default=b"", compare=False)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class FanStatusNotification:
     """Parsed fan-equipped LED status notification."""
 
@@ -26,7 +26,7 @@ class FanStatusNotification:
     fan_present: bool | None = None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SchedulePoint:
     """Parsed auto schedule point."""
 
@@ -35,7 +35,7 @@ class SchedulePoint:
     levels: Mapping[str, int]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ScheduleSnapshotNotification:
     """Parsed auto schedule/status snapshot notification."""
 
@@ -44,7 +44,7 @@ class ScheduleSnapshotNotification:
     raw: bytes = field(default=b"", compare=False)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DosingModesNotification:
     """Schedule modes read back from the four legacy DYDOSE channels."""
 
@@ -52,7 +52,7 @@ class DosingModesNotification:
     raw: bytes = field(default=b"", compare=False)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DosingTotalsNotification:
     """Per-channel lifetime dosed volumes reported by a dosing pump."""
 
@@ -60,7 +60,7 @@ class DosingTotalsNotification:
     raw: bytes = field(default=b"", compare=False)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DosingDailyNotification:
     """Per-channel ``dosed today`` volumes reported by a dosing pump."""
 
@@ -68,7 +68,7 @@ class DosingDailyNotification:
     raw: bytes = field(default=b"", compare=False)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class HeaterTemperatureNotification:
     """Measured power and water temperature pushed by a Chihiros heater."""
 
@@ -77,7 +77,7 @@ class HeaterTemperatureNotification:
     raw: bytes = field(default=b"", compare=False)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class HeaterPowerNotification:
     """Configured power and lifetime heating time reported by a heater."""
 
@@ -86,7 +86,7 @@ class HeaterPowerNotification:
     raw: bytes = field(default=b"", compare=False)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class HeaterStatusNotification:
     """Runtime/alarm status pushed by a Chihiros heater."""
 
@@ -95,7 +95,7 @@ class HeaterStatusNotification:
     raw: bytes = field(default=b"", compare=False)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class FanTemperatureNotification:
     """Live telemetry reported by a standalone cooling fan (``0x5B / 0x25``)."""
 

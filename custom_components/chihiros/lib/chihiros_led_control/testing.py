@@ -108,7 +108,7 @@ class _ScriptRule:
 
     cmd_id: int
     cmd_mode: int
-    params: tuple[int, ...] | None
+    params: bytes | None
     respond: tuple[bytes, ...] | Callable[[bytes], Sequence[bytes]]
     fail: bool
 
@@ -149,7 +149,7 @@ class ScriptedResponder:
             _ScriptRule(
                 cmd_id=cmd_id,
                 cmd_mode=cmd_mode,
-                params=tuple(params) if params is not None else None,
+                params=bytes(params) if params is not None else None,
                 respond=respond,
                 fail=fail,
             )
@@ -160,7 +160,7 @@ class ScriptedResponder:
         """Return whether the frame's parameter bytes start with the rule's."""
         if rule.params is None:
             return True
-        return frame[6 : 6 + len(rule.params)] == bytes(rule.params)
+        return frame[6 : 6 + len(rule.params)] == rule.params
 
     def _rule_matches(self, rule: _ScriptRule, frame: bytes) -> bool:
         """Return whether a written frame matches a registered rule."""
