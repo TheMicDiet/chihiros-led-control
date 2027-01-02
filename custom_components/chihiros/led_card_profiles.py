@@ -212,9 +212,11 @@ def lamp_card_options(name: str, model: DeviceModel, channels: Mapping[str, int]
     """
     if not isinstance(model.spec, LedSpec) or not model.advertised_codes:
         return {}
-    return _cached_lamp_card_options(
-        name,
-        model.advertised_codes,
-        tuple(model.spec.channel_maxima.items()),
-        tuple(channels.items()),
+    return dict(
+        _cached_lamp_card_options(
+            name,
+            model.advertised_codes,
+            tuple(model.spec.channel_maxima.items()),
+            tuple(channels.items()),
+        )
     )

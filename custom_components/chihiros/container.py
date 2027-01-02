@@ -62,6 +62,7 @@ class _Container:
         """Parse persisted refill timestamp once so hot paths avoid reparsing ISO strings."""
         if self.refilled is not None and self.refilled_dt is None:
             self.refilled_dt = dt_util.parse_datetime(self.refilled)
+            self.refilled = self.refilled_dt.isoformat() if self.refilled_dt is not None else None
 
     def observe(self, counter_ul: int) -> bool:
         """Add the dosed volume since the last reading; a lower reading means the counter restarted."""

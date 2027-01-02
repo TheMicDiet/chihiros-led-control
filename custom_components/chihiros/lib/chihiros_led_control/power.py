@@ -57,6 +57,29 @@ def _rasterize_curve(curve: Sequence[tuple[int, int]]) -> list[int]:
     return levels
 
 
+def _channel_watts(curve: ChannelPowerCurve, levels: list[int]) -> list[float]:
+    """Map rasterized levels to watts, falling back cleanly for out-of-range levels."""
+    pt = curve._power_table
+    max_lvl = curve.max_level
+    if min(levels) >= 0 and max(levels) <= max_lvl:
+        return [pt[level] for level in levels]
+    return [curve.power_at(level) for level in levels]
+
+
+def _accumulate_channel_watts(curve: ChannelPowerCurve, levels: list[int], total_watts: list[float]) -> None:
+    """Add one channel's per-minute watts into ``total_watts``."""
+    pt = curve._power_table
+    max_lvl = curve.max_level
+    if min(levels) >= 0 and max(levels) <= max_lvl:
+        for minute, level in enumerate(levels):
+            if level > 0:
+                total_watts[minute] += pt[level]
+        return
+    for minute, level in enumerate(levels):
+        if level > 0:
+            total_watts[minute] += curve.power_at(level)
+
+
 def _block_maxima(values: list[float]) -> list[float]:
     """Return 30-minute block maxima over a 1440-element array."""
     return [max(values[offset : offset + _BLOCK_SIZE]) for offset in range(0, 1440, _BLOCK_SIZE)]
@@ -273,10 +296,7 @@ class LedPowerProfile:
             levels = _rasterize_curve(sorted(channel_points.items()))
             levels_by_ch[channel] = levels
             if (curve := self.channels.get(channel)) is not None:
-                pt = curve._power_table
-                for minute, level in enumerate(levels):
-                    if level > 0:
-                        total_watts[minute] += pt[level]
+                _accumulate_channel_watts(curve, levels, total_watts)
 
         max_led: float = self._max_led_power  # type: ignore[attr-defined]
         for minute, total in enumerate(total_watts):
@@ -316,8 +336,7 @@ class LedPowerProfile:
             if (channel_curve := self.channels.get(ch)) is None:
                 continue
             levels = _rasterize_curve(curve)
-            pt = channel_curve._power_table
-            watts = [pt[level] for level in levels]
+            watts = _channel_watts(channel_curve, levels)
             levels_by_ch[ch] = levels
             watts_by_ch[ch] = watts
             for minute, w in enumerate(watts):
@@ -332,8 +351,7 @@ class LedPowerProfile:
         other = state.other_watts
         assert other is not None
         levels = _rasterize_curve(curves[ch])
-        pt = self.channels[ch]._power_table
-        watts = [pt[level] for level in levels]
+        watts = _channel_watts(self.channels[ch], levels)
         state.levels_by_ch[ch] = levels
         state.watts_by_ch[ch] = watts
         state.total_watts = [o + w for o, w in zip(other, watts, strict=True)]
@@ -354,7 +372,7 @@ class LedPowerProfile:
     def _check_lazy_segment(
         self,
         ch: int,
-        pt: tuple[float, ...],
+        channel_curve: ChannelPowerCurve,
         start: int,
         low: int,
         end: int,
@@ -367,7 +385,11 @@ class LedPowerProfile:
         block_max = state.other_block_max
         assert other is not None and block_max is not None
         max_led: float = self._max_led_power  # type: ignore[attr-defined]
-        seg_max_w = pt[low] if low >= high else pt[high]
+        pt = channel_curve._power_table
+        in_table = 0 <= low <= channel_curve.max_level and 0 <= high <= channel_curve.max_level
+        w_low = pt[low] if in_table else channel_curve.power_at(low)
+        w_high = pt[high] if in_table else channel_curve.power_at(high)
+        seg_max_w = w_low if w_low >= w_high else w_high
         if _range_block_max(block_max, start + offset_start, start + offset_end) + seg_max_w <= max_led:
             return False
         span = end - start
@@ -377,7 +399,7 @@ class LedPowerProfile:
             minute = (start + offset) % 1440
             level = num // span
             num += delta
-            w = pt[level]
+            w = pt[level] if in_table else channel_curve.power_at(level)
             total = other[minute] + w
             if total > max_led and self._prefix_minute_exceeds(
                 minute, state.levels_by_ch, state.watts_by_ch, total, (ch, level, w)
@@ -386,11 +408,11 @@ class LedPowerProfile:
         return False
 
     def _check_lazy_insert(self, ch: int, curve: list[tuple[int, int]], idx: int, state: _PrefixState) -> bool:
-        pt = self.channels[ch]._power_table
+        channel_curve = self.channels[ch]
         n = len(curve)
         if n == 1:
             level = curve[0][1]
-            w = pt[level]
+            w = channel_curve.power_at(level)
             other = state.other_watts
             block_max = state.other_block_max
             assert other is not None and block_max is not None
@@ -406,17 +428,21 @@ class LedPowerProfile:
         cur_m, cur_l = curve[idx]
         nxt_m, nxt_l = curve[(idx + 1) % n]
         left_end = cur_m if cur_m > prev_m else cur_m + 1440
-        if self._check_lazy_segment(ch, pt, prev_m, prev_l, left_end, cur_l, 1, left_end - prev_m + 1, state):
+        if self._check_lazy_segment(
+            ch, channel_curve, prev_m, prev_l, left_end, cur_l, 1, left_end - prev_m + 1, state
+        ):
             return True
         right_end = nxt_m if nxt_m > cur_m else nxt_m + 1440
         if right_end - cur_m > 1:
-            return self._check_lazy_segment(ch, pt, cur_m, cur_l, right_end, nxt_l, 1, right_end - cur_m, state)
+            return self._check_lazy_segment(
+                ch, channel_curve, cur_m, cur_l, right_end, nxt_l, 1, right_end - cur_m, state
+            )
         return False
 
     def _update_eager_segment(
         self,
         ch: int,
-        pt: tuple[float, ...],
+        channel_curve: ChannelPowerCurve,
         start: int,
         low: int,
         end: int,
@@ -429,6 +455,8 @@ class LedPowerProfile:
         watts = state.watts_by_ch[ch]
         total_watts = state.total_watts
         max_led: float = self._max_led_power  # type: ignore[attr-defined]
+        pt = channel_curve._power_table
+        in_table = 0 <= low <= channel_curve.max_level and 0 <= high <= channel_curve.max_level
         span = end - start
         delta = high - low
         num = low * span + (span >> 1) + delta * offset_start
@@ -438,7 +466,7 @@ class LedPowerProfile:
             num += delta
             if new_level == levels[minute]:
                 continue
-            new_watts = pt[new_level]
+            new_watts = pt[new_level] if in_table else channel_curve.power_at(new_level)
             total = total_watts[minute] + new_watts - watts[minute]
             total_watts[minute] = total
             levels[minute] = new_level
@@ -448,23 +476,27 @@ class LedPowerProfile:
         return False
 
     def _apply_eager_insert(self, ch: int, curve: list[tuple[int, int]], idx: int, state: _PrefixState) -> bool:
-        pt = self.channels[ch]._power_table
+        channel_curve = self.channels[ch]
         state.levels_by_ch.setdefault(ch, [0] * 1440)
         state.watts_by_ch.setdefault(ch, [0.0] * 1440)
         n = len(curve)
         if n == 1:
-            return self._update_eager_segment(ch, pt, 0, curve[0][1], 1440, curve[0][1], 0, 1440, state)
+            return self._update_eager_segment(ch, channel_curve, 0, curve[0][1], 1440, curve[0][1], 0, 1440, state)
         prev_m, prev_l = curve[idx - 1]
         cur_m, cur_l = curve[idx]
         nxt_m, nxt_l = curve[(idx + 1) % n]
         if prev_l == cur_l == nxt_l and n >= 3:
             return False
         left_end = cur_m if cur_m > prev_m else cur_m + 1440
-        if self._update_eager_segment(ch, pt, prev_m, prev_l, left_end, cur_l, 1, left_end - prev_m + 1, state):
+        if self._update_eager_segment(
+            ch, channel_curve, prev_m, prev_l, left_end, cur_l, 1, left_end - prev_m + 1, state
+        ):
             return True
         right_end = nxt_m if nxt_m > cur_m else nxt_m + 1440
         if right_end - cur_m > 1:
-            return self._update_eager_segment(ch, pt, cur_m, cur_l, right_end, nxt_l, 1, right_end - cur_m, state)
+            return self._update_eager_segment(
+                ch, channel_curve, cur_m, cur_l, right_end, nxt_l, 1, right_end - cur_m, state
+            )
         return False
 
     def _apply_seeded_point(

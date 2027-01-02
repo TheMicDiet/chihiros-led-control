@@ -613,7 +613,10 @@ test('standalone fan displays Recorder temperature statistics in dashboard units
   await expect.poll(async () => (await ws(query))[id]?.length).toBe(2);
 
   await page.reload();
-  await fan.getByText(summary, { exact: true }).click();
+  const historySummary = fan.getByText(summary, { exact: true });
+  await historySummary.focus();
+  await page.keyboard.press('Enter');
+  await expect(historySummary).toBeFocused();
   const history = fan.getByRole('region', { name: 'Water temperature · Last 24 hours' });
   const chart = history.getByRole('img');
   await chart.scrollIntoViewIfNeeded();

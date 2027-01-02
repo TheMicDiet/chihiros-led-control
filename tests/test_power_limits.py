@@ -443,3 +443,19 @@ def test_safe_curve_upload_incremental_matches_prefix_safety_and_is_fast() -> No
     assert not profile.exceeds_limit({0: 0, 1: 140, 2: 140})
     assert profile.exceeds_limit({0: 140, 1: 140, 2: 140})
     assert profile.safe_curve_upload(unsafe_points) == sorted(unsafe_points, key=lambda point: point[2])
+
+
+@pytest.mark.unit
+def test_power_profile_curve_methods_handle_out_of_range_levels() -> None:
+    """Direct LedPowerProfile curve helpers validate high levels and treat negative levels as 0 W."""
+    from chihiros_led_control.power_profiles import POWER_PROFILES
+
+    profile = POWER_PROFILES["DYWPRO30"]
+    with pytest.raises(ValueError, match="exceed power limit"):
+        profile.validate_curve([(0, 0, 200), (1, 0, 100)])
+
+    # Negative levels must compute 0 W (never wrap via pt[-1] to max watts) across seeded/lazy/eager paths.
+    points = [(0, 0, 140), (0, 60, -1), (1, 0, 0), (1, 60, 140), (2, 0, 0), (2, 60, 140), (3, 0, 0), (3, 60, 0)]
+    assert profile.exceeds_limit({0: 140, 1: 140, 2: 140})
+    assert not profile.exceeds_limit({0: -1, 1: 140, 2: 140})
+    assert profile.safe_curve_upload(points) == points

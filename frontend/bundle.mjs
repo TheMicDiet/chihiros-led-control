@@ -1,6 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
+import { build, transform } from "esbuild";
 
 const output = new URL("../custom_components/chihiros/www/chihiros-card.js", import.meta.url);
 
@@ -81,14 +81,68 @@ const litCommentEndPlugin = {
   },
 };
 
-function minifyCss(text) {
-  return text
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/\s*\n\s*/g, " ")
-    .replace(/\s{2,}/g, " ")
-    .replace(/\s*([{};,>~])\s*/g, "$1")
-    .replace(/;}/g, "}")
-    .trim();
+function splitTopLevelCssTemplate(body) {
+  // Split a css`...` body on top-level ${...} rule interpolations (brace depth 0, outside strings/comments).
+  // Return null if any ${...} appears inside a declaration block so inline value syntax is never mangled.
+  const chunks = [];
+  let braceDepth = 0;
+  let quote = "";
+  let inComment = false;
+  let start = 0;
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    const next = body[i + 1];
+    if (inComment) {
+      if (ch === "*" && next === "/") {
+        inComment = false;
+        i++;
+      }
+      continue;
+    }
+    if (quote) {
+      if (ch === "\\") i++;
+      else if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      inComment = true;
+      i++;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === "{") {
+      braceDepth++;
+    } else if (ch === "}") {
+      braceDepth = Math.max(0, braceDepth - 1);
+    } else if (ch === "$" && next === "{") {
+      if (braceDepth !== 0) return null;
+      chunks.push({ expr: false, text: body.slice(start, i) });
+      let exprDepth = 1;
+      let j = i + 2;
+      for (; j < body.length && exprDepth > 0; j++) {
+        if (body[j] === "{") exprDepth++;
+        else if (body[j] === "}") exprDepth--;
+      }
+      if (exprDepth !== 0) return null;
+      chunks.push({ expr: true, text: body.slice(i, j) });
+      i = j - 1;
+      start = j;
+    }
+  }
+  chunks.push({ expr: false, text: body.slice(start) });
+  return chunks;
+}
+
+async function minifyCssBody(body) {
+  const chunks = splitTopLevelCssTemplate(body);
+  if (!chunks) return body;
+  const parts = await Promise.all(
+    chunks.map(async ({ expr, text }) => {
+      if (expr || !text.trim()) return expr ? text : "";
+      const { code } = await transform(text, { loader: "css", minify: true });
+      return code.trim();
+    }),
+  );
+  return parts.join("");
 }
 
 const minifyTemplatesPlugin = {
@@ -97,14 +151,19 @@ const minifyTemplatesPlugin = {
     build.onLoad({ filter: /frontend[/\\]src[/\\].*\.ts$/ }, async ({ path }) => {
       const source = await readFile(path, "utf8");
       if (!source.includes("css`")) return null;
-      const contents = source.replace(/css`([^`\\]*(?:\\.[^`\\]*)*)`/g, (_match, body) => {
-        if (body.includes("${")) {
-          const parts = body.split(/(\$\{[^}]+\})/);
-          return `css\`${parts.map((part, idx) => (idx % 2 === 1 ? part : minifyCss(part))).join("")}\``;
-        }
-        return `css\`${minifyCss(body)}\``;
-      });
-      return { contents, loader: "ts" };
+      const matches = [...source.matchAll(/css`([^`\\]*(?:\\.[^`\\]*)*)`/g)];
+      if (!matches.length) return null;
+      const minified = await Promise.all(matches.map((match) => minifyCssBody(match[1])));
+      let out = "";
+      let cursor = 0;
+      for (let i = 0; i < matches.length; i++) {
+        const match = matches[i];
+        out += source.slice(cursor, match.index);
+        out += `css\`${minified[i]}\``;
+        cursor = match.index + match[0].length;
+      }
+      out += source.slice(cursor);
+      return { contents: out, loader: "ts" };
     });
   },
 };

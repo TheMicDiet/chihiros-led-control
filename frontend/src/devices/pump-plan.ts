@@ -6,15 +6,15 @@ import { clock, timelineHours } from './shared';
 type Dose = { at: number; ml: number };
 export type Plan = { doses: Dose[]; total: number; rounded: boolean; estimated: boolean };
 
-const planCache = new WeakMap<SavedSchedule, { legacy: boolean; t: View['t']; result: Plan | string }>();
+const planCache = new WeakMap<SavedSchedule, { legacy: boolean; result: Plan }>();
 
 // Match dose_estimate.py. Only DYDOSE is known to divide integer tenths and
 // use a fixed, truncated interval with the last slot at or before the end.
 export function calculate(view: View, schedule: SavedSchedule, legacy: boolean): Plan | string {
   const cached = planCache.get(schedule);
-  if (cached && cached.legacy === legacy && cached.t === view.t) return cached.result;
+  if (cached && cached.legacy === legacy) return cached.result;
   const result = computePlan(view, schedule, legacy);
-  planCache.set(schedule, { legacy, t: view.t, result });
+  if (typeof result !== 'string') planCache.set(schedule, { legacy, result });
   return result;
 }
 

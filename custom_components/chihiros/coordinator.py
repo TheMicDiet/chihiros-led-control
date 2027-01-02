@@ -40,8 +40,6 @@ from .storage import DeferredProgramStore
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 ATTR_FIRMWARE_VERSION = "firmware_version"
 ATTR_RUNTIME_MINUTES = "runtime_minutes"
-ATTR_RUNTIME_NOTIFICATION = "runtime_notification"
-ATTR_RUNTIME_NOTIFICATION_PAYLOAD = "runtime_notification_payload"
 ATTR_LAST_NOTIFICATION = "last_notification"
 ATTR_SCHEDULE_POINTS = "schedule_points"
 ATTR_FAN_RPM = "fan_rpm"
@@ -124,13 +122,23 @@ class ChihirosDataUpdateCoordinator(PassiveBluetoothDataUpdateCoordinator):
         if saved in MODES:
             self.commanded_mode = saved
 
+    @callback
+    def _invalidate_notification_cache(self) -> None:
+        """Clear passive notification dedup caches after a local device command."""
+        self._last_notification = None
+        self._last_notification_raw = None
+        self._last_by_type.clear()
+
     @asynccontextmanager
     async def async_device_command(self) -> AsyncIterator[None]:
         """Keep device writes and their local records ordered through unload."""
         async with self._command_lock:
             if self._closed:
                 raise HomeAssistantError("Chihiros device is unloading")
-            yield
+            try:
+                yield
+            finally:
+                self._invalidate_notification_cache()
 
     @asynccontextmanager
     async def async_mode_command(self, mode: str) -> AsyncIterator[None]:

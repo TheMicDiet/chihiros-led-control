@@ -145,11 +145,13 @@ class TemperatureHistory extends LitElement {
 
   protected render() {
     if (!this.labels) return nothing;
-    if (!this.open) {
-      return html`<details @toggle=${this.onToggle}>
-        <summary>${this.labels.fanHistory}</summary>
-      </details>`;
-    }
+    return html`<details ?open=${this.open} @toggle=${this.onToggle}>
+      <summary>${this.labels.fanHistory}</summary>
+      ${this.open ? this.renderBody() : nothing}
+    </details>`;
+  }
+
+  private renderBody() {
     const points = (this.result?.points ?? []).filter((point): point is Statistic & { mean: number } =>
       typeof point.mean === 'number' && Number.isFinite(point.mean));
     const minimums = points.map((point) => point.min).filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
@@ -174,9 +176,7 @@ class TemperatureHistory extends LitElement {
       if (!group || current.time - group[group.length - 1].time > HOUR) groups.push([current]);
       else group.push(current);
     }
-    return html`<details ?open=${this.open} @toggle=${this.onToggle}>
-      <summary>${this.labels.fanHistory}</summary>
-      <section aria-label=${this.labels.fanHistory}>
+    return html`<section aria-label=${this.labels.fanHistory}>
       ${this.failed ? html`<p role="status">${this.labels.fanHistoryUnavailable}</p>` : this.result && !points.length
         ? html`<p>${this.labels.fanHistoryEmpty} ${this.labels.fanHistoryHint}</p>
           <button type="button" @click=${() => this.view.moreInfo(this.entity)}>${this.labels.fanHistoryOpenSensor}</button>` : points.length ? html`
@@ -201,8 +201,7 @@ class TemperatureHistory extends LitElement {
             ${high !== undefined ? html`<div><dt>${this.labels.fanHistoryMax}</dt><dd>${format(high)}</dd></div>` : nothing}
             ${average !== undefined ? html`<div><dt>${this.labels.fanHistoryAverage}</dt><dd>${format(average)}</dd></div>` : nothing}
           </dl>` : html`<p role="status">${this.labels.updating}</p>`}
-      </section>
-    </details>`;
+      </section>`;
   }
 
   private readonly onToggle = (event: Event) => {

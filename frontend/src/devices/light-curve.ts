@@ -314,15 +314,16 @@ interface CurveDirtyCache {
   saved: LightCurve | null | undefined;
   dirty: boolean;
 }
-let dirtyCache: CurveDirtyCache | undefined;
+const dirtyCaches = new WeakMap<LightLayout, CurveDirtyCache>();
 
 export function curveDraftDirty(view: View, layout: LightLayout): boolean {
   const draft = view.lightCurveDraft;
   if (draft === undefined) return false;
   const saved = view.state(layout.parts.auto_mode)?.attributes.saved_curve;
-  if (dirtyCache && dirtyCache.draft === draft && dirtyCache.saved === saved) return dirtyCache.dirty;
+  const cached = dirtyCaches.get(layout);
+  if (cached && cached.draft === draft && cached.saved === saved) return cached.dirty;
   const dirty = !sameLightCurve(draft, saved);
-  dirtyCache = { draft, saved, dirty };
+  dirtyCaches.set(layout, { draft, saved, dirty });
   return dirty;
 }
 
@@ -419,7 +420,6 @@ function overBudgetMinute(
 }
 
 interface CurveStaticCache {
-  layout: LightLayout;
   channels: Readonly<Record<string, number>>;
   draft: LightCurve;
   profile: PowerProfile | null | undefined;
@@ -431,7 +431,7 @@ interface CurveStaticCache {
   polylinesDay?: readonly string[];
   polylinesTwoDay?: readonly string[];
 }
-let staticCache: CurveStaticCache | undefined;
+const staticCaches = new WeakMap<LightLayout, CurveStaticCache>();
 
 function buildPolylines(
   ordered: readonly { points: [number, number][] }[],
@@ -451,14 +451,14 @@ function getStaticCurveState(
   draft: LightCurve,
   profile: PowerProfile | null | undefined,
 ): CurveStaticCache {
+  const cached = staticCaches.get(layout);
   if (
-    staticCache &&
-    staticCache.layout === layout &&
-    staticCache.channels === channels &&
-    staticCache.draft === draft &&
-    staticCache.profile === profile
+    cached &&
+    cached.channels === channels &&
+    cached.draft === draft &&
+    cached.profile === profile
   ) {
-    return staticCache;
+    return cached;
   }
   const ordered = Object.entries(channels)
     .sort((a, b) => a[1] - b[1])
@@ -476,8 +476,9 @@ function getStaticCurveState(
   const times = [...timeSet].sort((a, b) => a - b);
   const overMinute = overBudgetMinute(profile, ordered.map(({ name, points }) => ({ name, displayPoints: points })));
   const maximum = curveMaximum(layout, ordered);
-  staticCache = { layout, channels, draft, profile, ordered, times, totalPoints, overMinute, maximum };
-  return staticCache;
+  const entry: CurveStaticCache = { channels, draft, profile, ordered, times, totalPoints, overMinute, maximum };
+  staticCaches.set(layout, entry);
+  return entry;
 }
 
 export function lightCurveEditor(view: View, layout: LightLayout) {

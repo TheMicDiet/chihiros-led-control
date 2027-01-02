@@ -245,7 +245,13 @@ class ChihirosHeaterPowerNumber(ChihirosHeaterNumber):
     def __init__(self, data: HeaterChihirosData) -> None:
         """Initialize the power number."""
         super().__init__(data, "heater_power", "heater_power")
-        self._last_reported_power: int | None = None
+        self._last_written_state: tuple[bool, int | None] | None = None
+
+    @callback
+    def async_write_ha_state(self) -> None:
+        """Track the last published power state across local writes and readbacks."""
+        self._last_written_state = (self.available, self._client.power_watts)
+        super().async_write_ha_state()
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -254,10 +260,8 @@ class ChihirosHeaterPowerNumber(ChihirosHeaterNumber):
         if notification is not None:
             if not isinstance(notification, HeaterPowerNotification):
                 return
-            power = self._client.power_watts
-            if power == self._last_reported_power:
+            if (self.available, self._client.power_watts) == self._last_written_state:
                 return
-            self._last_reported_power = power
         super()._handle_coordinator_update()
 
     @property

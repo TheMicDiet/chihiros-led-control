@@ -577,7 +577,7 @@ class ChihirosNotificationSensor(ChihirosCoordinatorEntity, SensorEntity):
         self._device = data.device
         self._attr_entity_category = entity_category
         self._notification_types = _SENSOR_NOTIFICATION_TYPES.get(description.key)
-        self._last_sensor_state: tuple[bool, Any, Any] | None = None
+        self._last_sensor_state: tuple[bool, Any] | None = None
 
     @callback
     def _handle_coordinator_update(self) -> None:
