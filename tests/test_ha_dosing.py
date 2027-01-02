@@ -2072,3 +2072,67 @@ async def test_fake_dosing_responder_ignores_dosing_set_frames_for_counters() ->
     await pump.query_dosed_today()
     assert pump.last_dosing_totals_notification.total_dosed_ul[0] == 1500
     assert pump.last_dosing_daily_notification.dose_use_in_day_ul[0] == 1500
+
+
+async def test_container_malformed_refilled_timestamp_is_normalized_to_none(
+    ha: HomeAssistant, proxy: PeripheralProxy
+) -> None:
+    """Unparseable persisted container refill timestamps are not exposed verbatim."""
+    proxy.advertise(PUMP, "DYTDOS-test", ScriptedResponder())
+    await _pump_store(ha, "daily_totals").async_save(
+        {
+            "date": dt_util.now().date().isoformat(),
+            "containers": {"channels": [{"size_ml": 250, "filled_ml": 250, "refilled": "not-a-timestamp"}]},
+        }
+    )
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    remaining = _entity(ha, entry, "number", "dosing_pump_1_container_remaining")
+    assert float(ha.states.get(remaining).state) == 250.0
+    assert ha.states.get(remaining).attributes["refilled"] is None
+
+
+async def test_scheduled_doses_bisect_and_dst_fallback_boundaries(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Normal 24-hour days (bisect fast path) and DST transition days yield exact slot boundaries."""
+    from zoneinfo import ZoneInfo
+
+    from custom_components.chihiros.dose_estimate import scheduled_doses
+
+    proxy.advertise(PUMP, "DYTDOS-test", ScriptedResponder())
+    entry = await _add_device(ha, PUMP, pump_count=2)
+    data = ha.data[DOMAIN][entry.entry_id]
+    berlin = ZoneInfo("Europe/Berlin")
+    original_tz = dt_util.DEFAULT_TIME_ZONE
+    try:
+        dt_util.set_default_time_zone(berlin)
+        await data.dosing_programming.async_record(
+            0,
+            {
+                "active": True,
+                "mode": "timer",
+                "frequency": 127,
+                "points": [
+                    {"start_hour": 1, "start_minute": 30, "volume_ml": 1.0},
+                    {"start_hour": 3, "start_minute": 30, "volume_ml": 2.0},
+                    {"start_hour": 8, "start_minute": 0, "volume_ml": 3.0},
+                ],
+            },
+        )
+        # Standard 24h day: interval (01:30, 08:00] excludes 01:30 and includes 03:30 and 08:00.
+        normal_start = datetime(2026, 3, 28, 1, 30, tzinfo=berlin)
+        normal_end = datetime(2026, 3, 28, 8, 0, tzinfo=berlin)
+        data.dosing_programming.history._started[0] = (normal_start - timedelta(hours=2)).timestamp()
+        normal_doses = list(scheduled_doses(data, normal_start, normal_end))
+        assert [(d.at.hour, d.at.minute, d.volume_ml) for d in normal_doses] == [(3, 30, 2.0), (8, 0, 3.0)]
+
+        # Spring-forward DST day in Europe/Berlin (2026-03-29, 23-hour day): fallback path runs accurately.
+        dst_start = datetime(2026, 3, 29, 1, 0, tzinfo=berlin)
+        dst_end = datetime(2026, 3, 29, 8, 0, tzinfo=berlin)
+        data.dosing_programming.history._started[0] = (dst_start - timedelta(hours=2)).timestamp()
+        dst_doses = list(scheduled_doses(data, dst_start, dst_end))
+        assert [(d.at.hour, d.at.minute, d.volume_ml) for d in dst_doses] == [
+            (1, 30, 1.0),
+            (3, 30, 2.0),
+            (8, 0, 3.0),
+        ]
+    finally:
+        dt_util.set_default_time_zone(original_tz)

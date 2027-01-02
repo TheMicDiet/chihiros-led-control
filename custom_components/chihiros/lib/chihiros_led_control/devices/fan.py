@@ -5,9 +5,7 @@ from __future__ import annotations
 import asyncio
 import datetime
 from collections.abc import Sequence
-
-from bleak.backends.device import BLEDevice
-from bleak.backends.scanner import AdvertisementData
+from typing import TYPE_CHECKING
 
 from ..models import DeviceModel
 from ..protocol import fan as commands
@@ -15,6 +13,10 @@ from ..protocol.notifications import FanTemperatureNotification, ParsedNotificat
 from ..registry import COOLING_FAN
 from ..transport import ChihirosTransport
 from .base import BaseChihirosDevice, DeviceClock
+
+if TYPE_CHECKING:
+    from bleak.backends.device import BLEDevice
+    from bleak.backends.scanner import AdvertisementData
 
 
 class ChihirosFan(BaseChihirosDevice):

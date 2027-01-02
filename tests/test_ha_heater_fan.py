@@ -1217,3 +1217,34 @@ async def test_heater_protector_flush_failure_updates_state_and_ceiling(
         assert ha.states.get(target).attributes["max"] == 28.0
     finally:
         store_path.rmdir()
+
+
+async def test_heater_power_readback_reverts_after_local_write(ha: HomeAssistant, proxy: PeripheralProxy) -> None:
+    """Device power readbacks update HA even when reverting to a previously cached power frame."""
+    power_200_same = bytes([0x5B, 0x01, 0x0C, 0x00, 0x01, 0x0B, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 10, 0])
+    power_200_later = bytes([0x5B, 0x01, 0x0C, 0x00, 0x01, 0x0B, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 11, 0])
+    power_reports = [power_200_same]
+    ble = ScriptedResponder()
+    ble.expect(90, 4, [1], respond=lambda _frame: list(power_reports))
+    proxy.advertise(HEATER, "DYHET-test", ble)
+    entry = await _add_device(ha, HEATER)
+    target = _entity(ha, entry, "number", "heater_temperature")
+    power = _entity(ha, entry, "number", "heater_power")
+    coordinator = ha.data[DOMAIN][entry.entry_id].coordinator
+    assert float(ha.states.get(power).state) == 200.0
+
+    # Local write changes HA to 400 W; identical pre-write readback (idle heater) must still revert HA to 200 W.
+    await _call(ha, "number", "set_value", entity_id=target, value=25.0)
+    await _call(ha, "number", "set_value", entity_id=power, value=400.0)
+    assert float(ha.states.get(power).state) == 400.0
+    await coordinator.async_request_status()
+    await ha.async_block_till_done()
+    assert float(ha.states.get(power).state) == 200.0
+
+    # Local write to 400 W followed by a new readback with incremented heating_time must also revert HA to 200 W.
+    await _call(ha, "number", "set_value", entity_id=power, value=400.0)
+    assert float(ha.states.get(power).state) == 400.0
+    power_reports[:] = [power_200_later]
+    await coordinator.async_request_status()
+    await ha.async_block_till_done()
+    assert float(ha.states.get(power).state) == 200.0

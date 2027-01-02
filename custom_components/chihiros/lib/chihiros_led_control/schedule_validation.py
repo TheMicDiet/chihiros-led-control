@@ -18,7 +18,10 @@ SCHEDULE_WEEKDAYS = (
 )
 
 
-@dataclass(frozen=True)
+_ALL_WEEKDAYS: frozenset[WeekdaySelect] = frozenset(SCHEDULE_WEEKDAYS)
+
+
+@dataclass(frozen=True, slots=True)
 class DuplicateScheduleWeekdays:
     """Pair of schedule periods that target the same weekdays."""
 
@@ -29,22 +32,32 @@ class DuplicateScheduleWeekdays:
 
 def normalize_schedule_weekdays(selection: Iterable[WeekdaySelect] | None) -> frozenset[WeekdaySelect]:
     """Expand an optional schedule weekday selection to concrete weekdays."""
-    selected = set(selection or ())
+    if not selection:
+        return _ALL_WEEKDAYS
+    selected = frozenset(selection)
     if not selected or WeekdaySelect.everyday in selected:
-        return frozenset(SCHEDULE_WEEKDAYS)
-    return frozenset(selected)
+        return _ALL_WEEKDAYS
+    return selected
 
 
 def find_duplicate_schedule_weekdays(
     period_weekdays: Sequence[Iterable[WeekdaySelect] | None],
 ) -> DuplicateScheduleWeekdays | None:
     """Return the first pair of periods that target any of the same weekdays."""
-    normalized_periods = [normalize_schedule_weekdays(weekdays) for weekdays in period_weekdays]
-    for index, weekdays in enumerate(normalized_periods):
-        for other_index, other_weekdays in enumerate(normalized_periods[index + 1 :], start=index + 1):
-            duplicates = tuple(
-                weekday for weekday in SCHEDULE_WEEKDAYS if weekday in weekdays and weekday in other_weekdays
-            )
-            if duplicates:
-                return DuplicateScheduleWeekdays(index, other_index, duplicates)
-    return None
+    normalized = [normalize_schedule_weekdays(weekdays) for weekdays in period_weekdays]
+    first_seen: dict[WeekdaySelect, int] = {}
+    best_pair: tuple[int, int] | None = None
+    for index, weekdays in enumerate(normalized):
+        for weekday in weekdays:
+            prev = first_seen.get(weekday)
+            if prev is None:
+                first_seen[weekday] = index
+            elif best_pair is None or (prev, index) < best_pair:
+                best_pair = (prev, index)
+    if best_pair is None:
+        return None
+    first_index, second_index = best_pair
+    first_days = normalized[first_index]
+    second_days = normalized[second_index]
+    duplicates = tuple(weekday for weekday in SCHEDULE_WEEKDAYS if weekday in first_days and weekday in second_days)
+    return DuplicateScheduleWeekdays(first_index, second_index, duplicates)

@@ -6,9 +6,19 @@ import { clock, timelineHours } from './shared';
 type Dose = { at: number; ml: number };
 export type Plan = { doses: Dose[]; total: number; rounded: boolean; estimated: boolean };
 
+const planCache = new WeakMap<SavedSchedule, { legacy: boolean; result: Plan }>();
+
 // Match dose_estimate.py. Only DYDOSE is known to divide integer tenths and
 // use a fixed, truncated interval with the last slot at or before the end.
 export function calculate(view: View, schedule: SavedSchedule, legacy: boolean): Plan | string {
+  const cached = planCache.get(schedule);
+  if (cached && cached.legacy === legacy) return cached.result;
+  const result = computePlan(view, schedule, legacy);
+  if (typeof result !== 'string') planCache.set(schedule, { legacy, result });
+  return result;
+}
+
+function computePlan(view: View, schedule: SavedSchedule, legacy: boolean): Plan | string {
   const { type, daily_ml: daily, points } = schedule;
   const { t } = view;
   const windows = type === 'free';
@@ -71,13 +81,22 @@ export function nextDose(view: View, frequency: number, plan: Plan): string | un
 function doseRail(view: View, plan: Plan, showNow: boolean) {
   const minute = view.minuteOfDay;
   const dense = plan.doses.length > 8;
-  const doseLabel = ({ at, ml }: Dose) => `${clock(at)} · ${plan.estimated ? '≈ ' : ''}${view.fmt(ml, 3)} mL`;
+  const prefix = plan.estimated ? '≈ ' : '';
+  let lastMl = Number.NaN;
+  let lastFormatted = '';
+  const labels = plan.doses.map(({ at, ml }) => {
+    if (ml !== lastMl) {
+      lastMl = ml;
+      lastFormatted = `${prefix}${view.fmt(ml, 3)} mL`;
+    }
+    return `${clock(at)} · ${lastFormatted}`;
+  });
   const aria = showNow
-    ? `${plan.doses.map(doseLabel).join(', ')}, ${view.t.now}: ${clock(minute)}`
-    : plan.doses.map(doseLabel).join(', ');
+    ? `${labels.join(', ')}, ${view.t.now}: ${clock(minute)}`
+    : labels.join(', ');
   return html`<div class="pump-timeline" ?data-dense=${dense} role="img" aria-label=${aria}>
     <div class="pump-timeline-rail">
-      ${plan.doses.map((dose) => html`<span class="pump-dose-tick" title=${doseLabel(dose)}
+      ${plan.doses.map((dose, index) => html`<span class="pump-dose-tick" title=${labels[index]}
         ?data-past=${showNow && dose.at <= minute} style=${`left:${dose.at / 14.4}%`}></span>`)}
       ${showNow ? html`<span class="pump-now" style=${`left:${minute / 14.4}%`}></span>` : nothing}
     </div>

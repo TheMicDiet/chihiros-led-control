@@ -265,16 +265,16 @@ POWER_PROFILES: MappingProxyType[str, LedPowerProfile] = MappingProxyType(
     }
 )
 
-_POWER_CODES_BY_SPECIFICITY: tuple[tuple[str, LedPowerProfile], ...] = tuple(
-    sorted(POWER_PROFILES.items(), key=lambda item: len(item[0]), reverse=True)
-)
+_POWER_CODE_LENGTHS: tuple[int, ...] = tuple(sorted({len(code) for code in POWER_PROFILES}, reverse=True))
+_POWER_CODE_PREFIXES: tuple[str, ...] = tuple(sorted({code[:2] for code in POWER_PROFILES}))
 
 
 def get_power_profile(device_name: str | None) -> LedPowerProfile | None:
     """Return the dynamic power profile matching ``device_name`` by longest prefix."""
-    if not device_name:
+    if not device_name or not device_name.startswith(_POWER_CODE_PREFIXES):
         return None
-    for code, profile in _POWER_CODES_BY_SPECIFICITY:
-        if device_name.startswith(code):
+    name_len = len(device_name)
+    for length in _POWER_CODE_LENGTHS:
+        if name_len >= length and (profile := POWER_PROFILES.get(device_name[:length])) is not None:
             return profile
     return None

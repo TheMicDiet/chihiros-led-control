@@ -112,6 +112,7 @@ class ChihirosPumpScheduleSwitch(ChihirosContainerEntity, SwitchEntity):
     _attr_entity_category = None
     _attr_icon = "mdi:calendar-clock"
     _key = "schedule"
+    _tracks_container = False
     _attr_translation_key = "pump_schedule"
 
     def _record(self) -> dict[str, Any]:
@@ -165,7 +166,6 @@ class ChihirosPumpScheduleSwitch(ChihirosContainerEntity, SwitchEntity):
             },
             blocking=True,
         )
-        self._async_changed()
 
 
 def pump_schedule_entities(data: Any, tracker: Any, platform: str) -> list[ChihirosPumpScheduleSwitch]:

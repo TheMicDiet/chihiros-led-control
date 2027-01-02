@@ -267,13 +267,14 @@ export function buildMessages(card?: unknown, ha?: unknown) {
 
 export type Messages = ReturnType<typeof buildMessages>;
 
-const LOCALES: Record<"en" | "de" | "hu", Messages> = {
-  en: buildMessages(),
-  de: buildMessages(deCard, deHa),
-  hu: buildMessages(huCard, huHa),
-};
+const LOCALE_CACHE: Partial<Record<"en" | "de" | "hu", Messages>> = {};
 
 export function messages(language = "en"): Messages {
   const code = language.toLowerCase().split("-")[0];
-  return code === "hu" || code === "de" ? LOCALES[code] : LOCALES.en;
+  const key = code === "hu" || code === "de" ? code : "en";
+  return (LOCALE_CACHE[key] ??= key === "de"
+    ? buildMessages(deCard, deHa)
+    : key === "hu"
+      ? buildMessages(huCard, huHa)
+      : buildMessages());
 }

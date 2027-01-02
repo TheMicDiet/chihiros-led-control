@@ -156,12 +156,24 @@ def linked_co2_entries(hass: HomeAssistant, light_address: str) -> list[tuple[Co
     return results
 
 
+_LIGHT_CHANGE_PENDING_KEY = f"{DOMAIN}_co2_light_change_pending"
+
+
 @callback
-def async_notify_light_entries_changed(hass: HomeAssistant) -> None:
-    """Refresh linked controller choices after a light loads, unloads, or changes title."""
+def _async_flush_light_entries_changed(hass: HomeAssistant) -> None:
+    hass.data.pop(_LIGHT_CHANGE_PENDING_KEY, None)
     for data in hass.data.get(DOMAIN, {}).values():
         if isinstance(data, Co2ChihirosData) and data.device.supports_linked_co2:
             data.coordinator.async_update_listeners()
+
+
+@callback
+def async_notify_light_entries_changed(hass: HomeAssistant) -> None:
+    """Coalesce linked controller refreshes across simultaneous light entry changes."""
+    if hass.data.get(_LIGHT_CHANGE_PENDING_KEY):
+        return
+    hass.data[_LIGHT_CHANGE_PENDING_KEY] = True
+    hass.loop.call_soon(_async_flush_light_entries_changed, hass)
 
 
 async def async_set_co2_master(

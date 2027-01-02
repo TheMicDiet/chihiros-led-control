@@ -12,19 +12,34 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import math
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterator
+from dataclasses import dataclass
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.util import dt as dt_util
 
-from .dose_history import MAX_DOSE_CATCH_UP, DosingSchedulePeriod, effective_monday_first_frequency
+from .dose_history import MAX_DOSE_CATCH_UP, DoseHistory, DosingSchedulePeriod, effective_monday_first_frequency
 from .dosing import ScheduledDose, deserialize_points
 from .lib.chihiros_led_control.protocol.dosing import DosingWorkPoint
 
 if TYPE_CHECKING:
     from .models import DosingChihirosData
+
+
+@dataclass(frozen=True, slots=True)
+class _CompiledSchedule:
+    """Pre-parsed per-channel dosing events sorted by local minute offset."""
+
+    frequency: int | None
+    minutes: tuple[int, ...]
+    volumes: tuple[float, ...]
+    has_overnight: bool
+    planned_daily: float | None
 
 
 def _start_minute(point: DosingWorkPoint) -> int:
@@ -72,41 +87,101 @@ def _slot_events(points: list[DosingWorkPoint]) -> Iterator[tuple[int, float]]:
         yield _start_minute(point), volume
 
 
+def _compile_record(record: dict[str, Any], legacy_pump: bool) -> _CompiledSchedule:
+    """Compile a channel record into sorted minute/volume tuples once."""
+    frequency = effective_monday_first_frequency(record, legacy_pump)
+    raw_frequency = record.get("frequency")
+    points = deserialize_points(record.get("points", []))
+    raw_events = list(_dose_events(record, points, legacy_pump))
+    active_events = sorted((minute, volume) for minute, volume in raw_events if volume)
+    minutes = tuple(minute for minute, _ in active_events)
+    volumes = tuple(volume for _, volume in active_events)
+    has_overnight = bool(minutes) and minutes[-1] >= 1440
+    if not record.get("active") or raw_frequency is None:
+        planned_daily = None
+    else:
+        daily_ml = sum(volumes)
+        planned_daily = daily_ml * (raw_frequency & 127).bit_count() / 7
+    return _CompiledSchedule(frequency, minutes, volumes, has_overnight, planned_daily)
+
+
+def _compiled_for_history(history: DoseHistory, channel: int, record: dict[str, Any]) -> _CompiledSchedule:
+    """Return cached compiled events for a current channel record, compiling closed records on demand."""
+    cached = history._compiled_cache.get(channel)
+    if cached is not None and cached[0] is record:
+        return cached[1]
+    compiled = _compile_record(record, history.legacy_pump)
+    if history.channels.get(channel) is record:
+        history._compiled_cache[channel] = (record, compiled)
+    return compiled
+
+
+def cached_planned_daily_ml(history: DoseHistory, channel: int) -> float | None:
+    """Return the cached planned daily volume for one channel in ``history``."""
+    record = history.channels.get(channel)
+    if not record:
+        return None
+    return _compiled_for_history(history, channel, record).planned_daily
+
+
 def planned_daily_ml(record: dict[str, Any], legacy_pump: bool) -> float | None:
     """Return the active program's average volume per day over a week."""
-    frequency = record.get("frequency")
-    if not record.get("active") or frequency is None:
-        return None
-    points = deserialize_points(record.get("points", []))
-    daily_ml = sum(volume for _, volume in _dose_events(record, points, legacy_pump))
-    return daily_ml * (frequency & 127).bit_count() / 7
+    return _compile_record(record, legacy_pump).planned_daily
+
+
+@lru_cache(maxsize=16)
+def _day_bounds(day: datetime.date, tz: datetime.tzinfo) -> tuple[datetime.datetime, float, bool]:
+    """Cache local midnight, its Unix timestamp, and whether the day has no DST transition."""
+    midnight = dt_util.start_of_local_day(day)
+    midnight_ts = midnight.timestamp()
+    next_midnight = dt_util.start_of_local_day(day + datetime.timedelta(days=1))
+    is_normal_day = next_midnight.timestamp() - midnight_ts == 86400.0
+    return midnight, midnight_ts, is_normal_day
 
 
 def _day_doses(
     period: DosingSchedulePeriod,
     day: datetime.date,
-    events: list[tuple[int, float]],
+    compiled: _CompiledSchedule,
+    tz: datetime.tzinfo,
 ) -> Iterator[ScheduledDose]:
-    midnight = dt_util.start_of_local_day(day)
-    for minute, volume in events:
+    midnight, midnight_ts, is_normal_day = _day_bounds(day, tz)
+    minutes = compiled.minutes
+    volumes = compiled.volumes
+    if is_normal_day and not compiled.has_overnight:
+        lo_min = math.floor((period.start - midnight_ts) / 60.0)
+        hi_min = math.floor((period.end - midnight_ts) / 60.0)
+        idx = bisect_left(minutes, lo_min)
+        stop = bisect_right(minutes, hi_min)
+        for pos in range(idx, stop):
+            minute = minutes[pos]
+            ts = midnight_ts + minute * 60.0
+            if period.start < ts <= period.end:
+                yield ScheduledDose(period.channel, midnight + datetime.timedelta(minutes=minute), volumes[pos])
+        return
+    for minute, volume in zip(minutes, volumes, strict=True):
         at = midnight + datetime.timedelta(minutes=minute)
-        if volume and period.start < at.timestamp() <= period.end:
+        if period.start < at.timestamp() <= period.end:
             yield ScheduledDose(period.channel, at, volume)
 
 
-def _period_doses(period: DosingSchedulePeriod, legacy_pump: bool) -> Iterator[ScheduledDose]:
+def _period_doses(
+    period: DosingSchedulePeriod,
+    compiled: _CompiledSchedule,
+    tz: datetime.tzinfo,
+) -> Iterator[ScheduledDose]:
     """Enumerate slots within the already clipped program interval."""
-    frequency = effective_monday_first_frequency(period.record, legacy_pump)
-    if frequency is None:
+    frequency = compiled.frequency
+    if frequency is None or not compiled.minutes:
         return
-    points = deserialize_points(period.record.get("points", []))
-    events = list(_dose_events(period.record, points, legacy_pump))
-    # Start one day earlier so overnight free-mode windows (minute >= 1440) count past midnight.
-    day = datetime.datetime.fromtimestamp(period.start, dt_util.DEFAULT_TIME_ZONE).date() - datetime.timedelta(days=1)
-    last_day = datetime.datetime.fromtimestamp(period.end, dt_util.DEFAULT_TIME_ZONE).date()
+    # Start one day earlier only when overnight free-mode windows (minute >= 1440) can spill past midnight.
+    day = datetime.datetime.fromtimestamp(period.start, tz).date()
+    if compiled.has_overnight:
+        day -= datetime.timedelta(days=1)
+    last_day = datetime.datetime.fromtimestamp(period.end, tz).date()
     while day <= last_day:
         if frequency & (64 >> day.weekday()):
-            yield from _day_doses(period, day, events)
+            yield from _day_doses(period, day, compiled, tz)
         day += datetime.timedelta(days=1)
 
 
@@ -114,14 +189,19 @@ def scheduled_doses(
     data: DosingChihirosData, start: datetime.datetime, end: datetime.datetime
 ) -> Iterator[ScheduledDose]:
     """Yield runnable doses after ``start`` up to and including ``end``."""
-    for period in data.dosing_programming.history.runnable(start.timestamp(), end.timestamp()):
-        if 0 <= period.channel < data.dosing_totals.pump_count:
-            yield from _period_doses(period, data.dosing_programming.history.legacy_pump)
+    history = data.dosing_programming.history
+    pump_count = data.dosing_totals.pump_count
+    tz = dt_util.DEFAULT_TIME_ZONE
+    for period in history.runnable(start.timestamp(), end.timestamp()):
+        if 0 <= period.channel < pump_count:
+            compiled = _compiled_for_history(history, period.channel, period.record)
+            yield from _period_doses(period, compiled, tz)
 
 
 async def _async_count(data: DosingChihirosData) -> None:
     """Count the doses that fell due since the last count."""
     end = dt_util.utcnow()
+    data.dosing_programming.history.prune_closed(end.timestamp())
     stored = data.dosing_totals.estimated_until
     start = stored if stored is not None else end
     doses = scheduled_doses(data, max(start, end - MAX_DOSE_CATCH_UP), end)

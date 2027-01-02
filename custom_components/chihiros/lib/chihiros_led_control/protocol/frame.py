@@ -33,11 +33,12 @@ def next_message_id(current_msg_id: tuple[int, int] = (0, 0)) -> tuple[int, int]
 
 def calculate_checksum(input_bytes: bytes | bytearray) -> int:
     """Calculate the command checksum."""
-    if len(input_bytes) < 7:
+    length = len(input_bytes)
+    if length < 7:
         raise ValueError("Commands must contain at least 7 bytes")
     checksum = input_bytes[1]
-    for input_byte in input_bytes[2:]:
-        checksum ^= input_byte
+    for index in range(2, length):
+        checksum ^= input_bytes[index]
     return checksum
 
 
@@ -55,9 +56,24 @@ def create_command_encoding(
     parameters: list[int],
 ) -> bytearray:
     """Encode a command, preserving all parameter and checksum bytes verbatim."""
-    safe_msg_id = normalize_message_id(msg_id)
-    command = bytearray([cmd_id, 1, len(parameters) + 5, *safe_msg_id, cmd_mode] + parameters)
-    return command + bytes([calculate_checksum(command)])
+    param_len = len(parameters)
+    if param_len == 0:
+        raise ValueError("Commands must contain at least 7 bytes")
+    safe_hi, safe_lo = normalize_message_id(msg_id)
+    payload_len = param_len + 5
+    command = bytearray(param_len + 7)
+    command[0] = cmd_id
+    command[1] = 1
+    command[2] = payload_len
+    command[3] = safe_hi
+    command[4] = safe_lo
+    command[5] = cmd_mode
+    checksum = 1 ^ payload_len ^ safe_hi ^ safe_lo ^ cmd_mode
+    command[6 : 6 + param_len] = parameters
+    for param in parameters:
+        checksum ^= param
+    command[6 + param_len] = checksum
+    return command
 
 
 def encode_timestamp(ts: datetime.datetime) -> list[int]:

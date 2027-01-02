@@ -8,6 +8,7 @@ then uses those entities' own states and services.
 from __future__ import annotations
 
 import hashlib
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -43,14 +44,29 @@ CARD_FILE = "chihiros-card.js"
 CARD_DIR = Path(__file__).parent / "www"
 WS_DEVICE_ENTITIES = f"{DOMAIN}/device_entities"
 
+_CARD_MODULE_URL: str | None = None
+
 
 def _card_version(path: Path) -> str:
     """Return a short content hash for cache-busting the registered module URL."""
     return hashlib.sha256(path.read_bytes()).hexdigest()[:12] if path.is_file() else ""
 
 
-_CARD_VERSION = _card_version(CARD_DIR / CARD_FILE)
-CARD_MODULE_URL = f"{CARD_URL}/{CARD_FILE}?v={_CARD_VERSION}" if _CARD_VERSION else f"{CARD_URL}/{CARD_FILE}"
+def _resolve_card_module_url() -> str:
+    """Build and cache the card module URL synchronously (run in executor from async_setup)."""
+    global _CARD_MODULE_URL
+    if _CARD_MODULE_URL is None:
+        version = _card_version(CARD_DIR / CARD_FILE)
+        _CARD_MODULE_URL = f"{CARD_URL}/{CARD_FILE}?v={version}" if version else f"{CARD_URL}/{CARD_FILE}"
+    return _CARD_MODULE_URL
+
+
+def __getattr__(name: str) -> Any:
+    """Compute ``CARD_MODULE_URL`` lazily if imported before ``async_register_card``."""
+    if name == "CARD_MODULE_URL":
+        return _resolve_card_module_url()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 # Part of a channel → (platform, unique ID suffix after ``dosing_pump_N_``).
 _CHANNEL_PARTS: dict[str, tuple[str, str]] = {
@@ -81,14 +97,14 @@ class ChihirosCardAsset(HomeAssistantView):
         return web.FileResponse(CARD_DIR / CARD_FILE, headers={hdrs.CACHE_CONTROL: "no-cache"})
 
 
-@callback
-def async_register_card(hass: HomeAssistant) -> None:
-    """Serve the card and register its module without editing dashboard resources."""
+async def async_register_card(hass: HomeAssistant) -> None:
+    """Serve the card and register its module without blocking the event loop."""
     websocket_api.async_register_command(hass, ws_device_entities)
     if hass.http is not None:
         hass.http.register_view(ChihirosCardAsset())
         if frontend.DOMAIN in hass.config.components:
-            frontend.add_extra_js_url(hass, CARD_MODULE_URL)
+            url = _CARD_MODULE_URL or await hass.async_add_executor_job(_resolve_card_module_url)
+            frontend.add_extra_js_url(hass, url)
 
 
 def _device_data(hass: HomeAssistant, device_id: str) -> tuple[str, dr.DeviceEntry, Any] | None:
@@ -116,39 +132,60 @@ def _kind(data: Any) -> str:
     return next((kind for cls, kind in _KIND_BY_DATA if isinstance(data, cls)), "other")
 
 
+@lru_cache(maxsize=64)
+def _power_profile_tables(
+    max_power: int,
+    power_constant: float,
+    power_loss: float,
+    max_led_power: float,
+    profile_channels: tuple[tuple[int, Any], ...],
+    channel_items: tuple[tuple[str, int], ...],
+) -> dict[str, Any]:
+    """Precompute immutable power curve tables shared across card WebSocket calls."""
+    curves = dict(profile_channels)
+    watts = {
+        name: tuple(curves[ch].power_at(level) for level in range(curves[ch].max_level + 1))
+        for name, ch in channel_items
+    }
+    tables: dict[str, Any] = {
+        "max_power": max_power,
+        "power_loss": power_loss,
+        "factor": 1.0 + power_constant,
+        "raw_budget": max_led_power,
+        "watts": watts,
+    }
+    if not any(curve.linear for curve in curves.values()):
+        tables["minimum_watts"] = {name: curves[ch].minimum_watts for name, ch in channel_items}
+    return tables
+
+
 def _light_options(data: LedChihirosData) -> dict[str, Any]:
     """Describe the scalar scene target and the limits of this lamp profile."""
-    channels = data.device.colors
+    channels = data.device.model.color_channels
+    channel_items = tuple(channels.items())
     primary = "white" if "white" in channels else min(channels, key=channels.__getitem__)
     minimum = data.device.model.spec.scene_min_firmware
     firmware = data.coordinator.data.get(ATTR_FIRMWARE_VERSION)
     profile = data.device.power_profile
+    power_profile: dict[str, Any] | None = None
     if profile is not None:
         basis, display = profile.active_limits(fan_present=data.device.fan_present)
-    return {
-        "power_profile": {
-            "max_power": profile.max_power,
+        power_profile = {
+            **_power_profile_tables(
+                profile.max_power,
+                profile.power_constant,
+                profile.power_loss,
+                profile.max_led_power(),
+                tuple(profile.channels.items()),
+                channel_items,
+            ),
             "display_basis": basis,
             "max_show_power": display,
-            "power_loss": profile.power_loss,
-            "factor": 1.0 + profile.power_constant,
-            "raw_budget": profile.max_led_power(),
-            "watts": {
-                name: [profile.channels[ch].power_at(level) for level in range(profile.channels[ch].max_level + 1)]
-                for name, ch in channels.items()
-            },
-            **(
-                {"minimum_watts": {name: profile.channels[ch].minimum_watts for name, ch in channels.items()}}
-                if not any(curve.linear for curve in profile.channels.values())
-                else {}
-            ),
         }
-        if profile is not None
-        else None,
+    return {
+        "power_profile": power_profile,
         "channel_maxima": (
-            {name: data.device.model.spec.max_level(ch) for name, ch in channels.items()}
-            if data.device.power_profile is not None
-            else None
+            {name: data.device.model.spec.max_level(ch) for name, ch in channel_items} if profile is not None else None
         ),
         "scene_channel": primary,
         "scene_channels": sorted(channels, key=channels.__getitem__),

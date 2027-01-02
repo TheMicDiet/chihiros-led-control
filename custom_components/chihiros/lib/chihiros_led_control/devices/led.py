@@ -6,9 +6,7 @@ import asyncio
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-
-from bleak.backends.device import BLEDevice
-from bleak.backends.scanner import AdvertisementData
+from typing import TYPE_CHECKING
 
 from ..models import (
     DeviceModel,
@@ -34,10 +32,14 @@ from ..transport import ChihirosTransport, WriteBoundary, finish_shielded_cleanu
 from ..weekday_encoding import WeekdaySelect, encode_selected_weekdays
 from .base import STATUS_NOTIFICATION_WAIT, BaseChihirosDevice, DeviceClock
 
+if TYPE_CHECKING:
+    from bleak.backends.device import BLEDevice
+    from bleak.backends.scanner import AdvertisementData
+
 _COMPLETE_BLEND_REQUIRED = "Unknown LED blend; provide all channel levels"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class LedSchedule:
     """One scene period; brightness uses the model's raw channel units."""
 
@@ -680,15 +682,12 @@ class ChihirosDevice(BaseChihirosDevice):
         """Replace raw model-unit points using reset, custom mode and paced writes."""
         if not points:
             raise ValueError("Auto curve must contain at least one point")
-        channel_counts: dict[int, int] = {}
-        for channel, minutes, level in points:
-            self._validate_auto_point(channel, minutes, level)
-            channel_counts[channel] = channel_counts.get(channel, 0) + 1
-            if channel_counts[channel] > 1440:
-                raise ValueError(f"Auto curve channel {channel} supports at most 1440 points")
+        self._validate_auto_curve_points(points)
         async with self._schedule_lock:
             if self._power_profile is not None:
                 points = self._power_profile.safe_curve_upload(points)
+            spec = self.model.spec
+            protocol = spec.protocol
             commands_to_send = [
                 *self._schedule_setup(LedControllerMode.CUSTOM_CURVE),
                 *(
@@ -697,8 +696,8 @@ class ChihirosDevice(BaseChihirosDevice):
                             self.get_next_msg_id(),
                             channel,
                             minutes,
-                            self.model.spec.to_wire_level(channel, level),
-                            protocol=self.model.spec.protocol,
+                            spec.to_wire_level(channel, level),
+                            protocol=protocol,
                         )
                     )
                     for channel, minutes, level in points
@@ -707,6 +706,25 @@ class ChihirosDevice(BaseChihirosDevice):
             await self._send_schedule_replacement(commands_to_send, LedControllerMode.CUSTOM_CURVE, reset_index=0)
             self._owned_schedule = tuple(bytes(frame[6:-1]) for frame in commands_to_send[2:])
             self._auto_mode = True
+
+    def _validate_auto_curve_points(self, points: Sequence[tuple[int, int, int]]) -> None:
+        """Validate all points of a curve upload with hoisted channel lookups."""
+        channels = self.model.color_channels
+        if not channels:
+            raise ValueError(f"Model does not support auto curve points: {self.model.name}")
+        valid_channels = frozenset(channels.values())
+        spec = self.model.spec
+        channel_counts: dict[int, int] = {}
+        for channel, minutes, level in points:
+            if channel not in valid_channels:
+                raise ValueError(f"Channel must be between 0 and {self._channel_count() - 1}")
+            if not 0 <= minutes <= commands.AUTO_POINT_MAX_MINUTES:
+                raise ValueError(f"Minutes must be between 0 and {commands.AUTO_POINT_MAX_MINUTES}")
+            spec.validate_level(channel, level)
+            count = channel_counts.get(channel, 0) + 1
+            if count > 1440:
+                raise ValueError(f"Auto curve channel {channel} supports at most 1440 points")
+            channel_counts[channel] = count
 
     def _validate_auto_point(self, channel: int, minutes: int, level: int) -> None:
         """Validate one auto-curve point against this model."""

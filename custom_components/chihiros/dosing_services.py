@@ -113,8 +113,6 @@ async def async_trigger_dose_ml(
             chihiros_data.device.name,
             ex,
         )
-    finally:
-        chihiros_data.coordinator.async_update_listeners()
 
     from .master_slave_services import async_broadcast_frame_to_linked_stirrers
 

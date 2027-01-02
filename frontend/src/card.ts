@@ -12,7 +12,13 @@ import { renderPump } from "./devices/pump";
 import { renderStirrer } from "./devices/stirrer";
 import { clock, timelineHours } from "./devices/shared";
 import type { DeviceLayout, EntityId, EntityState, HomeAssistant, LightCurve, LightPeriod, ServiceData } from "./ha";
-import { watchRegistry, type RegistrySubscription } from "./registry";
+import {
+  entitiesForDevice,
+  syncRegistryHome,
+  watchConfigEntries,
+  watchRegistry,
+  type RegistrySubscription,
+} from "./registry";
 import { messages } from "./strings";
 import { styles } from "./styles";
 import { gasStyles } from "./devices/gas-styles";
@@ -122,7 +128,7 @@ class ChihirosCard extends LitElement implements View {
   private loading?: Promise<DeviceLayout>;
   private refreshAfterLoad = false;
   private refreshTimer?: number;
-  private entrySubscription?: { connection: HomeAssistant["connection"]; promise: Promise<() => void> };
+  private entrySubscription?: RegistrySubscription;
   private registrySubscription?: RegistrySubscription;
   private failedEntryConnection?: HomeAssistant["connection"];
   private failedRegistryConnection?: HomeAssistant["connection"];
@@ -137,6 +143,9 @@ class ChihirosCard extends LitElement implements View {
   private displayTimeFormat?: Intl.DateTimeFormat;
   private displayDateTimeFormat?: Intl.DateTimeFormat;
   private weekdayFormat?: Intl.DateTimeFormat;
+  private cachedClockBucket = -1;
+  private cachedMinute = 0;
+  private cachedWeekday = 0;
   private readonly numberFormats = new Map<number, Intl.NumberFormat>();
   private readonly actions = new Map<string, ActionStatus>();
   private clock?: number;
@@ -170,7 +179,6 @@ class ChihirosCard extends LitElement implements View {
   heaterBacklightDraft?: HeaterBacklightDraft;
   private confirmState?: { message: string; confirmLabel?: string; destructive?: boolean; resolve: (ok: boolean) => void };
   private readonly selectEdits = new Map<string, SelectEdit>();
-  private readonly actionTimers = new Set<number>();
   private serviceQueue = Promise.resolve(true);
 
   connectedCallback(): void {
@@ -191,9 +199,8 @@ class ChihirosCard extends LitElement implements View {
     window.clearTimeout(this.refreshTimer);
     this.refreshAfterLoad = false;
     this.clearTransientTimers();
-    const subscription = this.entrySubscription;
+    this.entrySubscription?.unsubscribe();
     this.entrySubscription = undefined;
-    if (subscription) void subscription.promise.then((unsubscribe) => unsubscribe(), () => {});
     this.registrySubscription?.unsubscribe();
     this.registrySubscription = undefined;
     this.failedEntryConnection = undefined;
@@ -212,8 +219,6 @@ class ChihirosCard extends LitElement implements View {
   private clearTransientTimers(): void {
     for (const edit of this.selectEdits.values()) window.clearTimeout(edit.ackTimer);
     this.selectEdits.clear();
-    for (const timer of this.actionTimers) window.clearTimeout(timer);
-    this.actionTimers.clear();
   }
 
   setConfig(config: CardConfig): void {
@@ -274,6 +279,7 @@ class ChihirosCard extends LitElement implements View {
   set hass(home: HomeAssistant) {
     const previous = this.home;
     this.home = home;
+    syncRegistryHome(home);
     if (previous?.connected === false && home.connected) {
       this.failedEntryConnection = undefined;
       this.failedRegistryConnection = undefined;
@@ -287,6 +293,7 @@ class ChihirosCard extends LitElement implements View {
     if (zoneChanged) {
       this.timeFormat = undefined;
       this.weekdayFormat = undefined;
+      this.cachedClockBucket = -1;
     }
     const timePrefsChanged = zoneChanged || languageChanged || previous?.locale?.time_zone !== home.locale?.time_zone;
     if (timePrefsChanged) {
@@ -294,13 +301,16 @@ class ChihirosCard extends LitElement implements View {
       this.displayDateTimeFormat = undefined;
     }
     if (languageChanged) this.strings = messages(language);
-    for (const [id, edit] of this.selectEdits) {
-      if (edit.ackTimer !== undefined && home.states[id]?.state === edit.value) this.finishSelect(id, edit);
-    }
-    if (this.deviceLayout?.kind === "light" && this.deviceLayout.power_profile) {
-      // A schedule or mode change can invalidate the blend during a drag.
-      for (const [id, edit] of this.lightEdits) {
-        if (!edit.submitted && !home.states[id]?.attributes.raw_levels) this.lightEdits.delete(id);
+    const statesChanged = !previous || previous.states !== home.states;
+    if (statesChanged) {
+      for (const [id, edit] of this.selectEdits) {
+        if (edit.ackTimer !== undefined && home.states[id]?.state === edit.value) this.finishSelect(id, edit);
+      }
+      if (this.deviceLayout?.kind === "light" && this.deviceLayout.power_profile) {
+        // A schedule or mode change can invalidate the blend during a drag.
+        for (const [id, edit] of this.lightEdits) {
+          if (!edit.submitted && !home.states[id]?.attributes.raw_levels) this.lightEdits.delete(id);
+        }
       }
     }
     const device = this.config?.device;
@@ -309,11 +319,13 @@ class ChihirosCard extends LitElement implements View {
       previous.connected === false && home.connected ||
       previous.devices?.[device] !== home.devices?.[device] ||
       !this.registryReady && previous.entities !== home.entities && this.registryChanged(previous, home, device) ||
-      firmware && previous.states[firmware]?.state !== home.states[firmware]?.state ||
-      this.deviceLayout?.kind === "stirrer" && this.deviceLayout.channels.some(({ entities }) =>
-        entities.pre_run && !!previous.states[entities.pre_run] !== !!home.states[entities.pre_run] ||
-        entities.switch && previous.states[entities.switch]?.attributes.stirrer_master !==
-          home.states[entities.switch]?.attributes.stirrer_master)
+      statesChanged && (
+        firmware && previous.states[firmware]?.state !== home.states[firmware]?.state ||
+        this.deviceLayout?.kind === "stirrer" && this.deviceLayout.channels.some(({ entities }) =>
+          entities.pre_run && !!previous.states[entities.pre_run] !== !!home.states[entities.pre_run] ||
+          entities.switch && previous.states[entities.switch]?.attributes.stirrer_master !==
+            home.states[entities.switch]?.attributes.stirrer_master)
+      )
     )) {
       // HA publishes multiple registry events when adding a period or reloading a device.
       this.scheduleLayoutRefresh();
@@ -325,7 +337,7 @@ class ChihirosCard extends LitElement implements View {
       previous?.config?.unit_system?.temperature !== home.config?.unit_system?.temperature;
     if (!previous || previous.connected !== home.connected || timePrefsChanged || formatChanged || temperatureUnitsChanged ||
         previous.themes?.darkMode !== home.themes?.darkMode ||
-        this.tracked.some((id) => previous.states[id] !== home.states[id])) {
+        (statesChanged && this.tracked.some((id) => previous.states[id] !== home.states[id]))) {
       this.requestUpdate();
     }
   }
@@ -366,21 +378,32 @@ class ChihirosCard extends LitElement implements View {
     return this.config?.colors;
   }
 
-  get minuteOfDay(): number {
+  private refreshClockCache(): void {
+    const now = Date.now();
+    const bucket = Math.floor(now / 60_000);
+    if (bucket === this.cachedClockBucket) return;
     this.timeFormat ??= new Intl.DateTimeFormat("en-GB", {
       timeZone: this.home?.config?.time_zone,
       hour: "2-digit", minute: "2-digit", hourCycle: "h23",
     });
-    const time = this.timeFormat.format(Date.now());
-    return Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
-  }
-
-  get weekdayIndex(): number {
     this.weekdayFormat ??= new Intl.DateTimeFormat("en-GB", {
       timeZone: this.home?.config?.time_zone,
       weekday: "short",
     });
-    return WEEKDAY_INDEX[this.weekdayFormat.format(Date.now())] ?? 0;
+    const time = this.timeFormat.format(now);
+    this.cachedMinute = Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+    this.cachedWeekday = WEEKDAY_INDEX[this.weekdayFormat.format(now)] ?? 0;
+    this.cachedClockBucket = bucket;
+  }
+
+  get minuteOfDay(): number {
+    this.refreshClockCache();
+    return this.cachedMinute;
+  }
+
+  get weekdayIndex(): number {
+    this.refreshClockCache();
+    return this.cachedWeekday;
   }
 
   private registryChanged(previous: HomeAssistant, home: HomeAssistant, device: string): boolean {
@@ -390,8 +413,10 @@ class ChihirosCard extends LitElement implements View {
     for (const id of this.tracked) {
       if (before[id] !== after[id]) return true;
     }
-    for (const id in after) {
-      if (after[id].device_id === device && before[id]?.device_id !== device) return true;
+    const afterSet = entitiesForDevice(after, device);
+    if (!afterSet) return false;
+    for (const id of afterSet) {
+      if (before[id]?.device_id !== device) return true;
     }
     return false;
   }
@@ -400,9 +425,8 @@ class ChihirosCard extends LitElement implements View {
     this.deviceEntities.clear();
     const device = this.config?.device;
     if (!device || !this.home?.entities) return;
-    for (const [id, entity] of Object.entries(this.home.entities)) {
-      if (entity.device_id === device) this.deviceEntities.add(id);
-    }
+    const indexed = entitiesForDevice(this.home.entities, device);
+    if (indexed) for (const id of indexed) this.deviceEntities.add(id);
   }
 
   private subscribeRegistry(): void {
@@ -448,7 +472,17 @@ class ChihirosCard extends LitElement implements View {
     this.refreshTimer = window.setTimeout(() => this.loadLayout(true), 250);
   }
 
+  private needsConfigEntries(): boolean {
+    const kind = this.deviceLayout?.kind;
+    return kind === undefined || kind === "stirrer" || kind === "co2";
+  }
+
   private subscribeEntries(): void {
+    if (!this.needsConfigEntries()) {
+      this.entrySubscription?.unsubscribe();
+      this.entrySubscription = undefined;
+      return;
+    }
     if (
       !this.isConnected ||
       !this.home ||
@@ -456,23 +490,19 @@ class ChihirosCard extends LitElement implements View {
       this.entrySubscription?.connection === this.home.connection ||
       this.failedEntryConnection === this.home.connection
     ) return;
-    const previous = this.entrySubscription;
-    if (previous) void previous.promise.then((unsubscribe) => unsubscribe(), () => {});
+    this.entrySubscription?.unsubscribe();
     const connection = this.home.connection;
-    const promise = connection.subscribeMessage<readonly {
-      type: string | null;
-      entry: { domain: string };
-    }[]>((events) => {
+    const subscription = watchConfigEntries(connection, (events) => {
       // HA sends an initial snapshot (type: null), not a change to the requested layout.
-      if ((this.deviceLayout?.kind === "stirrer" || this.deviceLayout?.kind === "co2" || this.deviceLayout == null) &&
+      if (this.needsConfigEntries() &&
           events.some(({ type, entry }) => type !== null && entry.domain === "chihiros")) {
         this.scheduleLayoutRefresh();
       }
-    }, { type: "config_entries/subscribe" });
-    const entry = { connection, promise };
-    this.entrySubscription = entry;
-    void promise.catch(() => {
-      if (this.entrySubscription === entry) {
+    });
+    this.entrySubscription = subscription;
+    void subscription.ready.catch(() => {
+      subscription.unsubscribe();
+      if (this.entrySubscription === subscription) {
         this.entrySubscription = undefined;
         this.failedEntryConnection = connection;
       }
@@ -497,6 +527,7 @@ class ChihirosCard extends LitElement implements View {
         for (const { entities } of layout.channels) if (entities.liquid) tracked.add(entities.liquid);
       }
       this.tracked = [...tracked];
+      this.subscribeEntries();
       this.startClock();
     }, () => {
       if (this.loading === request && this.deviceLayout === undefined) this.deviceLayout = null;

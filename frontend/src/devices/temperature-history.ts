@@ -80,14 +80,27 @@ class TemperatureHistory extends LitElement {
 
   connectedCallback(): void {
     super.connectedCallback();
-    this.timer = window.setInterval(() => void this.load(), HOUR / 12);
-    if (this.hasUpdated) void this.load();
+    if (this.open) {
+      this.startTimer();
+      if (this.hasUpdated) void this.load();
+    }
   }
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
-    window.clearInterval(this.timer);
+    this.stopTimer();
     this.generation++;
+  }
+
+  private startTimer(): void {
+    if (this.timer === undefined) {
+      this.timer = window.setInterval(() => void this.load(), HOUR / 12);
+    }
+  }
+
+  private stopTimer(): void {
+    window.clearInterval(this.timer);
+    this.timer = undefined;
   }
 
   protected willUpdate(changed: PropertyValues<this>): void {
@@ -132,6 +145,13 @@ class TemperatureHistory extends LitElement {
 
   protected render() {
     if (!this.labels) return nothing;
+    return html`<details ?open=${this.open} @toggle=${this.onToggle}>
+      <summary>${this.labels.fanHistory}</summary>
+      ${this.open ? this.renderBody() : nothing}
+    </details>`;
+  }
+
+  private renderBody() {
     const points = (this.result?.points ?? []).filter((point): point is Statistic & { mean: number } =>
       typeof point.mean === 'number' && Number.isFinite(point.mean));
     const minimums = points.map((point) => point.min).filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
@@ -156,13 +176,7 @@ class TemperatureHistory extends LitElement {
       if (!group || current.time - group[group.length - 1].time > HOUR) groups.push([current]);
       else group.push(current);
     }
-    return html`<details @toggle=${(event: Event) => {
-      this.open = (event.currentTarget as HTMLDetailsElement).open;
-      if (this.open) void this.load();
-      else this.generation++;
-    }}>
-      <summary>${this.labels.fanHistory}</summary>
-      <section aria-label=${this.labels.fanHistory}>
+    return html`<section aria-label=${this.labels.fanHistory}>
       ${this.failed ? html`<p role="status">${this.labels.fanHistoryUnavailable}</p>` : this.result && !points.length
         ? html`<p>${this.labels.fanHistoryEmpty} ${this.labels.fanHistoryHint}</p>
           <button type="button" @click=${() => this.view.moreInfo(this.entity)}>${this.labels.fanHistoryOpenSensor}</button>` : points.length ? html`
@@ -187,9 +201,22 @@ class TemperatureHistory extends LitElement {
             ${high !== undefined ? html`<div><dt>${this.labels.fanHistoryMax}</dt><dd>${format(high)}</dd></div>` : nothing}
             ${average !== undefined ? html`<div><dt>${this.labels.fanHistoryAverage}</dt><dd>${format(average)}</dd></div>` : nothing}
           </dl>` : html`<p role="status">${this.labels.updating}</p>`}
-      </section>
-    </details>`;
+      </section>`;
   }
+
+  private readonly onToggle = (event: Event) => {
+    const nextOpen = (event.currentTarget as HTMLDetailsElement).open;
+    if (nextOpen === this.open) return;
+    this.open = nextOpen;
+    if (this.open) {
+      this.startTimer();
+      void this.load();
+    } else {
+      this.stopTimer();
+      this.generation++;
+    }
+    this.requestUpdate();
+  };
 }
 
 if (!customElements.get('chihiros-temperature-history')) {

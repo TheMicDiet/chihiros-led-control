@@ -277,12 +277,25 @@ class Co2Schedule:
         """Persist the scene snapshot, including writes that may have reached the device."""
         async with self._lock:
             self._check_open()
+            before_visible = (
+                self.synced_scenes,
+                self._synced_delay_minutes,
+                self.synced_pending,
+                self.synced_rotated,
+            )
             self._synced_scenes = list(scenes)
             self._synced_delay_minutes = delay_minutes
             self.synced_pending = pending
             self.synced_rotated = rotated
+            after_visible = (
+                self.synced_scenes,
+                self._synced_delay_minutes,
+                self.synced_pending,
+                self.synced_rotated,
+            )
             await self._async_save_state(self._stored_state(self._rows, self._pending_clear))
-        self._coordinator.async_update_listeners()
+        if after_visible != before_visible:
+            self._coordinator.async_update_listeners()
 
     def _restore_synced_scenes(self, saved: _StoredCo2Schedule) -> None:
         raw = saved.get("synced_scenes")

@@ -26,7 +26,7 @@ from homeassistant.components.text import TextEntity
 from homeassistant.const import UnitOfTime, UnitOfVolume
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
@@ -56,6 +56,13 @@ class _Container:
     last_counter_ul: int | None = None
     refilled: str | None = None
     liquid: str | None = None
+    refilled_dt: datetime.datetime | None = None
+
+    def __post_init__(self) -> None:
+        """Parse persisted refill timestamp once so hot paths avoid reparsing ISO strings."""
+        if self.refilled is not None and self.refilled_dt is None:
+            self.refilled_dt = dt_util.parse_datetime(self.refilled)
+            self.refilled = self.refilled_dt.isoformat() if self.refilled_dt is not None else None
 
     def observe(self, counter_ul: int) -> bool:
         """Add the dosed volume since the last reading; a lower reading means the counter restarted."""
@@ -148,15 +155,23 @@ class DosingContainerTracker:
         """Serialize levels alongside the dose checkpoint."""
         return {"channels": [container.as_dict() for container in self._containers]}
 
+    def channel_signal(self, pump_idx: int) -> str:
+        """Return the dispatcher signal for one channel's container state."""
+        return f"chihiros_container_{self._totals.address.lower()}_{pump_idx}"
+
     @callback
     def async_observe(self, counters_ul: Sequence[int] | None) -> None:
         """Count consumption from the pump's lifetime counters; idempotent for repeated readings."""
-        changed = [
-            container.observe(counter)
-            for container, counter in zip(islice(self._containers, self._pump_count), counters_ul or (), strict=False)
-        ]
-        if any(changed):
+        changed_channels: list[int] = []
+        for idx, (container, counter) in enumerate(
+            zip(islice(self._containers, self._pump_count), counters_ul or (), strict=False)
+        ):
+            if container.observe(counter):
+                changed_channels.append(idx)
+        if changed_channels:
             self._totals.async_delay_save()
+            for idx in changed_channels:
+                async_dispatcher_send(self._totals.hass, self.channel_signal(idx))
 
     def size_ml(self, pump_idx: int) -> float | None:
         """Return the configured container size."""
@@ -204,7 +219,9 @@ class DosingContainerTracker:
         container.filled_ml = filled_ml
         container.consumed_ul = 0
         container.last_counter_ul = None
-        container.refilled = dt_util.utcnow().isoformat()
+        now = dt_util.utcnow()
+        container.refilled_dt = now
+        container.refilled = now.isoformat()
 
     def channel(self, pump_idx: int) -> _Container:
         """Return one channel's stored settings."""
@@ -234,8 +251,7 @@ class DosingContainerTracker:
 
     def refilled(self, pump_idx: int) -> datetime.datetime | None:
         """Return when the container was last refilled or set."""
-        refilled = self._containers[pump_idx].refilled
-        return dt_util.parse_datetime(refilled) if refilled else None
+        return self._containers[pump_idx].refilled_dt
 
     def days_left(self, pump_idx: int, planned_daily_ml: float | None = None) -> float | None:
         """Estimate the days left from the planned daily use, else the average use since the last refill."""
@@ -264,6 +280,8 @@ class ChihirosContainerEntity(ChihirosCoordinatorEntity):
     """Shared naming for one pump channel."""
 
     _key = ""
+    _tracks_totals = False
+    _tracks_container = True
 
     def __init__(self, data: DosingChihirosData, tracker: DosingContainerTracker, pump_idx: int) -> None:
         """Initialize the pump channel entity."""
@@ -275,11 +293,20 @@ class ChihirosContainerEntity(ChihirosCoordinatorEntity):
         self._attr_translation_placeholders = {"pump": str(pump_number)}
 
     async def async_added_to_hass(self) -> None:
-        """Refresh local levels when scheduled doses are counted."""
+        """Subscribe only to the channel signals that can affect this entity."""
         await super().async_added_to_hass()
-        self.async_on_remove(
-            async_dispatcher_connect(self.hass, self._data.dosing_totals.address_signal, self.async_write_ha_state)
-        )
+        if self._tracks_container:
+            self.async_on_remove(
+                async_dispatcher_connect(
+                    self.hass, self._tracker.channel_signal(self._pump_idx), self.async_write_ha_state
+                )
+            )
+        if self._tracks_totals:
+            self.async_on_remove(
+                async_dispatcher_connect(
+                    self.hass, self._data.dosing_totals.channel_signal(self._pump_idx), self.async_write_ha_state
+                )
+            )
 
     @property
     def available(self) -> bool:
@@ -288,7 +315,7 @@ class ChihirosContainerEntity(ChihirosCoordinatorEntity):
 
     @callback
     def _async_changed(self) -> None:
-        self.coordinator.async_update_listeners()
+        async_dispatcher_send(self.hass, self._tracker.channel_signal(self._pump_idx))
 
 
 class ChihirosContainerSizeNumber(ChihirosContainerEntity, NumberEntity):
@@ -346,6 +373,7 @@ class ChihirosContainerRemainingNumber(ChihirosContainerEntity, NumberEntity):
     _attr_icon = "mdi:bottle-tonic"
 
     _key = "container_remaining"
+    _tracks_totals = True
     _attr_translation_key = "pump_container_remaining"
 
     @property
@@ -361,10 +389,10 @@ class ChihirosContainerRemainingNumber(ChihirosContainerEntity, NumberEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Expose the level in percent and when it was last refilled."""
-        refilled = self._tracker.refilled(self._pump_idx)
+        container = self._tracker.channel(self._pump_idx)
         return {
             ATTR_PERCENT: self._tracker.percent(self._pump_idx),
-            ATTR_REFILLED: refilled.isoformat() if refilled else None,
+            ATTR_REFILLED: container.refilled,
         }
 
 
@@ -377,16 +405,16 @@ class ChihirosContainerDaysLeftSensor(ChihirosContainerEntity, SensorEntity):
     _attr_icon = "mdi:calendar-clock"
 
     _key = "container_days_left"
+    _tracks_totals = True
     _attr_translation_key = "pump_container_lasts"
 
     @property
     def native_value(self) -> float | None:
         """Return the estimate once a planned or observed rate is known."""
-        from .dose_estimate import planned_daily_ml
+        from .dose_estimate import cached_planned_daily_ml
 
-        record = self._data.dosing_programming.channel_record(self._pump_idx)
         return self._tracker.days_left(
-            self._pump_idx, planned_daily_ml(record, self._data.dosing_programming.history.legacy_pump)
+            self._pump_idx, cached_planned_daily_ml(self._data.dosing_programming.history, self._pump_idx)
         )
 
 

@@ -196,6 +196,8 @@ KNOWN_UNSUPPORTED_DEVICE_PREFIXES = ("DYCHIL",)
 _MODEL_CODES_BY_SPECIFICITY: tuple[tuple[str, DeviceModel], ...] = tuple(
     sorted(MODEL_BY_CODE.items(), key=lambda code_model: len(code_model[0]), reverse=True)
 )
+_CODE_LENGTHS: tuple[int, ...] = tuple(sorted({len(code) for code in MODEL_BY_CODE}, reverse=True))
+_CODE_PREFIXES: tuple[str, ...] = tuple(sorted({code[:2] for code in MODEL_BY_CODE}))
 
 
 def iter_model_codes_by_specificity() -> tuple[tuple[str, DeviceModel], ...]:
@@ -205,14 +207,17 @@ def iter_model_codes_by_specificity() -> tuple[tuple[str, DeviceModel], ...]:
 
 def is_known_unsupported_device(device_name: str | None) -> bool:
     """Return whether an advertised name belongs to a known unsupported family."""
-    return bool(device_name and any(device_name.startswith(prefix) for prefix in KNOWN_UNSUPPORTED_DEVICE_PREFIXES))
+    return bool(device_name and device_name.startswith(KNOWN_UNSUPPORTED_DEVICE_PREFIXES))
 
 
 def detect_model(device_name: str | None) -> DeviceModel:
     """Detect a profile from an advertised device name."""
-    if not device_name or is_known_unsupported_device(device_name):
+    if not device_name or not device_name.startswith(_CODE_PREFIXES):
         return FALLBACK
-    for advertised_code, model in iter_model_codes_by_specificity():
-        if device_name.startswith(advertised_code):
+    if device_name.startswith(KNOWN_UNSUPPORTED_DEVICE_PREFIXES):
+        return FALLBACK
+    name_len = len(device_name)
+    for length in _CODE_LENGTHS:
+        if name_len >= length and (model := MODEL_BY_CODE.get(device_name[:length])) is not None:
             return model
     return FALLBACK

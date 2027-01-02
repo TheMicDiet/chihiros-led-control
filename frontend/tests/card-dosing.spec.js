@@ -447,7 +447,7 @@ test('stirrer reports both channel commands rather than motor motion', async ({ 
   await pair.getByLabel('Speed').fill('12');
   await pair.getByLabel('Pre-run').fill('0');
   expect((await state(speed)).state).toBe('unknown');
-  await pair.getByRole('button', { name: 'Apply both' }).click();
+  await pair.getByRole('button', { name: 'Save' }).click();
   await expect.poll(async () => Number((await state(speed)).state)).toBe(12);
   await expect(field(stirrer, pre_run)).toBeVisible();
   await stirrer.getByRole('button', { name: 'Back', exact: true }).click();
@@ -460,6 +460,21 @@ test('stirrer reports both channel commands rather than motor motion', async ({ 
   await expect(stirrer.getByText('Last command: Off', { exact: true })).toBeVisible();
   await first.click();
   await expect(first).toHaveAttribute('aria-checked', 'false');
+});
+
+test('stirrer keeps the focused name draft when the final channel is configured', async ({ page }) => {
+  await configureStirrer(1);
+  const stirrer = await card(page, 'Test stirrer');
+  await stirrer.getByRole('button', { name: 'Settings · Test stirrer' }).click();
+  const { name, pre_run } = devices.stirrer.layout.channels[1].entities;
+  const input = field(stirrer, name);
+  await expect(field(stirrer, pre_run)).toHaveCount(0);
+  await input.fill('Trace');
+  await configureStirrer(2);
+  await expect(field(stirrer, pre_run)).toBeVisible();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue('Trace');
+  await input.fill('');
 });
 
 test('stirrer controls follow an entity registry rename without reloading the page', async ({ page }) => {
