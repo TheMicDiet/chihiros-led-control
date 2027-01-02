@@ -24,11 +24,9 @@ function hasOverlap(points: readonly StirPointDraft[], preSeconds = 0): boolean 
       return [effStart, end] as const;
     })
     .sort((a, b) => a[0] - b[0]);
-  for (let i = 0; i < intervals.length; i += 1) {
-    for (let j = i + 1; j < intervals.length; j += 1) {
-      if (intervals[j][0] <= intervals[i][1]) {
-        return true;
-      }
+  for (let i = 1; i < intervals.length; i += 1) {
+    if (intervals[i][0] <= intervals[i - 1][1]) {
+      return true;
     }
   }
   return false;

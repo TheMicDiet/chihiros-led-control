@@ -69,6 +69,37 @@ export function powerSliderState(
   return { trackMax, ceiling, overdrive, style };
 }
 
+export type PowerProfile = NonNullable<LightLayout['power_profile']>;
+
+export function isBlendOverBudget(
+  profile: PowerProfile,
+  keys: readonly string[],
+  values: readonly number[],
+): boolean {
+  let raw = 0;
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const level = values[i] ?? 0;
+    const watts = profile.watts[key]?.[level];
+    if (watts === undefined || (profile.minimum_watts && profile.minimum_watts[key]?.[level] === undefined)) {
+      return false;
+    }
+    raw += watts;
+  }
+  const remaining = profile.raw_budget - raw;
+  if (remaining >= 0) return false;
+  if (profile.minimum_watts) {
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      const level = values[i] ?? 0;
+      if (level > 0 && profile.minimum_watts[key][level] <= remaining + profile.watts[key][level]) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 // The device supplies its calibrated watts at every integer level. Draft edits
 // stay local; the driver still checks the complete program before writing it.
 export function draftPower(view: View, layout: LightLayout, levels: LightLevels): DraftPower | undefined {

@@ -3,12 +3,12 @@ import { live } from 'lit/directives/live.js';
 import type { LightLayout } from '../ha';
 import type { View } from '../ui';
 import { channelName } from './light-schedule';
-import { draftPower, powerSliderState, type DraftPower } from './light-power';
+import { draftPower, isBlendOverBudget, powerSliderState, type DraftPower } from './light-power';
 
 const RGB = ['red', 'green', 'blue'] as const;
 const RGBW = [...RGB, 'white'] as const;
 
-interface ManualLight {
+export interface ManualLight {
   id: string;
   keys: readonly string[];
   levels?: readonly number[];
@@ -39,32 +39,39 @@ function manualLight(view: View, id: string): ManualLight {
 
 // Mirror commitLight's 8-bit color normalization and HA's ceil conversion.
 // Keep the master's requested position separate from the resulting raw levels.
-export function nativePreviewLevels(view: View, layout: LightLayout, components: number[]): number[] {
+export function nativePreviewLevels(_view: View, layout: LightLayout, components: number[]): number[] {
   const brightness = Math.max(...components);
   if (!brightness) return components;
   const levels = components.map((value) =>
     Math.ceil(Math.round(value * 255 / brightness) * brightness * 100 / 65025));
+  const profile = layout.power_profile;
+  if (!profile) return levels;
   const keys = components.length === 4 ? RGBW : RGB;
-  const over = (values: number[]) => draftPower(view, layout, Object.fromEntries(keys.map((key, i) => [key, values[i]])))?.over;
-  if (!over(levels)) return levels;
+  if (!isBlendOverBudget(profile, keys, levels)) return levels;
   // Native turn_on proportionally fits the entire blend before sending it.
-  const scaled = (factor: number) => levels.map((value) => Math.floor(value * factor));
+  const scratch = new Array<number>(levels.length);
   let low = 0, high = 1;
   for (let i = 0; i < 24; i++) {
     const mid = (low + high) / 2;
-    if (over(scaled(mid))) high = mid;
+    for (let j = 0; j < levels.length; j++) scratch[j] = Math.floor(levels[j] * mid);
+    if (isBlendOverBudget(profile, keys, scratch)) high = mid;
     else low = mid;
   }
-  return scaled(low);
+  return levels.map((value) => Math.floor(value * low));
+}
+
+export function resolveManualLights(view: View, ids: readonly string[]): readonly ManualLight[] {
+  return ids.map((id) => manualLight(view, id));
 }
 
 export function manualPreviewPower(
   view: View,
   layout: LightLayout,
   ids: readonly string[],
+  precomputed?: readonly ManualLight[],
 ): DraftPower | undefined {
   if (!layout.power_profile) return undefined;
-  const lights = ids.map((id) => manualLight(view, id));
+  const lights = precomputed ?? resolveManualLights(view, ids);
   if (!lights.some((light) => light.pending !== undefined)) return undefined;
   const levels: Record<string, number> = {};
   for (const light of lights) {
@@ -223,9 +230,15 @@ function colorTemperature(view: View, lights: readonly ManualLight[], layout: Li
   </div>`;
 }
 
-export function renderManualLight(view: View, layout: LightLayout, ids: readonly string[], anyOn: boolean) {
+export function renderManualLight(
+  view: View,
+  layout: LightLayout,
+  ids: readonly string[],
+  anyOn: boolean,
+  precomputed?: readonly ManualLight[],
+) {
   if (!ids.length) return nothing;
-  const lights = ids.map((id) => manualLight(view, id));
+  const lights = precomputed ?? resolveManualLights(view, ids);
   const canAdjust = lights.every(({ id, levels }) => view.available(id) && levels !== undefined && view.actionState(id) !== 'pending');
   const value = Math.round(peak(lights, true));
   const unknownMix = layout.power_profile && anyOn && lights.some((light) => !light.raw);

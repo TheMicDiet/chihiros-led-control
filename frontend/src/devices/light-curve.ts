@@ -2,7 +2,7 @@ import { html, nothing, svg } from 'lit';
 import { live } from 'lit/directives/live.js';
 import type { LightCurve, LightLayout } from '../ha';
 import type { View } from '../ui';
-import { draftPower, powerPreview, powerSliderState } from './light-power';
+import { draftPower, isBlendOverBudget, powerPreview, powerSliderState, type PowerProfile } from './light-power';
 import { channelName } from './light-schedule';
 import { clock } from './shared';
 
@@ -104,17 +104,21 @@ type GraphSeries = {
   previewing: boolean;
 };
 
+const dragBoxes = new WeakMap<SVGSVGElement, DOMRect>();
+
 function graph(view: View, layout: LightLayout, series: readonly GraphSeries[], minute: number, step: number,
-  times: readonly number[], playing: boolean, showPending: boolean, previous?: number, nextPoint?: number) {
+  times: readonly number[], playing: boolean, showPending: boolean, previous?: number, nextPoint?: number,
+  cachedMaximum?: number, cachedPolylines?: readonly string[]) {
   const last = times[times.length - 1];
   const end = minute > DAY || last > DAY ? MAX_MINUTE : DAY;
-  const maxSeries = series.map(({ name, displayPoints }) => ({ name, points: displayPoints }));
-  const { x, y, grid } = renderCurveGrid(end, minute, curveMaximum(layout, maxSeries));
+  const maximum = cachedMaximum ?? curveMaximum(layout, series.map(({ name, displayPoints }) => ({ name, points: displayPoints })));
+  const { x, y, grid } = renderCurveGrid(end, minute, maximum);
   const readPointer = (ev: PointerEvent) => {
     const plot = ev.currentTarget as SVGSVGElement;
     if (ev.type === 'pointerdown') {
       if (ev.button !== 0 || !ev.isPrimary) return;
       plot.setPointerCapture(ev.pointerId);
+      dragBoxes.set(plot, plot.getBoundingClientRect());
       // A vertical swipe cancels the pointer. Commit touch selection only on release.
       if (ev.pointerType === 'touch') return;
       const marker = (ev.target as Element).getAttribute('data-minute');
@@ -124,9 +128,17 @@ function graph(view: View, layout: LightLayout, series: readonly GraphSeries[], 
       }
     } else {
       if (!plot.hasPointerCapture(ev.pointerId)) return;
-      if (ev.pointerType === 'touch' ? ev.type !== 'pointerup' : ev.type !== 'pointermove') return;
+      if (ev.type === 'pointerup' || ev.type === 'pointercancel') {
+        const box = dragBoxes.get(plot) ?? plot.getBoundingClientRect();
+        dragBoxes.delete(plot);
+        if (ev.pointerType !== 'touch' || ev.type !== 'pointerup') return;
+        const proportion = ((ev.clientX - box.left) * WIDTH / box.width - LEFT) / (RIGHT - LEFT);
+        view.chooseCurveMinute(Math.max(0, Math.min(end, Math.round(proportion * end / step) * step)));
+        return;
+      }
+      if (ev.pointerType === 'touch' || ev.type !== 'pointermove') return;
     }
-    const box = plot.getBoundingClientRect();
+    const box = dragBoxes.get(plot) ?? plot.getBoundingClientRect();
     const proportion = ((ev.clientX - box.left) * WIDTH / box.width - LEFT) / (RIGHT - LEFT);
     view.chooseCurveMinute(Math.max(0, Math.min(end, Math.round(proportion * end / step) * step)));
   };
@@ -146,10 +158,10 @@ function graph(view: View, layout: LightLayout, series: readonly GraphSeries[], 
     ?data-previewing=${playing}
     aria-label=${view.t.curveGraph} aria-describedby="curve-keyboard-help"
     aria-valuemin="0" aria-valuemax=${end} aria-valuenow=${minute} aria-valuetext=${clock(minute)}
-    @pointerdown=${readPointer} @pointermove=${readPointer} @pointerup=${readPointer} @keydown=${onKeyDown}>
+    @pointerdown=${readPointer} @pointermove=${readPointer} @pointerup=${readPointer} @pointercancel=${readPointer} @keydown=${onKeyDown}>
     ${grid}
-    ${series.map(({ name, points, displayPoints, level, liveMinute, has, previewing }) => svg`<g class="curve-series" data-channel=${name}>
-      <polyline points=${(layout.power_profile ? dailyPoints(displayPoints, end) : displayPoints).map(([time, value]) => `${x(time)},${y(value)}`).join(' ')} />
+    ${series.map(({ name, points, displayPoints, level, liveMinute, has, previewing }, idx) => svg`<g class="curve-series" data-channel=${name}>
+      <polyline points=${cachedPolylines?.[idx] ?? (layout.power_profile ? dailyPoints(displayPoints, end) : displayPoints).map(([time, value]) => `${x(time)},${y(value)}`).join(' ')} />
       ${points
         .filter(([time]) => !previewing || time !== liveMinute)
         .map(([time, value]) => svg`<circle data-minute=${time} cx=${x(time)} cy=${y(value)} r=${time === minute ? 5 : 3} />`)}
@@ -297,31 +309,175 @@ export function sameLightCurve(a?: LightCurve | null, b?: LightCurve | null): bo
   });
 }
 
+interface CurveDirtyCache {
+  draft: LightCurve | undefined;
+  saved: LightCurve | null | undefined;
+  dirty: boolean;
+}
+let dirtyCache: CurveDirtyCache | undefined;
+
 export function curveDraftDirty(view: View, layout: LightLayout): boolean {
-  if (view.lightCurveDraft === undefined) return false;
+  const draft = view.lightCurveDraft;
+  if (draft === undefined) return false;
   const saved = view.state(layout.parts.auto_mode)?.attributes.saved_curve;
-  return !sameLightCurve(view.lightCurveDraft, saved);
+  if (dirtyCache && dirtyCache.draft === draft && dirtyCache.saved === saved) return dirtyCache.dirty;
+  const dirty = !sameLightCurve(draft, saved);
+  dirtyCache = { draft, saved, dirty };
+  return dirty;
+}
+
+function dailyStops(points: Points): [number, number][] {
+  if (!points.length) return [];
+  const unique = new Map<number, number>();
+  for (let i = 0; i < points.length; i++) {
+    unique.set(points[i][0] % DAY, points[i][1]);
+  }
+  const stops = [...unique];
+  stops.sort((a, b) => a[0] - b[0]);
+  return stops;
 }
 
 function overBudgetMinute(
-  view: View,
-  layout: LightLayout,
+  profile: PowerProfile | null | undefined,
   series: readonly { name: string; displayPoints: Points }[],
 ): number | undefined {
-  if (!layout.power_profile || !series.some(({ displayPoints }) => displayPoints.length > 0)) return undefined;
-  const peaks: Record<string, number> = {};
-  for (const { name, displayPoints } of series) {
-    peaks[name] = displayPoints.reduce((max, [, level]) => Math.max(max, level), 0);
-  }
-  if (!draftPower(view, layout, peaks)?.over) return undefined;
-  for (let m = 0; m < DAY; m++) {
-    const levels: Record<string, number> = {};
-    for (const { name, displayPoints } of series) {
-      levels[name] = dailyLevel(displayPoints, m);
+  if (!profile) return undefined;
+  const count = series.length;
+  const keys = new Array<string>(count);
+  const stopsByChannel = new Array<[number, number][]>(count);
+  const peaks = new Array<number>(count);
+  let hasAny = false;
+  for (let c = 0; c < count; c++) {
+    keys[c] = series[c].name;
+    const stops = dailyStops(series[c].displayPoints);
+    stopsByChannel[c] = stops;
+    let peak = 0;
+    for (let i = 0; i < stops.length; i++) {
+      if (stops[i][1] > peak) peak = stops[i][1];
     }
-    if (draftPower(view, layout, levels)?.over) return m;
+    peaks[c] = peak;
+    if (stops.length > 0) hasAny = true;
+  }
+  if (!hasAny || !isBlendOverBudget(profile, keys, peaks)) return undefined;
+
+  const wattsTables = keys.map((key) => profile.watts[key]);
+  const minTables = profile.minimum_watts ? keys.map((key) => profile.minimum_watts![key]) : undefined;
+  const rawBudget = profile.raw_budget;
+  const segIndex = new Int32Array(count);
+  const levels = new Int32Array(count);
+
+  for (let m = 0; m < DAY; m++) {
+    let raw = 0;
+    let valid = true;
+    for (let c = 0; c < count; c++) {
+      const stops = stopsByChannel[c];
+      const n = stops.length;
+      let level = 0;
+      if (n === 1) {
+        level = stops[0][1];
+      } else if (n > 1) {
+        let idx = segIndex[c];
+        while (idx < n && stops[idx][0] <= m) idx++;
+        segIndex[c] = idx;
+        const prev = stops[idx === 0 ? n - 1 : idx - 1];
+        if (prev[0] === m) {
+          level = prev[1];
+        } else {
+          const next = stops[idx === n ? 0 : idx];
+          const start = idx === 0 ? prev[0] - DAY : prev[0];
+          const end = idx === n ? next[0] + DAY : next[0];
+          const low = prev[1];
+          const high = next[1];
+          level = low === high ? low : Math.round((low * (end - m) + high * (m - start)) / (end - start));
+        }
+      }
+      levels[c] = level;
+      const w = wattsTables[c]?.[level];
+      if (w === undefined || (minTables && minTables[c]?.[level] === undefined)) {
+        valid = false;
+        break;
+      }
+      raw += w;
+    }
+    if (!valid) continue;
+    const remaining = rawBudget - raw;
+    if (remaining < 0) {
+      let over = true;
+      if (minTables) {
+        for (let c = 0; c < count; c++) {
+          const level = levels[c];
+          if (level > 0 && minTables[c][level] <= remaining + wattsTables[c][level]) {
+            over = false;
+            break;
+          }
+        }
+      }
+      if (over) return m;
+    }
   }
   return undefined;
+}
+
+interface CurveStaticCache {
+  layout: LightLayout;
+  channels: Readonly<Record<string, number>>;
+  draft: LightCurve;
+  profile: PowerProfile | null | undefined;
+  ordered: readonly { id: number; name: string; points: [number, number][] }[];
+  times: readonly number[];
+  totalPoints: number;
+  overMinute: number | undefined;
+  maximum: number;
+  polylinesDay?: readonly string[];
+  polylinesTwoDay?: readonly string[];
+}
+let staticCache: CurveStaticCache | undefined;
+
+function buildPolylines(
+  ordered: readonly { points: [number, number][] }[],
+  hasPowerBudget: boolean,
+  end: number,
+  maximum: number,
+): readonly string[] {
+  const { x, y } = curveScale(end, maximum);
+  return ordered.map(({ points }) =>
+    (hasPowerBudget ? dailyPoints(points, end) : points).map(([time, value]) => `${x(time)},${y(value)}`).join(' '),
+  );
+}
+
+function getStaticCurveState(
+  layout: LightLayout,
+  channels: Readonly<Record<string, number>>,
+  draft: LightCurve,
+  profile: PowerProfile | null | undefined,
+): CurveStaticCache {
+  if (
+    staticCache &&
+    staticCache.layout === layout &&
+    staticCache.channels === channels &&
+    staticCache.draft === draft &&
+    staticCache.profile === profile
+  ) {
+    return staticCache;
+  }
+  const ordered = Object.entries(channels)
+    .sort((a, b) => a[1] - b[1])
+    .map(([name, id]) => ({
+      id,
+      name,
+      points: [...(draft[id] ?? [])].map(([t, l]): [number, number] => [t, l]).sort(([a], [b]) => a - b),
+    }));
+  const timeSet = new Set<number>();
+  let totalPoints = 0;
+  for (const item of ordered) {
+    totalPoints += item.points.length;
+    for (const [time] of item.points) timeSet.add(time);
+  }
+  const times = [...timeSet].sort((a, b) => a - b);
+  const overMinute = overBudgetMinute(profile, ordered.map(({ name, points }) => ({ name, displayPoints: points })));
+  const maximum = curveMaximum(layout, ordered);
+  staticCache = { layout, channels, draft, profile, ordered, times, totalPoints, overMinute, maximum };
+  return staticCache;
 }
 
 export function lightCurveEditor(view: View, layout: LightLayout) {
@@ -338,32 +494,35 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
   const step = layout.curve_time_step ?? 1;
   const minute = view.curveMinute;
   const invalidTime = view.curveTimeDraft !== undefined;
+  const hasPowerBudget = Boolean(layout.power_profile);
+  const cached = getStaticCurveState(layout, channels, draft, layout.power_profile);
+  const hasPreview = !invalidTime && view.curvePreview.size > 0;
   // Daily curves identify 01:30 and 25:30 as the same point. Keep the saved
   // timestamp when editing through its other day, including 00:00 and 48:00.
-  const selected = (time: number) => layout.power_profile ? time % DAY === minute % DAY : time === minute;
+  const selected = (time: number) => hasPowerBudget ? time % DAY === minute % DAY : time === minute;
   const selectedAt = (points: Points) => points.find(([time]) => time === minute)?.[0]
     ?? points.find(([time]) => selected(time))?.[0];
-  const series = Object.entries(channels).sort((a, b) => a[1] - b[1]).map(([name, id]) => {
-    const points = [...(draft[id] ?? [])].sort(([a], [b]) => a - b);
+  const series = cached.ordered.map(({ id, name, points }) => {
     const at = selectedAt(points);
     const has = at !== undefined;
     const liveMinute = view.lightCurveDemo ? minute : at ?? minute;
     const previewing = !invalidTime && view.curvePreview.has(id);
     const level = view.curvePreview.get(id) ?? (!view.lightCurveDemo && at !== undefined
       ? points.find(([time]) => time === at)![1]
-      : layout.power_profile ? dailyLevel(points, minute) : levelAt(points, minute));
+      : hasPowerBudget ? dailyLevel(points, minute) : levelAt(points, minute));
     const displayPoints = previewing
       ? [...points.filter(([time]) => time !== liveMinute), [liveMinute, level] as [number, number]].sort(([a], [b]) => a - b)
       : points;
     return { id, name, points, displayPoints, at, liveMinute, has, canAdd: points.length < MAX_POINTS, level, previewing };
   });
-  const hasPowerBudget = Boolean(layout.power_profile);
   const keys = series.map((item) => item.name);
   const currentLevels = series.map((item) => item.level);
   const power = layout.power_profile && view.curveTimeDraft === undefined
     ? draftPower(view, layout, Object.fromEntries(series.map(({ name, level }) => [name, level])))
     : undefined;
-  const overMinute = hasPowerBudget && !invalidTime ? overBudgetMinute(view, layout, series) : undefined;
+  const overMinute = hasPowerBudget && !invalidTime
+    ? (hasPreview ? overBudgetMinute(layout.power_profile, series) : cached.overMinute)
+    : undefined;
   const missing = series.filter(({ has, canAdd }) => !has && canAdd);
   const stage = (curve: LightCurve) => view.setLightCurveDraft(sameLightCurve(curve, saved) ? undefined : curve);
   const remove = () => stage(Object.fromEntries(Object.entries(draft)
@@ -371,18 +530,23 @@ export function lightCurveEditor(view: View, layout: LightLayout) {
       const at = selectedAt(points);
       return [id, points.filter(([time]) => time !== at)] as const;
     }).filter(([, points]) => points.length)));
-  const times = [...new Set(series.flatMap(({ points }) => points.map(([time]) => time)))].sort((a, b) => a - b);
+  const { times, totalPoints } = cached;
   const index = times.findIndex((time) => time >= minute);
   const previous = times[(index < 0 ? times.length : index) - 1];
   const next = index < 0 ? undefined : times[times[index] === minute ? index + 1 : index];
-  const totalPoints = series.reduce((sum, item) => sum + item.points.length, 0);
   const playing = view.lightCurveDemo && totalPoints > 0;
   const last = times[times.length - 1];
   const curveEnd = last !== undefined && last > DAY ? MAX_MINUTE : DAY;
+  const graphEnd = minute > DAY || last > DAY ? MAX_MINUTE : DAY;
+  const cachedPolylines = hasPreview
+    ? undefined
+    : graphEnd === DAY
+      ? (cached.polylinesDay ??= buildPolylines(cached.ordered, hasPowerBudget, DAY, cached.maximum))
+      : (cached.polylinesTwoDay ??= buildPolylines(cached.ordered, hasPowerBudget, MAX_MINUTE, cached.maximum));
   const confirm = attrs?.saved_kind !== 'curve' || view.state(p.light_temporary_light)?.state === 'on'
     || view.state(p.light_acclimatization)?.state === 'on';
   return html`<section class="stack">
-    ${graph(view, layout, series, minute, step, times, playing, !invalidTime, previous, next)}
+    ${graph(view, layout, series, minute, step, times, playing, !invalidTime, previous, next, hasPreview ? undefined : cached.maximum, cachedPolylines)}
     <p class="hint" id="curve-keyboard-help">${t.curveKeyboardHelp}</p>
     <div class="curve-selection">
       ${clockField(view, minute)}

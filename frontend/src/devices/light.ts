@@ -5,7 +5,7 @@ import type { View } from '../ui';
 import { num } from '../ui';
 import { renderThresholds } from './fan';
 import { curveDraftDirty, lightCurveEditor } from './light-curve';
-import { manualPreviewPower, renderManualLight } from './light-manual';
+import { manualPreviewPower, renderManualLight, resolveManualLights } from './light-manual';
 import { powerMeter } from './light-power';
 import { lightEditor, sceneDraftDirty, storedLight } from './light-schedule';
 
@@ -96,10 +96,12 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
     return modes.includes('rgbw') || modes.includes('rgb');
   });
   const sliderLights = combinedLight ? [combinedLight] : lights;
+  const showManual = !temporaryOn && autoState !== 'on' && manual;
+  const manualLights = showManual && sliderLights.length ? resolveManualLights(view, sliderLights) : undefined;
   const subtitle = temporaryOn ? t.temporaryActive : acclimOn ? t.acclimatization : '';
   const power = view.state(p.estimated_power);
   const previewPower = manual && !temporaryOn && layout.power_profile
-    ? manualPreviewPower(view, layout, sliderLights)
+    ? manualPreviewPower(view, layout, sliderLights, manualLights)
     : undefined;
   const watts = previewPower ? previewPower.watts : sensorWatts(view, p.estimated_power);
   const budget = previewPower ? previewPower.budget : power?.attributes.max_show_power;
@@ -113,7 +115,7 @@ export function renderLight(view: View, layout: LightLayout, page: 'overview' | 
     ${!temporaryOn && autoState === 'on'
       ? html`<section aria-label=${t.lightSaved}>${storedLight(view, layout)}</section>` : nothing}
     ${temporaryOn || autoState === 'on' ? nothing : manual
-      ? renderManualLight(view, layout, sliderLights, anyOn)
+      ? renderManualLight(view, layout, sliderLights, anyOn, manualLights)
       : html`<p class="note">${t.lightModeUnknown}</p>`}
     ${lights.map((id) => view.feedback(id))}
     ${notice}

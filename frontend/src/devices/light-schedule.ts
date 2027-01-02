@@ -135,11 +135,22 @@ function baselinePeriods(view: View, layout: LightLayout): readonly LightPeriod[
   return saved?.length ? saved : [DEFAULT_PERIOD];
 }
 
+const DAY_BITS: Readonly<Record<string, number>> = {
+  monday: 1, tuesday: 2, wednesday: 4, thursday: 8, friday: 16, saturday: 32, sunday: 64,
+};
+
+function dayMask(p: LightPeriod): number {
+  let mask = 0;
+  for (const day of p.weekdays) {
+    if (day === 'everyday') return 127;
+    mask |= DAY_BITS[day] ?? 0;
+  }
+  return mask;
+}
+
 function samePeriod(layout: LightLayout, a: LightPeriod, b: LightPeriod): boolean {
   if (a.start !== b.start || a.end !== b.end || a.ramp_up_minutes !== b.ramp_up_minutes) return false;
-  const daysA = [...daysOf(a)].sort();
-  const daysB = [...daysOf(b)].sort();
-  if (daysA.length !== daysB.length || !daysA.every((day, i) => day === daysB[i])) return false;
+  if (dayMask(a) !== dayMask(b)) return false;
   const levelsA = levelsFor(layout, a);
   const levelsB = levelsFor(layout, b);
   return layout.scene_channels.every((key) => {
@@ -170,12 +181,11 @@ function moveDay(view: View, layout: LightLayout, periods: readonly LightPeriod[
 }
 
 function periodEditor(view: View, layout: LightLayout, periods: readonly LightPeriod[], index: number,
-  owners: readonly number[], power: DraftPower | undefined) {
+  owners: readonly number[], power: DraftPower | undefined, error: string | undefined) {
   const { t } = view;
   const p = periods[index];
   const title = t.period(index + 1);
   const levels = levelsFor(layout, p);
-  const error = problem(view, layout, p);
   const change = (patch: Partial<LightPeriod>) => stage(view, layout, periods.map((item, i) => i === index ? { ...p, ...patch } : item));
   // Repair reused DOM after a row removal without overwriting an edit on unrelated renders.
   const timeField = (key: 'start' | 'end', label: string) => html`<label>${label}
@@ -341,7 +351,8 @@ export function lightEditor(view: View, layout: LightLayout) {
     stage(view, layout, [...periods, { ...periods[periods.length - 1], weekdays }]);
   };
   const power = periods.map((p) => draftPower(view, layout, levelsFor(layout, p)));
-  const invalid = periods.some((p, index) => power[index]?.over || problem(view, layout, p));
+  const problems = periods.map((p) => problem(view, layout, p));
+  const invalid = periods.some((_, index) => power[index]?.over || problems[index]);
   const owners = layout.supports_weekdays ? DAYS.map((day) => periods.findIndex((p) => daysOf(p).includes(day))) : [];
   const needsConfirm = attrs?.saved_kind === 'curve'
     || view.state(layout.parts.light_temporary_light)?.state === 'on'
@@ -351,9 +362,9 @@ export function lightEditor(view: View, layout: LightLayout) {
     <p class="hint">${layout.supports_weekdays ? t.lightDays : t.lightDailyOnly}</p>
     ${layout.supports_weekdays ? html`<p class="hint day-notice" role="status">${view.lightDayNotice}</p>` : nothing}</div>
     ${periods.map((period, i) => {
-      const editor = periodEditor(view, layout, periods, i, owners, power[i]);
+      const editor = periodEditor(view, layout, periods, i, owners, power[i], problems[i]);
       if (i === 0 || !saved?.[i]) return editor;
-      const error = problem(view, layout, period) ?? (power[i]?.over ? t.overPowerBudget : undefined);
+      const error = problems[i] ?? (power[i]?.over ? t.overPowerBudget : undefined);
       return html`<details class="disclosure">
         <summary>${t.period(i + 1)} · ${daySummary(view, period)} · ${period.start}–${endOf(period)}
           ${error ? html`<span class="field-error">${error}</span>` : nothing}
