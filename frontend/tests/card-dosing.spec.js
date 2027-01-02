@@ -447,7 +447,7 @@ test('stirrer reports both channel commands rather than motor motion', async ({ 
   await pair.getByLabel('Speed').fill('12');
   await pair.getByLabel('Pre-run').fill('0');
   expect((await state(speed)).state).toBe('unknown');
-  await pair.getByRole('button', { name: 'Apply both' }).click();
+  await pair.getByRole('button', { name: 'Save' }).click();
   await expect.poll(async () => Number((await state(speed)).state)).toBe(12);
   await expect(field(stirrer, pre_run)).toBeVisible();
   await stirrer.getByRole('button', { name: 'Back', exact: true }).click();
